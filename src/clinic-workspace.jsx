@@ -8,28 +8,37 @@ import { ClinicSections, clinicPath } from './clinic-sections'
 import { Documents, InvoiceTotals } from './document-register'
 import { PartySummary } from './document-preview'
 import { Inbox } from './inbox'
+import { ClinicChat } from './clinic-chat'
 import { Orders } from './orders'
 import { PartyEditor } from './party-editor'
 import { Heading, Result } from './ui'
 
 const sectionTitles={overview:'Обзор',orders:'Заказы',messages:'Сообщения',documents:'Документы',finance:'Финансы'}
 
-export function ClinicWorkspace({ id,mode,params,user,csrf }) {
+export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
   const section=Object.hasOwn(sectionTitles,mode)?mode:'overview'
   const info=useQuery(section==='overview'?'clinic-overview':'clinic-info',{clinic:id})
   const [inboxVersion,setInboxVersion]=useState(0)
   const back=clinicPath(id,section)
+  const ordersChat=params.get('thread')==='orders'
   const newPath='/new?'+new URLSearchParams({clinic:id,from:back})
   return <Result state={info}>{data=><>
     <Heading title={(data.party??data).name} description={sectionTitles[section]} back="#/clinics">
       {section==='orders'&&<Button asChild><a href={'#/orders'+newPath}><Plus />Создать заказ</a></Button>}
       {section==='documents'&&<Button asChild><a href={'#/documents'+newPath}><Plus />Создать документ</a></Button>}
-      {section==='messages'&&<Button variant="outline" onClick={()=>setInboxVersion(value=>value+1)}><RefreshCw />Обновить</Button>}
+      {section==='messages'&&ordersChat&&<Button variant="outline" onClick={()=>setInboxVersion(value=>value+1)}><RefreshCw />Обновить</Button>}
     </Heading>
     <ClinicSections id={id} current={section} />
     {section==='overview'&&<Overview data={data} csrf={csrf} refresh={info.refresh} />}
     {section==='orders'&&<Orders clinic={id} params={params} />}
-    {section==='messages'&&<Inbox key={inboxVersion} clinic={id} />}
+    {section==='messages'&&<>
+      <nav className="mb-4 flex gap-2" aria-label="Тип переписки">
+        <Button asChild variant={ordersChat?'outline':'secondary'}><a href={back}>Общий чат</a></Button>
+        <Button asChild variant={ordersChat?'secondary':'outline'}><a href={back+'&thread=orders'}>По заказам</a></Button>
+      </nav>
+      {ordersChat?<Inbox key={inboxVersion} clinic={id} />:
+        <ClinicChat clinic={id} csrf={csrf} user={user} returnTo={back} refreshCount={refreshCount} />}
+    </>}
     {['documents','finance'].includes(section)&&<Documents user={user} clinic={id} params={params} finance={section==='finance'} />}
   </>}</Result>
 }

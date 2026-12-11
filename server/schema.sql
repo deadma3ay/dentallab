@@ -679,6 +679,27 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(lab_id,user_id,deliver_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,deliver_at) WHERE read_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_clinic_scope ON orders(lab_id,clinic_id,id);
+CREATE TABLE IF NOT EXISTS clinic_messages (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    order_id uuid,
+    body text NOT NULL CHECK (length(body) BETWEEN 1 AND 3000),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,clinic_id,order_id) REFERENCES orders(lab_id,clinic_id,id)
+);
+CREATE TABLE IF NOT EXISTS clinic_chat_reads (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    user_id uuid NOT NULL REFERENCES users(id),
+    last_read_id bigint NOT NULL,
+    PRIMARY KEY (lab_id,clinic_id,user_id),
+    FOREIGN KEY (lab_id,clinic_id,last_read_id) REFERENCES clinic_messages(lab_id,clinic_id,id)
+);
 INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
     SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
         ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'

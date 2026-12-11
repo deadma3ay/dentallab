@@ -194,6 +194,24 @@ def main():
     other.request("clinic-overview",clinic=clinic,expect=404)
     clinic_user.request("clinic-overview",clinic=clinic,expect=403)
     clinic_user.request("documents",clinic=clinic2,expect=404)
+    thread=dict(clinic=clinic,body="QA общий чат по работе лаборатории",order_number=order["number"])
+    owner.request("clinic-chat-send",dict(thread,order_number=owner.request("order",id=secret_order)["number"]),expect=404)
+    chat_key=str(uuid.uuid4())
+    sent=owner.request("clinic-chat-send",thread,key=chat_key)
+    assert owner.request("clinic-chat-send",thread,key=chat_key)==sent
+    clinic_user.request("clinic-chat",clinic=clinic2,expect=404)
+    other.request("clinic-chat",clinic=clinic,expect=404)
+    thread_view=clinic_user.request("clinic-chat",q="лаборатории")
+    assert len(thread_view["rows"])==1 and thread_view["unread"]==1
+    assert thread_view["rows"][0]["order_id"]==order_id
+    assert has_notification(clinic_user,"clinic_message",clinic)
+    clinic_user.request("clinic-chat-read",dict(message_id=sent["id"]))
+    assert clinic_user.request("clinic-chat")["unread"]==0
+    clinic_user.request("notification-settings",dict(messages=False))
+    owner.request("clinic-chat-send",dict(clinic=clinic,body="QA сообщение без уведомления"))
+    assert clinic_user.request("clinic-chat")["unread"]==1
+    assert not any(row["type"]=="clinic_message" for row in clinic_user.request("notifications",unread="1")["rows"])
+    clinic_user.request("notification-settings",dict(messages=True))
 
     price_data = dict(name="Каталожная коронка", sku="CAT-CROWN", unit="шт.", price="730.40", material="Цирконий")
     item = owner.request("catalog-item", price_data)["id"]

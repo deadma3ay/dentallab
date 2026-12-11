@@ -3,15 +3,29 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
 import { clinicPath } from './clinic-sections'
+import { ClinicChatPage, ClinicChatThreads } from './clinic-chat'
 import { Actions, Empty, Heading, Result, date } from './ui'
 
-export function Inbox({ clinic }) {
+export function MessagesWorkspace({ id,user,csrf,params,refreshCount }) {
+  const general=params.get('view')==='clinic'
+  const clinic=params.get('clinic')||user.clinic_id
+  if (id==='clinic'&&clinic) return <ClinicChatPage clinic={clinic} user={user} csrf={csrf} refreshCount={refreshCount} />
+  const navigation=<nav className="mb-4 flex gap-2" aria-label="Тип переписки">
+    <Button asChild variant={general?'outline':'secondary'}><a href="#/messages">По заказам</a></Button>
+    <Button asChild variant={general?'secondary':'outline'}><a href="#/messages?view=clinic">Общие чаты</a></Button>
+  </nav>
+  return general?<><Heading title="Сообщения" />{navigation}<ClinicChatThreads user={user} /></>:
+    <Inbox navigation={navigation} />
+}
+
+export function Inbox({ clinic,navigation }) {
   const result=useQuery('inbox',{clinic})
-  const back=clinic?clinicPath(clinic,'messages'):'#/messages'
+  const back=clinic?clinicPath(clinic,'messages')+'&thread=orders':'#/messages'
   return <>
     {!clinic&&<Heading title="Сообщения" description="Последние сообщения по заказам">
       <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
     </Heading>}
+    {navigation}
     <section className="panel" aria-label="Переписка">
       <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
         <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Последнее сообщение</TableHead>

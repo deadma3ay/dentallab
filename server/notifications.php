@@ -11,7 +11,7 @@ function notify(PDO $db,string $lab,string $type,string $key,string $target,stri
     };
     query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,route_date)
         SELECT u.lab_id,u.id,?::text,?::text,?::text,?::uuid,?::date FROM users u WHERE u.lab_id=? AND ($scope)
-        AND u.id IS DISTINCT FROM ?::uuid AND (?::text<>'message' OR u.notify_messages)
+        AND u.id IS DISTINCT FROM ?::uuid AND (?::text NOT IN ('message','clinic_message') OR u.notify_messages)
         ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$type,$key,$target,$reference,$routeDate,$lab,...$accounts,$except,$type]);
 }
 
@@ -57,6 +57,7 @@ function readNotifications(PDO $db,array $user,array $params): array {
                 WHEN 'purchase' THEN (SELECT 'Закупка № '||b.number FROM purchase_batches b WHERE b.lab_id=notifications.lab_id AND b.id=reference_id)
                 WHEN 'route' THEN to_char(route_date,'DD.MM.YYYY')
                 WHEN 'logistics' THEN (SELECT to_char(r.visit_date,'DD.MM.YYYY') FROM logistics_requests r WHERE r.lab_id=notifications.lab_id AND r.id=reference_id)
+                WHEN 'clinic_chat' THEN (SELECT c.name FROM clinics c WHERE c.lab_id=notifications.lab_id AND c.id=reference_id)
             END AS reference_label FROM notifications $where ORDER BY deliver_at DESC,id DESC LIMIT 25 OFFSET $offset",$scope)->fetchAll()];
 }
 

@@ -36,6 +36,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
+    if ($action==='clinic-chat') return readClinicChat($db,$user,$params);
+    if ($action==='clinic-chat-threads') return clinicChatThreads($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
     if ($action==='technicians') {
         owner($user);
@@ -367,6 +369,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
     if (in_array($action,['clinic-doctor','clinic-doctor-active'],true)) return writeClinicDoctor($db,$user,$action,$data);
+    if (in_array($action,['clinic-chat-send','clinic-chat-read'],true)) return writeClinicChat($db,$user,$action,$data);
     if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
     if (in_array($action,['invite-technician','invite-courier'],true)) {
         owner($user);

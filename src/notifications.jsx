@@ -9,7 +9,7 @@ import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 const descriptions={
   order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
-  message:'Новое сообщение в заказе',due:'Срок заказа приближается',overdue:'Заказ просрочен',
+  message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
   task:'Назначено производственное задание',stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
@@ -32,6 +32,7 @@ function target(row) {
   if (row.target==='logistics') return '#/logistics/'+ref
   if (row.target==='route') return '#/logistics?date='+row.route_date
   if (row.target==='document') return '#/documents/'+ref
+  if (row.target==='clinic_chat') return '#/messages/clinic?clinic='+ref
   return '#/notifications'
 }
 

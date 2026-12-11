@@ -25,7 +25,7 @@ import { ClinicDoctors } from './doctors'
 import { ClinicWorkspace } from './clinic-workspace'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
-import { Inbox } from './inbox'
+import { MessagesWorkspace } from './inbox'
 import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields } from './ui'
@@ -162,13 +162,13 @@ function Workspace({ session, route, refresh }) {
     else if (clinicMode==='pricing') page=<ClinicPricing id={id} csrf={csrf} />
     else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} />
     else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} />
-    else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} />
+    else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {
     page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
   } else if (section==='messages') {
-    page=<Inbox />
+    page=<MessagesWorkspace id={id} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='documents') {
     page=id==='preparation'&&owner?<BillingPreparations csrf={csrf} />
       : id==='new'&&owner?<NewDocument csrf={csrf} params={params} />

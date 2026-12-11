@@ -39,7 +39,7 @@ export function Order({ id, params, user, csrf }) {
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
   const from = params.get('from')
-  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
+  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
   const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
     await after?.(response)
     if (action !== 'issue') result.refresh()
