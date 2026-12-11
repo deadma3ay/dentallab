@@ -477,3 +477,13 @@ CREATE TABLE IF NOT EXISTS order_price_events (
     FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
 );
 CREATE INDEX IF NOT EXISTS order_price_events_order ON order_price_events(lab_id,order_id,id DESC);
+CREATE TABLE IF NOT EXISTS period_invoice_orders (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    anchor_order_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount>=0),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,anchor_order_id) REFERENCES orders(lab_id,id),
+    PRIMARY KEY (lab_id,order_id)
+);
+CREATE INDEX IF NOT EXISTS period_invoice_orders_anchor ON period_invoice_orders(lab_id,anchor_order_id);

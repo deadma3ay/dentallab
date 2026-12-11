@@ -149,7 +149,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='messages') {
     page=<Inbox />
   } else if (section==='documents') {
-    page=id==='preparation'&&owner?<BillingPreparations />
+    page=id==='preparation'&&owner?<BillingPreparations csrf={csrf} />
       : id==='new'&&owner?<NewDocument csrf={csrf} params={params} />
       : id&&owner&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />

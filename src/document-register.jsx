@@ -151,6 +151,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
                 {doc.kind==='invoice'?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
                   :doc.invoice_number?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
               </div>
+              {doc.billing_period&&<div className="mt-1 text-xs text-muted-foreground">Период {doc.billing_period}</div>}
             </div>
           </div>
         </TableCell>

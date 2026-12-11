@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { DocumentPaper } from './document-preview'
+import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { useMutation, useQuery } from './api'
@@ -104,7 +104,7 @@ export function Document({ id, user, csrf, params }) {
     const balance = Number(doc.total) - doc.payments.reduce((sum,p)=>sum+Number(p.amount),0)
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
-      <Heading title={title} description={'Заказ № ' + data.order_number + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
+      <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
         <Button variant="outline" onClick={()=>window.print()}><Printer />Печать</Button>
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
@@ -129,7 +129,8 @@ export function Document({ id, user, csrf, params }) {
       <Card className="no-print mt-4 shadow-none">
         <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" asChild><a href={'#/orders/'+doc.order_id}>Заказ № {data.order_number}</a></Button>
+          {(data.orders??[{id:doc.order_id,number:data.order_number}]).map(order=><Button size="sm" variant="outline" asChild key={order.id}>
+            <a href={'#/orders/'+order.id}>Заказ № {order.number}</a></Button>)}
           {doc.related.map(related=><Button size="sm" variant="outline" asChild key={related.id}>
             <a href={'#/documents/'+related.id+'?from='+encodeURIComponent(back)}><FileText />{docLabels[related.kind]} № {related.number} от {date(related.issued_on??related.created_at)}</a>
           </Button>)}

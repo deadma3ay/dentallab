@@ -91,7 +91,8 @@ export function Order({ id, params, user, csrf }) {
         </Table>
         <div className="flex flex-wrap justify-end gap-3 border-t px-5 py-4 text-sm">
           <span className="text-muted-foreground">Стоимость работ и позиций</span><strong className="fin-value">{rub(order.total)}</strong>
-          {order.invoice_total!==false&&<><span className="text-muted-foreground">К оплате по счёту</span><strong className="fin-value">{rub(order.invoice_total)}</strong></>}
+          {order.invoice_total!==false&&<><span className="text-muted-foreground">{order.period_billed?'Сумма заказа в сводном счёте':'К оплате по счёту'}</span>
+            <strong className="fin-value">{rub(order.invoice_total)}</strong></>}
         </div>
       </TabsContent>
       <TabsContent value="work">
@@ -231,6 +232,6 @@ function OrderDocuments({ order, isOwner, csrf }) {
     <Result state={result}>{docs => docs.length
       ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
       : <Empty icon={FileText} title="Документы ещё не выпущены" message="Выпуск доступен после завершения производства." />}</Result>
-    {isOwner && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
+    {isOwner && !order.period_billed && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
   </>
 }

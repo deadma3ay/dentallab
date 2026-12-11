@@ -60,13 +60,14 @@ function Editing({ current,csrf,units,back,reload }) {
     return ()=>query.removeEventListener('change',change)
   },[])
   const types=[current,...current.related]
+  const consolidated=Boolean(current.snapshot.period)
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
     current.snapshot.operations.reduce((sum,row)=>sum+(row.included?0:row.minutes*row.rate),0)
   const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
-  const total=base-reduction+cents(delivery)
+  const total=consolidated?current.total:base-reduction+cents(delivery)
   const snapshot={...current.snapshot,...parties,conditions,
-    items:lines.map(row=>({...row,unit_price:cents(row.price)})),
-    billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)},
+    ...(!consolidated&&{items:lines.map(row=>({...row,unit_price:cents(row.price)})),
+      billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)}}),
   }
   const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
   const updateLine=(key,values)=>setLines(existing=>existing.map(row=>row.key===key?{...row,...values}:row))
@@ -81,7 +82,8 @@ function Editing({ current,csrf,units,back,reload }) {
   function save() {
     if (!form.current?.reportValidity() || !lines.length) return
     mutation.send('document-revise',{id:current.id,revision:current.revision,...parties,
-      items:lines.map(({key,...item})=>item),conditions,discount,delivery,issued_on:issued,pay_due_on:due},
+      ...(!consolidated&&{items:lines.map(({key,...item})=>item),discount,delivery}),
+      conditions,issued_on:issued,pay_due_on:due},
       ()=>{window.location.hash=full})
   }
   const presentPreview=()=>form.current?.reportValidity() && setDialog(true)
@@ -90,12 +92,13 @@ function Editing({ current,csrf,units,back,reload }) {
 
   return <>
     <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
-      description={types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
+      description={consolidated?'Реквизиты и условия можно уточнить в редакции. Для изменений состава или суммы требуется корректировка.':
+        types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
     <div className="document-editor-layout">
       <form ref={form} onSubmit={event=>{event.preventDefault();wide?save():presentPreview()}} className="min-w-0 space-y-4">
         <PartyFields title="Контрагент" party={parties.client} change={values=>setParties({...parties,client:{...parties.client,...values}})} />
         <PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />
-        <Card className="shadow-none">
+        {!consolidated&&<Card className="shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
             <CatalogPicker owner={true} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
               onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
@@ -121,15 +124,17 @@ function Editing({ current,csrf,units,back,reload }) {
               key:crypto.randomUUID(),name:'',sku:'',unit:'шт.',quantity:'1',price:'0',
             }])}><Plus />Добавить вручную</Button>
           </CardContent>
-        </Card>
+        </Card>}
         <Card className="shadow-none">
           <CardHeader><CardTitle>Параметры документа</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="form-grid">
               <Field label="Дата документа" type="date" required value={issued} onChange={event=>setIssued(event.target.value)} />
               {current.kind==='invoice'&&<Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />}
-              <Field label="Скидка, %" inputMode="decimal" required value={discount} onChange={event=>setDiscount(event.target.value)} />
-              <Field label="Доставка, ₽" inputMode="decimal" required value={delivery} onChange={event=>setDelivery(event.target.value)} />
+              {!consolidated&&<>
+                <Field label="Скидка, %" inputMode="decimal" required value={discount} onChange={event=>setDiscount(event.target.value)} />
+                <Field label="Доставка, ₽" inputMode="decimal" required value={delivery} onChange={event=>setDelivery(event.target.value)} />
+              </>}
             </div>
             <div className="field"><Label htmlFor="edit-document-conditions">Условия поставки</Label>
               <Textarea id="edit-document-conditions" maxLength={1200} value={conditions} onChange={event=>setConditions(event.target.value)} /></div>

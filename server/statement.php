@@ -31,12 +31,16 @@ function documentPdf(array $document): never {
     $rows = '';
     foreach ($snapshot['items'] as $item) {
         $name = $item['name'] . (!empty($item['sku'])?' · ' . $item['sku']:'');
+        if (isset($item['order_number'])) $name='Заказ № ' . $item['order_number'] . ' · ' . $name;
         $rows .= $row($name,$item['quantity'] . ' ' . ($item['unit'] ?? 'шт.'),(int)$item['unit_price'],$item['quantity']*$item['unit_price']);
     }
     foreach ($snapshot['operations'] as $work) {
-        $rows .= $row($work['name'],$work['minutes'] . ' мин',(int)$work['rate'],$work['included']?null:$work['minutes']*$work['rate']);
+        $name=isset($work['order_number'])?'Заказ № ' . $work['order_number'] . ' · ' . $work['name']:$work['name'];
+        $rows .= $row($name,$work['minutes'] . ' мин',(int)$work['rate'],$work['included']?null:$work['minutes']*$work['rate']);
     }
-    $details = 'Заказ № ' . $escape($snapshot['order_number']) . ' · ' . $escape($snapshot['title']);
+    $details = isset($snapshot['period'])
+        ? 'Период ' . $escape($snapshot['period']) . ' · Заказы № ' . $escape(implode(', ',array_column($snapshot['orders'],'number')))
+        : 'Заказ № ' . $escape($snapshot['order_number']) . ' · ' . $escape($snapshot['title']);
     if ($kind==='invoice' && !empty($document['pay_due_on'])) {
         $details .= ' · Оплатить до ' . $escape((new DateTimeImmutable($document['pay_due_on']))->format('d.m.Y'));
     }

@@ -10,12 +10,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
+export function documentScopeLabel(snapshot) {
+  return snapshot.period?'За период '+snapshot.period+' · заказов '+snapshot.orders.length:
+    'Заказ № '+snapshot.order_number+' · '+snapshot.title
+}
+
 export function DocumentPaper({ snapshot, total, kind, title }) {
   const {seller,client,items,operations}=snapshot
   return <Card className="print-document w-full shadow-none">
     <CardHeader className="border-b">
       <CardTitle className="text-xl">{title}</CardTitle>
-      <p className="text-sm text-muted-foreground">Заказ № {snapshot.order_number} · {snapshot.title}</p>
+      <p className="text-sm text-muted-foreground">{documentScopeLabel(snapshot)}</p>
     </CardHeader>
     <CardContent className="space-y-6">
       <div className="form-grid text-sm">
@@ -26,9 +31,12 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
       <Table aria-label="Строки документа">
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
         <TableBody>
-          {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
+          {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}
+            {(item.sku||item.order_number)&&<div className="text-xs text-muted-foreground">
+              {[item.order_number&&'Заказ № '+item.order_number,item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
             <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
-          {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}</TableCell><TableCell>{work.minutes} мин</TableCell>
+          {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}
+            {work.order_number&&<div className="text-xs text-muted-foreground">Заказ № {work.order_number}</div>}</TableCell><TableCell>{work.minutes} мин</TableCell>
             <TableCell>{rub(work.rate)}</TableCell><TableCell className="text-right">{work.included?'Включено':rub(work.minutes*work.rate)}</TableCell></TableRow>)}
         </TableBody>
       </Table>

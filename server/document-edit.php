@@ -16,6 +16,13 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         requireValue(is_array($submitted),'Проверьте реквизиты.');
         $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);
     }
+    if (isset($snapshot['period'])) {
+        requireValue(!array_intersect(['items','discount','delivery'],array_keys($data)),
+            'Для изменения стоимости или состава сводного комплекта нужна отдельная корректировка.',409);
+        $snapshot['conditions']=text($data,'conditions','Условия поставки',1200);
+        return saveDocumentRevision($db,$user,$document,$snapshot,(int)$document['total'],
+            optionalDate($data,'issued_on','Дата документа'),optionalDate($data,'pay_due_on','Оплатить до'));
+    }
     $submitted=$data['items']??null;
     requireValue(is_array($submitted)&&array_is_list($submitted)&&count($submitted)>=1&&count($submitted)<=20,
         'Укажите от 1 до 20 позиций.');
@@ -70,6 +77,12 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         JOIN documents d ON d.id=p.document_id AND d.lab_id=p.lab_id WHERE d.lab_id=? AND d.order_id=? AND d.kind='invoice'",
         [$lab,$document['order_id']])->fetchColumn();
     requireValue($total>=$paid,'Сумма редакции не может быть меньше уже учтённых оплат.',409);
+    return saveDocumentRevision($db,$user,$document,$snapshot,$total,$date,$due);
+}
+
+function saveDocumentRevision(PDO $db,array $user,array $document,array $snapshot,int $total,?string $date,?string $due): array {
+    $lab=$user['lab_id'];
+    $id=$document['id'];
     $family=query($db,'SELECT * FROM documents WHERE lab_id=? AND order_id=?',[$lab,$document['order_id']])->fetchAll();
     $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
     foreach($family as $member) {

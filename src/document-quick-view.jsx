@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
+import { documentScopeLabel } from './document-preview'
 import { Actions, Result, date, docLabels, rub } from './ui'
 
 export function DocumentQuickView({ id, user, returnTo, onSelect }) {
@@ -16,7 +17,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[672px]">
     <DialogHeader>
       <DialogTitle className="text-xl">{title}</DialogTitle>
-      <DialogDescription>{result.data?'Заказ № '+result.data.snapshot.order_number+' · '+result.data.snapshot.title:'Карточка документа'}</DialogDescription>
+      <DialogDescription>{result.data?documentScopeLabel(result.data.snapshot):'Карточка документа'}</DialogDescription>
     </DialogHeader>
     <Result state={result}>{doc=>{
       const {snapshot}=doc
@@ -51,15 +52,20 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
             </div>
             <Button asChild size="sm" variant="outline"><a href={'/api.php?action=pdf&id='+row.id}><Download />PDF</a></Button>
           </div>)}
-          <Button size="sm" variant="link" className="px-0" asChild><a href={'#/orders/'+doc.order_id}>Открыть заказ № {snapshot.order_number}</a></Button>
+          <div className="flex flex-wrap gap-2">
+            {(snapshot.orders??[{id:doc.order_id,number:snapshot.order_number}]).map(order=><Button size="sm" key={order.id}
+              variant="link" className="px-0" asChild><a href={'#/orders/'+order.id}>Заказ № {order.number}</a></Button>)}
+          </div>
         </section>
         <section className="border-t pt-2">
           <Button type="button" variant="ghost" aria-expanded={lines} onClick={()=>setLines(!lines)}><ChevronDown />Позиции документа</Button>
           {lines&&<Table aria-label="Позиции документа">
             <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
-            <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}</TableCell>
+            <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}
+              {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell>
               <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
-              {snapshot.operations.map((item,index)=><TableRow key={'work'+index}><TableCell>{item.name}</TableCell><TableCell>{item.minutes} мин</TableCell>
+              {snapshot.operations.map((item,index)=><TableRow key={'work'+index}><TableCell>{item.name}
+                {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell><TableCell>{item.minutes} мин</TableCell>
                 <TableCell className="text-right">{item.included?'Включено':rub(item.minutes*item.rate)}</TableCell></TableRow>)}
             </TableBody>
           </Table>}

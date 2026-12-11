@@ -474,18 +474,76 @@ def main():
     check_money(owner.request("document",id=discounted_invoice)["total"],24500)
     check_money(owner.request("document",id=discounted_invoice,version=1)["total"],17000)
 
+    owner.request("clinic-billing",dict(id=clinic,mode="monthly"))
+    group=[]
+    for index in range(1,6):
+        manual_item=dict(draft["items"][0],price=f"{index * 100}.00",quantity=1)
+        member=owner.request("new-order",dict(draft,clinic=clinic,title=f"Сводный тест {index}",
+                      doctor="Врач сводного теста",items=[manual_item]))["id"]
+        for status in ("accepted","production","quality","ready"):
+            owner.request("status",dict(id=member,status=status))
+        group.append(member)
+    periods=owner.request("billing-preparations")
+    group_rows=[row for row in periods if row["order_id"] in group]
+    assert len(group_rows)==5 and all(row["doctor"]=="Врач сводного теста" for row in group_rows)
+    group_data=dict(clinic=clinic,period=group_rows[0]["period"],orders=",".join(group))
+    owner.request("period-document-preview",**dict(group_data,orders=",".join(group+[period_order])),expect=409)
+    owner.request("period-document-preview",**dict(group_data,orders=",".join(group+[group[0]])),expect=422)
+    clinic_user.request("period-document-preview",**group_data,expect=403)
+    preview_group=owner.request("period-document-preview",**group_data)
+    assert len(preview_group["snapshot"]["orders"])==5
+    assert len({row["order_number"] for row in preview_group["snapshot"]["items"]})==5
+    check_money(preview_group["total"],150000)
+    finance_before=owner.request("documents",finance="1")["totals"]
+    owner.request("period-document-issue",dict(group_data,preview_hash="0"*64),expect=409)
+    issuance=dict(group_data,preview_hash=preview_group["preview_hash"],pay_due_on="2030-01-01")
+    issue_key=str(uuid.uuid4())
+    family=owner.request("period-document-issue",issuance,key=issue_key)
+    assert owner.request("period-document-issue",issuance,key=issue_key)==family
+    owner.request("period-document-issue",issuance,expect=409)
+    period_invoice=family["id"]
+    for index,member in enumerate(group,1):
+        detail=clinic_user.request("order",id=member)
+        assert detail["period_billed"]
+        check_money(detail["invoice_total"],index*10000)
+        assert {row["id"] for row in clinic_user.request("order-documents",id=member)}==set(family["documents"].values())
+        owner.request("issue",dict(id=member,kind="invoice"),expect=409)
+        owner.request("document-preview",id=member,expect=409)
+    assert not {row["order_id"] for row in owner.request("billing-preparations")}.intersection(group)
+    assert owner.request("documents",q="Сводный тест 5",kind="invoice")["count"]==1
+    other.request("document",id=period_invoice,expect=404)
+    member_pdf=clinic_user.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="pdf",id=period_invoice)),timeout=15)
+    with member_pdf:
+        group_pdf=member_pdf.read()
+        assert group_pdf.startswith(b"%PDF-")
+    owner.request("payment",dict(id=period_invoice,amount="1499.99",reference="PERIOD-1"))
+    owner.request("payment",dict(id=period_invoice,amount="0.02",reference="PERIOD-2"),expect=422)
+    after=owner.request("documents",finance="1")["totals"]
+    check_money(after["total"],int(finance_before["total"])+150000)
+    check_money(after["paid"],int(finance_before["paid"])+149999)
+    period_revision=dict(id=period_invoice,revision=1,conditions="Обновлённые условия")
+    owner.request("document-revise",dict(period_revision,discount="1"),expect=409)
+    owner.request("document-revise",period_revision)
+    for doc in family["documents"].values():
+        revised=clinic_user.request("document",id=doc)
+        assert revised["snapshot"]["conditions"]=="Обновлённые условия"
+        check_money(revised["total"],150000)
+    assert not clinic_user.request("document",id=period_invoice,version=1)["snapshot"].get("conditions")
+
     repeat = Client()
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: tenant boundaries, procurement, production, clinic branches, pickup and delivery, clinic pricing, historical prices and revisions")
+    print("OK: tenant boundaries, procurement, production, clinic branches and tariffs, period invoice for five orders, no duplicated receivables, payment and revisions")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:
             json.dump(dict(email=email, password=password, clinic_email=clinic_email,
-                           order_id=order_id, invoice=invoice), file)
+                           order_id=order_id, invoice=invoice, period_invoice=period_invoice), file)
         with open("server/private/sample-invoice.pdf", "wb") as file:
             file.write(pdf)
+        with open("server/private/sample-period-invoice.pdf", "wb") as file:
+            file.write(group_pdf)
 
 
 if __name__ == "__main__":
