@@ -58,7 +58,7 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         $positions[]=$line;
     }
     foreach ($snapshot['operations'] as $operation) {
-        if (!$operation['included']) $base+=(int)$operation['rate']*(int)$operation['minutes'];
+        $base+=operationAmount($operation);
     }
     requireValue($base<=10000000000,'Сумма строк превышает допустимый предел.');
     $rate=money($data['discount']??'0');

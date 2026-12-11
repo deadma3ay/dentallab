@@ -2,8 +2,11 @@ import { useState } from 'react'
 import { Plus, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { operationUnitOptions } from './operation-billing'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const qty = amount => String(Number(amount)/1000)
 const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
@@ -22,7 +25,10 @@ export function ProductionTemplate({ item, csrf }) {
   const stock=useQuery('stock',{options:'1'})
   const staff=useQuery('technicians')
   const mutation=useMutation(csrf)
-  const [steps,setSteps]=useState(()=>item.production_template.map(step=>({...step,quantity:qty(step.quantity),key:crypto.randomUUID()})))
+  const [steps,setSteps]=useState(()=>item.production_template.map(step=>({
+    ...step,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
+    billing_unit:step.billing_unit??'minute',billing_included:step.billing_included??true,
+  })))
   const [saved,setSaved]=useState(false)
   function change(index,patch) {
     setSteps(rows=>rows.map((row,i)=>i===index?{...row,...patch}:row))
@@ -53,11 +59,22 @@ export function ProductionTemplate({ item, csrf }) {
           {step.material_id&&<Field label="Расход на конструкцию" name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
         </div>
+        <Label className="gap-2">
+          <Checkbox checked={step.billing_included} onCheckedChange={value=>change(index,{billing_included:value===true})} />
+          Включить в цену конструкции
+        </Label>
+        {!step.billing_included&&<div className="form-grid">
+          <Choice label="Единица тарифа" name={'billing-unit-'+index} value={step.billing_unit}
+            onValueChange={value=>change(index,{billing_unit:value})} options={operationUnitOptions} />
+          <Field label="Тариф, ₽" name={'billing-rate-'+index} inputMode="decimal" value={step.billing_rate} required
+            onChange={event=>change(index,{billing_rate:event.target.value})} />
+        </div>}
       </fieldset>)}
       <Problem>{mutation.error}</Problem>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" disabled={steps.length>=12} onClick={()=>{
-          setSteps(rows=>[...rows,{key:crypto.randomUUID(),name:'',assignee:'',minutes:'',material_id:'',quantity:''}]);setSaved(false)
+          setSteps(rows=>[...rows,{key:crypto.randomUUID(),name:'',assignee:'',minutes:'',material_id:'',quantity:'',
+            billing_included:true,billing_unit:'minute',billing_rate:'0'}]);setSaved(false)
         }}><Plus />Операция</Button>
         <Button type="submit" disabled={mutation.pending}>Сохранить шаблон</Button>
         {saved&&<span role="status" className="text-sm text-muted-foreground">Шаблон сохранён</span>}
@@ -189,6 +206,7 @@ export function OrderProduction({ order, csrf, refresh }) {
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {task.material&&(' · '+task.material+' ('+task.material_sku+') · '+(task.finished_at?'списано '+qty(task.actual_quantity):'резерв '+qty(task.reserved_quantity)+' из '+qty(task.required_quantity))+' '+task.unit)}
+          {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
         </p>
         {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>

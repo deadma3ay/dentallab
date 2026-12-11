@@ -24,9 +24,10 @@ function documentPdf(array $document): never {
         }
         return implode('<br>',$lines);
     };
-    $row = static function(string $name,string $count,int $price,?int $total) use ($escape,$money): string {
+    $row = static function(string $name,string $count,int $price,?int $total,string $unit='') use ($escape,$money): string {
         return '<tr><td>' . $escape($name) . '</td><td>' . $escape($count) . '</td><td class="amount">' .
-            $money($price) . '</td><td class="amount">' . ($total===null?'Включено':$money($total)) . '</td></tr>';
+            $money($price) . ($unit===''?'':' / '.$escape($unit)) . '</td><td class="amount">' .
+            ($total===null?'Включено':$money($total)) . '</td></tr>';
     };
     $rows = '';
     foreach ($snapshot['items'] as $item) {
@@ -36,7 +37,9 @@ function documentPdf(array $document): never {
     }
     foreach ($snapshot['operations'] as $work) {
         $name=isset($work['order_number'])?'Заказ № ' . $work['order_number'] . ' · ' . $work['name']:$work['name'];
-        $rows .= $row($name,$work['minutes'] . ' мин',(int)$work['rate'],$work['included']?null:$work['minutes']*$work['rate']);
+        $unit=$work['billing_unit']??'minute';
+        $rows .= $row($name,operationQuantityLabel($work),(int)$work['rate'],$work['included']?null:operationAmount($work),
+            $unit==='fixed'?'операцию':OPERATION_BILLING_UNITS[$unit]);
     }
     $details = isset($snapshot['period'])
         ? 'Период ' . $escape($snapshot['period']) . ' · Заказы № ' . $escape(implode(', ',array_column($snapshot['orders'],'number')))

@@ -43,7 +43,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
     $items=query($db,"SELECT i.name,i.quantity,i.unit_price,i.sku,i.unit,o.number AS order_number
         FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
         WHERE i.lab_id=? AND i.order_id IN ($in) ORDER BY o.number,i.id",[$lab,...$ids])->fetchAll();
-    $operations=query($db,"SELECT w.name,w.minutes,w.rate,w.included,o.number AS order_number
+    $operations=query($db,"SELECT w.name,w.minutes,w.rate,w.included,w.billing_unit,w.billing_quantity,w.billing_amount,o.number AS order_number
         FROM operations w JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.order_id
         WHERE w.lab_id=? AND w.order_id IN ($in) ORDER BY o.number,w.id",[$lab,...$ids])->fetchAll();
     requireValue(count($items)+count($operations)<=500,'Выберите меньшую группу: в комплекте может быть до 500 строк.');

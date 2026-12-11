@@ -6,6 +6,7 @@ import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTit
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
 import { documentScopeLabel } from './document-preview'
+import { operationAmount, operationQuantityLabel } from './operation-billing'
 import { Actions, Result, date, docLabels, rub } from './ui'
 
 export function DocumentQuickView({ id, user, returnTo, onSelect }) {
@@ -65,8 +66,8 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
               {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell>
               <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
               {snapshot.operations.map((item,index)=><TableRow key={'work'+index}><TableCell>{item.name}
-                {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell><TableCell>{item.minutes} мин</TableCell>
-                <TableCell className="text-right">{item.included?'Включено':rub(item.minutes*item.rate)}</TableCell></TableRow>)}
+                {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell><TableCell>{operationQuantityLabel(item)}</TableCell>
+                <TableCell className="text-right">{item.included?'Включено':rub(operationAmount(item))}</TableCell></TableRow>)}
             </TableBody>
           </Table>}
         </section>

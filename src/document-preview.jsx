@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
+import { operationAmount, operationQuantityLabel, operationRateUnit } from './operation-billing'
 import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 export function documentScopeLabel(snapshot) {
@@ -36,8 +37,9 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
               {[item.order_number&&'Заказ № '+item.order_number,item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
             <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
           {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}
-            {work.order_number&&<div className="text-xs text-muted-foreground">Заказ № {work.order_number}</div>}</TableCell><TableCell>{work.minutes} мин</TableCell>
-            <TableCell>{rub(work.rate)}</TableCell><TableCell className="text-right">{work.included?'Включено':rub(work.minutes*work.rate)}</TableCell></TableRow>)}
+            {work.order_number&&<div className="text-xs text-muted-foreground">Заказ № {work.order_number}</div>}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
+            <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
+            <TableCell className="text-right">{work.included?'Включено':rub(operationAmount(work))}</TableCell></TableRow>)}
         </TableBody>
       </Table>
       <div className="space-y-1 border-t pt-4 text-right text-sm">

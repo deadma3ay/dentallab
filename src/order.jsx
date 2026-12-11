@@ -14,6 +14,7 @@ import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
 import { OrderProduction } from './production'
+import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
@@ -117,10 +118,11 @@ export function Order({ id, params, user, csrf }) {
           </div>}
         </div>
         {order.operations.length ? <Table aria-label="Операции">
-          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Минуты</TableHead><TableHead>Тариф за минуту</TableHead><TableHead className="text-right">К начислению</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">К начислению</TableHead></TableRow></TableHeader>
           <TableBody>{order.operations.map((work,index) => <TableRow key={index}>
-            <TableCell>{work.name}</TableCell><TableCell>{work.minutes}</TableCell><TableCell>{rub(work.rate)}</TableCell>
-            <TableCell className="text-right">{work.included ? 'Включено' : rub(work.minutes * work.rate)}</TableCell>
+            <TableCell>{work.name}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
+            <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
+            <TableCell className="text-right">{work.included ? 'Включено' : rub(operationAmount(work))}</TableCell>
           </TableRow>)}</TableBody>
         </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
       </TabsContent>
@@ -218,6 +220,7 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
   const [open, setOpen] = useState(false)
   const [included, setIncluded] = useState(false)
   const [material,setMaterial] = useState('none')
+  const [unit,setUnit] = useState('minute')
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" size="sm"><Plus />{timer?'Завершить работу':'Добавить работу'}</Button></DialogTrigger>
     <DialogContent>
@@ -229,7 +232,9 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
         <Field label="Название работы" name="name" required maxLength={120} />
         <div className="form-grid">{timer ? <div className="field"><Label>Фактическое время</Label><TimerDisplay timer={timer} /></div>
           : <Field label="Длительность, мин" name="minutes" type="number" min="1" max="1440" required />}
-          <Field label="За минуту, ₽" name="rate" inputMode="decimal" defaultValue="0" required /></div>
+          <Choice label="Единица тарифа" name="billing_unit" value={unit} onValueChange={setUnit} options={operationUnitOptions} />
+          {['piece','gram','ml'].includes(unit)&&<Field label="Количество для начисления" name="billing_quantity" inputMode="decimal" required />}
+          <Field label="Тариф, ₽" name="rate" inputMode="decimal" defaultValue="0" required /></div>
         <div className="flex items-center gap-2"><Checkbox id="included" checked={included} onCheckedChange={value=>setIncluded(value===true)} /><Label htmlFor="included">Включено в цену заказа</Label></div>
         {reserved.length>0&&<Choice label="Списать из резерва" name="material" value={material} onValueChange={setMaterial}
           options={[[ 'none','Без списания' ],...reserved.map(row=>[row.id,row.name+' · '+quantity(row.quantity)+' '+row.unit])]} />}

@@ -423,6 +423,15 @@ CREATE TABLE IF NOT EXISTS production_tasks (
 CREATE INDEX IF NOT EXISTS production_tasks_material ON production_tasks(lab_id,material_id,order_id) WHERE finished_at IS NULL;
 CREATE INDEX IF NOT EXISTS production_tasks_order ON production_tasks(lab_id,order_id);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS technician_id uuid REFERENCES users(id);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAULT 'minute'
+    CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_rate bigint NOT NULL DEFAULT 0
+    CHECK (billing_rate BETWEEN 0 AND 1000000000);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_included boolean NOT NULL DEFAULT true;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAULT 'minute'
+    CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
 CREATE INDEX IF NOT EXISTS production_tasks_technician ON production_tasks(lab_id,technician_id);
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS billing_mode text NOT NULL DEFAULT 'manual'
     CHECK (billing_mode IN ('manual','per_order','monthly'));

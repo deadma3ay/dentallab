@@ -8,7 +8,13 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
     $template=[];
     foreach($steps as $step) {
         requireValue(is_array($step),'Проверьте данные операции.');
-        $material=text($step,'material_id','Материал',36);
+        $materialId=text($step,'material_id','Материал',36);
+        $material=$materialId!==''?stockMaterial($db,$user['lab_id'],id($materialId)):null;
+        $included=($step['billing_included']??true)===true;
+        $unit=$included?'minute':operationBillingUnit($step);
+        if (in_array($unit,['gram','ml'],true))
+            requireValue(($material['unit']??null)===OPERATION_BILLING_UNITS[$unit],
+                'Для тарифа по расходу выберите складской материал с той же единицей учёта.');
         $technician=null;
         if (($step['technician_id']??'')!=='') {
             $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician'",
@@ -18,8 +24,9 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
         $template[]=['name'=>text($step,'name','Операция',120,true),
             'assignee'=>$technician['name']??text($step,'assignee','Исполнитель',100),'technician_id'=>$technician['id']??null,
             'minutes'=>countValue($step['minutes']??null,480),
-            'material_id'=>$material!==''?stockMaterial($db,$user['lab_id'],id($material))['id']:null,
-            'quantity'=>$material!==''?milliQuantity($step['quantity']??null):0];
+            'material_id'=>$material['id']??null,
+            'quantity'=>$material?milliQuantity($step['quantity']??null):0,
+            'billing_unit'=>$unit,'billing_included'=>$included,'billing_rate'=>$included?0:money($step['billing_rate']??null)];
     }
     $item=query($db,'UPDATE catalog_items SET production_template=? WHERE lab_id=? AND id=? RETURNING id',
         [json_encode($template,JSON_THROW_ON_ERROR),$user['lab_id'],id($data['id']??null)])->fetchColumn();
@@ -46,10 +53,12 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $materials=[];
     foreach($lines as $line) {
         foreach($stepsByLine[$line['id']] as $position=>$step) {
-            $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,material_id,required_quantity)
-                VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
+            $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
+                material_id,required_quantity,billing_unit,billing_rate,billing_included)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
                     $step['technician_id']??null,$step['minutes']*$line['quantity'],$step['material_id'],
-                    $step['quantity']*$line['quantity']])->fetchColumn();
+                    $step['quantity']*$line['quantity'],$step['billing_unit']??'minute',$step['billing_rate']??0,
+                    $order['warranty']||($step['billing_included']??true)?'true':'false'])->fetchColumn();
             if (!empty($step['technician_id']))
                 notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$step['technician_id']);
             if ($step['material_id']) $materials[$step['material_id']]=true;
@@ -100,7 +109,7 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
         $where.=' AND t.technician_id=?';
         $scope[]=$user['id'];
     }
-    return query($db,"SELECT t.*,i.name AS item_name,o.number,o.status AS order_status,o.due_on,o.priority,
+    return query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,o.number,o.status AS order_status,o.due_on,o.priority,
         m.name AS material,m.sku AS material_sku,m.unit,
         CASE WHEN o.source='digital' THEN dental_source_ready(o.lab_id,o.id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
@@ -208,10 +217,22 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;
     $reserved=(int)$task['reserved_quantity'];
     requireValue($actual<=$reserved,'Фактический расход превышает резерв задания.',409);
+    $unit=$task['billing_unit'];
+    $quantity=match($unit) {
+        'piece'=>(int)$task['item_quantity']*1000,
+        'gram','ml'=>$actual,
+        default=>0,
+    };
+    $included=$order['warranty']||$task['billing_included'];
+    $rate=(int)$task['billing_rate'];
+    $amount=operationBillingAmount($unit,$minutes,$quantity,$rate,$included);
+    $total=(int)$order['total']+$amount;
+    requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
     query($db,'UPDATE production_tasks SET finished_at=now(),actual_minutes=?,actual_quantity=?,reserved_quantity=0 WHERE lab_id=? AND id=?',
         [$minutes,$actual,$lab,$taskId]);
-    query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id) VALUES (?,?,?,?,0,true,?)',
-        [$lab,$id,$task['name'],$minutes,$user['id']]);
+    query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount)
+        VALUES (?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount]);
+    query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$id]);
     if ($task['material_id']) {
         if ($actual>0) stockMovement($db,$user,$task['material_id'],$id,'consume',$actual,$task['name']);
         if ($reserved>$actual) stockMovement($db,$user,$task['material_id'],$id,'release',$reserved-$actual,'Возврат остатка задания');

@@ -22,7 +22,14 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
-    if ($action==='production-queue') return productionTasks($db,$user);
+    if ($action==='production-queue') {
+        $tasks=productionTasks($db,$user);
+        if ($user['role']==='technician') {
+            foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included']);
+            unset($task);
+        }
+        return $tasks;
+    }
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
@@ -60,7 +67,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['messages'] = query($db,'SELECT m.id,m.body,m.created_at,u.name AS author FROM messages m
             JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll();
-        $order['operations'] = query($db,'SELECT name,minutes,rate,included FROM operations
+        $order['operations'] = query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
         if ($order['warranty']) {
@@ -438,16 +445,19 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         }
         $rate = money($data['rate'] ?? null);
         $included = $order['warranty'] || ($data['included'] ?? false) === true;
-        $total = (int)$order['total'] + ($included ? 0 : $minutes * $rate);
+        $unit = operationBillingUnit($data);
+        $quantity = in_array($unit,['piece','gram','ml'],true)?milliQuantity($data['billing_quantity']??null):0;
+        $amount = operationBillingAmount($unit,$minutes,$quantity,$rate,$included);
+        $total = (int)$order['total'] + $amount;
         requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
         $material = text($data,'material','Материал',36);
         if ($material !== '' && $material !== 'none') {
             stockMovement($db,$user,id($material),$order['id'],'consume',milliQuantity($data['quantity']??null),
                 text($data,'name','Операция',120,true));
         }
-        query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,timer_id)
-            VALUES (?,?,?,?,?,?,?,?)',[$lab,$order['id'],text($data,'name','Операция',120,true),$minutes,$rate,
-                $included ? 'true' : 'false',$user['id'],$timer['id']??null]);
+        query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,timer_id,billing_unit,billing_quantity,billing_amount)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$lab,$order['id'],text($data,'name','Операция',120,true),$minutes,$rate,
+                $included ? 'true' : 'false',$user['id'],$timer['id']??null,$unit,$quantity,$amount]);
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
     } elseif ($action === 'issue') {
         return issueDocument($db,$order,$data);
@@ -571,7 +581,7 @@ function documentSnapshot(PDO $db, array $order): array {
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
         'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
-        'operations'=>query($db,'SELECT name,minutes,rate,included FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
+        'operations'=>query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
     ];
 }
 

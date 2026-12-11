@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { CatalogPicker } from './catalog'
 import { DocumentPaper } from './document-preview'
+import { operationAmount } from './operation-billing'
 import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 const editTitles={invoice:'счёта',act:'акта',detail:'детализации'}
@@ -62,7 +63,7 @@ function Editing({ current,csrf,units,back,reload }) {
   const types=[current,...current.related]
   const consolidated=Boolean(current.snapshot.period)
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
-    current.snapshot.operations.reduce((sum,row)=>sum+(row.included?0:row.minutes*row.rate),0)
+    current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)
   const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
   const total=consolidated?current.total:base-reduction+cents(delivery)
   const snapshot={...current.snapshot,...parties,conditions,
