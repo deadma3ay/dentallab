@@ -18,6 +18,7 @@ import { DocumentEditor } from './document-editor'
 import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
+import { Reconciliation } from './reconciliation'
 import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
@@ -175,7 +176,7 @@ function Workspace({ session, route, refresh }) {
       : id&&owner&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='finance' && owner) {
-    page=<Documents finance user={user} params={params} />
+    page=id==='reconciliation'?<Reconciliation key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
   } else if (section==='stock' && owner) {
     page=id?<Material id={id} csrf={csrf} />:<Stock csrf={csrf} />
   } else if (section==='purchases' && owner) {

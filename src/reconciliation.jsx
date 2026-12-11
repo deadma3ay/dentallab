@@ -1,0 +1,71 @@
+import { Download } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useQuery } from './api'
+import { clinicPath } from './clinic-sections'
+import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
+
+const route='#/finance/reconciliation'
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+
+export function Reconciliation({ params }) {
+  const clinics=useQuery('clinics')
+  const selected=params.get('clinic')??''
+  const from=params.get('from')??''
+  const to=params.get('to')??''
+  const end=today()
+  const start=end.slice(0,7)+'-01'
+  return <>
+    <Heading title="Сверка расчётов" description="Счета, изменения сумм и оплаты по датам регистрации"
+      back={selected?clinicPath(selected,'finance'):'#/finance'} />
+    <Result state={clinics}>{rows=>rows.length?
+      <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
+        event.preventDefault()
+        window.location.hash=route+'?'+new URLSearchParams(fields(event.currentTarget))
+      }}>
+        <Choice label="Клиника" name="clinic" defaultValue={selected||undefined} required
+          options={rows.map(clinic=>[clinic.id,clinic.name])} />
+        <Field label="С" name="from" type="date" defaultValue={from||start} max={end} required />
+        <Field label="По" name="to" type="date" defaultValue={to||end} max={end} required />
+        <Button type="submit">Сформировать</Button>
+      </form>:<Empty title="Добавьте клинику для сверки расчётов" />}</Result>
+    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} />}
+  </>
+}
+
+function ReconciliationReport({ selected,from,to }) {
+  const result=useQuery('reconciliation',{clinic:selected,from,to})
+  const download='/api.php?'+new URLSearchParams({action:'reconciliation-pdf',clinic:selected,from,to})
+  return <Result state={result}>{report=><section className="panel" aria-label="Акт сверки">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
+      <div>
+        <h2 className="font-semibold">{report.clinic.legal_name||report.clinic.name}</h2>
+        <p className="text-sm text-muted-foreground">{date(report.from)} – {date(report.to)}</p>
+      </div>
+      <Button variant="outline" asChild><a href={download}><Download />Скачать акт сверки</a></Button>
+    </div>
+    <dl className="grid gap-3 border-t px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
+      {[['Долг на начало',report.opening],['Начислено',report.charged],
+        ['Оплачено',report.paid],['Долг на конец',report.closing]].map(([label,amount])=><div key={label}>
+        <dt className="text-sm text-muted-foreground">{label}</dt>
+        <dd className="fin-value font-semibold">{rub(amount)}</dd>
+      </div>)}
+    </dl>
+    {report.rows.length?<Table aria-label="Операции за период" className="min-w-[590px]">
+      <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Операция</TableHead>
+        <TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Оплачено</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{report.rows.map(entry=><TableRow key={entry.invoice_id+'-'+entry.kind+'-'+entry.sequence}>
+        <TableCell>{date(entry.day)}</TableCell>
+        <TableCell>
+          {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
+          {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
+          <a className="table-link" href={'#/documents/'+entry.invoice_id}>
+            {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>
+        </TableCell>
+        <TableCell className="text-right">{entry.kind==='payment'?'—':rub(entry.charged)}</TableCell>
+        <TableCell className="text-right">{entry.kind==='payment'?rub(entry.paid):'—'}</TableCell>
+      </TableRow>)}</TableBody>
+    </Table>:<Empty title="За период операций не было" />}
+  </section>}</Result>
+}

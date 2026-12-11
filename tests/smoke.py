@@ -509,6 +509,18 @@ def main():
     check_money(edited_order["invoice_total"],370100)
     assert edited_order["invoice_id"] == invoice
     assert edited_order["invoice_breakdown"] == dict(base=360100,discount_rate=0,discount=0,delivery=10000)
+    settlement_zone=ZoneInfo("Asia/Yekaterinburg")
+    settlement={"clinic":clinic,"from":datetime.fromisoformat(original["created_at"]).astimezone(settlement_zone).date().isoformat(),
+        "to":datetime.now(settlement_zone).date().isoformat()}
+    clinic_user.request("reconciliation",expect=403,**settlement)
+    other.request("reconciliation-pdf",expect=404,**settlement)
+    reconciliation=owner.request("reconciliation",**settlement)
+    for field,cents in dict(opening=0,charged=370100,paid=110000,closing=260100).items():
+        check_money(reconciliation[field],cents)
+    assert [row["kind"] for row in reconciliation["rows"]]==["invoice","payment","revision"]
+    with owner.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="reconciliation-pdf",**settlement)),timeout=15) as result:
+        assert result.headers["Content-Type"]=="application/pdf"
+        assert result.read().startswith(b"%PDF-")
     for status in ("transferred", "delivered", "closed"):
         owner.request("status", {"id":order_id, "status":status})
     assert owner.request("order", id=order_id)["status"] == "closed"

@@ -1,0 +1,101 @@
+<?php
+declare(strict_types=1);
+
+function reconciliation(PDO $db,array $user,array $params): array {
+    owner($user);
+    $scope=clinicScope($db,$user,$params['clinic']??null);
+    $from=optionalDate($params,'from','Начало периода');
+    $to=optionalDate($params,'to','Конец периода');
+    requireValue($from!==null&&$to!==null&&$from<=$to,'Укажите период сверки.');
+    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
+
+    $result=query($db,"WITH invoices AS (
+        SELECT d.id,d.lab_id,d.number,d.total,d.revision,d.created_at,d.revised_at
+        FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        WHERE d.lab_id=? AND o.clinic_id=? AND d.kind='invoice'
+    ), versions AS (
+        SELECT i.id,i.number,r.revision,r.total,r.valid_from AS recorded_at
+        FROM invoices i JOIN document_revisions r ON r.lab_id=i.lab_id AND r.document_id=i.id
+        UNION ALL
+        SELECT id,number,revision,total,COALESCE(revised_at,created_at) FROM invoices
+    ), charges AS (
+        SELECT id,number,revision,recorded_at,total-lag(total,1,0) OVER (PARTITION BY id ORDER BY revision) AS amount
+        FROM versions
+    ), entries AS (
+        SELECT id AS invoice_id,number,recorded_at,revision::bigint AS sequence,
+            CASE WHEN revision=1 THEN 'invoice' ELSE 'revision' END AS kind,
+            CASE WHEN revision=1 THEN '' ELSE revision::text END AS reference,amount AS charged,0::bigint AS paid
+        FROM charges WHERE revision=1 OR amount<>0
+        UNION ALL
+        SELECT i.id,i.number,p.created_at,p.id,'payment',p.reference,0,p.amount
+        FROM invoices i JOIN payments p ON p.lab_id=i.lab_id AND p.document_id=i.id
+    ), journal AS (
+        SELECT *, (recorded_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS day
+        FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
+    ), totals AS (
+        SELECT COALESCE(sum(charged-paid) FILTER (WHERE day<?::date),0) AS opening,
+            COALESCE(sum(charged) FILTER (WHERE day>=?::date),0) AS charged,
+            COALESCE(sum(paid) FILTER (WHERE day>=?::date),0) AS paid,
+            count(*) FILTER (WHERE day>=?::date) AS count
+        FROM journal
+    ), period AS (
+        SELECT invoice_id,number,kind,reference,charged,paid,day,recorded_at,sequence FROM journal
+        WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence LIMIT 500
+    )
+    SELECT opening,totals.charged,totals.paid,opening+totals.charged-totals.paid AS closing,count,
+        COALESCE((SELECT jsonb_agg(to_jsonb(p)-'recorded_at' ORDER BY recorded_at,number,kind,sequence) FROM period p),'[]') AS rows
+    FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from])->fetch();
+    requireValue((int)$result['count']<=500,'В периоде больше 500 записей. Сузьте период сверки.');
+    $result['rows']=json_decode($result['rows'],true,16,JSON_THROW_ON_ERROR);
+    $result['from']=$from;
+    $result['to']=$to;
+    $fields='name,legal_name,inn,kpp';
+    $result['lab']=query($db,"SELECT $fields FROM labs WHERE id=?",[$scope[0]])->fetch();
+    $result['clinic']=query($db,"SELECT $fields FROM clinics WHERE lab_id=? AND id=?",$scope)->fetch();
+    return $result;
+}
+
+function reconciliationPdf(array $report): never {
+    $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $date=static fn(string $day): string => (new DateTimeImmutable($day))->format('d.m.Y');
+    $money=static fn(mixed $amount): string => number_format((int)$amount/100,2,',',' ');
+    $party=static function(array $party) use ($escape): string {
+        return $escape($party['legal_name']?:$party['name']) .
+            ($party['inn']!==''?'<br>ИНН '.$escape($party['inn']):'') .
+            ($party['kpp']!==''?'<br>КПП '.$escape($party['kpp']):'');
+    };
+    $rows='';
+    foreach ($report['rows'] as $entry) {
+        $description=match($entry['kind']) {
+            'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
+            'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
+            default=>'Счёт № '.$entry['number'],
+        };
+        $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
+            ($entry['kind']==='payment'?'':$money($entry['charged'])).'</td><td>'.
+            ($entry['kind']==='payment'?$money($entry['paid']):'').'</td></tr>';
+    }
+    if ($rows==='') $rows='<tr><td colspan="4">За период операций не было.</td></tr>';
+    $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>Акт сверки</title><style>
+        @page { margin: 40pt; }
+        body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }
+        h1 { font-size: 19pt; margin: 0 0 8pt; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .parties { margin: 16pt 0; }
+        td, th { padding: 6pt; text-align: left; vertical-align: top; }
+        th { background: #f2f5fa; color: #42516b; }
+        .entries td { border-bottom: 1px solid #dce4f0; }
+        .entries td:nth-child(n+3), .entries th:nth-child(n+3) { text-align: right; }
+        .summary { page-break-inside: avoid; margin: 12pt 0 20pt; }
+        </style><body><h1>Акт сверки расчётов</h1><p>Период с '.$date($report['from']).' по '.$date($report['to']).
+        '</p><table class="parties"><tr><td><strong>Лаборатория</strong><br>'.$party($report['lab']).
+        '</td><td><strong>Клиника</strong><br>'.$party($report['clinic']).'</td></tr></table>'.
+        '<p>Задолженность на начало периода: <strong>'.$money($report['opening']).' руб.</strong></p>'.
+        '<table class="entries"><thead><tr><th style="width:16%">Дата</th><th style="width:44%">Операция</th>'.
+        '<th style="width:20%">Начислено, руб.</th><th style="width:20%">Оплачено, руб.</th></tr></thead><tbody>'.
+        $rows.'</tbody></table><div class="summary"><p>Начислено '.$money($report['charged']).' руб. · Оплачено '.$money($report['paid']).
+        ' руб.</p><p><strong>Задолженность на конец периода: '.$money($report['closing']).' руб.</strong></p>'.
+        '<table><tr><td>От лаборатории __________________</td><td>От клиники __________________</td></tr></table></div></body></html>';
+    streamDentalPdf($html,'dental-reconciliation-'.$report['from'].'-'.$report['to'].'.pdf');
+}

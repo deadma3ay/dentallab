@@ -60,6 +60,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   const activeTab=finance?'invoice':applied.kind
   return <>
     {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
+      {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {!finance&&user.role==='owner'&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>

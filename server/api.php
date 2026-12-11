@@ -26,6 +26,7 @@ require __DIR__ . '/cad.php';
 require __DIR__ . '/notifications.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
+require __DIR__ . '/reconciliation.php';
 dentalHttps();
 
 header('Content-Type: application/json; charset=utf-8');
@@ -88,6 +89,7 @@ try {
         if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
+        if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
         if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
