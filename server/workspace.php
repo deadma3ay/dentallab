@@ -319,6 +319,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-action') return courierAction($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
+    if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);
     }

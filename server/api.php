@@ -7,6 +7,7 @@ require __DIR__ . '/workspace.php';
 require __DIR__ . '/logistics.php';
 require __DIR__ . '/stock.php';
 require __DIR__ . '/stock-lots.php';
+require __DIR__ . '/stock-audit.php';
 require __DIR__ . '/catalog.php';
 require __DIR__ . '/parties.php';
 require __DIR__ . '/document-edit.php';

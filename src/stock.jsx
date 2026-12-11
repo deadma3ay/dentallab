@@ -6,14 +6,20 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview } from './procurement'
 import { StockLotFields } from './stock-lot-fields'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
-const movementNames={receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки'}
-const movementDestinations={receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',purchase:'На склад'}
+const movementNames={receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки',
+  count_in:'Инвентаризация · излишек',count_out:'Инвентаризация · недостача',waste:'Брак',
+  supplier_return:'Возврат поставщику',reversal_in:'Отмена выбытия',reversal_out:'Отмена прихода'}
+const movementDestinations={receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',
+  purchase:'На склад',count_in:'На склад',count_out:'Недостача',waste:'Брак',supplier_return:'Поставщику',
+  reversal_in:'На склад',reversal_out:'Со склада'}
+const auditNames={count:'Инвентаризация',waste:'Списать брак',supplier_return:'Возврат поставщику',reverse:'Исправить обратным движением'}
+const auditHistoryNames={...auditNames,waste:'Списание брака',reverse:'Обратное движение'}
 const purchaseStates={draft:'Черновик',ordered:'Подтверждена',received:'Получена',canceled:'Отменена'}
 const available = row => Math.max(0,Number(row.stock)-row.reserved-(row.block_expired?row.expired_quantity:0))
 const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
@@ -67,6 +73,7 @@ export function Material({ id, csrf }) {
   const result=useQuery('material',{id})
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
+  const [operation,setOperation]=useState(null)
   return <Result state={result}>{row=><>
     <Heading title={row.name} description={'SKU ' + row.sku + ' · Единица учёта: ' + row.unit} back="#/stock">
       <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
@@ -100,14 +107,18 @@ export function Material({ id, csrf }) {
       </div>
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
       {row.lots.length?<Table className="min-w-[670px]" aria-label="Партии материала">
-        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Приход</TableHead><TableHead>Остаток</TableHead>
-          <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
+          <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
           <TableCell>{lotName(lot)}{lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупочный лист</a>}</TableCell>
           <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
           <TableCell>{quantity(lot.remaining)} {row.unit}</TableCell>
           <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
           <TableCell>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
+          <TableCell><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
+            items={(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
+              text:auditNames[kind],onSelect:()=>setOperation({kind,lot}),
+            }))} /></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Партий пока нет" />}
     </section>
@@ -129,8 +140,65 @@ export function Material({ id, csrf }) {
           <TableCell>{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
     </section>
+    <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
+    {operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
+      close={()=>setOperation(null)} refresh={result.refresh} />}
     <MaterialVendors material={row} csrf={csrf} refresh={result.refresh} />
   </>}</Result>
+}
+
+function LotAuditHistory({ material,openReverse }) {
+  if (!material.lot_audits.length) return null
+  return <section className="panel mt-4">
+    <h2 className="px-5 py-3 font-[650]">Инвентаризация, брак и возвраты</h2>
+    <Table aria-label="История операций по партиям">
+      <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Остаток до и после</TableHead>
+        <TableHead>Основание</TableHead><TableHead>Дата</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+      <TableBody>{material.lot_audits.map(audit=>{
+        const lot=material.lots.find(row=>String(row.id)===String(audit.lot_id))
+        return <TableRow key={audit.id}>
+          <TableCell>{auditHistoryNames[audit.kind]}
+            <small className="block text-muted-foreground">{lotName({...audit,id:audit.lot_id})}</small>
+            {audit.supplier&&<small className="block text-muted-foreground">{audit.supplier}</small>}
+          </TableCell>
+          <TableCell>{quantity(audit.before_quantity)} → {quantity(audit.after_quantity)} {material.unit}</TableCell>
+          <TableCell className="whitespace-normal">{audit.reason}</TableCell>
+          <TableCell>{date(audit.created_at,true)}<small className="block text-muted-foreground">{audit.author}</small></TableCell>
+          <TableCell>{audit.reversible&&lot&&<Button variant="outline" size="sm" onClick={()=>openReverse(audit,lot)}>Исправить</Button>}</TableCell>
+        </TableRow>
+      })}</TableBody>
+    </Table>
+  </section>
+}
+
+function LotAuditDialog({ material,operation,csrf,close,refresh }) {
+  const mutation=useMutation(csrf)
+  const {kind,lot,audit}=operation
+  return <Dialog open onOpenChange={open=>{if(!open)close()}}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>{auditNames[kind]}</DialogTitle>
+        <DialogDescription>{lotName(lot)} · Остаток {quantity(lot.remaining)} {material.unit}</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('stock-lot-audit',{
+          ...fields(event.currentTarget),material:material.id,lot_id:lot.id,expected_remaining:lot.remaining,kind,audit_id:audit?.id,
+        },()=>{close();refresh()})
+      }}>
+        {kind==='supplier_return'&&(lot.supplier?<p className="text-sm">Поставщик · {lot.supplier}</p>:
+          <Choice label="Поставщик" name="supplier_id" required options={material.suppliers.map(row=>[row.supplier_id,row.name])} />)}
+        {kind==='supplier_return'&&!lot.supplier&&!material.suppliers.length&&
+          <p className="text-sm text-muted-foreground">Привяжите поставщика к материалу, чтобы зарегистрировать возврат.</p>}
+        {kind==='reverse'?<p className="text-sm">Остаток после исправления · {quantity(audit.before_quantity)} {material.unit}</p>:
+          <Field label={(kind==='count'?'Фактический остаток, ':'Количество, ')+material.unit}
+            name="quantity" required inputMode="decimal" defaultValue={kind==='count'?String(Number(lot.remaining)/1000):undefined} />}
+        <Field label="Основание" name="reason" maxLength={240} required />
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter><DialogClose asChild><Button variant="outline">Отмена</Button></DialogClose>
+          <Button type="submit" disabled={mutation.pending||(kind==='supplier_return'&&!lot.supplier&&!material.suppliers.length)}>Сохранить</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
 }
 
 export function Reserve({ order, csrf, refresh }) {

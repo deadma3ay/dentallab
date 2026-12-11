@@ -372,6 +372,36 @@ CREATE TABLE IF NOT EXISTS stock_movement_lots (
     FOREIGN KEY (lab_id,material_id,movement_id) REFERENCES stock_movements(lab_id,material_id,id),
     FOREIGN KEY (lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id)
 );
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_movement_types') THEN
+        ALTER TABLE stock_movements DROP CONSTRAINT IF EXISTS stock_movements_kind_check;
+        ALTER TABLE stock_movements ADD CONSTRAINT stock_movement_types
+            CHECK (kind IN ('receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS stock_lot_audits (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lot_id bigint NOT NULL,
+    movement_id bigint,
+    author_id uuid NOT NULL REFERENCES users(id),
+    supplier_id uuid,
+    kind text NOT NULL CHECK (kind IN ('count','waste','supplier_return','reverse')),
+    before_quantity bigint NOT NULL CHECK (before_quantity>=0),
+    after_quantity bigint NOT NULL CHECK (after_quantity>=0),
+    reason text NOT NULL,
+    reverses_id bigint UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,material_id,lot_id,id),
+    FOREIGN KEY (lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id),
+    FOREIGN KEY (lab_id,material_id,movement_id) REFERENCES stock_movements(lab_id,material_id,id),
+    FOREIGN KEY (lab_id,supplier_id) REFERENCES suppliers(lab_id,id),
+    FOREIGN KEY (lab_id,material_id,lot_id,reverses_id) REFERENCES stock_lot_audits(lab_id,material_id,lot_id,id)
+);
+CREATE INDEX IF NOT EXISTS stock_lot_audits_material ON stock_lot_audits(lab_id,material_id,id);
+CREATE INDEX IF NOT EXISTS stock_movement_lots_history ON stock_movement_lots(lab_id,material_id,lot_id,movement_id);
+CREATE INDEX IF NOT EXISTS stock_movements_order_consumption ON stock_movements(lab_id,order_id) WHERE kind='consume';
 INSERT INTO stock_lots(lab_id,material_id,quantity,remaining,opening_balance)
 SELECT m.lab_id,m.id,m.stock,m.stock,true FROM materials m WHERE m.stock>0
 AND NOT EXISTS(SELECT 1 FROM stock_lots l WHERE l.lab_id=m.lab_id AND l.material_id=m.id)

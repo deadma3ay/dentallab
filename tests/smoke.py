@@ -244,6 +244,23 @@ def main():
     assert {row["label"]:(int(row["quantity"]),int(row["unit_cost"]),row["batch_id"]) for row in batches["lots"]} == {
         "Поставка A":(1250,1550,batch),"Поставка B":(2750,1625,batch),
     }
+    lot = next(row for row in batches["lots"] if row["label"]=="Поставка A")
+    audit = dict(material=managed,lot_id=lot["id"],expected_remaining=1250,kind="count",quantity="1.50",reason="Пересчёт")
+    clinic_user.request("stock-lot-audit",audit,expect=403)
+    other.request("stock-lot-audit",audit,expect=404)
+    audit_key=str(uuid.uuid4())
+    added=owner.request("stock-lot-audit",audit,key=audit_key)
+    assert owner.request("stock-lot-audit",audit,key=audit_key)==added
+    owner.request("stock-lot-audit",audit,expect=409)
+    reverse=dict(audit,kind="reverse",audit_id=added["id"],expected_remaining=1500,reason="Исправление пересчёта")
+    owner.request("stock-lot-audit",reverse)
+    returned=owner.request("stock-lot-audit",dict(audit,kind="supplier_return",quantity="0.25",reason="Возврат по претензии"))
+    supplier_return=owner.request("material",id=managed)["lot_audits"][0]
+    assert supplier_return["supplier_id"]==supplier and int(supplier_return["after_quantity"])==1000
+    owner.request("stock-lot-audit",dict(reverse,audit_id=returned["id"],expected_remaining=1000))
+    count_same=owner.request("stock-lot-audit",dict(audit,quantity="1.25"))
+    assert count_same["movement_id"] is None
+    assert int(owner.request("material",id=managed)["stock"])==4000
 
     owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
     clinic_user.request("status", {"id":order_id, "status":"accepted"}, expect=403)

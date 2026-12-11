@@ -137,10 +137,13 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         WHERE s.lab_id=? AND s.material_id=? ORDER BY s.id DESC LIMIT 100',[$lab,$material['id']])->fetchAll();
     foreach($material['movements'] as &$movement) $movement['lots']=json_decode($movement['lots'],true,8,JSON_THROW_ON_ERROR);
     unset($movement);
-    $material['lots']=query($db,"SELECT id,batch_id,label,expires_on,unit_cost,quantity,remaining,received_at,opening_balance,
-        expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired
-        FROM stock_lots WHERE lab_id=? AND material_id=? ORDER BY (remaining>0) DESC,received_at DESC,id DESC LIMIT 100",
+    $material['lots']=query($db,"SELECT l.id,l.batch_id,l.label,l.expires_on,l.unit_cost,l.quantity,l.remaining,l.received_at,l.opening_balance,
+        l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired,b.supplier_id,s.name AS supplier
+        FROM stock_lots l LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
+        LEFT JOIN suppliers s ON s.lab_id=b.lab_id AND s.id=b.supplier_id
+        WHERE l.lab_id=? AND l.material_id=? ORDER BY (l.remaining>0) DESC,l.received_at DESC,l.id DESC LIMIT 100",
         [$lab,$material['id']])->fetchAll();
+    $material['lot_audits']=stockAuditHistory($db,[$lab,$material['id']]);
     $material['suppliers']=query($db,'SELECT sm.supplier_id,s.name,sm.supplier_sku,sm.unit_price,sm.preferred,sm.auto_limit
         FROM supplier_materials sm JOIN suppliers s ON s.lab_id=sm.lab_id AND s.id=sm.supplier_id
         WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
