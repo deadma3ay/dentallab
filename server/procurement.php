@@ -149,6 +149,7 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
             WHERE lab_id=? AND id=?",[$supplier['name'],$batch['id'],json_encode($line,JSON_THROW_ON_ERROR),$lab,$lineId]);
     }
     if ($automatic) queuePurchaseMail($db,$batch);
+    notify($db,$lab,'purchase','purchase:'.$batch['id'],'purchase',$batch['id']);
     return $batch['id'];
 }
 
@@ -253,5 +254,6 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);
     $receipt=query($db,'INSERT INTO purchase_receipts(lab_id,batch_id,author_id,lines,note) VALUES (?,?,?,?,?) RETURNING id',
         [$lab,$batch['id'],$user['id'],json_encode($verified,JSON_THROW_ON_ERROR),text($data,'note','Комментарий к приёмке',500)])->fetchColumn();
+    if (!$complete) notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id']);
     return ['id'=>$batch['id'],'receipt'=>$receipt];
 }

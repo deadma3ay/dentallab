@@ -115,8 +115,8 @@ export function clearCourierStorage(user) {
   writeLocal(prefix+'action',null)
 }
 
-export function CourierWorkspace({ user,csrf }) {
-  const [day,setDay]=useState(today)
+export function CourierWorkspace({ user,csrf,initialDay }) {
+  const [day,setDay]=useState(()=>initialDay||today())
   const scope=storagePrefix(user)
   const [cached,setCached]=useState(()=>readLocal(scope+'route'))
   const [retry,setRetry]=useState(()=>readLocal(scope+'action'))

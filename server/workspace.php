@@ -16,12 +16,14 @@ const STAGES = [
 ];
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='notifications') return readNotifications($db,$user,$params);
     $lab = $user['lab_id'];
     $clinic = $user['clinic_id'];
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='production-queue') return productionTasks($db,$user);
+    if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
@@ -281,8 +283,11 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
 }
 
 function addEvent(PDO $db, array $user, string $order, string $status): void {
-    query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status) VALUES (?,?,?,?)',
-        [$user['lab_id'],$order,$user['id'],$status]);
+    $event=query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status) VALUES (?,?,?,?) RETURNING id',
+        [$user['lab_id'],$order,$user['id'],$status])->fetchColumn();
+    if ($status==='new') scheduleOrderNotices($db,$user['lab_id'],$order);
+    if (in_array($status,['new','waiting','accepted','ready','delivered','canceled'],true))
+        notifyOrder($db,$user,$order,'order_'.$status,'order-event:'.$event);
 }
 
 function activeTimer(PDO $db, string $lab, string $order): array|false {
@@ -296,6 +301,8 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
+        return writeNotifications($db,$user,$action,$data);
     $lab = $user['lab_id'];
     if (in_array($action, ['logistics-new','logistics-status'], true)) return logisticsWrite($db,$user,$action,$data);
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
@@ -360,8 +367,9 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         return ['ok'=>true];
     }
     if ($action === 'message') {
-        query($db,'INSERT INTO messages(lab_id,order_id,author_id,body) VALUES (?,?,?,?)',
-            [$lab,$order['id'],$user['id'],text($data,'body','Сообщение',3000,true)]);
+        $message=query($db,'INSERT INTO messages(lab_id,order_id,author_id,body) VALUES (?,?,?,?) RETURNING id',
+            [$lab,$order['id'],$user['id'],text($data,'body','Сообщение',3000,true)])->fetchColumn();
+        notifyOrder($db,$user,$order['id'],'message','message:'.$message);
         return ['ok'=>true];
     }
     owner($user);
@@ -530,8 +538,11 @@ function periodBilled(PDO $db,array $order): bool {
 
 function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due): string {
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
-    return query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on)
+    $document=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on)
         VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due])->fetchColumn();
+    $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
+    notify($db,$lab,'document_'.$kind,'document:'.$document,'document',$document,'clinic',$clinic);
+    return $document;
 }
 
 function documentTotalForOrder(PDO $db,array $order): int {
@@ -579,7 +590,10 @@ function addPayment(PDO $db, array $user, array $data): array {
     }
     $paid = query($db,'SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND document_id=?',[$lab,$doc])->fetchColumn();
     requireValue($amount>0 && $amount<=(int)$total-(int)$paid,'Сумма должна быть положительной и не превышать остаток.');
-    query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?)',
-        [$lab,$doc,$amount,$reference,$user['id']]);
+    $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',
+        [$lab,$doc,$amount,$reference,$user['id']])->fetchColumn();
+    $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
+    notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'clinic',$clinic);
     return ['ok'=>true];
 }

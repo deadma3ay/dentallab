@@ -44,6 +44,7 @@ function warrantyReport(PDO $db,array $user,array $data): array {
     }
     $claim=query($db,'INSERT INTO warranty_claims(lab_id,original_order_id,reported_by,reason,items) VALUES (?,?,?,?,?) RETURNING id',
         [...$scope,$user['id'],text($data,'reason','Причина рекламации',1200,true),json_encode(array_values($items),JSON_THROW_ON_ERROR)])->fetchColumn();
+    notifyOrder($db,$user,$order['id'],'warranty','warranty:'.$claim);
     return ['id'=>$claim];
 }
 

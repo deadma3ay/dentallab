@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+function notify(PDO $db,string $lab,string $type,string $key,string $target,string $reference,
+    string $audience='owners',?string $recipient=null,?string $except=null,?string $routeDate=null): void {
+    [$scope,$accounts]=match($audience) {
+        'owners'=>["u.role='owner'",[]],
+        'clinic'=>["u.role='clinic' AND u.clinic_id=?",[$recipient]],
+        'both'=>["u.role='owner' OR (u.role='clinic' AND u.clinic_id=?)",[$recipient]],
+        'account'=>['u.id=?',[$recipient]],
+    };
+    query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,route_date)
+        SELECT u.lab_id,u.id,?::text,?::text,?::text,?::uuid,?::date FROM users u WHERE u.lab_id=? AND ($scope)
+        AND u.id IS DISTINCT FROM ?::uuid AND (?::text<>'message' OR u.notify_messages)
+        ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$type,$key,$target,$reference,$routeDate,$lab,...$accounts,$except,$type]);
+}
+
+function notifyOrder(PDO $db,array $actor,string $order,string $type,string $key): void {
+    $lab=$actor['lab_id'];
+    $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
+    $audience=$type==='message'?($actor['role']==='owner'?'clinic':'owners'):'both';
+    notify($db,$lab,$type,$key,'order',$order,$audience,$clinic,$actor['id']);
+}
+
+function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
+    query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
+        SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
+            ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
+        FROM orders o JOIN users u ON u.lab_id=o.lab_id AND (u.role='owner' OR u.clinic_id=o.clinic_id)
+        CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
+        WHERE o.lab_id=? AND o.id=? ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$lab,$order]);
+}
+
+function notificationsFilter(): string {
+    return "WHERE lab_id=? AND user_id=? AND deliver_at<=now() AND (
+        type NOT IN ('due','overdue') OR EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
+            AND o.id=notifications.reference_id AND o.status IN ('new','waiting','accepted','modeling','production','quality'))
+            AND (type<>'due' OR NOT EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
+                AND o.id=notifications.reference_id AND o.due_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)))";
+}
+
+function readNotifications(PDO $db,array $user,array $params): array {
+    $scope=[$user['lab_id'],$user['id']];
+    $where=notificationsFilter();
+    $unread=(int)query($db,"SELECT count(*) FROM notifications $where AND read_at IS NULL",$scope)->fetchColumn();
+    if (($params['summary']??'')==='1') return ['unread'=>$unread];
+    if (($params['unread']??'')==='1') $where.=' AND read_at IS NULL';
+    $page=min(10000,max(1,(int)($params['page']??1)));
+    $offset=($page-1)*25;
+    return ['unread'=>$unread,'total'=>(int)query($db,"SELECT count(*) FROM notifications $where",$scope)->fetchColumn(),
+        'messages'=>query($db,'SELECT notify_messages FROM users WHERE lab_id=? AND id=?',$scope)->fetchColumn(),
+        'rows'=>query($db,"SELECT id,type,target,reference_id,route_date,read_at,deliver_at,
+            CASE target
+                WHEN 'order' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
+                WHEN 'document' THEN (SELECT 'Документ № '||d.number FROM documents d WHERE d.lab_id=notifications.lab_id AND d.id=reference_id)
+                WHEN 'material' THEN (SELECT m.name FROM materials m WHERE m.lab_id=notifications.lab_id AND m.id=reference_id)
+                WHEN 'purchase' THEN (SELECT 'Закупка № '||b.number FROM purchase_batches b WHERE b.lab_id=notifications.lab_id AND b.id=reference_id)
+                WHEN 'route' THEN to_char(route_date,'DD.MM.YYYY')
+                WHEN 'logistics' THEN (SELECT to_char(r.visit_date,'DD.MM.YYYY') FROM logistics_requests r WHERE r.lab_id=notifications.lab_id AND r.id=reference_id)
+            END AS reference_label FROM notifications $where ORDER BY deliver_at DESC,id DESC LIMIT 25 OFFSET $offset",$scope)->fetchAll()];
+}
+
+function writeNotifications(PDO $db,array $user,string $action,array $data): array {
+    $scope=[$user['lab_id'],$user['id']];
+    if ($action==='notification-settings') {
+        requireValue(is_bool($data['messages']??null),'Укажите, нужны ли уведомления о сообщениях.');
+        query($db,'UPDATE users SET notify_messages=? WHERE lab_id=? AND id=?',[$data['messages']?'true':'false',...$scope]);
+    } elseif ($action==='notification-read') {
+        $changed=query($db,'UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE lab_id=? AND user_id=? AND id=?
+            AND deliver_at<=now() RETURNING id',[...$scope,id($data['id']??null)])->fetchColumn();
+        requireValue((bool)$changed,'Уведомление не найдено.',404);
+    } else {
+        query($db,'UPDATE notifications SET read_at=now() '.notificationsFilter().' AND read_at IS NULL',$scope);
+    }
+    return ['ok'=>true];
+}

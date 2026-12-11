@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../server/core.php';
 require __DIR__.'/../server/cad.php';
+require __DIR__.'/../server/notifications.php';
 
 function checkCad(bool $condition,string $case): void {
     if (!$condition) throw new RuntimeException($case);

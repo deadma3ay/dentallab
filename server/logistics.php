@@ -44,8 +44,13 @@ function cancelPendingOrderVisits(PDO $db,array $user,string $order): void {
 }
 
 function recordLogisticsEvent(PDO $db,array $user,string $request,string $status,string $note): void {
-    query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?)',
-        [$user['lab_id'],$request,$user['id'],$status,$note]);
+    $lab=$user['lab_id'];
+    $event=query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?) RETURNING id',
+        [$lab,$request,$user['id'],$status,$note])->fetchColumn();
+    if (in_array($status,['new','scheduled','picked_up','completed','failed','rescheduled'],true)) {
+        $clinic=query($db,'SELECT clinic_id FROM logistics_requests WHERE lab_id=? AND id=?',[$lab,$request])->fetchColumn();
+        notify($db,$lab,'logistics_'.$status,'visit:'.$event,'logistics',$request,'both',$clinic,$user['id']);
+    }
 }
 
 function visitWindow(array $data): array {

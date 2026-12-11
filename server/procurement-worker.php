@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/core.php';
 require __DIR__ . '/stock.php';
+require __DIR__ . '/notifications.php';
 require __DIR__ . '/procurement.php';
 
 if (PHP_SAPI!=='cli') exit(1);

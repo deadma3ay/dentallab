@@ -571,3 +571,26 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
             WHERE s.lab_id=scope_lab AND s.order_id=target_order AND v.decision IS DISTINCT FROM 'approved'
         ) ELSE manual_reference<>'' END
 $$;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_messages boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS notifications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    user_id uuid NOT NULL REFERENCES users(id),
+    type text NOT NULL,
+    event_key text NOT NULL,
+    target text NOT NULL,
+    reference_id uuid NOT NULL,
+    route_date date,
+    deliver_at timestamptz NOT NULL DEFAULT now(),
+    read_at timestamptz,
+    UNIQUE (lab_id,user_id,event_key)
+);
+CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(lab_id,user_id,deliver_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,deliver_at) WHERE read_at IS NULL;
+INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
+    SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
+        ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
+    FROM orders o JOIN users u ON u.lab_id=o.lab_id AND (u.role='owner' OR u.clinic_id=o.clinic_id)
+    CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
+    WHERE o.status IN ('new','waiting','accepted','modeling','production','quality')
+    ON CONFLICT(lab_id,user_id,event_key) DO NOTHING;

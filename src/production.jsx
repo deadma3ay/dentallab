@@ -20,6 +20,7 @@ function taskState(task) {
 
 export function ProductionTemplate({ item, csrf }) {
   const stock=useQuery('stock',{options:'1'})
+  const staff=useQuery('technicians')
   const mutation=useMutation(csrf)
   const [steps,setSteps]=useState(()=>item.production_template.map(step=>({...step,quantity:qty(step.quantity),key:crypto.randomUUID()})))
   const [saved,setSaved]=useState(false)
@@ -39,7 +40,11 @@ export function ProductionTemplate({ item, csrf }) {
           <Button type="button" size="icon" variant="ghost" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}><Trash2 /></Button></div>
         <div className="form-grid">
           <Field label="Название" name={'name-'+index} required value={step.name} onChange={event=>change(index,{name:event.target.value})} />
-          <Field label="Исполнитель по умолчанию" name={'assignee-'+index} value={step.assignee} onChange={event=>change(index,{assignee:event.target.value})} />
+          <Result state={staff}>{people=><Choice label="Техник по умолчанию" name={'technician-'+index}
+            value={step.technician_id||'none'} onValueChange={value=>change(index,{technician_id:value==='none'?'':value})}
+            options={[['none','Назначать в заказе'],...people.map(person=>[person.id,person.name])]} />}</Result>
+          {!step.technician_id&&<Field label="Имя исполнителя без учётной записи" name={'assignee-'+index} value={step.assignee}
+            onChange={event=>change(index,{assignee:event.target.value})} />}
           <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
             value={step.minutes} onChange={event=>change(index,{minutes:event.target.value})} />
           <Choice label="Складской материал" name={'material-'+index} value={step.material_id||'none'}
@@ -90,7 +95,35 @@ export function ProductionQueue({ technician=false, csrf }) {
           </TableRow>)}</TableBody>
         </Table>:<Empty title="Заданий пока нет" />}
       </section>
-    }}</Result></>
+    }}</Result>
+    {!technician&&<UnplannedOrders csrf={csrf} onPlanned={result.refresh} />}
+  </>
+}
+
+function UnplannedOrders({ csrf,onPlanned }) {
+  const result=useQuery('production-unplanned')
+  const mutation=useMutation(csrf)
+  return <section className="panel mt-4">
+    <h2 className="px-5 py-4 font-semibold">Принятые заказы без плана</h2>
+    {mutation.error&&<div className="px-5 pb-3"><Problem>{mutation.error}</Problem></div>}
+    <Result state={result}>{orders=>orders.length?<Table aria-label="Принятые заказы без плана">
+      <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead></TableRow></TableHeader>
+      <TableBody>{orders.map(order=><TableRow key={order.id}>
+        <TableCell><a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>№ {order.number} · {order.title}</a></TableCell>
+        <TableCell>{date(order.due_on)}{order.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
+        <TableCell>
+          {order.manual_work?'Уже начата ручная работа':
+          Number(order.item_count)===0?'Нет позиций в заказе':
+          Number(order.manual_items)>0?'Есть позиции вне каталога':
+          Number(order.missing_templates)>0?<a className="table-link" href="#/catalog">Добавить шаблоны в каталоге</a>:
+          <Button variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('production-plan',{order_id:order.id},()=>{
+            result.refresh()
+            onPlanned()
+          })}>Создать план</Button>}
+        </TableCell>
+      </TableRow>)}</TableBody>
+    </Table>:<Empty title="Все принятые заказы с планом" />}</Result>
+  </section>
 }
 
 function TaskWork({ task,pending,run }) {

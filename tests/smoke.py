@@ -13,6 +13,8 @@ import urllib.request
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 
 ORIGIN = os.environ.get("DENTAL_TEST_ORIGIN", "https://dental.localhost")
@@ -80,6 +82,17 @@ def owner_token():
 
 def check_money(actual, expected):
     assert int(actual) == expected, (actual, expected)
+
+
+def has_notification(client, kind, reference):
+    page = 1
+    while True:
+        notices = client.request("notifications", page=page)
+        if any(row["type"] == kind and row["reference_id"] == reference for row in notices["rows"]):
+            return True
+        if page * 25 >= notices["total"]:
+            return False
+        page += 1
 
 
 def sample_photo():
@@ -354,12 +367,19 @@ def main():
 
     planned_stock = owner.request("material", dict(material_data, sku="PROD-ZR", minimum="0", target="0"))["id"]
     planned_item = owner.request("catalog-item", dict(price_data, sku="PROD-CROWN"))["id"]
+    planned_line = dict(catalog_id=planned_item, catalog_price=73040, quantity=2)
+    legacy = clinic_user.request("new-order", dict(draft, items=[planned_line]))["id"]
+    owner.request("status", dict(id=legacy, status="accepted"))
+    assert int(next(row for row in owner.request("production-unplanned") if row["id"] == legacy)["missing_templates"]) == 1
+    assert legacy not in {row["id"] for row in other.request("production-unplanned")}
+    clinic_user.request("production-unplanned", expect=403)
+    owner.request("production-plan", dict(order_id=legacy), expect=409)
     template = dict(id=planned_item, steps=[
         dict(name="Моделирование", assignee="Техник А", minutes="10"),
         dict(name="Фрезеровка", assignee="Техник Б", minutes="15", material_id=planned_stock, quantity="1.25")])
     clinic_user.request("production-template", template, expect=403)
     owner.request("production-template", template)
-    planned_line = dict(catalog_id=planned_item, catalog_price=73040, quantity=2)
+    assert int(next(row for row in owner.request("production-unplanned") if row["id"] == legacy)["missing_templates"]) == 0
     planned = clinic_user.request("new-order", dict(draft, items=[planned_line], priority="urgent"))["id"]
     owner.request("status", dict(id=planned, status="accepted"))
     plan = owner.request("order", id=planned)
@@ -383,6 +403,15 @@ def main():
     other.request("production-assign", dict(order_id=planned,id=design["id"],technician_id=technician_id), expect=404)
     owner.request("production-assign", dict(order_id=planned,id=design["id"],technician_id=technician_id))
     assert [task["id"] for task in technician.request("production-queue")] == [design["id"]]
+    with_technician = dict(template, steps=[dict(template["steps"][0], technician_id=technician_id)])
+    owner.request("production-template", dict(with_technician, steps=[dict(template["steps"][0], technician_id=clinic_user.session()["id"])]), expect=404)
+    owner.request("production-template", with_technician)
+    owner.request("production-plan", dict(order_id=legacy))
+    owner.request("production-plan", dict(order_id=legacy), expect=409)
+    assert legacy not in {row["id"] for row in owner.request("production-unplanned")}
+    assert any(task["order_id"] == legacy and task["technician_id"] == technician_id for task in technician.request("production-queue"))
+    assert has_notification(technician, "task", legacy)
+    owner.request("status", dict(id=legacy,status="canceled"))
     technician.request("production-start", dict(order_id=planned,id=milling["id"]), expect=404)
     technician.request("production-start", dict(order_id=planned,id=design["id"]))
     technician.request("production-finish", dict(order_id=planned,id=design["id"]))
@@ -724,11 +753,40 @@ def main():
         assert owner.request("cad-files",order=mesh_order)["files"]==[]
         print("OK: CAD live upload remains closed without current scanner signatures")
 
+    clinic_user.request("notification-read-all",{})
+    before=clinic_user.request("notifications",summary="1")["unread"]
+    unread_key=str(uuid.uuid4())
+    message=dict(id=order_id,body="Синтетическое уведомление о сообщении")
+    owner.request("message",message,key=unread_key)
+    owner.request("message",message,key=unread_key)
+    assert clinic_user.request("notifications",summary="1")["unread"]==before+1
+    notice=clinic_user.request("notifications",unread="1")["rows"][0]
+    assert notice["type"]=="message" and notice["reference_id"]==order_id and "body" not in notice
+    owner.request("notification-read",dict(id=notice["id"]),expect=404)
+    other.request("notification-read",dict(id=notice["id"]),expect=404)
+    clinic_user.request("notification-read",dict(id=notice["id"]))
+    clinic_user.request("notification-read",dict(id=notice["id"]))
+    assert clinic_user.request("notifications",summary="1")["unread"]==before
+    clinic_user.request("notification-settings",dict(messages=False))
+    owner.request("message",dict(message,body="Сообщение при отключённой подписке"))
+    assert clinic_user.request("notifications",summary="1")["unread"]==before
+    clinic_user.request("notification-settings",dict(messages=True))
+    assert any(row["type"]=="route" and row["route_date"]=="2030-01-02" for row in driver.request("notifications")["rows"])
+    assert any(row["type"]=="task" for row in technician.request("notifications")["rows"])
+    assert not any(row["type"]=="route" for row in second_driver.request("notifications")["rows"])
+    yesterday=(datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()-timedelta(days=1)).isoformat()
+    overdue=clinic_user.request("new-order",dict(draft,title="Синтетическая просрочка",due_on=yesterday))["id"]
+    assert has_notification(clinic_user,"overdue",overdue)
+    owner.request("status",dict(id=overdue,status="canceled"))
+    assert not has_notification(clinic_user,"overdue",overdue)
+    clinic_user.request("notification-read-all",{})
+    assert clinic_user.request("notifications",summary="1")["unread"]==0
+
     repeat = Client()
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: production, billing, warranty, courier boundaries, publication, idempotent arrivals, rescheduled pickups, delivery")
+    print("OK: production, finance, courier and warranty flows, isolated notifications, deduplication, deadlines and read state")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:

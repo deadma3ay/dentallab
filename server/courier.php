@@ -66,6 +66,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     $revision=($plan['published']['revision']??0)+1;
     query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id) VALUES (?,?,?,?,?,?)',
         [$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id']]);
+    notify($db,$lab,'route','route:'.$date.':'.$revision,'route',$courier,'account',$courier,null,$date);
     return ['revision'=>$revision];
 }
 

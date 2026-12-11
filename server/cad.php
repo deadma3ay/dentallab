@@ -145,6 +145,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
         $stored=$directory.'/'.$id;
         requireValue(move_uploaded_file($path,$stored)&&chmod($stored,0600),'Не удалось сохранить файл.',503);
         query($db,'UPDATE cad_series SET current_version=? WHERE lab_id=? AND id=?',[$version,$lab,$series['id']]);
+        notifyOrder($db,$user,$order['id'],'cad_uploaded','cad-upload:'.$id);
     } catch (Throwable $failure) {
         $db->rollBack();
         if ($stored&&is_file($stored)) unlink($stored);
@@ -200,6 +201,7 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
     $note=text($data,'note','Комментарий к решению',600,$decision==='rejected'||$started);
     query($db,'UPDATE cad_versions SET decision=?,decision_note=?,decided_by=?,decided_at=now() WHERE lab_id=? AND id=?',
         [$decision,$note,$user['id'],$user['lab_id'],$row['id']]);
+    notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
     return ['id'=>$row['id']];
 }
 

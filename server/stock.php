@@ -40,8 +40,9 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL
             AND o.status IN ('accepted','modeling','production','quality')",[$lab,$material])->fetchColumn();
     if ($available < (int)$row['minimum']) {
-        query($db,'INSERT INTO stock_alerts(lab_id,material_id) VALUES (?,?)
-            ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING',[$lab,$material]);
+        $alert=query($db,'INSERT INTO stock_alerts(lab_id,material_id) VALUES (?,?)
+            ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING RETURNING id',[$lab,$material])->fetchColumn();
+        if ($alert) notify($db,$lab,'stock','stock:'.$alert,'material',$material);
     } else {
         query($db,'UPDATE stock_alerts SET resolved_at=now() WHERE lab_id=? AND material_id=? AND resolved_at IS NULL',[$lab,$material]);
     }

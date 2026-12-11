@@ -17,6 +17,7 @@ require __DIR__ . '/warranty.php';
 require __DIR__ . '/courier.php';
 require __DIR__ . '/mesh.php';
 require __DIR__ . '/cad.php';
+require __DIR__ . '/notifications.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 dentalHttps();
@@ -71,9 +72,9 @@ try {
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
-        if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download'],true),
+        if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
             'Раздел недоступен технику.',403);
-        if ($user['role']==='courier') requireValue($action==='courier-route','Курьеру доступны только назначенные точки.',403);
+        if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
@@ -90,9 +91,10 @@ try {
         } else {
             $user = account($db);
             session_write_close();
-            if ($user['role']==='technician') requireValue(in_array($action,['production-start','production-finish'],true),
+            $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
+            if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish'],true),
                 'Действие недоступно технику.',403);
-            if ($user['role']==='courier') requireValue($action==='courier-action','Курьеру доступны только назначенные точки.',403);
+            if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
             $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
         }
     }

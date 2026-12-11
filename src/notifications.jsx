@@ -1,0 +1,89 @@
+import { useState } from 'react'
+import { Bell, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { useMutation, useQuery } from './api'
+import { Choice, Empty, Heading, Problem, Result, date } from './ui'
+
+const descriptions={
+  order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
+  order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
+  message:'Новое сообщение в заказе',due:'Срок заказа приближается',overdue:'Заказ просрочен',
+  task:'Назначено производственное задание',stock:'Материал ниже минимального остатка',
+  purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',
+  logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
+  logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
+  logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',
+  document_invoice:'Выставлен счёт',document_act:'Выпущен акт',document_detail:'Выпущена детализация',
+  payment:'Оплата зарегистрирована',warranty:'Получена рекламация',
+  cad_uploaded:'Загружена новая версия исходника',cad_approved:'Исходник согласован',cad_rejected:'Исходник отклонён',
+}
+
+function target(row) {
+  const ref=row.reference_id
+  if (row.target==='order') {
+    const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':''
+    return '#/orders/'+ref+(tab?'?tab='+tab:'')
+  }
+  if (row.target==='production') return '#/production'
+  if (row.target==='material') return '#/stock/'+ref
+  if (row.target==='purchase') return '#/purchases/'+ref
+  if (row.target==='logistics') return '#/logistics/'+ref
+  if (row.target==='route') return '#/logistics?date='+row.route_date
+  if (row.target==='document') return '#/documents/'+ref
+  return '#/notifications'
+}
+
+export function NotificationLink({ unread }) {
+  return <Button asChild size="sm" variant="ghost" className="ml-auto">
+    <a href="#/notifications" aria-label={unread?'Уведомления, непрочитанных '+unread:'Уведомления'}>
+      <Bell />{unread>0&&<span className="rounded-full bg-primary px-2 text-xs text-primary-foreground">{unread>99?'99+':unread}</span>}
+    </a>
+  </Button>
+}
+
+export function Notifications({ csrf,refreshCount }) {
+  const [unread,setUnread]=useState(false)
+  const [page,setPage]=useState(1)
+  const result=useQuery('notifications',{unread:unread?'1':'0',page})
+  const mutation=useMutation(csrf)
+  function refresh() { result.refresh();refreshCount() }
+  return <><Heading title="Уведомления">
+    <Button variant="outline" disabled={!result.data?.unread||mutation.pending} onClick={()=>{
+      setPage(1)
+      mutation.send('notification-read-all',{},refresh)
+    }}><Check />Прочитать все</Button>
+  </Heading>
+    <Problem>{mutation.error}</Problem>
+    <Result state={result}>{list=><section className="panel">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b p-4">
+        <Choice label="Показать" value={unread?'unread':'all'} onValueChange={value=>{setUnread(value==='unread');setPage(1)}}
+          options={[[ 'all','Все' ],[ 'unread','Непрочитанные' ]]} />
+        <Label><Checkbox checked={list.messages} disabled={mutation.pending} onCheckedChange={value=>{
+          mutation.send('notification-settings',{messages:value===true},refresh)
+        }} />Уведомлять о сообщениях</Label>
+      </div>
+      {list.rows.length?<ul className="divide-y">{list.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
+        <div><a className="table-link" href={target(row)} onClick={async event=>{
+          if (row.read_at||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return
+          event.preventDefault()
+          await mutation.send('notification-read',{id:row.id},refreshCount)
+          window.location.hash=target(row)
+        }}>{descriptions[row.type]??'Обновление в Dental'}</a>
+          <p className="text-sm text-muted-foreground">{[row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')}</p></div>
+        {!row.read_at&&<Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>{
+          if (unread&&list.rows.length===1&&page>1) setPage(page-1)
+          mutation.send('notification-read',{id:row.id},refresh)
+        }}>Отметить прочитанным</Button>}
+      </li>)}</ul>:<Empty icon={Bell} title={unread?'Непрочитанных уведомлений нет':'Уведомлений пока нет'} />}
+      {list.total>25&&<div className="flex items-center justify-between gap-2 border-t p-4 text-sm">
+        <span>{(page-1)*25+1}–{Math.min(page*25,list.total)} из {list.total}</span>
+        <div className="flex gap-2"><Button variant="outline" size="icon-sm" disabled={page<=1}
+          aria-label="Предыдущая страница" onClick={()=>setPage(page-1)}><ChevronLeft /></Button>
+          <Button variant="outline" size="icon-sm" disabled={page*25>=list.total}
+            aria-label="Следующая страница" onClick={()=>setPage(page+1)}><ChevronRight /></Button></div>
+      </div>}
+    </section>}</Result>
+  </>
+}

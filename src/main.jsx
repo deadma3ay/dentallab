@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
-import { api, useMutation } from './api'
+import { api, useMutation, useQuery } from './api'
 import { Dashboard, NewOrder, Orders } from './orders'
 import { Order } from './order'
 import { Clinics, Document, Settings } from './records'
@@ -24,6 +24,7 @@ import { ClinicBranches } from './branches'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
+import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields } from './ui'
 
@@ -131,13 +132,20 @@ function Workspace({ session, route, refresh }) {
   const {section,id,params} = route
   const technician = user.role==='technician'
   const courier=user.role==='courier'
-  const crumbs = courier?'Мой маршрут':technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+  const summary=useQuery('notifications',{summary:'1'})
+  useEffect(()=>{
+    const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
+    return ()=>clearInterval(timer)
+  },[])
+  const crumbs = section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
   let page
-  if (technician) {
+  if (section==='notifications') {
+    page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
+  } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
       <ProductionQueue technician csrf={csrf} />
   } else if (courier) {
-    page=<CourierWorkspace user={user} csrf={csrf} />
+    page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
@@ -184,8 +192,9 @@ function Workspace({ session, route, refresh }) {
     <Navigation user={user} route={route} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
-        <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span></header>
-      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')}>
+        <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
+        <NotificationLink unread={summary.data?.unread??0} /></header>
+      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')}>
         <Problem>{logout.error}</Problem>
         {page}
       </div>

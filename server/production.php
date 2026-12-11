@@ -9,7 +9,14 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
     foreach($steps as $step) {
         requireValue(is_array($step),'Проверьте данные операции.');
         $material=text($step,'material_id','Материал',36);
-        $template[]=['name'=>text($step,'name','Операция',120,true),'assignee'=>text($step,'assignee','Исполнитель',100),
+        $technician=null;
+        if (($step['technician_id']??'')!=='') {
+            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician'",
+                [$user['lab_id'],id($step['technician_id'])])->fetch();
+            requireValue((bool)$technician,'Техник не найден.',404);
+        }
+        $template[]=['name'=>text($step,'name','Операция',120,true),
+            'assignee'=>$technician['name']??text($step,'assignee','Исполнитель',100),'technician_id'=>$technician['id']??null,
             'minutes'=>countValue($step['minutes']??null,480),
             'material_id'=>$material!==''?stockMaterial($db,$user['lab_id'],id($material))['id']:null,
             'quantity'=>$material!==''?milliQuantity($step['quantity']??null):0];
@@ -31,7 +38,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
         if ($steps!==[]) $stepsByLine[$line['id']]=$steps;
     }
     if (!$required&&$stepsByLine===[]) return;
-    requireValue(count($lines)===count($stepsByLine),'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
+    requireValue($lines!==[]&&count($lines)===count($stepsByLine),'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
     requireValue(!(bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',$scope)->fetchColumn()
         && !(bool)query($db,'SELECT 1 FROM stock_reservations WHERE lab_id=? AND order_id=? AND quantity>0 LIMIT 1',$scope)->fetchColumn()
         && !activeTimer($db,...$scope),'У заказа уже есть ручные операции или резерв.',409);
@@ -39,13 +46,31 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $materials=[];
     foreach($lines as $line) {
         foreach($stepsByLine[$line['id']] as $position=>$step) {
-            query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,planned_minutes,material_id,required_quantity)
-                VALUES (?,?,?,?,?,?,?,?,?)',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
-                    $step['minutes']*$line['quantity'],$step['material_id'],$step['quantity']*$line['quantity']]);
+            $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,material_id,required_quantity)
+                VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
+                    $step['technician_id']??null,$step['minutes']*$line['quantity'],$step['material_id'],
+                    $step['quantity']*$line['quantity']])->fetchColumn();
+            if (!empty($step['technician_id']))
+                notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$step['technician_id']);
             if ($step['material_id']) $materials[$step['material_id']]=true;
         }
     }
     foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material);
+}
+
+function unplannedProductionOrders(PDO $db,array $user): array {
+    owner($user);
+    return query($db,"SELECT o.id,o.number,o.title,o.due_on,o.priority,
+        count(i.id) AS item_count,count(i.id) FILTER (WHERE i.catalog_item_id IS NULL) AS manual_items,
+        count(i.id) FILTER (WHERE i.catalog_item_id IS NOT NULL AND COALESCE(c.production_template,'[]'::jsonb)='[]'::jsonb) AS missing_templates,
+        EXISTS(SELECT 1 FROM operations a WHERE a.lab_id=o.lab_id AND a.order_id=o.id)
+            OR EXISTS(SELECT 1 FROM stock_reservations s WHERE s.lab_id=o.lab_id AND s.order_id=o.id AND s.quantity>0)
+            OR EXISTS(SELECT 1 FROM operation_timers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL) AS manual_work
+        FROM orders o
+        LEFT JOIN order_items i ON i.lab_id=o.lab_id AND i.order_id=o.id
+        LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+        WHERE o.lab_id=? AND o.status='accepted' AND NOT o.planned_production
+        GROUP BY o.id ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
 function allocateProductionMaterial(PDO $db,array $user,string $material): void {
@@ -157,6 +182,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         }
         query($db,'UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?',
             [$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
+        if ($technician&&$technician['id']!==$task['technician_id'])
+            notify($db,$lab,'task','task:'.$taskId,'production',$order['id'],'account',$technician['id']);
         return ['id'=>$taskId];
     }
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
