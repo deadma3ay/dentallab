@@ -10,6 +10,7 @@ import { useMutation, useQuery } from './api'
 import { CatalogPicker } from './catalog'
 import { DocumentPaper } from './document-preview'
 import { operationAmount } from './operation-billing'
+import { isClinicActivityPath } from './clinic-sections'
 import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 const editTitles={invoice:'счёта',act:'акта',detail:'детализации'}
@@ -34,7 +35,7 @@ export function DocumentEditor({ id,params,csrf }) {
   const data=useQuery('document',{id})
   const units=useQuery('stock-units')
   const from=params.get('from')??''
-  const back=/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:'#/documents'
+  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:'#/documents'
   return <Result state={data}>{current=><Result state={units}>{options=>
     <Editing current={current} csrf={csrf} units={options} back={back} reload={data.refresh}/>
   }</Result>}</Result>

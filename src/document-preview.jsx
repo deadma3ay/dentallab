@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { operationAmount, operationQuantityLabel, operationRateUnit } from './operation-billing'
+import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 export function documentScopeLabel(snapshot) {
@@ -57,7 +58,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
   </Card>
 }
 
-function PartySummary({ heading,party }) {
+export function PartySummary({ heading,party }) {
   const details=[
     ['ИНН',party.inn],['КПП',party.kpp],['ОГРН / ОГРНИП',party.ogrn],['Юридический адрес',party.address],
     ['Почтовый адрес',party.mailing_address],['Адрес доставки',party.delivery_address],
@@ -82,24 +83,27 @@ function Signature({ heading,party }) {
 }
 
 export function NewDocument({ csrf, params }) {
-  const orders=useQuery('document-orders')
+  const clinic=params?.get('clinic')??''
+  const from=params?.get('from')
+  const back=isClinicActivityPath(from)?from:'#/documents'
+  const orders=useQuery('document-orders',{clinic})
   const [id,setId]=useState(params?.get('order')??'')
   return <>
-    <Heading title="Новый документ" description="Выберите заказ, проверьте позиции и реквизиты перед выпуском" back="#/documents" />
+    <Heading title="Новый документ" description="Выберите заказ, проверьте позиции и реквизиты перед выпуском" back={back} />
     <Result state={orders}>{rows=>rows.length?<Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <Choice label="Заказ-наряд" options={rows.map(row=>[row.id,'№ '+row.number+' · '+row.title+' · '+row.clinic])}
           value={rows.some(row=>row.id===id)?id:''} onValueChange={setId} />
-        {id&&<IssueDocuments key={id} orderId={id} csrf={csrf} prepared={params?.get('prepared')==='1'} />}
+        {rows.some(row=>row.id===id)&&<IssueDocuments key={id} orderId={id} csrf={csrf} from={back} prepared={params?.get('prepared')==='1'} />}
       </CardContent>
     </Card>:<Card className="shadow-none"><Empty icon={FileText} title="Нет готовых заказов" message="Документы можно выпускать после производства.">
-      <Button variant="outline" asChild><a href="#/orders">Перейти к заказам</a></Button>
+      <Button variant="outline" asChild><a href={clinic?clinicPath(clinic,'orders'):'#/orders'}>Перейти к заказам</a></Button>
     </Empty></Card>}</Result>
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false }) {
+export function IssueDocuments({ orderId, csrf, prepared=false,from }) {
   const [kind,setKind]=useState('invoice')
   const [act,setAct]=useState(prepared)
   const [detail,setDetail]=useState(prepared)
@@ -120,13 +124,13 @@ export function IssueDocuments({ orderId, csrf, prepared=false }) {
       </div>}
     </form>
     <Dialog open={open} onOpenChange={setOpen}>
-      {open&&<PreviewDialog orderId={orderId} csrf={csrf} kind={kind}
+      {open&&<PreviewDialog orderId={orderId} csrf={csrf} kind={kind} from={from}
         extra={{pay_due_on:due,with_act:kind==='invoice'&&act,with_detail:kind==='invoice'&&detail}} />}
     </Dialog>
   </>
 }
 
-function PreviewDialog({ orderId, csrf, kind, extra }) {
+function PreviewDialog({ orderId, csrf, kind, extra,from }) {
   const result=useQuery('document-preview',{id:orderId})
   const mutation=useMutation(csrf)
   const types=[kind,...(extra.with_act?['act']:[]),...(extra.with_detail?['detail']:[])]
@@ -158,7 +162,9 @@ function PreviewDialog({ orderId, csrf, kind, extra }) {
         <DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>
         {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
-          'issue',{id:orderId,kind,preview_hash:data.preview_hash,...extra},response=>{window.location.hash='/documents/'+response.id},
+          'issue',{id:orderId,kind,preview_hash:data.preview_hash,...extra},response=>{
+            window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
+          },
         )}>{types.length>1?'Выпустить документы':'Выпустить документ'}</Button>
       </DialogFooter>
     </>}</Result>

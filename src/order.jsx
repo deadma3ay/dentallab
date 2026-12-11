@@ -17,6 +17,7 @@ import { OrderProduction } from './production'
 import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
+import { isClinicActivityPath } from './clinic-sections'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -38,7 +39,7 @@ export function Order({ id, params, user, csrf }) {
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
   const from = params.get('from')
-  const back = from === '#/' || /^#\/(?:orders|production|messages)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
+  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
   const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
     await after?.(response)
     if (action !== 'issue') result.refresh()

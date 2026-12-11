@@ -159,6 +159,15 @@ function owner(array $user): void {
     requireValue($user['role'] === 'owner', 'Доступно сотруднику лаборатории.', 403);
 }
 
+function clinicScope(PDO $db,array $user,mixed $requested): array {
+    $clinic=$requested===null?$user['clinic_id']:id($requested);
+    requireValue($clinic!==null,'Выберите клинику.');
+    requireValue(!$user['clinic_id']||$user['clinic_id']===$clinic,'Клиника не найдена.',404);
+    $scope=[$user['lab_id'],$clinic];
+    requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',$scope)->fetchColumn(),'Клиника не найдена.',404);
+    return $scope;
+}
+
 function visibleOrder(PDO $db, array $user, mixed $orderId): array {
     $sql = 'SELECT o.*, c.name AS clinic FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         WHERE o.lab_id=? AND o.id=?';

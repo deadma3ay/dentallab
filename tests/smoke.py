@@ -185,6 +185,15 @@ def main():
     secret_order = owner.request("new-order", dict(draft, title="Заказ другой клиники"))["id"]
     clinic_user.request("order", id=secret_order, expect=404)
     assert [row["id"] for row in clinic_user.request("orders")["rows"]] == [order_id]
+    assert [row["id"] for row in owner.request("orders",clinic=clinic2)["rows"]]==[secret_order]
+    clinic_user.request("orders",clinic=clinic2,expect=404)
+    owner.request("message",dict(id=secret_order,body="Синтетическое сообщение второй клиники"))
+    assert [row["id"] for row in owner.request("inbox",clinic=clinic2)]==[secret_order]
+    assert owner.request("inbox",clinic=clinic)==[]
+    clinic_user.request("inbox",clinic=clinic2,expect=404)
+    other.request("clinic-overview",clinic=clinic,expect=404)
+    clinic_user.request("clinic-overview",clinic=clinic,expect=403)
+    clinic_user.request("documents",clinic=clinic2,expect=404)
 
     price_data = dict(name="Каталожная коронка", sku="CAT-CROWN", unit="шт.", price="730.40", material="Цирконий")
     item = owner.request("catalog-item", price_data)["id"]
@@ -615,6 +624,7 @@ def main():
     assert len({row["order_number"] for row in preview_group["snapshot"]["items"]})==5
     check_money(preview_group["total"],150000)
     finance_before=owner.request("documents",finance="1")["totals"]
+    clinic_finance_before=owner.request("clinic-overview",clinic=clinic)["totals"]
     owner.request("period-document-issue",dict(group_data,preview_hash="0"*64),expect=409)
     issuance=dict(group_data,preview_hash=preview_group["preview_hash"],pay_due_on="2030-01-01")
     issue_key=str(uuid.uuid4())
@@ -641,6 +651,10 @@ def main():
     after=owner.request("documents",finance="1")["totals"]
     check_money(after["total"],int(finance_before["total"])+150000)
     check_money(after["paid"],int(finance_before["paid"])+149999)
+    clinic_finance=owner.request("clinic-overview",clinic=clinic)["totals"]
+    assert clinic_finance==owner.request("documents",clinic=clinic,finance="1")["totals"]
+    check_money(clinic_finance["total"],int(clinic_finance_before["total"])+150000)
+    check_money(clinic_finance["paid"],int(clinic_finance_before["paid"])+149999)
     period_revision=dict(id=period_invoice,revision=1,conditions="Обновлённые условия")
     owner.request("document-revise",dict(period_revision,discount="1"),expect=409)
     owner.request("document-revise",period_revision)

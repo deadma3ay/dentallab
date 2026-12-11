@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
+import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker } from './catalog'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, rub, sourceLabels, statusLabels } from './ui'
 
@@ -71,8 +72,9 @@ function OrdersTable({ rows, from, sort, onSort }) {
 const filters = [['all','Все'],['new','Новые'],['work','В работе'],['ready','Готовые'],['closed','Завершённые']]
 const extraFilters = [['active','Активные'],['overdue','Просроченные'], ...Object.entries(statusLabels).filter(([key]) => !filters.some(([value]) => value === key))]
 
-export function Orders({ params, production=false }) {
-  const section = production ? '/production' : '/orders'
+export function Orders({ params, production=false,clinic }) {
+  const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
+  const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
   const status = params.get('status') ?? (production?'work':'all')
   const sort = params.get('sort') ?? 'number'
@@ -82,14 +84,14 @@ export function Orders({ params, production=false }) {
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterStatus, setFilterStatus] = useState(status)
   const [filterSort, setFilterSort] = useState(sort)
-  const result = useQuery('orders', { q: initialQuery, status, sort, page, doctor_id:doctorId })
+  const result = useQuery('orders', { q: initialQuery, status, sort, page, doctor_id:doctorId,clinic })
   const change = (updates, replace=false) => {
     const next = new URLSearchParams(params)
     for (const [k,v] of Object.entries(updates)) {
       if (v === '' || (k === 'page' && v === 1) || (k === 'status' && v === (production?'work':'all'))) next.delete(k)
       else next.set(k,v)
     }
-    const hash = '#' + section + (next.size ? '?' + next : '')
+    const hash = section + (next.size ? '?' + next : '')
     if (replace) {
       window.history.replaceState(null,'',hash)
       window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -103,9 +105,9 @@ export function Orders({ params, production=false }) {
   },[query,initialQuery,params])
   const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, extraFilters.find(([v]) => v === status)?.[1] ?? status]]
   return <>
-    <Heading title={production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+    {!clinic&&<Heading title={production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
-    </Heading>
+    </Heading>}
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder="Номер, клиника, врач или код случая" />
@@ -131,7 +133,7 @@ export function Orders({ params, production=false }) {
         {data.doctor&&<div className="flex items-center gap-3 border-b px-5 py-2 text-sm">
           <span>{data.doctor}</span><Button variant="ghost" size="sm" onClick={()=>change({doctor_id:'',page:1})}>Сбросить фильтр по врачу</Button>
         </div>}
-        <OrdersTable rows={data.rows} from={'#' + section + (params.size ? '?' + params : '')} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
+        <OrdersTable rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">
@@ -149,11 +151,13 @@ export function Orders({ params, production=false }) {
 export function NewOrder({ user, csrf, params }) {
   const isOwner = user.role === 'owner'
   const pickupId=params.get('pickup')
+  const from=params.get('from')
+  const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
   const clinics = useQuery(isOwner ? 'clinics' : 'session')
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
-  const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??'')
+  const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??params.get('clinic')??'')
   const [branch,setBranch]=useState(null)
   const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
   function initialRowIsBlank() {
@@ -178,11 +182,11 @@ export function NewOrder({ user, csrf, params }) {
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items }, result => {
-      window.location.hash = route(result.id)
+      window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
     })
   }
   return <>
-    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back={pickupId?'#/logistics/'+pickupId:'#/orders'} />
+    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back={back} />
     <Result state={pickup}>{visit=><Result state={clinics}>{data => isOwner && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
@@ -228,7 +232,7 @@ export function NewOrder({ user, csrf, params }) {
         </Card>
         <Problem>{mutation.error}</Problem>
         <div className="flex justify-end gap-2">
-          <Button variant="outline" asChild><a href="#/orders">Отмена</a></Button>
+          <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>
       </form>}

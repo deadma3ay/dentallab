@@ -52,6 +52,14 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         owner($user);
         return query($db,'SELECT * FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
     }
+    if (in_array($action,['clinic-info','clinic-overview'],true)) {
+        owner($user);
+        $scope=clinicScope($db,$user,$params['clinic']??null);
+        if ($action==='clinic-info') return query($db,'SELECT id,name FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
+        $party=query($db,'SELECT * FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
+        return ['party'=>$party,'orders'=>orderCounts($db,$scope,' AND o.clinic_id=?'),
+            'totals'=>invoiceTotals($db,documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope)];
+    }
     if ($action === 'settings') {
         owner($user);
         return query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch();
@@ -145,11 +153,17 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action==='document-orders') {
         owner($user);
+        $scope=[$lab];
+        $clinicFilter='';
+        if (($params['clinic']??'')!=='') {
+            $scope=clinicScope($db,$user,$params['clinic']);
+            $clinicFilter=' AND o.clinic_id=?';
+        }
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic FROM orders o
-            JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=?
+            JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $clinicFilter
             AND NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
             AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
-            ORDER BY o.number DESC LIMIT 100",[$lab])->fetchAll();
+            ORDER BY o.number DESC LIMIT 100",$scope)->fetchAll();
     }
     if ($action === 'order-documents') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
@@ -159,6 +173,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     $scope = $clinic ? [$lab,$clinic] : [$lab];
     $filter = $clinic ? ' AND o.clinic_id=?' : '';
+    if (in_array($action,['orders','documents','inbox'],true)&&($params['clinic']??'')!=='') {
+        $scope=clinicScope($db,$user,$params['clinic']);
+        $filter=' AND o.clinic_id=?';
+    }
     if ($action === 'inbox') {
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic,m.body,m.created_at,u.name AS author
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
@@ -170,14 +188,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'documents') {
         return documentRegister($db,$user,$params,$scope,$filter);
     }
-    if ($action === 'dashboard') {
-        return query($db,"SELECT count(*) FILTER(WHERE o.status NOT IN ('closed','canceled','delivered')) AS active,
-            count(*) FILTER(WHERE o.status NOT IN ('ready','transferred','delivered','closed','canceled')
-                AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date) AS overdue,
-            count(*) FILTER(WHERE o.status='ready') AS ready,
-            count(*) FILTER(WHERE o.status IN ('accepted','modeling','production','quality')) AS production
-            FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
-    }
+    if ($action==='dashboard') return orderCounts($db,$scope,$filter);
     requireValue($action === 'orders','Раздел не найден.',404);
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
@@ -213,6 +224,25 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     ];
 }
 
+function orderCounts(PDO $db,array $scope,string $filter): array {
+    return query($db,"SELECT count(*) FILTER(WHERE o.status NOT IN ('closed','canceled','delivered')) AS active,
+        count(*) FILTER(WHERE o.status NOT IN ('ready','transferred','delivered','closed','canceled')
+            AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date) AS overdue,
+        count(*) FILTER(WHERE o.status='ready') AS ready,
+        count(*) FILTER(WHERE o.status IN ('accepted','modeling','production','quality')) AS production
+        FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
+}
+
+function documentScopeSql(string $filter): string {
+    return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
+        LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
+        WHERE d.lab_id=? $filter";
+}
+
+function invoiceTotals(PDO $db,string $base,array $scope): array {
+    return query($db,"SELECT COALESCE(sum(d.total),0) AS total,COALESCE(sum(paid.sum),0) AS paid $base",$scope)->fetch();
+}
+
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
     $finance = ($params['finance'] ?? '')==='1';
     if ($finance) {
@@ -224,9 +254,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $paid = 'COALESCE(paid.sum,0)';
     $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>=d.total THEN 'paid'
         WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
-    $base = "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
-        LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
-        WHERE d.lab_id=? $filter";
+    $base = documentScopeSql($filter);
     $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
     $where = '';
     $kind = text($params,'kind','Тип документа',12);
@@ -270,7 +298,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         'count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
         'all'=>$all,
     ];
-    if ($finance) $result['totals']=query($db,"SELECT COALESCE(sum(d.total),0) AS total,COALESCE(sum($paid),0) AS paid $base",$scope)->fetch();
+    if ($finance) $result['totals']=invoiceTotals($db,$base,$scope);
     return $result;
 }
 

@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
+import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, rub } from './ui'
 
@@ -33,13 +34,13 @@ export function Clinics({ csrf }) {
       <Result state={result}>{clinics=>clinics.length ? <Table aria-label="Клиники" className="min-w-[590px]">
         <TableHeader><TableRow><TableHead>Клиника</TableHead><TableHead>Адрес</TableHead><TableHead>Контакт</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{clinics.map(clinic=><TableRow key={clinic.id}>
-          <TableCell><button type="button" className="table-link" onClick={()=>edit(clinic)}>{clinic.name}</button><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div></TableCell>
+          <TableCell><a className="table-link" href={clinicPath(clinic.id)}>{clinic.name}</a><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div></TableCell>
           <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
-            {text:'Филиалы',icon:Building2,href:'#/clinics/'+clinic.id},
-            {text:'Врачи',href:'#/clinics/'+clinic.id+'?mode=doctors'},
-            {text:'Прайс',icon:FileText,href:'#/clinics/'+clinic.id+'?mode=pricing'},
+            {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
+            {text:'Врачи',href:clinicPath(clinic.id,'doctors')},
+            {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
             {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}},
           ]} /></TableCell>
         </TableRow>)}</TableBody>
@@ -98,7 +99,7 @@ export function Document({ id, user, csrf, params }) {
   const mutation = useMutation(csrf)
   const [open,setOpen] = useState(false)
   const from=params.get('from')??''
-  const back=/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot

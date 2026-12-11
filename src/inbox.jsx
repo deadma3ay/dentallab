@@ -2,20 +2,22 @@ import { Eye, MessageSquare, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
+import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Heading, Result, date } from './ui'
 
-export function Inbox() {
-  const result=useQuery('inbox')
+export function Inbox({ clinic }) {
+  const result=useQuery('inbox',{clinic})
+  const back=clinic?clinicPath(clinic,'messages'):'#/messages'
   return <>
-    <Heading title="Сообщения" description="Последние сообщения по заказам">
+    {!clinic&&<Heading title="Сообщения" description="Последние сообщения по заказам">
       <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
-    </Heading>
+    </Heading>}
     <section className="panel" aria-label="Переписка">
       <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
         <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Последнее сообщение</TableHead>
           <TableHead>Дата и время</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=>{
-          const href='#/orders/'+row.id+'?tab=chat&from=%23%2Fmessages'
+          const href='#/orders/'+row.id+'?tab=chat&from='+encodeURIComponent(back)
           return <TableRow key={row.id}><TableCell>
             <a href={href} className="table-link">№ {row.number} · {row.title}</a>
             <p className="mt-1 text-xs text-muted-foreground">{row.clinic}</p>

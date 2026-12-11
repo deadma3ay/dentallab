@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery } from './api'
 import { DocumentQuickView } from './document-quick-view'
+import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, rub } from './ui'
 
 const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация']]
@@ -23,14 +24,22 @@ function getFilters(params) {
   return Object.fromEntries(Object.entries(defaultFilters).map(([field,initial])=>[field,params.get(field)??initial]))
 }
 
-export function Documents({ user, params, finance=false }) {
-  const section=finance?'finance':'documents'
+export function InvoiceTotals({ totals }) {
+  return <Card className="mb-6 shadow-none"><CardContent className="grid gap-3 sm:grid-cols-3">
+    {[['Выставлено',totals.total],['Получено',totals.paid],['К оплате',totals.total-totals.paid]]
+      .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
+  </CardContent></Card>
+}
+
+export function Documents({ user, params, finance=false,clinic }) {
+  const section=clinic?clinicPath(clinic):finance?'#/finance':'#/documents'
+  const here=section+(params.size?'?'+params:'')
   const initialQuery=params.get('q')??''
   const applied=getFilters(params)
   const [query,setQuery]=useState(initialQuery)
   const [filtersOpen,setFiltersOpen]=useState(false)
   const page=Math.max(1,Number(params.get('page'))||1)
-  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page})
+  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page,clinic})
   const filtersActive=Boolean(initialQuery || Object.entries(applied).some(([field,value])=>value!==defaultFilters[field]))
   function change(updates,replace=false) {
     const next=new URLSearchParams(params)
@@ -38,7 +47,7 @@ export function Documents({ user, params, finance=false }) {
       if (value===''||value==='all'||(field==='page'&&value===1)||(field==='period'&&value==='custom')) next.delete(field)
       else next.set(field,value)
     }
-    const hash='#/'+section+(next.size?'?'+next:'')
+    const hash=section+(next.size?'?'+next:'')
     if (replace) { window.history.replaceState(null,'',hash); window.dispatchEvent(new HashChangeEvent('hashchange')) }
     else window.location.hash=hash
   }
@@ -50,16 +59,13 @@ export function Documents({ user, params, finance=false }) {
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    <Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
+    {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
       {!finance&&user.role==='owner'&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}
-    </Heading>
-    {finance&&result.data?.totals&&<Card className="mb-6 shadow-none"><CardContent className="grid gap-3 sm:grid-cols-3">
-      {[['Выставлено',result.data.totals.total],['Получено',result.data.totals.paid],['К оплате',result.data.totals.total-result.data.totals.paid]]
-        .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
-    </CardContent></Card>}
+    </Heading>}
+    {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} />}
     <section className="panel" aria-label="Реестр документов">
       <Tabs value={activeTab} onValueChange={kind=>change({kind,page:1})} className="gap-0">
         <div className="registry-toolbar">
@@ -70,7 +76,7 @@ export function Documents({ user, params, finance=false }) {
             <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
               <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
-              {filtersOpen&&<DocumentFilters applied={applied} finance={finance} query={initialQuery}
+              {filtersOpen&&<DocumentFilters applied={applied} finance={finance} query={initialQuery} clinic={clinic}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </Sheet>
           </div>
@@ -82,7 +88,7 @@ export function Documents({ user, params, finance=false }) {
               <Button variant="ghost" size="sm" onClick={()=>{setQuery('');change({...defaultFilters,q:'',page:1})}}>Сбросить фильтры</Button>
             </div>}
             <div className="border-t">
-              {data.rows.length?<DocumentTable rows={data.rows} finance={finance} user={user} returnTo={'#/'+section+(params.size?'?'+params:'')} />
+              {data.rows.length?<DocumentTable rows={data.rows} finance={finance} user={user} returnTo={here} />
                 :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
                   message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
             </div>
@@ -100,7 +106,7 @@ export function Documents({ user, params, finance=false }) {
   </>
 }
 
-function DocumentFilters({ applied,finance,query,onApply }) {
+function DocumentFilters({ applied,finance,query,clinic,onApply }) {
   const [draft,setDraft]=useState(applied)
   const [forCount,setForCount]=useState(applied)
   const valid=!draft.from || !draft.to || draft.from<=draft.to
@@ -109,7 +115,7 @@ function DocumentFilters({ applied,finance,query,onApply }) {
     const timer=setTimeout(()=>setForCount(draft),220)
     return ()=>clearTimeout(timer)
   },[draft,valid])
-  const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1})
+  const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1,clinic})
   const update=value=>setDraft(current=>({...current,...value}))
   return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
     <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Журнал документов</SheetDescription></SheetHeader>

@@ -22,6 +22,7 @@ import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
+import { ClinicWorkspace } from './clinic-workspace'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
@@ -160,7 +161,8 @@ function Workspace({ session, route, refresh }) {
     if (!id) page=<Clinics csrf={csrf} />
     else if (clinicMode==='pricing') page=<ClinicPricing id={id} csrf={csrf} />
     else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} />
-    else page=<ClinicBranches id={id} csrf={csrf} />
+    else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} />
+    else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {
