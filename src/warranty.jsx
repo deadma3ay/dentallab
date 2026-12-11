@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { useMutation, useQuery } from './api'
+import { Choice, Empty, Field, Problem, Result, date, fields, sourceLabels, statusLabels } from './ui'
+
+const claimState={reported:'На рассмотрении',approved:'Гарантия подтверждена',declined:'Отклонена'}
+const responsibilities={undetermined:'Не определена',lab:'Лаборатория',clinic:'Клиника'}
+
+export function WarrantySourceForm({ order,csrf,onSave }) {
+  const mutation=useMutation(csrf)
+  if (order.source==='physical') return <p className="px-5 pt-4 text-sm text-muted-foreground">Передайте образец в лабораторию и завершите заявку на забор.</p>
+  return <form className="max-w-xl space-y-3 px-5 pt-4" onSubmit={event=>{
+    event.preventDefault()
+    mutation.send('production-source',{order_id:order.id,...fields(event.currentTarget)},onSave)
+  }}>
+    <Field label="Ссылка или номер проверенного исходного файла" name="reference" maxLength={240} required />
+    <Problem>{mutation.error}</Problem>
+    <Button type="submit" variant="outline" disabled={mutation.pending}>Подтвердить получение файла</Button>
+  </form>
+}
+
+export function WarrantyPanel({ order,owner,csrf }) {
+  const result=useQuery('warranty-claims',{order:order.id})
+  const mutation=useMutation(csrf)
+  const [report,setReport]=useState(false)
+  return <section className="space-y-4 p-5"><Result state={result}>{claims=>{
+    const active=claims.some(claim=>claim.state==='reported'||claim.child_status&&!['canceled','delivered','closed'].includes(claim.child_status))
+    return <>
+      {!active&&!report&&['delivered','closed'].includes(order.status)&&<Button onClick={()=>setReport(true)}>Подать рекламацию</Button>}
+      {report&&<ReportForm order={order} mutation={mutation} onCancel={()=>setReport(false)} onSave={()=>{
+        setReport(false);result.refresh()
+      }} />}
+      {!claims.length&&!report&&<Empty title="Рекламаций по заказу пока нет" />}
+      {claims.map(claim=><Card key={claim.id} className="shadow-none">
+        <CardHeader><CardTitle>{claimState[claim.state]}</CardTitle>
+          <p className="text-sm text-muted-foreground">{claim.reporter} · {date(claim.created_at,true)}</p></CardHeader>
+        <CardContent className="space-y-4">
+          <p className="whitespace-pre-line text-sm">{claim.reason}</p>
+          <ul className="space-y-1 text-sm">{claim.items.map(item=><li key={item.item_id}>{item.name} · {item.quantity}</li>)}</ul>
+          {claim.photos.length>0&&<div className="flex flex-wrap gap-3">
+            {claim.photos.map((id,index)=>{
+              const href='/api.php?action=warranty-photo&id='+id
+              return <a key={id} href={href} target="_blank" rel="noreferrer">
+                <img className="size-24 rounded-md border object-cover" src={href} loading="lazy" alt={'Фото рекламации '+(index+1)} />
+              </a>
+            })}
+          </div>}
+          {claim.state==='reported'&&claim.photos.length<6&&<PhotoForm id={claim.id} csrf={csrf} onSave={result.refresh} />}
+          {claim.state!=='reported'&&<div className="space-y-1 text-sm">
+            <p>Ответственность · {responsibilities[claim.responsibility]}</p>
+            {claim.resolution_note&&<p className="whitespace-pre-line">{claim.resolution_note}</p>}
+            {claim.child_order_id&&<a className="table-link" href={'#/orders/'+claim.child_order_id}>
+              Переделка № {claim.child_number} · {statusLabels[claim.child_status]}</a>}
+          </div>}
+          {owner&&claim.state==='reported'&&<DecisionForm claim={claim} source={order.source} csrf={csrf} onSave={result.refresh} />}
+        </CardContent>
+      </Card>)}
+    </>
+  }}</Result></section>
+}
+
+function ReportForm({ order,mutation,onCancel,onSave }) {
+  const [selected,setSelected]=useState({})
+  return <form className="max-w-2xl space-y-4" onSubmit={event=>{
+    event.preventDefault()
+    const values=fields(event.currentTarget)
+    const items=order.items.filter(item=>selected[item.id]).map(item=>({item_id:item.id,quantity:values['quantity-'+item.id]}))
+    mutation.send('warranty-report',{order:order.id,reason:values.reason,items},onSave)
+  }}>
+    <div className="space-y-2">{order.items.map(item=><div key={item.id} className="flex flex-wrap items-end gap-3">
+      <Label className="min-w-52">
+        <Checkbox checked={Boolean(selected[item.id])} onCheckedChange={value=>setSelected(rows=>({...rows,[item.id]:value===true}))} />
+        {item.name} · {item.quantity} {item.unit}
+      </Label>
+      {selected[item.id]&&<Field label="Количество для переделки" name={'quantity-'+item.id} type="number" min={1}
+        max={item.quantity} defaultValue={item.quantity} required />}
+    </div>)}</div>
+    <div className="field"><Label htmlFor="warranty-reason">Причина рекламации</Label>
+      <Textarea id="warranty-reason" name="reason" required maxLength={1200} /></div>
+    <Problem>{mutation.error}</Problem>
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" disabled={mutation.pending||!Object.values(selected).some(Boolean)}>Создать рекламацию</Button>
+      <Button type="button" variant="outline" onClick={onCancel}>Отмена</Button>
+    </div>
+  </form>
+}
+
+function DecisionForm({ claim,source,csrf,onSave }) {
+  const mutation=useMutation(csrf)
+  const [decision,setDecision]=useState('approved')
+  return <form className="space-y-3 border-t pt-4" onSubmit={event=>{
+    event.preventDefault()
+    mutation.send('warranty-decision',{id:claim.id,decision,...fields(event.currentTarget)},onSave)
+  }}>
+    <div className="form-grid">
+      <Choice label="Решение" value={decision} onValueChange={setDecision}
+        options={[[ 'approved','Одобрить гарантийную переделку' ],[ 'declined','Отклонить заявку' ]]} />
+      <Choice label="Ответственность" name="responsibility" defaultValue="undetermined" options={Object.entries(responsibilities)} />
+      {decision==='approved'&&<>
+        <Choice label="Исходные данные для переделки" name="source" defaultValue={source} options={Object.entries(sourceLabels)} />
+        <Field label="Срок переделки" name="due_on" type="date" required />
+      </>}
+    </div>
+    <Field label="Комментарий к решению" name="note" maxLength={600} required={decision==='declined'} />
+    <Problem>{mutation.error}</Problem>
+    <Button type="submit" disabled={mutation.pending}>Сохранить решение</Button>
+  </form>
+}
+
+function PhotoForm({ id,csrf,onSave }) {
+  const mutation=useMutation(csrf)
+  const [converting,setConverting]=useState(false)
+  return <form className="flex flex-wrap items-end gap-3" onSubmit={async event=>{
+    event.preventDefault()
+    const form=event.currentTarget
+    const photo=new FormData(form).get('photo')
+    setConverting(true)
+    mutation.setError('')
+    try {
+      const image=await resizedPhoto(photo)
+      await mutation.send('warranty-photo-add',{id,image},()=>{form.reset();onSave()})
+    } catch (failure) { mutation.setError(failure.message) }
+    finally { setConverting(false) }
+  }}>
+    <Field label="Фото рекламации" name="photo" type="file" accept="image/jpeg,image/png" required />
+    <Button type="submit" variant="outline" disabled={mutation.pending||converting}>Добавить фото</Button>
+    <Problem>{mutation.error}</Problem>
+  </form>
+}
+
+async function resizedPhoto(file) {
+  if (!file?.size||file.size>20000000||!['image/jpeg','image/png'].includes(file.type))
+    throw new Error('Выберите JPEG или PNG размером до 20 МБ.')
+  const original=await createImageBitmap(file)
+  const canvas=document.createElement('canvas')
+  const scale=Math.min(1,1400/Math.max(original.width,original.height))
+  canvas.width=Math.max(1,Math.round(original.width*scale))
+  canvas.height=Math.max(1,Math.round(original.height*scale))
+  try {
+    const context=canvas.getContext('2d',{alpha:false})
+    context.fillStyle='#fff'
+    context.fillRect(0,0,canvas.width,canvas.height)
+    context.drawImage(original,0,0,canvas.width,canvas.height)
+  } finally { original.close() }
+  const url=canvas.toDataURL('image/jpeg',0.78)
+  const encoded=url.slice(url.indexOf(',')+1)
+  if (!encoded||encoded.length>1000000) throw new Error('Выберите фотографию меньшего размера.')
+  return encoded
+}

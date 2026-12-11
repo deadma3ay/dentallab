@@ -1,14 +1,17 @@
+import base64
 import http.cookiejar
 import json
 import os
 import secrets
 import socket
+import struct
 import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -77,6 +80,14 @@ def owner_token():
 
 def check_money(actual, expected):
     assert int(actual) == expected, (actual, expected)
+
+
+def sample_photo():
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",2,1,8,2,0,0,0))+
+            chunk(b"tEXt",b"Comment\x00fixture metadata")+chunk(b"IDAT",zlib.compress(b"\x00\x40\x80\xff\xff\x80\x40"))+
+            chunk(b"IEND",b""))
 
 
 def main():
@@ -530,11 +541,78 @@ def main():
         check_money(revised["total"],150000)
     assert not clinic_user.request("document",id=period_invoice,version=1)["snapshot"].get("conditions")
 
+    before_warranty=owner.request("documents",finance="1")["totals"]
+    warranted_line=clinic_user.request("order",id=planned)["items"][0]
+    warranty_data=dict(order=planned,reason="Требуется переделать одну конструкцию",
+        items=[dict(item_id=warranted_line["id"],quantity=1)])
+    clinic_user.request("warranty-report",dict(warranty_data,items=[dict(item_id=warranted_line["id"],quantity=3)]),expect=422)
+    claim=clinic_user.request("warranty-report",warranty_data)["id"]
+    clinic_user.request("warranty-report",warranty_data,expect=409)
+    other.request("warranty-claims",order=planned,expect=404)
+    decision=dict(id=claim,decision="approved",responsibility="lab",due_on="2030-01-02",source="physical")
+    clinic_user.request("warranty-decision",decision,expect=403)
+    photo_payload=dict(id=claim,image=base64.b64encode(sample_photo()).decode())
+    owner.request("warranty-photo-add",dict(photo_payload,image=base64.b64encode(b"not an image").decode()),expect=422)
+    photo=clinic_user.request("warranty-photo-add",photo_payload)["id"]
+    assert clinic_user.request("warranty-claims",order=planned)[0]["photos"]==[photo]
+    other.request("warranty-photo",id=photo,expect=404)
+    with clinic_user.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="warranty-photo",id=photo)),timeout=15) as result:
+        image=result.read()
+        assert result.headers["Content-Type"]=="image/jpeg" and image.startswith(b"\xff\xd8") and b"fixture metadata" not in image
+    owner.request("production-template",dict(id=planned_item,steps=[dict(name="Повторная фрезеровка",assignee="Техник А",
+        minutes="10",material_id=planned_stock,quantity="0.5")]))
+    warranty=owner.request("warranty-decision",decision)["order_id"]
+    owner.request("warranty-decision",decision,expect=409)
+    clinic_user.request("warranty-photo-add",photo_payload,expect=409)
+    owner.request("order-price-override",dict(id=warranty,prices=["100"],reason="Тест"),expect=409)
+    owner.request("order-catalog",dict(id=warranty,items=[planned_line]),expect=409)
+    owner.request("stock-receipt",dict(material=planned_stock,quantity="1.25",note="На гарантийную переделку"))
+    stock_before=int(owner.request("material",id=planned_stock)["stock"])
+    owner.request("status",dict(id=warranty,status="accepted"))
+    warranty_order=owner.request("order",id=warranty)
+    assert warranty_order["warranty"] and warranty_order["original_order"]["id"]==planned
+    assert len(warranty_order["items"])==1 and int(warranty_order["items"][0]["quantity"])==1
+    task=warranty_order["tasks"][0]["id"]
+    completed_work=dict(order_id=warranty,id=task,minutes=11,quantity="0.4")
+    owner.request("production-finish",completed_work,expect=409)
+    return_pickup=clinic_user.request("logistics-new",dict(pickup,order_id=warranty))["id"]
+    for status in ("scheduled","on_way","picked_up","completed"):
+        owner.request("logistics-status",dict(id=return_pickup,status=status,courier="Тестовый курьер"))
+    work_key=str(uuid.uuid4())
+    owner.request("production-finish",completed_work,key=work_key)
+    owner.request("production-finish",completed_work,key=work_key)
+    assert int(owner.request("material",id=planned_stock)["stock"])==stock_before-400
+    owner.request("production-quality",dict(order_id=warranty,checked=True))
+    warranty_delivery=owner.request("logistics-new",dict(pickup,kind="delivery",order_id=warranty))["id"]
+    for status in ("scheduled","on_way","completed"):
+        owner.request("logistics-status",dict(id=warranty_delivery,status=status,courier="Тестовый курьер"))
+    assert owner.request("order",id=warranty)["status"]=="delivered"
+    assert clinic_user.request("warranty-claims",order=planned)[0]["child_status"]=="delivered"
+    check_money(owner.request("order",id=warranty)["total"],0)
+    owner.request("issue",dict(id=warranty,kind="invoice"),expect=409)
+    owner.request("document-preview",id=warranty,expect=409)
+    assert owner.request("documents",finance="1")["totals"]==before_warranty
+
+    followup=clinic_user.request("warranty-report",warranty_data)["id"]
+    canceled=owner.request("warranty-decision",dict(decision,id=followup))["order_id"]
+    owner.request("status",dict(id=canceled,status="accepted"))
+    sample_in_transit=clinic_user.request("logistics-new",dict(pickup,order_id=canceled))["id"]
+    pending_visit=clinic_user.request("logistics-new",dict(pickup,order_id=canceled))["id"]
+    for status in ("scheduled","on_way","picked_up"):
+        owner.request("logistics-status",dict(id=sample_in_transit,status=status,courier="Тестовый курьер"))
+    owner.request("status",dict(id=canceled,status="canceled"))
+    assert owner.request("material",id=planned_stock)["reserved"]==0
+    assert owner.request("logistics-item",id=pending_visit)["status"]=="canceled"
+    assert owner.request("order",id=canceled)["return_draft"]["address"]==pickup["address"]
+    owner.request("logistics-status",dict(id=sample_in_transit,status="completed"))
+    owner.request("logistics-new",dict(pickup,kind="return",order_id=canceled))
+    owner.request("logistics-new",dict(pickup,kind="return",order_id=canceled),expect=409)
+
     repeat = Client()
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: tenant boundaries, procurement, production, clinic branches and tariffs, period invoice for five orders, no duplicated receivables, payment and revisions")
+    print("OK: production, procurement, billing, warranty photos and boundaries, fresh material consumption, return, no new receivables")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:

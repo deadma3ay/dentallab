@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 function logisticsNext(array $request): array {
+    if (($request['order_status']??null)==='canceled'&&$request['kind']!=='return') {
+        return match ($request['status']) {'picked_up'=>['completed'],'on_way'=>['canceled'],default=>[]};
+    }
     return match ($request['status']) {
         'new'=>['scheduled','canceled'],
         'scheduled'=>['on_way','canceled'],
@@ -19,13 +22,23 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $filter = ' AND r.clinic_id=?';
         $params[] = $user['clinic_id'];
     }
-    $record = query($db,"SELECT r.*,c.name AS clinic FROM logistics_requests r
-        JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id WHERE r.lab_id=? AND r.id=? $filter",
+    $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status FROM logistics_requests r
+        JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
+        LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=? AND r.id=? $filter",
         $params)->fetch();
     requireValue((bool)$record,'Заявка не найдена.',404);
     $record['branch']=$record['branch_snapshot']?json_decode($record['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
     unset($record['branch_snapshot']);
     return $record;
+}
+
+function cancelPendingOrderVisits(PDO $db,array $user,string $order): void {
+    $lab=$user['lab_id'];
+    $canceled=query($db,"UPDATE logistics_requests SET status='canceled' WHERE lab_id=? AND order_id=? AND kind<>'return'
+        AND status IN ('new','scheduled','failed') RETURNING id",[$lab,$order])->fetchAll(PDO::FETCH_COLUMN);
+    foreach($canceled as $request)
+        query($db,"INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,'canceled',?)",
+            [$lab,$request,$user['id'],'Отменён связанный заказ']);
 }
 
 function logisticsRead(PDO $db, array $user, string $action, array $params): array {
@@ -73,7 +86,14 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $kind = text($data,'kind','Тип заявки',20,true);
         requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
-        if ($kind==='delivery'&&($order['planned_production']??false)) {
+        requireValue(($order['status']??null)!=='canceled'||$kind==='return','По отменённому заказу можно оформить возврат.',409);
+        if ($order&&$order['status']==='canceled') {
+            requireValue((bool)query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='pickup'
+                AND status IN ('picked_up','completed') LIMIT 1",[$lab,$orderId])->fetchColumn(),'Забор по заказу ещё не подтверждён.',409);
+            requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='return'
+                AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Возврат уже оформлен.',409);
+        }
+        if ($kind==='delivery'&&(($order['planned_production']??false)||($order['warranty']??false))) {
             requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
                 AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Доставка уже создана.',409);
@@ -96,7 +116,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
                 $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot])->fetchColumn();
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
-        if ($orderId&&$kind==='delivery'&&$order['planned_production'])
+        if ($orderId&&$kind==='delivery'&&($order['planned_production']||$order['warranty']))
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
     } else {
         owner($user);
@@ -109,7 +129,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         query($db,'UPDATE logistics_requests SET courier=?,status=? WHERE lab_id=? AND id=?',[$courier,$status,$lab,$request]);
         if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed'],true)) {
             $order=visibleOrder($db,$user,$current['order_id']);
-            if ($order['planned_production']) {
+            if ($order['planned_production']||$order['warranty']) {
                 $next=$status==='on_way'?'transferred':'delivered';
                 if ($order['status']!==$next) {
                     requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);

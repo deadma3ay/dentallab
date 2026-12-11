@@ -13,6 +13,7 @@ require __DIR__ . '/production.php';
 require __DIR__ . '/billing.php';
 require __DIR__ . '/branches.php';
 require __DIR__ . '/pricing.php';
+require __DIR__ . '/warranty.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 dentalHttps();
@@ -27,10 +28,13 @@ header('Strict-Transport-Security: max-age=86400');
 try {
     $method = $_SERVER['REQUEST_METHOD'];
     requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
+    $action = $_GET['action'] ?? 'session';
+    requireValue(is_string($action),'Неверное действие.',400);
     if ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
-        $raw = file_get_contents('php://input',false,null,0,65537);
-        requireValue(strlen($raw)<=65536,'Запрос слишком большой.',413);
+        $limit=$action==='warranty-photo-add'?1010000:65536;
+        $raw = file_get_contents('php://input',false,null,0,$limit+1);
+        requireValue(strlen($raw)<=$limit,'Запрос слишком большой.',413);
         try {
             $data = json_decode($raw,true,24,JSON_THROW_ON_ERROR);
         } catch (JsonException) {
@@ -38,8 +42,6 @@ try {
         }
         requireValue(is_array($data),'Неверный запрос.',400);
     }
-    $action = $_GET['action'] ?? 'session';
-    requireValue(is_string($action),'Неверное действие.',400);
     $db = db();
     if ($method === 'GET' && $action === 'health') {
         query($db,'SELECT 1 FROM labs LIMIT 1');
@@ -65,6 +67,7 @@ try {
         session_write_close();
         if ($user['role']==='technician') requireValue($action==='production-queue','Раздел недоступен технику.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+        if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         $result = readWorkspace($db,$user,$action,$_GET);
     } else {
         requireValue(hash_equals($_SESSION['csrf'],$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''),'Обновите страницу и повторите действие.',403);

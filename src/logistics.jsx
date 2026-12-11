@@ -45,7 +45,8 @@ export function Logistics({ user, params, inline=false }) {
 
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
-  const deliveryDraft = Boolean(!user.clinic_id&&order&&params.get('kind')==='delivery')
+  const requestedKind=params.get('kind')
+  const initialKind=!user.clinic_id&&order&&['delivery','return'].includes(requestedKind)?requestedKind:'pickup'
   const sourceOrder = useQuery(order?'order':'session',order?{id:order}:{})
   const availableClinics = useQuery(user.clinic_id ? 'session' : 'clinics')
   const mutation = useMutation(csrf)
@@ -56,6 +57,7 @@ export function NewLogistics({ user, csrf, params }) {
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
     <Result state={sourceOrder}>{source=>{
       const point=source.branch??branch
+      const prefilled=initialKind==='return'?source.return_draft:source.delivery_draft
       return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
       <Card className="max-w-3xl shadow-none">
@@ -67,7 +69,7 @@ export function NewLogistics({ user, csrf, params }) {
           })
         }}>
           <div className="form-grid">
-            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue={deliveryDraft?'delivery':'pickup'} />}
+            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue={initialKind} />}
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
               setClinic(value);setBranch(null)
             }} options={clinics.map(c=>[c.id,c.name])} />}
@@ -76,9 +78,9 @@ export function NewLogistics({ user, csrf, params }) {
           </div>
           <div className="space-y-4" key={point?.id??'manual'}>
           <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
-            defaultValue={point?.address??source.delivery_draft?.address} />
+            defaultValue={point?.address??prefilled?.address} />
           <Field label="Контакт на точке" name="contact" required maxLength={200}
-            defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · '):source.delivery_draft?.contact} />
+            defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · ')||prefilled?.contact:prefilled?.contact} />
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Дата визита" name="visit_date" type="date" required />
             <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />

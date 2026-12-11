@@ -94,6 +94,19 @@ function productionStatus(PDO $db,array $user,array $order,string $next): void {
     addEvent($db,$user,$order['id'],$next);
 }
 
+function prepareDeliveryDraft(PDO $db,array $order): void {
+    $clinic=query($db,'SELECT address,delivery_address,mailing_address,contact,phone FROM clinics WHERE lab_id=? AND id=?',
+        [$order['lab_id'],$order['clinic_id']])->fetch();
+    $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
+        'contact'=>implode(' · ',array_filter([$clinic['contact'],$clinic['phone']]))];
+    if ($order['branch_snapshot']) {
+        $branch=json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR);
+        $draft=['address'=>$branch['address'],'contact'=>branchContact($branch),'branch'=>$branch['name']];
+    }
+    query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',
+        [json_encode($draft,JSON_THROW_ON_ERROR),$order['lab_id'],$order['id']]);
+}
+
 function productionWrite(PDO $db,array $user,string $action,array $data): array {
     if (!in_array($action,['production-start','production-finish'],true)||$user['role']!=='technician') owner($user);
     $lab=$user['lab_id'];
@@ -105,28 +118,22 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         buildProductionPlan($db,$user,$order,true);
         return ['id'=>$id];
     }
-    requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
-        'У заказа нет активного производственного плана.',409);
     if ($action==='production-source') {
+        requireValue(($order['planned_production']||$order['warranty'])&&in_array($order['status'],['accepted','modeling','production','quality'],true),
+            'Подтверждение доступно для принятого заказа до готовности.',409);
         requireValue($order['source']==='digital','Физический заказ открывается после передачи слепка в лабораторию.',409);
         query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',
             [text($data,'reference','Ссылка или номер проверенного исходного файла',240,true),...$scope]);
         return ['id'=>$id];
     }
+    requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
+        'У заказа нет активного производственного плана.',409);
     if ($action==='production-quality') {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
         requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
         query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',
             [$user['id'],...$scope]);
-        $clinic=query($db,'SELECT address,delivery_address,mailing_address,contact,phone FROM clinics WHERE lab_id=? AND id=?',
-            [$lab,$order['clinic_id']])->fetch();
-        $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
-            'contact'=>implode(' · ',array_filter([$clinic['contact'],$clinic['phone']]))];
-        if ($order['branch_snapshot']) {
-            $branch=json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR);
-            $draft=['address'=>$branch['address'],'contact'=>branchContact($branch),'branch'=>$branch['name']];
-        }
-        query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',[json_encode($draft,JSON_THROW_ON_ERROR),...$scope]);
+        prepareDeliveryDraft($db,$order);
         productionStatus($db,$user,$order,'ready');
         prepareBilling($db,$order);
         return ['id'=>$id];

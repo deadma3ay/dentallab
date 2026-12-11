@@ -14,6 +14,7 @@ import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
 import { OrderProduction } from './production'
+import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -30,7 +31,7 @@ const priceLabels={contract:'Индивидуальный прайс',discount:'
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
-  const [tab, setTab] = useState(['chat','work'].includes(params.get('tab')) ? params.get('tab') : 'main')
+  const [tab, setTab] = useState(['chat','work','warranty'].includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
@@ -44,6 +45,8 @@ export function Order({ id, params, user, csrf }) {
   return <Result state={result}>{order => <>
     <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
       <Status value={order.status} />
+      {order.warranty&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+'?tab=warranty'}>
+        Рекламация к заказу № {order.original_order.number}</a></Button>}
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
@@ -60,6 +63,7 @@ export function Order({ id, params, user, csrf }) {
         <TabsTrigger value="logistics">Логистика</TabsTrigger>
         <TabsTrigger value="docs">Документы</TabsTrigger>
         <TabsTrigger value="history">История</TabsTrigger>
+        {!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
@@ -70,7 +74,7 @@ export function Order({ id, params, user, csrf }) {
         </dl>
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
-          {['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
+          {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
             <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20}
               onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
@@ -96,6 +100,8 @@ export function Order({ id, params, user, csrf }) {
         </div>
       </TabsContent>
       <TabsContent value="work">
+        {isOwner&&order.warranty&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
+          <WarrantySourceForm order={order} csrf={csrf} onSave={result.refresh} />}
         {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} />}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <h2 className="font-[650]">Операции</h2>
@@ -136,13 +142,19 @@ export function Order({ id, params, user, csrf }) {
         </form>
       </TabsContent>
       <TabsContent value="logistics" className="p-5">
+        {isOwner&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
+          Оформить возврат забранных материалов</a></Button>}
         {isOwner&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
           Открыть черновик доставки</a></Button>}
         <Logistics inline user={user} params={new URLSearchParams({order:id})} />
       </TabsContent>
       <TabsContent value="docs" className="p-5">
-        <OrderDocuments order={order} isOwner={isOwner} csrf={csrf} />
+        {order.warranty?<p className="text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>:
+          <OrderDocuments order={order} isOwner={isOwner} csrf={csrf} />}
       </TabsContent>
+      {!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsContent value="warranty">
+        <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
+      </TabsContent>}
       <TabsContent value="history">
         <Table aria-label="История заказа">
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>

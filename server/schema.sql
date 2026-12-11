@@ -487,3 +487,35 @@ CREATE TABLE IF NOT EXISTS period_invoice_orders (
     PRIMARY KEY (lab_id,order_id)
 );
 CREATE INDEX IF NOT EXISTS period_invoice_orders_anchor ON period_invoice_orders(lab_id,anchor_order_id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS warranty boolean NOT NULL DEFAULT false CHECK (NOT warranty OR total=0);
+CREATE TABLE IF NOT EXISTS warranty_claims (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    original_order_id uuid NOT NULL,
+    child_order_id uuid,
+    reason text NOT NULL,
+    items jsonb NOT NULL,
+    state text NOT NULL DEFAULT 'reported' CHECK (state IN ('reported','approved','declined')),
+    responsibility text NOT NULL DEFAULT 'undetermined' CHECK (responsibility IN ('lab','clinic','undetermined')),
+    resolution_note text NOT NULL DEFAULT '',
+    reported_by uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    resolved_by uuid REFERENCES users(id),
+    resolved_at timestamptz,
+    FOREIGN KEY (lab_id,original_order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,child_order_id) REFERENCES orders(lab_id,id),
+    UNIQUE (lab_id,id),
+    UNIQUE (lab_id,child_order_id),
+    CHECK ((state='approved')=(child_order_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS warranty_claims_source ON warranty_claims(lab_id,original_order_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS warranty_photos (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    claim_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    jpeg_base64 text NOT NULL CHECK (length(jpeg_base64)<=1000000),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,claim_id) REFERENCES warranty_claims(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS warranty_photos_claim ON warranty_photos(lab_id,claim_id);

@@ -24,6 +24,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-queue') return productionTasks($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
+    if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
     if ($action==='technicians') {
@@ -53,14 +54,27 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['operations'] = query($db,'SELECT name,minutes,rate,included FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
+        if ($order['warranty']) {
+            $order['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
+                JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
+            $order['next']=array_values(array_diff($order['next'],['transferred','delivered']));
+            if (!$clinic) $order['warranty_source_ready']=warrantySourceReady($db,$order);
+        }
+        if (!$clinic&&$order['status']==='canceled') {
+            $order['return_draft']=query($db,"SELECT p.address,p.contact FROM logistics_requests p
+                WHERE p.lab_id=? AND p.order_id=? AND p.kind='pickup' AND p.status IN ('picked_up','completed')
+                AND NOT EXISTS(SELECT 1 FROM logistics_requests r WHERE r.lab_id=p.lab_id AND r.order_id=p.order_id
+                    AND r.kind='return' AND r.status<>'canceled')
+                ORDER BY p.created_at DESC LIMIT 1",$scope)->fetch()?:null;
+        }
         $included=query($db,'SELECT anchor_order_id,amount FROM period_invoice_orders WHERE lab_id=? AND order_id=?',$scope)->fetch();
         $order['period_billed']=(bool)$included;
         $order['invoice_total']=$included?$included['amount']:
             query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
+        if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if (!$clinic) $order['tasks']=productionTasks($db,$user,$order['id']);
-            if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
             $states=query($db,"SELECT item_id,CASE
                 WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
                 WHEN bool_or(finished_at IS NULL AND reserved_quantity<required_quantity) THEN 'blocked'
@@ -102,6 +116,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='document-preview') {
         owner($user);
         $order = visibleOrder($db,$user,$params['id'] ?? null);
+        requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
         $snapshot = documentSnapshot($db,$order);
@@ -112,7 +127,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         owner($user);
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic FROM orders o
             JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=?
-            AND o.status IN ('ready','transferred','delivered','closed')
+            AND NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
             AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
             ORDER BY o.number DESC LIMIT 100",[$lab])->fetchAll();
     }
@@ -308,11 +323,15 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         return ['ok'=>true];
     }
     if ($action === 'new-order') return createOrder($db,$user,$data);
+    if ($action === 'warranty-report') return warrantyReport($db,$user,$data);
+    if ($action === 'warranty-decision') return warrantyDecision($db,$user,$data);
+    if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
     $order = visibleOrder($db,$user,$data['id'] ?? null);
     if ($action==='order-catalog') {
+        requireValue(!$order['warranty'],'Позиции переделки берутся из рекламации.',409);
         requireValue(in_array($order['status'],['new','waiting'],true),'Позиции фиксируются при приёмке.',409);
         $items = $data['items'] ?? null;
         $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=?',[$lab,$order['id']])->fetchColumn();
@@ -340,6 +359,16 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         requireValue(!$order['planned_production'] || !in_array($next,['modeling','production','quality','ready','transferred','delivered'],true),
             'Статус определяется по заданиям, контролю и доставке.',409);
+        if ($order['warranty']) {
+            requireValue(!in_array($next,['transferred','delivered'],true),'Завершите этап в заявке повторной доставки.',409);
+            if (in_array($next,['modeling','production','quality','ready'],true))
+                requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
+            if ($next==='ready') {
+                requireValue((bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
+                    'Зафиксируйте фактическую работу перед контролем качества.',409);
+                prepareDeliveryDraft($db,$order);
+            }
+        }
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
         if ($next==='accepted') buildProductionPlan($db,$user,$order);
         if ($next==='ready') prepareBilling($db,$order);
@@ -347,6 +376,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
             else finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
+            if ($next==='canceled') cancelPendingOrderVisits($db,$user,$order['id']);
             if ($next==='canceled'&&$order['planned_production']) {
                 $materials=query($db,'SELECT DISTINCT material_id FROM production_tasks WHERE lab_id=? AND order_id=? AND material_id IS NOT NULL',
                     [$lab,$order['id']])->fetchAll(PDO::FETCH_COLUMN);
@@ -356,9 +386,11 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         }
         addEvent($db,$user,$order['id'],$next);
     } elseif (in_array($action,['quote','order-price-override'],true)) {
+        requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
         requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);
+        if ($order['warranty']&&$action==='timer-start') requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
         if ($action==='timer-start') {
             query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id) VALUES (?,?,?)
@@ -368,6 +400,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         }
     } elseif ($action === 'operation') {
         requireValue(!$order['planned_production'],'Используйте производственные задания заказа.',409);
+        if ($order['warranty']) requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),
             'Операции добавляются после приёмки и до готовности.',409);
         $timer = null;
@@ -381,7 +414,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             $minutes = countValue($data['minutes'] ?? null,1440);
         }
         $rate = money($data['rate'] ?? null);
-        $included = ($data['included'] ?? false) === true;
+        $included = $order['warranty'] || ($data['included'] ?? false) === true;
         $total = (int)$order['total'] + ($included ? 0 : $minutes * $rate);
         requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
         $material = text($data,'material','Материал',36);
@@ -447,6 +480,7 @@ function createOrder(PDO $db, array $user, array $data): array {
 function issueDocument(PDO $db, array $order, array $data): array {
     $lab = $order['lab_id'];
     $kind = text($data,'kind','Тип документа',20,true);
+    requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
     requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
