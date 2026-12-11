@@ -122,6 +122,10 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
             [$lab,$order['clinic_id']])->fetch();
         $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
             'contact'=>implode(' · ',array_filter([$clinic['contact'],$clinic['phone']]))];
+        if ($order['branch_snapshot']) {
+            $branch=json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR);
+            $draft=['address'=>$branch['address'],'contact'=>branchContact($branch),'branch'=>$branch['name']];
+        }
         query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',[json_encode($draft,JSON_THROW_ON_ERROR),...$scope]);
         productionStatus($db,$user,$order,'ready');
         prepareBilling($db,$order);

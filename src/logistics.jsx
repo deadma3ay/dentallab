@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useState } from 'react'
 import { useMutation, useQuery } from './api'
+import { BranchChoice } from './branches'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -31,7 +32,7 @@ export function Logistics({ user, params, inline=false }) {
         <TableBody>{rows.map(row=>{
           const href = '#/logistics/'+row.id
           return <TableRow key={row.id}><TableCell>
-            <a className="table-link" href={href}>{kinds[row.kind]} · {row.clinic}</a>
+            <a className="table-link" href={href}>{[kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
           </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
             <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge></TableCell>
@@ -45,40 +46,52 @@ export function Logistics({ user, params, inline=false }) {
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
   const deliveryDraft = Boolean(!user.clinic_id&&order&&params.get('kind')==='delivery')
-  const sourceOrder = useQuery(deliveryDraft?'order':'session',deliveryDraft?{id:order}:{})
+  const sourceOrder = useQuery(order?'order':'session',order?{id:order}:{})
   const availableClinics = useQuery(user.clinic_id ? 'session' : 'clinics')
   const mutation = useMutation(csrf)
+  const [clinic,setClinic]=useState(user.clinic_id??'')
+  const [branch,setBranch]=useState(null)
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
-    <Result state={sourceOrder}>{source=><Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
+    <Result state={sourceOrder}>{source=>{
+      const point=source.branch??branch
+      return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
       <Card className="max-w-3xl shadow-none">
         <CardHeader><CardTitle>Параметры визита</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
-          mutation.send('logistics-new',{kind:'pickup',...fields(event.currentTarget),order_id:order??''},r=>{
+          mutation.send('logistics-new',{kind:'pickup',...fields(event.currentTarget),branch:point?.id,order_id:order??''},r=>{
             window.location.hash='/logistics/'+r.id
           })
         }}>
           <div className="form-grid">
             {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue={deliveryDraft?'delivery':'pickup'} />}
-            {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" options={clinics.map(c=>[c.id,c.name])} />}
+            {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
+              setClinic(value);setBranch(null)
+            }} options={clinics.map(c=>[c.id,c.name])} />}
+            {source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
+              <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} />}
           </div>
-          <Field label="Адрес" name="address" required maxLength={240} defaultValue={source.delivery_draft?.address} />
-          <Field label="Контакт на точке" name="contact" required maxLength={200} defaultValue={source.delivery_draft?.contact} />
+          <div className="space-y-4" key={point?.id??'manual'}>
+          <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
+            defaultValue={point?.address??source.delivery_draft?.address} />
+          <Field label="Контакт на точке" name="contact" required maxLength={200}
+            defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · '):source.delivery_draft?.contact} />
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Дата визита" name="visit_date" type="date" required />
-            <Field label="Время с" name="window_from" type="time" required />
-            <Field label="Время до" name="window_to" type="time" required />
+            <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
+            <Field label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
           </div>
           <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
-            <Textarea id="courier-comment" name="comment" maxLength={500} placeholder="Например, вход со двора" /></div>
+            <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
+          </div>
           <Problem>{mutation.error}</Problem>
           <Button type="submit" disabled={mutation.pending}>Создать заявку</Button>
         </form></CardContent>
       </Card>}
-    </Result>}</Result>
+    </Result>}}</Result>
   </>
 }
 
@@ -87,8 +100,10 @@ export function LogisticsItem({ id, csrf }) {
   const mutation=useMutation(csrf)
   const [next,setNext]=useState(null)
   return <Result state={result}>{row=><>
-    <Heading title={kinds[row.kind]} description={row.clinic + ' · ' + date(row.visit_date)} back="#/logistics">
+    <Heading title={kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
       <Badge variant="outline">{states[row.status]}</Badge>
+      {row.kind==='pickup'&&!row.order_id&&!['failed','canceled'].includes(row.status)&&<Button asChild>
+        <a href={'#/orders/new?pickup='+row.id}>Создать заказ</a></Button>}
     </Heading>
     <Card className="mb-4 shadow-none">
       <CardHeader><CardTitle>Визит</CardTitle></CardHeader>

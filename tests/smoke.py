@@ -387,16 +387,43 @@ def main():
 
     owner.request("clinic-billing",dict(id=clinic2,mode="monthly"))
     owner.request("production-template",dict(id=planned_item,steps=[dict(name="Контрольный этап",assignee="Техник Б",minutes=10)]))
-    period_order=owner.request("new-order",dict(draft,clinic=clinic2,items=[planned_line],source="physical"))["id"]
+    point=dict(clinic=clinic2,name="Филиал на Севере",address="Проверочный проспект, 14",contact="Регистратура",
+               phone="+7 900 000-00-01",opens_at="09:00",closes_at="12:00",courier_note="Вход со двора")
+    owner.request("clinic-branch",dict(point,closes_at="08:00"),expect=422)
+    north=owner.request("clinic-branch",point)["id"]
+    east=owner.request("clinic-branch",dict(point,name="Восточный филиал",address="Проверочная улица, 27"))["id"]
+    assert len(owner.request("clinic-branches",clinic=clinic2))==2
+    assert clinic_user.request("clinic-branches",clinic=clinic2)==[]
+    clinic_user.request("clinic-branch",point,expect=403)
+    period_data=dict(draft,clinic=clinic2,items=[planned_line],source="physical")
+    owner.request("new-order",period_data,expect=422)
+    owner.request("new-order",dict(period_data,clinic=clinic,branch=north),expect=404)
+    visit_data=dict(pickup,clinic=clinic2,order_id="",branch=east,contact="",comment="")
+    period_pickup=owner.request("logistics-new",visit_data)["id"]
+    visit=owner.request("logistics-item",id=period_pickup)
+    assert visit["address"]=="Проверочная улица, 27" and visit["contact"].startswith(point["contact"])
+    assert visit["comment"]==point["courier_note"]
+    other.request("new-order",dict(period_data,pickup=period_pickup),expect=404)
+    owner.request("new-order",dict(period_data,pickup=period_pickup,source="digital"),expect=409)
+    for status in ("scheduled","on_way","picked_up"):
+        owner.request("logistics-status",dict(id=period_pickup,status=status,courier="Тестовый курьер"))
+    period_order=owner.request("new-order",dict(period_data,pickup=period_pickup))["id"]
+    owner.request("new-order",dict(period_data,pickup=period_pickup),expect=409)
+    assert owner.request("logistics-item",id=period_pickup)["order_id"]==period_order
     owner.request("status",dict(id=period_order,status="accepted"))
     period_task=owner.request("order",id=period_order)["tasks"][0]["id"]
     finish=dict(order_id=period_order,id=period_task,minutes=12)
     owner.request("production-finish",finish,expect=409)
-    period_pickup=owner.request("logistics-new",dict(pickup,order_id=period_order))["id"]
-    for status in ("scheduled","on_way","picked_up","completed"):
-        owner.request("logistics-status",dict(id=period_pickup,status=status,courier="Тестовый курьер"))
+    owner.request("logistics-status",dict(id=period_pickup,status="completed"))
+    owner.request("clinic-branch",dict(point,id=east,address="Новый адрес"))
+    owner.request("clinic-branch-active",dict(id=east,clinic=clinic2,active=False))
+    owner.request("new-order",dict(period_data,branch=east),expect=404)
     owner.request("production-finish",finish)
     owner.request("production-quality",dict(order_id=period_order,checked=True))
+    assert owner.request("order",id=period_order)["delivery_draft"]["address"]==visit["address"]
+    owner.request("logistics-new",dict(visit_data,order_id=period_order,kind="delivery",branch=north),expect=409)
+    branch_delivery=owner.request("logistics-new",dict(visit_data,order_id=period_order,kind="delivery"))["id"]
+    assert owner.request("logistics-item",id=branch_delivery)["address"]==visit["address"]
     monthly=owner.request("billing-preparations")
     assert monthly[0]["order_id"]==period_order and monthly[0]["mode"]=="monthly" and len(monthly[0]["period"])==7
 
@@ -404,7 +431,7 @@ def main():
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: tenant boundaries, document revisions, procurement receipts, production tasks, technician access, stock allocation, delivery, replay")
+    print("OK: tenant boundaries, documents, procurement, production, technician access, stock allocation, clinic branches, pickup-to-order and delivery")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:

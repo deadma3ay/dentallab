@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
+import { BranchChoice } from './branches'
 import { CatalogPicker } from './catalog'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, rub, sourceLabels, statusLabels } from './ui'
 
@@ -140,11 +141,15 @@ export function Orders({ params, production=false }) {
   </>
 }
 
-export function NewOrder({ user, csrf }) {
+export function NewOrder({ user, csrf, params }) {
   const isOwner = user.role === 'owner'
+  const pickupId=params.get('pickup')
+  const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
   const clinics = useQuery(isOwner ? 'clinics' : 'session')
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
+  const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??'')
+  const [branch,setBranch]=useState(null)
   const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
@@ -165,24 +170,31 @@ export function NewOrder({ user, csrf }) {
         .filter(field => field !== 'price' || isOwner).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
-    const { clinic, title, source, priority, due_on, doctor, case_code } = form
-    mutation.send('new-order', { clinic, title, source, priority, due_on, doctor, case_code, items }, result => {
+    const { title, source, priority, due_on, doctor, case_code } = form
+    mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
+      source:pickupId?'physical':source, priority, due_on, doctor, case_code, items }, result => {
       window.location.hash = route(result.id)
     })
   }
   return <>
-    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back="#/orders" />
-    <Result state={clinics}>{data => isOwner && !data.length
+    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back={pickupId?'#/logistics/'+pickupId:'#/orders'} />
+    <Result state={pickup}>{visit=><Result state={clinics}>{data => isOwner && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form ref={formElement} onSubmit={submit} className="space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
-            {isOwner && <Choice required label="Клиника" name="clinic" options={data.map(clinic => [clinic.id,clinic.name])} />}
+            {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
+              {isOwner&&<Choice required label="Клиника" name="clinic" value={selectedClinic} onValueChange={value=>{
+                setSelectedClinic(value);setBranch(null)
+              }} options={data.map(clinic => [clinic.id,clinic.name])} />}
+              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} />
+            </>}
             <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
             <Field label="Срок" name="due_on" type="date" required />
-            <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />
+            {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
+              <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             <Field label="Врач" name="doctor" maxLength={100} />
             <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
@@ -213,6 +225,6 @@ export function NewOrder({ user, csrf }) {
           <Button type="submit" disabled={mutation.pending}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>
       </form>}
-    </Result>
+    </Result>}</Result>
   </>
 }

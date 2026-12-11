@@ -37,6 +37,7 @@ export function Clinics({ csrf }) {
           <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+            {text:'Филиалы',icon:Building2,href:'#/clinics/'+clinic.id},
             {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}},
           ]} /></TableCell>
         </TableRow>)}</TableBody>

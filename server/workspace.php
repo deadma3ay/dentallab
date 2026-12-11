@@ -23,6 +23,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='production-queue') return productionTasks($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
+    if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='technicians') {
         owner($user);
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
@@ -39,6 +40,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         $scope = [$lab,$order['id']];
+        $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
+        unset($order['branch_snapshot']);
         $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
@@ -262,6 +265,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['catalog-item','catalog-active'],true)) return catalogWrite($db,$user,$action,$data);
     if ($action==='production-template') return saveProductionTemplate($db,$user,$data);
     if ($action==='clinic-billing') return saveBillingMode($db,$user,$data);
+    if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
+    if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
     if ($action==='invite-technician') {
         owner($user);
         return ['token'=>newToken($db,$lab,null,true)];
@@ -396,10 +401,17 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
 
 function createOrder(PDO $db, array $user, array $data): array {
     $lab = $user['lab_id'];
-    $clinic = $user['clinic_id'] ?? id($data['clinic'] ?? null);
+    $pickup=($data['pickup']??'')===''?null:logisticsRecord($db,$user,id($data['pickup']));
+    if ($pickup) {
+        requireValue($pickup['kind']==='pickup'&&!$pickup['order_id']&&!in_array($pickup['status'],['failed','canceled'],true),
+            'Эта заявка недоступна для нового заказа.',409);
+    }
+    $clinic = $user['clinic_id'] ?? ($pickup['clinic_id']??id($data['clinic']??null));
     requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
         'Клиника не найдена.',404);
     $source = text($data,'source','Источник',20,true);
+    requireValue(!$pickup||$source==='physical','Создайте физический заказ из заявки на забор.',409);
+    $branch=$pickup?$pickup['branch']:selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
     $priority = text($data,'priority','Приоритет',20,true);
     requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),
         'Выберите источник и приоритет.');
@@ -418,9 +430,11 @@ function createOrder(PDO $db, array $user, array $data): array {
     }
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
-    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor,case_code,source,priority,total)
-        VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
-            text($data,'doctor','Врач',100),text($data,'case_code','Код случая',48),$source,$priority,$total])->fetchColumn();
+    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor,case_code,source,priority,total,branch_snapshot)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
+            text($data,'doctor','Врач',100),text($data,'case_code','Код случая',48),$source,$priority,$total,
+            $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
+    if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     foreach ($lines as $line) {
         insertOrderLine($db,$lab,$order,$line);
     }

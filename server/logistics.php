@@ -23,6 +23,8 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id WHERE r.lab_id=? AND r.id=? $filter",
         $params)->fetch();
     requireValue((bool)$record,'Заявка не найдена.',404);
+    $record['branch']=$record['branch_snapshot']?json_decode($record['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
+    unset($record['branch_snapshot']);
     return $record;
 }
 
@@ -46,7 +48,7 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $filter .= ' AND r.order_id=?';
         $values[] = $order['id'];
     }
-    return query($db,"SELECT r.*,c.name AS clinic,o.number AS order_number FROM logistics_requests r
+    return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
@@ -60,6 +62,14 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $order = $orderId ? visibleOrder($db,$user,$orderId) : null;
         $clinic = $user['clinic_id'] ?? ($order['clinic_id'] ?? id($data['clinic'] ?? null));
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);
+        $snapshot=$order['branch_snapshot']??null;
+        if ($snapshot) {
+            $branch=json_decode($snapshot,true,8,JSON_THROW_ON_ERROR);
+            requireValue(($data['branch']??'')===''||$data['branch']===$branch['id'],'У заказа уже указан филиал.',409);
+        } else {
+            $branch=selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
+            $snapshot=$branch?json_encode($branch,JSON_THROW_ON_ERROR):null;
+        }
         $kind = text($data,'kind','Тип заявки',20,true);
         requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
@@ -75,10 +85,17 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $to = text($data,'window_to','Время до',5,true);
         $time = '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D';
         requireValue(preg_match($time,$from)===1 && preg_match($time,$to)===1 && $to>$from,'Укажите корректное окно визита.');
+        $address=$branch['address']??text($data,'address','Адрес',240,true);
+        $contact=text($data,'contact','Контакт',200);
+        if ($contact==='') $contact=$branch?branchContact($branch):'';
+        requireValue($contact!=='','Укажите контакт на точке.');
+        $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
-        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment)
-            VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,text($data,'address','Адрес',240,true),
-                text($data,'contact','Контакт',200,true),$visit,$from,$to,text($data,'comment','Комментарий для курьера',500)])->fetchColumn();
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
+                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot])->fetchColumn();
+        if ($orderId&&$snapshot&&!$order['branch_snapshot'])
+            query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($orderId&&$kind==='delivery'&&$order['planned_production'])
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
     } else {

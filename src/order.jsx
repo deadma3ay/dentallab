@@ -62,7 +62,8 @@ export function Order({ id, params, user, csrf }) {
       </TabsList>
       <TabsContent value="main">
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
-          {[['Клиника',order.clinic],['Срок',date(order.due_on)],['Врач',order.doctor || '—'],['Код случая',order.case_code || '—'],
+          {[['Клиника',order.clinic],...(order.branch?[['Филиал',order.branch.name+' · '+order.branch.address]]:[]),
+            ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],['Код случая',order.case_code || '—'],
             ['Исходные данные',sourceLabels[order.source]],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
             <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd></div>)}
         </dl>

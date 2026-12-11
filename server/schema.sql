@@ -433,3 +433,22 @@ CREATE TABLE IF NOT EXISTS billing_preparations (
     FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
     PRIMARY KEY (lab_id,order_id)
 );
+CREATE TABLE IF NOT EXISTS clinic_branches (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    name text NOT NULL,
+    address text NOT NULL,
+    contact text NOT NULL DEFAULT '',
+    phone text NOT NULL DEFAULT '',
+    opens_at time,
+    closes_at time,
+    courier_note text NOT NULL DEFAULT '',
+    active boolean NOT NULL DEFAULT true,
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    UNIQUE (lab_id,clinic_id,id),
+    CHECK ((opens_at IS NULL AND closes_at IS NULL) OR
+        (opens_at IS NOT NULL AND closes_at IS NOT NULL AND opens_at<closes_at))
+);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;

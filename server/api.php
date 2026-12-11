@@ -11,6 +11,7 @@ require __DIR__ . '/document-edit.php';
 require __DIR__ . '/procurement.php';
 require __DIR__ . '/production.php';
 require __DIR__ . '/billing.php';
+require __DIR__ . '/branches.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 dentalHttps();

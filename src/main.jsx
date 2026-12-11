@@ -18,6 +18,7 @@ import { DocumentEditor } from './document-editor'
 import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
+import { ClinicBranches } from './branches'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
@@ -131,7 +132,7 @@ function Workspace({ session, route, refresh }) {
   if (technician) {
     page=<ProductionQueue technician csrf={csrf} />
   } else if (section==='orders') {
-    if (id==='new') page=<NewOrder user={user} csrf={csrf} />
+    if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
@@ -139,7 +140,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='clinics' && owner) {
-    page=<Clinics csrf={csrf} />
+    page=id?<ClinicBranches id={id} csrf={csrf} />:<Clinics csrf={csrf} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {
