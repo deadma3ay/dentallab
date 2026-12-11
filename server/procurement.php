@@ -2,8 +2,10 @@
 declare(strict_types=1);
 
 function procurementRead(PDO $db,array $user,string $action,array $params): array {
-    owner($user);
+    supplyAccess($user,'purchaser','storekeeper');
     $lab=$user['lab_id'];
+    $receiving=$user['role']==='storekeeper';
+    if (in_array($action,['suppliers','supplier'],true)) supplyAccess($user,'purchaser');
     if ($action==='suppliers') {
         return query($db,'SELECT id,name,legal_name,inn,email,phone,contact,auto_email FROM suppliers WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
     }
@@ -11,8 +13,14 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         return procurementSupplier($db,$lab,id($params['id']??null));
     }
     if ($action==='purchase-workspace') {
+        $batches=$receiving
+            ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches
+                WHERE lab_id=? AND status IN ('paid','partial','received') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
+            : query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
+                LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
+                WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100',[$lab])->fetchAll();
         return [
-            'alerts'=>query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
+            'alerts'=>$receiving?[]:query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
                 - CASE WHEN m.block_expired THEN '.STOCK_EXPIRED_QUANTITY.' ELSE 0 END AS available,a.opened_at,
                 COALESCE((SELECT sum(t.required_quantity-t.reserved_quantity) FROM production_tasks t
                     JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
@@ -20,10 +28,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                     AND o.status IN (\'accepted\',\'modeling\',\'production\',\'quality\')),0) AS production_deficit
                 FROM stock_alerts a JOIN materials m ON m.lab_id=a.lab_id AND m.id=a.material_id
                 WHERE a.lab_id=? AND a.resolved_at IS NULL ORDER BY a.opened_at DESC LIMIT 100',[$lab])->fetchAll(),
-            'batches'=>query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
-                LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
-                WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100',[$lab])->fetchAll(),
-            'mail_issues'=>query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at
+            'batches'=>$batches,
+            'mail_issues'=>$receiving?[]:query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at
                 FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
                 WHERE pm.lab_id=? AND b.status='prepared' AND (pm.state='failed'
                     OR (pm.state='sending' AND pm.handled_at<now()-interval '15 minutes'))
@@ -31,8 +37,9 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         ];
     }
     $batch=procurementBatch($db,$lab,id($params['id']??null));
+    if ($receiving) requireValue(in_array($batch['status'],['paid','partial','received'],true),'Поставка ещё не передана на приёмку.',404);
     $batch['items']=purchaseLines($db,$lab,$batch['id']);
-    $batch['waiting_orders']=query($db,"SELECT o.id,o.number,o.title,m.name,m.unit,
+    $batch['waiting_orders']=query($db,"SELECT o.id,o.number,o.title,m.id AS material_id,m.name,m.unit,
         sum(t.required_quantity-t.reserved_quantity) AS missing
         FROM purchase_orders p JOIN production_tasks t ON t.lab_id=p.lab_id AND t.material_id=p.material_id
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
@@ -43,6 +50,12 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     $batch['receipts']=query($db,'SELECT id,lines,note,created_at FROM purchase_receipts
         WHERE lab_id=? AND batch_id=? ORDER BY created_at DESC,id',[$lab,$batch['id']])->fetchAll();
     foreach($batch['receipts'] as &$receipt) $receipt['lines']=json_decode($receipt['lines'],true,16,JSON_THROW_ON_ERROR);
+    if ($user['role']!=='owner') {
+        foreach (array_keys($batch['waiting_orders']) as $index) {
+            unset($batch['waiting_orders'][$index]['id'],$batch['waiting_orders'][$index]['title']);
+        }
+    }
+    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts']));
     [$batch['subject'],$batch['message']]=purchaseLetter($batch,$batch['items']);
     $batch['discrepancy']=purchaseDiscrepancy($batch,$batch['items']);
     $batch['mail_ready']=purchaseMailSender()!==null;
@@ -65,7 +78,7 @@ function procurementBatch(PDO $db,string $lab,string $id): array {
 }
 
 function purchasePdfSource(PDO $db,array $user,array $params): array {
-    owner($user);
+    supplyAccess($user,'purchaser');
     $batch=procurementBatch($db,$user['lab_id'],id($params['id']??null));
     $batch['parties']=$batch['party_snapshot']===null
         ? ['supplier'=>['name'=>$batch['supplier_name'],'email'=>$batch['recipient']]]
@@ -189,7 +202,12 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
 }
 
 function procurementWrite(PDO $db,array $user,string $action,array $data): array {
-    owner($user);
+    $roles=match($action) {
+        'purchase-paid','supplier-auto'=>[],
+        'purchase-check'=>['storekeeper'],
+        default=>['purchaser'],
+    };
+    supplyAccess($user,...$roles);
     $lab=$user['lab_id'];
     if ($action==='supplier') return saveParty($db,$user,'supplier',$data);
     if ($action==='supplier-auto') {
@@ -205,12 +223,19 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         $supplier=procurementSupplier($db,$lab,id($data['supplier_id']??null));
         $material=stockMaterial($db,$lab,id($data['material_id']??null));
         $preferred=($data['preferred']??false)===true;
-        if ($preferred) query($db,'UPDATE supplier_materials SET preferred=false WHERE lab_id=? AND material_id=?',[$lab,$material['id']]);
+        $isOwner=$user['role']==='owner';
+        $limit=$isOwner?milliQuantity($data['auto_limit']??'0',true):0;
+        if ($preferred) query($db,'UPDATE supplier_materials SET preferred=false
+            WHERE lab_id=? AND material_id=? AND supplier_id<>? AND preferred',[$lab,$material['id'],$supplier['id']]);
         query($db,'INSERT INTO supplier_materials(lab_id,material_id,supplier_id,supplier_sku,unit_price,preferred,auto_limit)
             VALUES (?,?,?,?,?,?,?) ON CONFLICT(lab_id,material_id,supplier_id) DO UPDATE SET
-            supplier_sku=excluded.supplier_sku,unit_price=excluded.unit_price,preferred=excluded.preferred,auto_limit=excluded.auto_limit',
+            supplier_sku=excluded.supplier_sku,unit_price=excluded.unit_price,preferred=excluded.preferred,
+            auto_limit=CASE WHEN ?::boolean THEN excluded.auto_limit
+                WHEN (supplier_materials.supplier_sku,supplier_materials.unit_price,supplier_materials.preferred)
+                    IS NOT DISTINCT FROM (excluded.supplier_sku,excluded.unit_price,excluded.preferred) THEN supplier_materials.auto_limit
+                ELSE 0 END',
             [$lab,$material['id'],$supplier['id'],text($data,'supplier_sku','Артикул поставщика',64,true),
-                money($data['unit_price']??null),$preferred?'true':'false',milliQuantity($data['auto_limit']??'0',true)]);
+                money($data['unit_price']??null),$preferred?'true':'false',$limit,$isOwner?'true':'false']);
         return ['ok'=>true];
     }
     if ($action==='purchase-prepare') {
@@ -248,6 +273,7 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         requireValue($date!==null,'Укажите дату оплаты.');
         query($db,"UPDATE purchase_batches SET status='paid',paid_on=?,payment_reference=? WHERE lab_id=? AND id=?",
             [$date,text($data,'payment_reference','Номер платежа',100,true),$lab,$id]);
+        notify($db,$lab,'purchase_paid','purchase-paid:'.$id,'purchase',$id,'storekeepers');
     } elseif ($action==='purchase-check') {
         return checkPurchaseReceipt($db,$user,$batch,$data);
     } elseif ($action==='purchase-cancel') {
@@ -299,6 +325,9 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);
     $receipt=query($db,'INSERT INTO purchase_receipts(lab_id,batch_id,author_id,lines,note) VALUES (?,?,?,?,?) RETURNING id',
         [$lab,$batch['id'],$user['id'],json_encode($verified,JSON_THROW_ON_ERROR),text($data,'note','Комментарий к приёмке',500)])->fetchColumn();
-    if (!$complete) notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id']);
+    if (!$complete) {
+        notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id']);
+        notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id'],'purchasers');
+    }
     return ['id'=>$batch['id'],'receipt'=>$receipt];
 }

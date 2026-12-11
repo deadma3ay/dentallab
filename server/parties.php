@@ -42,7 +42,8 @@ function partyValues(array $data,string $kind): array {
 }
 
 function saveParty(PDO $db,array $user,string $kind,array $data): array {
-    owner($user);
+    if ($kind==='supplier') supplyAccess($user,'purchaser');
+    else owner($user);
     $lab = $user['lab_id'];
     $isLab = $kind==='lab';
     $table = match($kind) { 'lab'=>'labs','supplier'=>'suppliers',default=>'clinics' };

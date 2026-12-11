@@ -22,7 +22,7 @@ function stockAuditHistory(PDO $db,array $scope): array {
 }
 
 function stockLotAudit(PDO $db,array $user,array $data): array {
-    owner($user);
+    supplyAccess($user,'storekeeper');
     $lab=$user['lab_id'];
     $material=id($data['material']??null);
     $row=stockMaterial($db,$lab,$material);

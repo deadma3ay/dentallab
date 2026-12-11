@@ -93,6 +93,7 @@ try {
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
+        supplyRoute($user,$method,$action);
         if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
             'Раздел недоступен технику.',403);
         if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
@@ -117,6 +118,7 @@ try {
         } else {
             $user = account($db);
             session_write_close();
+            supplyRoute($user,$method,$action);
             $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
             if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish'],true),
                 'Действие недоступно технику.',403);

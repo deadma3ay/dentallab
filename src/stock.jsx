@@ -24,14 +24,31 @@ const purchaseStates={draft:'Черновик',ordered:'Подтверждена
 const available = row => Math.max(0,Number(row.stock)-row.reserved-(row.block_expired?row.expired_quantity:0))
 const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
 
-export function Stock({ csrf }) {
+export function Stock({ csrf,role='owner' }) {
   const result=useQuery('stock')
+  return <>
+    <Heading title="Склад" description="Материалы, доступный остаток и резерв">
+      {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
+    </Heading>
+    <section className="panel" aria-label="Остатки">
+      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
+        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>На складе</TableHead><TableHead>В резерве</TableHead><TableHead>Доступно</TableHead><TableHead>Минимум</TableHead></TableRow></TableHeader>
+        <TableBody>{rows.map(row=><TableRow key={row.id}>
+          <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a><div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
+          <TableCell>{quantity(row.stock)} {row.unit}</TableCell><TableCell>{quantity(row.reserved)} {row.unit}</TableCell>
+          <TableCell>{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
+          <TableCell>{quantity(row.minimum)} {row.unit}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
+    </section>
+  </>
+}
+
+function NewMaterial({ csrf }) {
   const units=useQuery('stock-units')
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
-  return <>
-    <Heading title="Склад" description="Материалы, доступный остаток и резерв">
-      <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
+  return <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
         <DialogTrigger asChild><Button size="lg"><Plus />Добавить материал</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>Новый материал</DialogTitle><DialogDescription>Укажите единицу учёта и пороги пополнения.</DialogDescription></DialogHeader>
@@ -53,30 +70,18 @@ export function Stock({ csrf }) {
               <Button type="submit" disabled={mutation.pending}>Сохранить</Button></DialogFooter>
           </form>}</Result>
         </DialogContent>
-      </Dialog>
-    </Heading>
-    <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>На складе</TableHead><TableHead>В резерве</TableHead><TableHead>Доступно</TableHead><TableHead>Минимум</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map(row=><TableRow key={row.id}>
-          <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a><div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
-          <TableCell>{quantity(row.stock)} {row.unit}</TableCell><TableCell>{quantity(row.reserved)} {row.unit}</TableCell>
-          <TableCell>{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
-          <TableCell>{quantity(row.minimum)} {row.unit}</TableCell>
-        </TableRow>)}</TableBody>
-      </Table>:<Empty icon={Boxes} title="Склад пока пуст" message="Создайте материал и зарегистрируйте первый приход." />}</Result>
-    </section>
-  </>
+  </Dialog>
 }
 
-export function Material({ id, csrf }) {
+export function Material({ id, csrf,role='owner' }) {
   const result=useQuery('material',{id})
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   const [operation,setOperation]=useState(null)
+  const canReceive=role!=='purchaser'
   return <Result state={result}>{row=><>
     <Heading title={row.name} description={'SKU ' + row.sku + ' · Единица учёта: ' + row.unit} back="#/stock">
-      <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
+      {canReceive&&<Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
         <DialogTrigger asChild><Button size="lg"><Plus />Зарегистрировать приход</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>Приход материала</DialogTitle><DialogDescription>{row.name} · {row.unit}</DialogDescription></DialogHeader>
@@ -91,19 +96,19 @@ export function Material({ id, csrf }) {
             <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить приход</Button></DialogFooter>
           </form>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </Heading>
     <Card className="mb-4 shadow-none"><CardContent className="grid gap-4 sm:grid-cols-3">
       {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',available(row)]].map(([label,value])=>
         <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{quantity(value)} {row.unit}</p></div>)}
     </CardContent></Card>
-    <section className="panel mb-4">
+    {canReceive&&<><section className="panel mb-4">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
         <h2 className="font-[650]">Партии</h2>
-        <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
+        {role==='owner'&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
           mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
           {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
-        </Button>
+        </Button>}
       </div>
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
       {row.lots.length?<Table className="min-w-[670px]" aria-label="Партии материала">
@@ -131,7 +136,8 @@ export function Material({ id, csrf }) {
           <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
           <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}</TableCell>
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
-            <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:'—'}</TableCell>
+            <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
+            item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
           <TableCell className="whitespace-normal">{item.note || '—'}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
@@ -142,8 +148,8 @@ export function Material({ id, csrf }) {
     </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
     {operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
-      close={()=>setOperation(null)} refresh={result.refresh} />}
-    <MaterialVendors material={row} csrf={csrf} refresh={result.refresh} />
+      close={()=>setOperation(null)} refresh={result.refresh} />}</>}
+    {role!=='storekeeper'&&<MaterialVendors material={row} csrf={csrf} refresh={result.refresh} role={role} />}
   </>}</Result>
 }
 
@@ -237,15 +243,16 @@ export function Reserve({ order, csrf, refresh }) {
   </div>
 }
 
-export function Purchases({ csrf }) {
+export function Purchases({ csrf,role='owner' }) {
   const result=useQuery('purchases')
   const mutation=useMutation(csrf)
   const [selected,select]=useState(null)
+  const receiving=role==='storekeeper'
   return <>
-    <Heading title="Закупки" description="Пополнение по минимальному остатку и приёмка поставок" />
-    <ProcurementOverview />
+    <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Пополнение по минимальному остатку и приёмка поставок'} />
+    <ProcurementOverview role={role} />
     <section className="panel" aria-label="Закупочные заявки">
-      <h2 className="px-5 py-3 font-[650]">Черновики по материалам</h2>
+      <h2 className="px-5 py-3 font-[650]">{receiving?'Поставки по отдельным материалам':'Черновики по материалам'}</h2>
       <Result state={result}>{rows=>rows.length?<Table className="min-w-[630px]">
         <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
@@ -255,9 +262,9 @@ export function Purchases({ csrf }) {
           <TableCell className="text-right">{row.status==='draft'&&(row.supplier_id?
             <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}>Сформировать лист</Button>
             : <Button size="sm" variant="outline" asChild><a href={'#/stock/'+row.material_id}>Назначить поставщика</a></Button>)}
-            {row.status==='ordered'&&<Button size="sm" variant="outline" onClick={()=>{mutation.setError('');select(row)}}>Принять поставку</Button>}</TableCell>
+            {role!=='purchaser'&&row.status==='ordered'&&<Button size="sm" variant="outline" onClick={()=>{mutation.setError('');select(row)}}>Принять поставку</Button>}</TableCell>
         </TableRow>)}</TableBody>
-      </Table>:<Empty icon={ShoppingCart} title="Закупок пока нет" message="Черновик появится, когда доступный остаток опустится ниже минимума." />}</Result>
+      </Table>:<Empty icon={ShoppingCart} title={receiving?'Подтверждённых поставок пока нет':'Закупок пока нет'} />}</Result>
     </section>
     {selected===null&&<Problem>{mutation.error}</Problem>}
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>

@@ -49,7 +49,10 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     if ($available < (int)$row['minimum']) {
         $alert=query($db,'INSERT INTO stock_alerts(lab_id,material_id) VALUES (?,?)
             ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING RETURNING id',[$lab,$material])->fetchColumn();
-        if ($alert) notify($db,$lab,'stock','stock:'.$alert,'material',$material);
+        if ($alert) {
+            notify($db,$lab,'stock','stock:'.$alert,'material',$material);
+            notify($db,$lab,'stock','stock:'.$alert,'material',$material,'purchasers');
+        }
     } else {
         query($db,'UPDATE stock_alerts SET resolved_at=now() WHERE lab_id=? AND material_id=? AND resolved_at IS NULL',[$lab,$material]);
     }
@@ -107,7 +110,7 @@ function releaseOrderStock(PDO $db, array $user, string $order): void {
 }
 
 function stockRead(PDO $db, array $user, string $action, array $params): array {
-    owner($user);
+    supplyAccess($user,'storekeeper','purchaser');
     $lab = $user['lab_id'];
     if ($action==='stock-units') {
         return array_map(static fn(string $unit, string $label): array => [$unit,$label],
@@ -117,13 +120,18 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         return query($db,'SELECT m.*,'.STOCK_EXPIRED_QUANTITY.' AS expired_quantity FROM materials m WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
     }
     if ($action==='purchases') {
-        return query($db,'SELECT p.*,m.name AS material,m.sku,m.unit,s.id AS supplier_id,s.name AS preferred_supplier
+        $filter=$user['role']==='storekeeper'?" AND p.status='ordered'":'';
+        return query($db,"SELECT p.*,m.name AS material,m.sku,m.unit,s.id AS supplier_id,s.name AS preferred_supplier
             FROM purchase_orders p JOIN materials m ON p.lab_id=m.lab_id AND p.material_id=m.id
             LEFT JOIN supplier_materials sm ON sm.lab_id=m.lab_id AND sm.material_id=m.id AND sm.preferred
             LEFT JOIN suppliers s ON s.id=sm.supplier_id AND s.lab_id=sm.lab_id
-            WHERE p.lab_id=? AND p.batch_id IS NULL ORDER BY p.created_at DESC,p.id DESC LIMIT 100',[$lab])->fetchAll();
+            WHERE p.lab_id=? AND p.batch_id IS NULL $filter ORDER BY p.created_at DESC,p.id DESC LIMIT 100",[$lab])->fetchAll();
     }
     $material = stockMaterial($db,$lab,id($params['id']??null));
+    $material['suppliers']=query($db,'SELECT sm.supplier_id,s.name,sm.supplier_sku,sm.unit_price,sm.preferred,sm.auto_limit
+        FROM supplier_materials sm JOIN suppliers s ON s.lab_id=sm.lab_id AND s.id=sm.supplier_id
+        WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
+    if ($user['role']==='purchaser') return $material;
     $material['movements'] = query($db,'SELECT s.id,s.kind,s.quantity,s.note,s.created_at,s.order_id,
         o.number AS order_number,o.title AS order_title,c.name AS clinic,u.name AS author,
         COALESCE(a.lots,\'[]\'::jsonb) AS lots
@@ -135,7 +143,10 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
             FROM stock_movement_lots a JOIN stock_lots l ON l.lab_id=a.lab_id AND l.material_id=a.material_id AND l.id=a.lot_id
             WHERE a.lab_id=s.lab_id AND a.material_id=s.material_id AND a.movement_id=s.id) a ON true
         WHERE s.lab_id=? AND s.material_id=? ORDER BY s.id DESC LIMIT 100',[$lab,$material['id']])->fetchAll();
-    foreach($material['movements'] as &$movement) $movement['lots']=json_decode($movement['lots'],true,8,JSON_THROW_ON_ERROR);
+    foreach($material['movements'] as &$movement) {
+        $movement['lots']=json_decode($movement['lots'],true,8,JSON_THROW_ON_ERROR);
+        if ($user['role']==='storekeeper') unset($movement['order_id'],$movement['order_title']);
+    }
     unset($movement);
     $material['lots']=query($db,"SELECT l.id,l.batch_id,l.label,l.expires_on,l.unit_cost,l.quantity,l.remaining,l.received_at,l.opening_balance,
         l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired,b.supplier_id,s.name AS supplier
@@ -144,14 +155,15 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         WHERE l.lab_id=? AND l.material_id=? ORDER BY (l.remaining>0) DESC,l.received_at DESC,l.id DESC LIMIT 100",
         [$lab,$material['id']])->fetchAll();
     $material['lot_audits']=stockAuditHistory($db,[$lab,$material['id']]);
-    $material['suppliers']=query($db,'SELECT sm.supplier_id,s.name,sm.supplier_sku,sm.unit_price,sm.preferred,sm.auto_limit
-        FROM supplier_materials sm JOIN suppliers s ON s.lab_id=sm.lab_id AND s.id=sm.supplier_id
-        WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
     return $material;
 }
 
 function stockWrite(PDO $db, array $user, string $action, array $data): array {
-    owner($user);
+    $roles=match($action) {
+        'material','stock-receipt','purchase-receive'=>['storekeeper'],
+        default=>[],
+    };
+    supplyAccess($user,...$roles);
     $lab = $user['lab_id'];
     if ($action==='stock-expiry-policy') {
         requireValue(is_bool($data['block_expired']??null),'Укажите, можно ли использовать просроченные партии.');

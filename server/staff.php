@@ -1,36 +1,48 @@
 <?php
 declare(strict_types=1);
 
-function accountingStaff(PDO $db,array $user): array {
+const OFFICE_ROLES=['accountant','storekeeper','purchaser'];
+const INVITATION_ROLE="COALESCE(staff_role,CASE WHEN accountant_email IS NOT NULL THEN 'accountant' END)";
+
+function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     owner($user);
-    $scope=[$user['lab_id']];
+    $role=$accountingOnly?'accountant':null;
     return [
-        'accounts'=>query($db,"SELECT id,name,email,disabled_at FROM users WHERE lab_id=? AND role='accountant' ORDER BY name,id",$scope)->fetchAll(),
-        'invitations'=>query($db,'SELECT invitation_id AS id,accountant_email AS email,expires_at FROM invitations
-            WHERE lab_id=? AND accountant_email IS NOT NULL AND used_at IS NULL AND expires_at>now()
-            ORDER BY expires_at DESC,invitation_id',$scope)->fetchAll(),
+        'accounts'=>query($db,"SELECT id,name,email,role,disabled_at FROM users WHERE lab_id=?
+            AND role IN ('accountant','storekeeper','purchaser') AND (?::text IS NULL OR role=?) ORDER BY name,id",
+            [$user['lab_id'],$role,$role])->fetchAll(),
+        'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
+            expires_at FROM invitations WHERE lab_id=? AND COALESCE(staff_email,accountant_email) IS NOT NULL
+            AND used_at IS NULL AND expires_at>now() AND (?::text IS NULL OR '.INVITATION_ROLE.'=?)
+            ORDER BY expires_at DESC,invitation_id',[$user['lab_id'],$role,$role])->fetchAll(),
     ];
 }
 
-function accountingAccessWrite(PDO $db,array $user,string $action,array $data): array {
+function officeAccessWrite(PDO $db,array $user,string $action,array $data): array {
     owner($user);
     $lab=$user['lab_id'];
-    if ($action==='invite-accountant') {
-        $email=strtolower(text($data,'email','Почта бухгалтера',254,true));
+    $accountingOnly=str_contains($action,'accountant');
+    $role=$accountingOnly?'accountant':null;
+    if (in_array($action,['invite-staff','invite-accountant'],true)) {
+        $role??=text($data,'role','Роль',15,true);
+        requireValue(in_array($role,OFFICE_ROLES,true),'Выберите роль сотрудника.');
+        $email=strtolower(text($data,'email','Почта сотрудника',254,true));
         requireValue(filter_var($email,FILTER_VALIDATE_EMAIL)!==false,'Проверьте электронную почту.');
         requireValue(!query($db,'SELECT 1 FROM users WHERE lab_id=? AND email=?',[$lab,$email])->fetchColumn(),
             'Этот адрес уже используется в лаборатории.',409);
-        query($db,'UPDATE invitations SET expires_at=now() WHERE lab_id=? AND accountant_email=?
+        query($db,'UPDATE invitations SET expires_at=now() WHERE lab_id=? AND COALESCE(staff_email,accountant_email)=?
             AND used_at IS NULL AND expires_at>now()',[$lab,$email]);
         $token=bin2hex(random_bytes(24));
-        query($db,'INSERT INTO invitations(token_hash,lab_id,accountant_email) VALUES (?,?,?)',[hash('sha256',$token),$lab,$email]);
+        query($db,'INSERT INTO invitations(token_hash,lab_id,staff_email,staff_role) VALUES (?,?,?,?)',
+            [hash('sha256',$token),$lab,$email,$role]);
         return ['token'=>$token];
     }
 
     $id=id($data['id']??null);
-    if ($action==='accountant-invite-revoke') {
+    if (in_array($action,['staff-invite-revoke','accountant-invite-revoke'],true)) {
         $found=query($db,'UPDATE invitations SET expires_at=now() WHERE lab_id=? AND invitation_id=?
-            AND accountant_email IS NOT NULL AND used_at IS NULL AND expires_at>now() RETURNING invitation_id',[$lab,$id])->fetchColumn();
+            AND COALESCE(staff_email,accountant_email) IS NOT NULL AND used_at IS NULL AND expires_at>now()
+            AND (?::text IS NULL OR '.INVITATION_ROLE.'=?) RETURNING invitation_id',[$lab,$id,$role,$role])->fetchColumn();
         requireValue((bool)$found,'Активное приглашение не найдено.',404);
         return ['id'=>$id];
     }
@@ -39,7 +51,22 @@ function accountingAccessWrite(PDO $db,array $user,string $action,array $data): 
     requireValue(is_bool($enabled),'Укажите доступ сотрудника.');
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
-        WHERE lab_id=? AND id=? AND role='accountant' RETURNING id",[$enabled?'true':'false',$enabled?'true':'false',$lab,$id])->fetchColumn();
-    requireValue((bool)$found,'Бухгалтер не найден.',404);
+        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser') AND (?::text IS NULL OR role=?) RETURNING id",
+        [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
+    requireValue((bool)$found,'Сотрудник не найден.',404);
     return ['id'=>$id];
+}
+
+function supplyRoute(array $user,string $method,string $action): void {
+    $shared=['stock','material','purchases','purchase-workspace','purchase-batch','notifications'];
+    $notifications=['notification-read','notification-read-all','notification-settings'];
+    $allowed=match ([$user['role'],$method]) {
+        ['storekeeper','GET']=>[...$shared,'stock-units'],
+        ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','purchase-receive','purchase-check'],
+        ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf'],
+        ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-mail-queue',
+            'purchase-mail-reconcile','purchase-sent','supplier-invoice','purchase-cancel'],
+        default=>null,
+    };
+    if ($allowed!==null) requireValue(in_array($action,$allowed,true),'Действие недоступно для вашей роли.',403);
 }

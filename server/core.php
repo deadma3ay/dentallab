@@ -136,15 +136,15 @@ function access(PDO $db, string $action, array $data): array {
     $db->beginTransaction();
     try {
         $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
-            AND expires_at>now() AND (accountant_email IS NULL OR accountant_email=?)
-            RETURNING lab_id,clinic_id,technician,courier,accountant_email', [hash('sha256',$token),$email])->fetch();
+            AND expires_at>now() AND (COALESCE(staff_email,accountant_email) IS NULL OR COALESCE(staff_email,accountant_email)=?)
+            RETURNING lab_id,clinic_id,technician,courier,accountant_email,staff_role', [hash('sha256',$token),$email])->fetch();
         requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
         $lab = $invite['lab_id'];
         if ($lab === null) {
             $lab = query($db, 'INSERT INTO labs(name) VALUES (?) RETURNING id',
                 [text($data,'lab','Название лаборатории',100,true)])->fetchColumn();
         }
-        $role=match(true) {
+        $role=$invite['staff_role']??match(true) {
             $invite['accountant_email']!==null=>'accountant',
             $invite['courier']=>'courier',
             $invite['technician']=>'technician',
@@ -169,6 +169,10 @@ function owner(array $user): void {
 
 function financeAccess(array $user): void {
     requireValue(in_array($user['role'],['owner','accountant'],true),'Раздел доступен владельцу и бухгалтеру.',403);
+}
+
+function supplyAccess(array $user,string ...$roles): void {
+    requireValue(in_array($user['role'],['owner',...$roles],true),'Действие недоступно для вашей роли.',403);
 }
 
 function clinicScope(PDO $db,array $user,mixed $requested): array {

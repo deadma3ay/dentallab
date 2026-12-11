@@ -33,7 +33,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
-    if ($action==='accounting-staff') return accountingStaff($db,$user);
+    if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
     if ($action==='finance-clinics') {
         financeAccess($user);
         return query($db,'SELECT id,name FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
@@ -339,7 +339,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     try {
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
-        if ($user['role']==='accountant') account($db);
+        if (in_array($user['role'],OFFICE_ROLES,true)) account($db);
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
@@ -347,7 +347,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant'],true)) {
+            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant','invite-staff'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -403,8 +403,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
-    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access'],true))
-        return accountingAccessWrite($db,$user,$action,$data);
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access'],true))
+        return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',

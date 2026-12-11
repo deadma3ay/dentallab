@@ -11,7 +11,7 @@ const descriptions={
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
   task:'Назначено производственное задание',stock:'Материал ниже минимального остатка',
-  purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',
+  purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
   logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',

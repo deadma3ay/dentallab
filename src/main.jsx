@@ -106,6 +106,7 @@ function Navigation({ user, route, onLogout }) {
     <SidebarContent><SidebarMenu aria-label="Разделы">
       {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
+          user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
           (!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
           <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'?'Мой маршрут':label}</span></a>
@@ -138,13 +139,14 @@ function Workspace({ session, route, refresh }) {
   const technician = user.role==='technician'
   const courier=user.role==='courier'
   const accountant=user.role==='accountant'
+  const supply=['storekeeper','purchaser'].includes(user.role)
   const summary=useQuery('notifications',{summary:'1'})
   useEffect(()=>{
     const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
     return ()=>clearInterval(timer)
   },[])
   const crumbs = section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
-    accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+    accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
@@ -157,6 +159,11 @@ function Workspace({ session, route, refresh }) {
     page=section==='documents'&&id&&id!=='new'&&id!=='preparation'?<Document id={id} user={user} csrf={csrf} params={params} />:
       section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly key={params.toString()} params={params} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
+  } else if (supply) {
+    if (section==='stock') page=id?<Material id={id} csrf={csrf} role={user.role} />:<Stock csrf={csrf} role={user.role} />
+    else if (section==='suppliers'&&user.role==='purchaser')
+      page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
+    else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />

@@ -39,7 +39,7 @@ export function SupplierRegister() {
   </>
 }
 
-export function Supplier({ id,csrf }) {
+export function Supplier({ id,csrf,role='owner' }) {
   const result=useQuery(id?'supplier':'session',id?{id}:{})
   const mutation=useMutation(csrf)
   const auto=useMutation(csrf)
@@ -53,7 +53,7 @@ export function Supplier({ id,csrf }) {
           else window.location.hash='/suppliers/'+saved.id
         }}/></CardContent>
       </Card>
-      {id&&<Card className="shadow-none">
+      {id&&role==='owner'&&<Card className="shadow-none">
         <CardHeader><CardTitle>Автоотправка закупок</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
@@ -70,7 +70,7 @@ export function Supplier({ id,csrf }) {
   </>
 }
 
-export function MaterialVendors({ material,csrf,refresh }) {
+export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
   const result=useQuery('suppliers')
   const mutation=useMutation(csrf)
   const [selected,setSelected]=useState('')
@@ -94,7 +94,8 @@ export function MaterialVendors({ material,csrf,refresh }) {
         <div className="form-grid">
           <Field label="Артикул поставщика" name="supplier_sku" maxLength={64} required defaultValue={linked?.supplier_sku} />
           <Field label={'Цена за '+material.unit+', ₽'} name="unit_price" defaultValue={linked?(linked.unit_price/100).toFixed(2):''} inputMode="decimal" required />
-          <Field label={'Лимит одной автозакупки, '+material.unit} name="auto_limit" defaultValue={linked?String(linked.auto_limit/1000):'0'} inputMode="decimal" required />
+          {role==='owner'&&<Field label={'Лимит одной автозакупки, '+material.unit} name="auto_limit"
+            defaultValue={linked?String(linked.auto_limit/1000):'0'} inputMode="decimal" required />}
         </div>
         <Label className="gap-2"><Checkbox defaultChecked={linked?.preferred??material.suppliers.length===0} name="preferred" />Основной поставщик материала</Label>
         <Problem>{mutation.error}</Problem><Button type="submit" disabled={mutation.pending}>Сохранить привязку</Button>
@@ -103,8 +104,9 @@ export function MaterialVendors({ material,csrf,refresh }) {
   </Card>
 }
 
-export function ProcurementOverview() {
+export function ProcurementOverview({ role='owner' }) {
   const overview=useQuery('purchase-workspace')
+  const receiving=role==='storekeeper'
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
     {data.mail_issues?.length>0&&<section className="panel" aria-label="Проблемы с отправкой поставщикам">
       <h2 className="px-5 py-3 font-[650]">Проблемы с отправкой поставщикам</h2>
@@ -133,24 +135,25 @@ export function ProcurementOverview() {
     <section className="panel" aria-label="Закупочные листы">
       <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
       {data.batches.length?<Table className="min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead><TableHead>Сумма</TableHead>
+        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
           <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
           <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
-          <TableCell>{batch.supplier_name}</TableCell><TableCell className="fin-value">{rub(batch.amount)}</TableCell>
+          <TableCell>{batch.supplier_name}</TableCell>{!receiving&&<TableCell className="fin-value">{rub(batch.amount)}</TableCell>}
           <TableCell><Badge variant="outline">{stages[batch.status]}</Badge>
             {['sending','failed'].includes(batch.mail_state)&&<span className="mt-1 block text-xs text-muted-foreground">{mailStates[batch.mail_state]}</span>}
           </TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
-      </Table>:<Empty icon={ClipboardList} title="Закупочных листов пока нет" message="Их можно сформировать из черновиков материалов по одному поставщику." />}
+      </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
     </section>
   </div>}</Result>
 }
 
-export function PurchaseBatch({ id,csrf }) {
+export function PurchaseBatch({ id,csrf,role='owner' }) {
   const result=useQuery('purchase-batch',{id})
   const mutation=useMutation(csrf)
   const [copied,setCopied]=useState('')
+  const receiving=role==='storekeeper'
   function submit(action,event,extra={}) {
     event.preventDefault()
     mutation.send(action,{id,...fields(event.currentTarget),...extra},result.refresh)
@@ -162,11 +165,11 @@ export function PurchaseBatch({ id,csrf }) {
   return <Result state={result}>{batch=><>
     <Heading title={'Закупочный лист № '+batch.number} description={batch.supplier_name} back="#/purchases">
       <Badge variant="outline">{stages[batch.status]}</Badge>
-      <Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>
+      {!receiving&&<Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>}
     </Heading>
     <div className="space-y-4">
       <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
-        <h2 className="font-[650]">Позиции поставки</h2><strong>{rub(batch.amount)}</strong></div>
+        <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{rub(batch.amount)}</strong>}</div>
         <Table className="min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead><TableHead>Осталось</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
@@ -179,8 +182,9 @@ export function PurchaseBatch({ id,csrf }) {
         </Table>
       </section>
       {batch.waiting_orders.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>Заказы, ожидающие материалы</CardTitle></CardHeader>
-        <CardContent><ul className="space-y-2 text-sm">{batch.waiting_orders.map(row=><li key={row.id+'-'+row.name}>
-          <a className="table-link" href={'#/orders/'+row.id+'?tab=work'}>Заказ № {row.number} · {row.title}</a>
+        <CardContent><ul className="space-y-2 text-sm">{batch.waiting_orders.map(row=><li key={row.number+'-'+row.material_id}>
+          {row.id?<a className="table-link" href={'#/orders/'+row.id+'?tab=work'}>Заказ № {row.number} · {row.title}</a>:
+            <span>Заказ № {row.number}</span>}
           <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
         </li>)}</ul></CardContent></Card>}
       <Problem>{mutation.error}</Problem>
@@ -227,13 +231,13 @@ export function PurchaseBatch({ id,csrf }) {
           </div>
           <Button type="submit" disabled={mutation.pending}>Сохранить входящий счёт</Button>
         </form></CardContent></Card>}
-      {batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>
+      {role==='owner'&&batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>submit('purchase-paid',event)}>
           <div className="form-grid"><Field label="Дата оплаты" name="paid_on" type="date" required />
             <Field label="Платёжное поручение" name="payment_reference" required maxLength={100} /></div>
           <Button type="submit" disabled={mutation.pending}>Отметить оплату</Button>
         </form></CardContent></Card>}
-      {['paid','partial'].includes(batch.status)&&<Card className="shadow-none">
+      {role!=='purchaser'&&['paid','partial'].includes(batch.status)&&<Card className="shadow-none">
         <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>
         <CardContent><form key={batch.receipts.length} className="space-y-4" onSubmit={event=>{
           const values=fields(event.currentTarget)
