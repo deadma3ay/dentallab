@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
+import { StockLotFields } from './stock-lot-fields'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
@@ -232,13 +233,20 @@ export function PurchaseBatch({ id,csrf }) {
         <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>
         <CardContent><form key={batch.receipts.length} className="space-y-4" onSubmit={event=>{
           const values=fields(event.currentTarget)
-          const quantities=Object.fromEntries(batch.items.filter(row=>Number(row.quantity)>Number(row.received)).map(row=>[row.id,values['actual-'+row.id]]))
-          submit('purchase-check',event,{checked:values.checked==='on',quantities})
+          const pending=batch.items.filter(row=>Number(row.quantity)>Number(row.received))
+          const quantities=Object.fromEntries(pending.map(row=>[row.id,values['actual-'+row.id]]))
+          const lots=Object.fromEntries(pending.map(row=>[row.id,{
+            lot:values['lot-'+row.id],expires_on:values['expires_on-'+row.id],unit_cost:values['unit_cost-'+row.id],
+          }]))
+          event.preventDefault()
+          mutation.send('purchase-check',{id,checked:values.checked==='on',quantities,lots,note:values.note},result.refresh)
         }}>
           <div className="form-grid">{batch.items.filter(row=>Number(row.quantity)>Number(row.received)).map(row=><div key={row.id} className="rounded-lg border p-3">
             <h3 className="font-medium">{row.item.name}</h3>
             <p className="my-1 text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit}</p>
             <Field label={'Проверено по факту, '+row.item.unit} name={'actual-'+row.id} inputMode="decimal" required />
+            <div className="mt-2"><StockLotFields suffix={'-'+row.id} unit={row.item.unit}
+              unitCost={(Number(row.item.unit_price)/100).toFixed(2)} /></div>
           </div>)}</div>
           <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
           <Label className="gap-2"><Checkbox name="checked" required />Фактические количества проверены</Label>
@@ -256,7 +264,9 @@ export function PurchaseBatch({ id,csrf }) {
       {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
         <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
           <p className="font-medium">{date(receipt.created_at,true)}</p>
-          {receipt.lines.map((line,index)=><p key={index}>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}</p>)}
+          {receipt.lines.map((line,index)=><p key={index}>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
+            {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
+          </p>)}
           {receipt.note&&<p className="text-muted-foreground">{receipt.note}</p>}
         </div>)}</CardContent></Card>}
     </div>

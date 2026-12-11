@@ -6,14 +6,17 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview } from './procurement'
+import { StockLotFields } from './stock-lot-fields'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
 const movementNames={receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки'}
 const movementDestinations={receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',purchase:'На склад'}
 const purchaseStates={draft:'Черновик',ordered:'Подтверждена',received:'Получена',canceled:'Отменена'}
+const available = row => Math.max(0,Number(row.stock)-row.reserved-(row.block_expired?row.expired_quantity:0))
+const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
 
 export function Stock({ csrf }) {
   const result=useQuery('stock')
@@ -52,7 +55,7 @@ export function Stock({ csrf }) {
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a><div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
           <TableCell>{quantity(row.stock)} {row.unit}</TableCell><TableCell>{quantity(row.reserved)} {row.unit}</TableCell>
-          <TableCell>{quantity(row.stock-row.reserved)} {row.unit} {row.stock-row.reserved<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
+          <TableCell>{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
           <TableCell>{quantity(row.minimum)} {row.unit}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Склад пока пуст" message="Создайте материал и зарегистрируйте первый приход." />}</Result>
@@ -75,6 +78,7 @@ export function Material({ id, csrf }) {
             mutation.send('stock-receipt',{material:id,...fields(event.currentTarget)},()=>{setOpen(false);result.refresh()})
           }}>
             <Field label={'Количество, '+row.unit} name="quantity" required inputMode="decimal" />
+            <StockLotFields unit={row.unit} />
             <Field label="Основание прихода" name="note" maxLength={240} required />
             <Problem>{mutation.error}</Problem>
             <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить приход</Button></DialogFooter>
@@ -83,21 +87,46 @@ export function Material({ id, csrf }) {
       </Dialog>
     </Heading>
     <Card className="mb-4 shadow-none"><CardContent className="grid gap-4 sm:grid-cols-3">
-      {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',row.stock-row.reserved]].map(([label,value])=>
+      {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',available(row)]].map(([label,value])=>
         <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{quantity(value)} {row.unit}</p></div>)}
     </CardContent></Card>
+    <section className="panel mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <h2 className="font-[650]">Партии</h2>
+        <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
+          mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
+          {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
+        </Button>
+      </div>
+      {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
+      {row.lots.length?<Table className="min-w-[670px]" aria-label="Партии материала">
+        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Приход</TableHead><TableHead>Остаток</TableHead>
+          <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead></TableRow></TableHeader>
+        <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
+          <TableCell>{lotName(lot)}{lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупочный лист</a>}</TableCell>
+          <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
+          <TableCell>{quantity(lot.remaining)} {row.unit}</TableCell>
+          <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
+          <TableCell>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={Boxes} title="Партий пока нет" />}
+    </section>
     <section className="panel">
       <h2 className="px-5 py-3 font-[650]">Журнал движений</h2>
       {row.movements.length?<Table className="min-w-[760px]" aria-label="Журнал движений">
         <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Количество</TableHead><TableHead>Куда</TableHead>
-          <TableHead>Заказ</TableHead><TableHead>Основание</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
+          <TableHead>Заказ</TableHead><TableHead>Основание и партии</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
           <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
           <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}</TableCell>
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:'—'}</TableCell>
-          <TableCell className="whitespace-normal">{item.note || '—'}</TableCell>
-          <TableCell>{date(item.created_at,true)}</TableCell></TableRow>)}</TableBody>
+          <TableCell className="whitespace-normal">{item.note || '—'}
+            {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
+              {lotName(lot)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
+            </small>)}
+          </TableCell>
+          <TableCell>{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
     </section>
     <MaterialVendors material={row} csrf={csrf} refresh={result.refresh} />
@@ -124,6 +153,19 @@ export function Reserve({ order, csrf, refresh }) {
       <Button type="submit" disabled={mutation.pending}>Применить</Button>
     </form>:<Button asChild variant="outline"><a href="#/stock">Перейти на склад</a></Button>}</Result>}
     <Problem>{mutation.error}</Problem>
+    {order.material_costs.length>0&&<section>
+      <h2 className="mb-2 font-[650]">Себестоимость списанных материалов</h2>
+      <Table aria-label="Себестоимость материалов">
+        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Списано</TableHead><TableHead>Учтённая стоимость</TableHead></TableRow></TableHeader>
+        <TableBody>{order.material_costs.map(row=><TableRow key={row.id}>
+          <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a></TableCell>
+          <TableCell>{quantity(row.quantity)} {row.unit}</TableCell>
+          <TableCell>{Number(row.unknown_quantity)<Number(row.quantity)?rub(row.known_cost):'Нет данных'}
+            {Number(row.unknown_quantity)>0&&<small className="block text-muted-foreground">Без цены: {quantity(row.unknown_quantity)} {row.unit}</small>}
+          </TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </section>}
   </div>
 }
 
@@ -159,7 +201,7 @@ export function Purchases({ csrf }) {
           mutation.send(selected.status==='draft'?'purchase-order':'purchase-receive',{id:selected.id,...fields(event.currentTarget)},()=>{select(null);result.refresh()})
         }}>
           {selected.status==='draft'?<Field label="Поставщик" name="supplier" required maxLength={160} />
-            :<Field label={'Получено, '+selected.unit} name="quantity" required inputMode="decimal" />}
+            :<><Field label={'Получено, '+selected.unit} name="quantity" required inputMode="decimal" /><StockLotFields unit={selected.unit} /></>}
           <Problem>{mutation.error}</Problem>
           <DialogFooter><Button type="submit" disabled={mutation.pending}>{selected.status==='draft'?'Подтвердить':'Зарегистрировать приход'}</Button></DialogFooter>
         </form>

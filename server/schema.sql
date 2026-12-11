@@ -341,6 +341,41 @@ CREATE TABLE IF NOT EXISTS purchase_batches (
     UNIQUE (lab_id, number),
     FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
 );
+ALTER TABLE materials ADD COLUMN IF NOT EXISTS block_expired boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS stock_movement_scope ON stock_movements(lab_id,material_id,id);
+CREATE TABLE IF NOT EXISTS stock_lots (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    batch_id uuid,
+    label text NOT NULL DEFAULT '',
+    expires_on date,
+    unit_cost bigint CHECK (unit_cost BETWEEN 0 AND 1000000000),
+    quantity bigint NOT NULL CHECK (quantity>0),
+    remaining bigint NOT NULL CHECK (remaining BETWEEN 0 AND quantity),
+    received_at timestamptz NOT NULL DEFAULT now(),
+    opening_balance boolean NOT NULL DEFAULT false,
+    UNIQUE (lab_id,material_id,id),
+    FOREIGN KEY (lab_id,material_id) REFERENCES materials(lab_id,id),
+    FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS stock_lots_available ON stock_lots(lab_id,material_id,expires_on,received_at,id) WHERE remaining>0;
+CREATE UNIQUE INDEX IF NOT EXISTS stock_lots_opening ON stock_lots(lab_id,material_id) WHERE opening_balance;
+CREATE TABLE IF NOT EXISTS stock_movement_lots (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    movement_id bigint NOT NULL,
+    lot_id bigint NOT NULL,
+    quantity bigint NOT NULL CHECK (quantity>0),
+    cost bigint CHECK (cost>=0),
+    PRIMARY KEY (movement_id,lot_id),
+    FOREIGN KEY (lab_id,material_id,movement_id) REFERENCES stock_movements(lab_id,material_id,id),
+    FOREIGN KEY (lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id)
+);
+INSERT INTO stock_lots(lab_id,material_id,quantity,remaining,opening_balance)
+SELECT m.lab_id,m.id,m.stock,m.stock,true FROM materials m WHERE m.stock>0
+AND NOT EXISTS(SELECT 1 FROM stock_lots l WHERE l.lab_id=m.lab_id AND l.material_id=m.id)
+ON CONFLICT DO NOTHING;
 ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS batch_id uuid REFERENCES purchase_batches(id);
 ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS item_snapshot jsonb;
 CREATE INDEX IF NOT EXISTS purchase_lines_batch ON purchase_orders(lab_id,batch_id);

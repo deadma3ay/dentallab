@@ -15,6 +15,7 @@ function taskState(task) {
   if (task.finished_at) return 'Завершено'
   if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
+  if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
   if (!task.assignee) return 'Нужен исполнитель'
@@ -149,7 +150,7 @@ function TaskWork({ task,pending,run }) {
     event.preventDefault()
     run('production-finish',task,fields(event.currentTarget))
   }}>
-    {!task.started_at&&<Button type="button" variant="outline" disabled={pending} onClick={()=>run('production-start',task)}><Timer />Запустить таймер</Button>}
+    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short} onClick={()=>run('production-start',task)}><Timer />Запустить таймер</Button>}
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {task.material&&<Field label={'Фактический расход, '+task.unit} name="quantity" required inputMode="decimal" />}
     <Button type="submit" disabled={pending}>Завершить операцию</Button>

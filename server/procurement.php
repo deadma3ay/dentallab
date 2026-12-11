@@ -12,7 +12,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     }
     if ($action==='purchase-workspace') {
         return [
-            'alerts'=>query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved AS available,a.opened_at
+            'alerts'=>query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
+                - CASE WHEN m.block_expired THEN '.STOCK_EXPIRED_QUANTITY.' ELSE 0 END AS available,a.opened_at
                 FROM stock_alerts a JOIN materials m ON m.lab_id=a.lab_id AND m.id=a.material_id
                 WHERE a.lab_id=? AND a.resolved_at IS NULL ORDER BY a.opened_at DESC LIMIT 100',[$lab])->fetchAll(),
             'batches'=>query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
@@ -250,6 +251,8 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     requireValue(($data['checked']??false)===true,'Подтвердите проверку фактических количеств.');
     $counts=$data['quantities']??null;
     requireValue(is_array($counts),'Укажите фактически принятые количества.');
+    $lots=$data['lots']??[];
+    requireValue(is_array($lots),'Проверьте данные партий.');
     $lab=$user['lab_id'];
     $items=purchaseLines($db,$lab,$batch['id']);
     $verified=[];
@@ -261,11 +264,19 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
         requireValue($actual<=$remaining,'Фактическое количество превышает незакрытый остаток позиции.',409);
         $missing=$remaining-$actual;
         $complete=$complete&&$missing===0;
-        $verified[]=['name'=>$line['item']['name'],'unit'=>$line['item']['unit'],'expected'=>$remaining,'actual'=>$actual,'missing'=>$missing];
-        if ($actual===0) continue;
+        $check=['name'=>$line['item']['name'],'unit'=>$line['item']['unit'],'expected'=>$remaining,'actual'=>$actual,'missing'=>$missing];
+        if ($actual===0) {
+            $verified[]=$check;
+            continue;
+        }
         query($db,'UPDATE purchase_orders SET received=received+?,status=? WHERE lab_id=? AND id=?',
             [$actual,$missing===0?'received':'ordered',$lab,$line['id']]);
-        stockMovement($db,$user,$line['material_id'],null,'purchase',$actual,'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name']);
+        $details=$lots[$line['id']]??[];
+        requireValue(is_array($details),'Проверьте данные партии.');
+        $lot=stockLotDetails($details,(int)$line['item']['unit_price'],$batch['id']);
+        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'unit_cost'=>$lot['unit_cost']];
+        stockMovement($db,$user,$line['material_id'],null,'purchase',$actual,
+            'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name'],$lot);
     }
     requireValue($verified!==[],'Все позиции уже приняты.',409);
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);

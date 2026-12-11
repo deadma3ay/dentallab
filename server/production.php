@@ -85,7 +85,7 @@ function unplannedProductionOrders(PDO $db,array $user): array {
 function allocateProductionMaterial(PDO $db,array $user,string $material): void {
     $lab=$user['lab_id'];
     $row=stockMaterial($db,$lab,$material);
-    $available=(int)$row['stock']-(int)$row['reserved'];
+    $available=max(0,usableStock($row)-(int)$row['reserved']);
     $tasks=query($db,"SELECT t.id,t.order_id,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
@@ -111,6 +111,7 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
     }
     return query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,o.number,o.status AS order_status,o.due_on,o.priority,
         m.name AS material,m.sku AS material_sku,m.unit,
+        COALESCE(m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<t.required_quantity,false) AS expired_short,
         CASE WHEN o.source='digital' THEN dental_source_ready(o.lab_id,o.id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.kind='pickup' AND l.status='completed') END AS source_ready,
@@ -198,6 +199,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
     requireValue((int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
+    if ($action==='production-start') requireValue(!$task['expired_short'],'Доступного материала мало из-за срока годности партий.',409);
     requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);

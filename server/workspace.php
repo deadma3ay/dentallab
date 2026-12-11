@@ -93,10 +93,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             if (!$clinic) $order['tasks']=productionTasks($db,$user,$order['id']);
             $states=query($db,"SELECT item_id,CASE
                 WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
-                WHEN bool_or(finished_at IS NULL AND reserved_quantity<required_quantity) THEN 'blocked'
+                WHEN bool_or(finished_at IS NULL AND (reserved_quantity<required_quantity
+                    OR (m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<required_quantity))) THEN 'blocked'
                 WHEN bool_or(started_at IS NOT NULL OR finished_at IS NOT NULL) THEN 'active'
                 ELSE 'queued' END AS state FROM production_tasks
-                WHERE lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
+                LEFT JOIN materials m ON m.lab_id=production_tasks.lab_id AND m.id=production_tasks.material_id
+                WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
                 $state=$states[$item['id']]??'queued';
                 $item['production_state']=$order['status']==='canceled'?'canceled':($state==='finished'&&$order['quality_checked_at']?'ready':$state);
@@ -110,6 +112,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['reserves'] = query($db,'SELECT m.id,m.name,m.unit,r.quantity FROM stock_reservations r
                 JOIN materials m ON m.lab_id=r.lab_id AND m.id=r.material_id
                 WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
+            $order['material_costs']=orderStockCost($db,$lab,$order['id']);
             $order['timer'] = activeTimer($db,$lab,$order['id']) ?: null;
         } else {
             unset($order['digital_source_ref'],$order['delivery_draft'],$order['quality_checked_by']);
@@ -316,7 +319,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-action') return courierAction($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
-    if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','purchase-order','purchase-receive'], true)) {
+    if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);
     }
     if (in_array($action,['catalog-item','catalog-active'],true)) return catalogWrite($db,$user,$action,$data);

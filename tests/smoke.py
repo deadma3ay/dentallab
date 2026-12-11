@@ -221,7 +221,7 @@ def main():
     assert prepared["status"] == "prepared" and "SYN-04" in prepared["message"]
     check_money(prepared["amount"], 6200)
     line = prepared["items"][0]["id"]
-    receive = dict(id=batch, checked=True, quantities={line:"1.25"})
+    receive = dict(id=batch, checked=True, quantities={line:"1.25"},lots={line:dict(lot="Поставка A",expires_on="2030-07-01")})
     owner.request("purchase-check", receive, expect=409)
     owner.request("purchase-sent", dict(id=batch))
     owner.request("supplier-invoice", dict(id=batch, invoice_number="TEST-4", invoice_date="2026-12-01",
@@ -233,13 +233,17 @@ def main():
     assert partial["status"] == "partial" and "2,75" in partial["discrepancy"]["body"]
     assert int(owner.request("material", id=managed)["stock"]) == 1250
     owner.request("purchase-check", dict(receive, quantities={line:"2.751"}), expect=409)
-    final_receipt = dict(receive, quantities={line:"2.75"})
+    final_receipt = dict(receive, quantities={line:"2.75"},lots={line:dict(lot="Поставка B",unit_cost="16.25")})
     receipt_key = str(uuid.uuid4())
     owner.request("purchase-check", final_receipt, key=receipt_key)
     owner.request("purchase-check", final_receipt, key=receipt_key)
     complete = owner.request("purchase-batch", id=batch)
     assert complete["status"] == "received" and len(complete["receipts"]) == 2
-    assert int(owner.request("material", id=managed)["stock"]) == 4000
+    batches=owner.request("material", id=managed)
+    assert int(batches["stock"]) == 4000
+    assert {row["label"]:(int(row["quantity"]),int(row["unit_cost"]),row["batch_id"]) for row in batches["lots"]} == {
+        "Поставка A":(1250,1550,batch),"Поставка B":(2750,1625,batch),
+    }
 
     owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
     clinic_user.request("status", {"id":order_id, "status":"accepted"}, expect=403)
@@ -421,12 +425,31 @@ def main():
     shortage_batch = owner.request("purchase-prepare", dict(supplier_id=supplier))["id"]
     waiting = owner.request("purchase-batch", id=shortage_batch)["waiting_orders"]
     assert waiting[0]["id"] == planned and int(waiting[0]["missing"]) == 2500
-    owner.request("stock-receipt", dict(material=planned_stock,quantity="2.5",note="Проверочный приход"))
+    clinic_user.request("stock-expiry-policy", dict(material=planned_stock,block_expired=True), expect=403)
+    owner.request("stock-expiry-policy", dict(material=planned_stock,block_expired=True))
+    owner.request("stock-receipt", dict(material=planned_stock,quantity="5",note="Просрочка",
+                  lot="Просроченная",expires_on="2020-01-01",unit_cost="1"))
+    owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
+    owner.request("stock-receipt", dict(material=planned_stock,quantity="1.75",note="Проверочный приход",
+                  lot="Поздняя",expires_on="2090-02-01",unit_cost="120"))
+    owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
+    owner.request("stock-receipt", dict(material=planned_stock,quantity="0.75",note="Проверочный приход",
+                  lot="Ближайшая",expires_on="2090-01-01",unit_cost="80"))
     assert owner.request("purchase-batch", id=shortage_batch)["waiting_orders"] == []
     owner.request("production-start", dict(order_id=planned,id=milling["id"]))
-    owner.request("production-finish", dict(order_id=planned,id=milling["id"],minutes=8,quantity="2.25"))
-    assert owner.request("order", id=planned)["status"] == "quality"
-    assert int(owner.request("material", id=planned_stock)["stock"]) == 250
+    finish=dict(order_id=planned,id=milling["id"],minutes=8,quantity="2.25")
+    finish_key=str(uuid.uuid4())
+    owner.request("production-finish", finish, key=finish_key)
+    owner.request("production-finish", finish, key=finish_key)
+    finished=owner.request("order", id=planned)
+    assert finished["status"] == "quality"
+    assert int(finished["material_costs"][0]["known_cost"]) == 24000
+    assert int(finished["material_costs"][0]["unknown_quantity"]) == 0
+    assert "material_costs" not in clinic_user.request("order",id=planned)
+    inventory=owner.request("material", id=planned_stock)
+    assert int(inventory["stock"]) == 5250 and int(inventory["expired_quantity"]) == 5000
+    consumption=next(row for row in inventory["movements"] if row["kind"]=="consume")
+    assert {lot["label"]:int(lot["quantity"]) for lot in consumption["lots"]} == {"Ближайшая":750,"Поздняя":1500}
     owner.request("clinic-billing",dict(id=clinic,mode="per_order"))
     clinic_user.request("billing-preparations",expect=403)
     owner.request("production-quality", dict(order_id=planned,checked=True))
