@@ -33,6 +33,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
+    if ($action==='accounting-staff') return accountingStaff($db,$user);
+    if ($action==='finance-clinics') {
+        financeAccess($user);
+        return query($db,'SELECT id,name FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
+    }
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
@@ -143,15 +148,22 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'document') {
         $doc = query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,id($params['id'] ?? null)])->fetch();
-        requireValue((bool)$doc,'Документ не найден.',404);
+        $accountant=$user['role']==='accountant';
+        requireValue((bool)$doc&&(!$accountant||$doc['kind']==='invoice'),'Документ не найден.',404);
         $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
-        $doc['related'] = query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
+        $doc['related'] = $accountant?[]:query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
             WHERE lab_id=? AND order_id=? AND id<>? ORDER BY kind DESC',[$lab,$doc['order_id'],$doc['id']])->fetchAll();
+        if ($accountant) {
+            unset($doc['snapshot']['doctor']);
+            foreach (array_keys($doc['snapshot']['orders']??[]) as $index) {
+                unset($doc['snapshot']['orders'][$index]['doctor'],$doc['snapshot']['orders'][$index]['doctor_id']);
+            }
+        }
         return $doc;
     }
     if ($action==='document-preview') {
@@ -258,9 +270,10 @@ function invoiceTotals(PDO $db,string $base,array $scope): array {
 }
 
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
-    $finance = ($params['finance'] ?? '')==='1';
+    $accountant=$user['role']==='accountant';
+    $finance = $accountant||($params['finance'] ?? '')==='1';
     if ($finance) {
-        owner($user);
+        financeAccess($user);
         $filter .= " AND d.kind='invoice'";
     }
     $today = "(now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
@@ -278,10 +291,12 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     }
     $keyword = text($params,'q','Поиск',100);
     if ($keyword!=='') {
-        $where .= " AND (strpos(lower(concat_ws(' ',d.number,o.number,o.title,d.snapshot->>'period',d.snapshot->'client'->>'name',
+        $orderTitle=$accountant?"''":'o.title';
+        $snapshotTitle=$accountant?"''":"entry->>'title'";
+        $where .= " AND (strpos(lower(concat_ws(' ',d.number,o.number,$orderTitle,d.snapshot->>'period',d.snapshot->'client'->>'name',
             d.snapshot->'client'->>'inn',to_char($created,'DD.MM.YYYY'),(d.total::numeric/100)::numeric(14,2)::text)),lower(?))>0";
         $where .= " OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(d.snapshot->'orders','[]'::jsonb)) entry
-            WHERE strpos(lower(concat_ws(' ',entry->>'number',entry->>'title')),lower(?))>0))";
+            WHERE strpos(lower(concat_ws(' ',entry->>'number',$snapshotTitle)),lower(?))>0))";
         $scope[]=str_replace(',','.',$keyword);
         $scope[]=$keyword;
     }
@@ -324,6 +339,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     try {
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
+        if ($user['role']==='accountant') account($db);
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
@@ -331,7 +347,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['invite','invite-technician','invite-courier'],true)) {
+            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -387,6 +403,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access'],true))
+        return accountingAccessWrite($db,$user,$action,$data);
     if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
@@ -613,6 +631,7 @@ function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,arr
         VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due])->fetchColumn();
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
     notify($db,$lab,'document_'.$kind,'document:'.$document,'document',$document,'clinic',$clinic);
+    if ($kind==='invoice') notify($db,$lab,'document_invoice','document:'.$document,'document',$document,'accountants');
     return $document;
 }
 
@@ -647,7 +666,7 @@ function documentSnapshot(PDO $db, array $order): array {
 }
 
 function addPayment(PDO $db, array $user, array $data): array {
-    owner($user);
+    financeAccess($user);
     $lab = $user['lab_id'];
     $doc = id($data['id'] ?? null);
     $total = query($db,"SELECT total FROM documents WHERE lab_id=? AND id=? AND kind='invoice'",[$lab,$doc])->fetchColumn();
@@ -666,5 +685,7 @@ function addPayment(PDO $db, array $user, array $data): array {
     $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
     notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'clinic',$clinic);
+    notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'accountants',null,$user['id']);
+    if ($user['role']==='accountant') notify($db,$lab,'payment','payment:'.$payment,'document',$doc);
     return ['ok'=>true];
 }

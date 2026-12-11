@@ -92,7 +92,8 @@ function account(PDO $db): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
     $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name
-        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=?', [$userId])->fetch();
+        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.disabled_at IS NULL AND u.auth_revision=?',
+        [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);
     return $user;
 }
@@ -107,9 +108,9 @@ function rateLimit(PDO $db, string $action, int $max): void {
     requireValue((int)$attempts <= $max, 'Слишком много попыток. Попробуйте через 10 минут.', 429);
 }
 
-function signIn(string $user): array {
+function signIn(string $user,int $revision=0): array {
     session_regenerate_id(true);
-    $_SESSION = ['user' => $user, 'csrf' => bin2hex(random_bytes(24)), 'issued' => time()];
+    $_SESSION = ['user' => $user, 'csrf' => bin2hex(random_bytes(24)), 'issued' => time(),'auth_revision'=>$revision];
     return ['ok' => true];
 }
 
@@ -121,11 +122,11 @@ function access(PDO $db, string $action, array $data): array {
     // bcrypt has a 72 byte input limit.
     requireValue(strlen($password) <= 72, 'Укажите пароль длиной до 72 байт.');
     if ($action === 'login') {
-        $user = query($db, 'SELECT id,password_hash FROM users WHERE email=?', [$email])->fetch();
+        $user = query($db, 'SELECT id,password_hash,auth_revision FROM users WHERE email=? AND disabled_at IS NULL', [$email])->fetch();
         $verified = password_verify($password, $user['password_hash'] ??
             '$2y$12$4GYbc6D5ob3eVP.KVRNGYe7Guxu.EHRlfQlMFzwY.CI93BT98NeQK');
         requireValue($user && $verified, 'Не удалось войти. Проверьте почту и пароль.', 401);
-        return signIn($user['id']);
+        return signIn($user['id'],(int)$user['auth_revision']);
     }
 
     $token = text($data,'token','Приглашение',100,true);
@@ -135,14 +136,21 @@ function access(PDO $db, string $action, array $data): array {
     $db->beginTransaction();
     try {
         $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
-            AND expires_at>now() RETURNING lab_id,clinic_id,technician,courier', [hash('sha256',$token)])->fetch();
+            AND expires_at>now() AND (accountant_email IS NULL OR accountant_email=?)
+            RETURNING lab_id,clinic_id,technician,courier,accountant_email', [hash('sha256',$token),$email])->fetch();
         requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
         $lab = $invite['lab_id'];
         if ($lab === null) {
             $lab = query($db, 'INSERT INTO labs(name) VALUES (?) RETURNING id',
                 [text($data,'lab','Название лаборатории',100,true)])->fetchColumn();
         }
-        $role=$invite['courier']?'courier':($invite['technician']?'technician':($invite['clinic_id']?'clinic':'owner'));
+        $role=match(true) {
+            $invite['accountant_email']!==null=>'accountant',
+            $invite['courier']=>'courier',
+            $invite['technician']=>'technician',
+            $invite['clinic_id']!==null=>'clinic',
+            default=>'owner',
+        };
         $user = query($db, 'INSERT INTO users(lab_id,clinic_id,role,name,email,password_hash)
             VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',
             [$lab,$invite['clinic_id'],$role,$name,$email,$hash])->fetchColumn();
@@ -157,6 +165,10 @@ function access(PDO $db, string $action, array $data): array {
 
 function owner(array $user): void {
     requireValue($user['role'] === 'owner', 'Доступно сотруднику лаборатории.', 403);
+}
+
+function financeAccess(array $user): void {
+    requireValue(in_array($user['role'],['owner','accountant'],true),'Раздел доступен владельцу и бухгалтеру.',403);
 }
 
 function clinicScope(PDO $db,array $user,mixed $requested): array {

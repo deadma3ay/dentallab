@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function reconciliation(PDO $db,array $user,array $params): array {
-    owner($user);
+    financeAccess($user);
     $scope=clinicScope($db,$user,$params['clinic']??null);
     $from=optionalDate($params,'from','Начало периода');
     $to=optionalDate($params,'to','Конец периода');

@@ -451,14 +451,19 @@ CREATE TABLE IF NOT EXISTS document_revisions (
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner','clinic','technician','courier'));
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner','clinic','technician','courier','accountant'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_revision integer NOT NULL DEFAULT 0;
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS technician boolean NOT NULL DEFAULT false;
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS courier boolean NOT NULL DEFAULT false;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS accountant_email text;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS invitation_id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS invitations_id ON invitations(invitation_id);
 ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_check;
 ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_scope_check;
 ALTER TABLE invitations ADD CONSTRAINT invitations_scope_check CHECK (
-    ((technician<>courier) AND lab_id IS NOT NULL AND clinic_id IS NULL) OR
-    (NOT technician AND NOT courier AND ((lab_id IS NULL) = (clinic_id IS NULL)))
+    ((technician::int+courier::int+(accountant_email IS NOT NULL)::int)=1 AND lab_id IS NOT NULL AND clinic_id IS NULL) OR
+    (NOT technician AND NOT courier AND accountant_email IS NULL AND ((lab_id IS NULL) = (clinic_id IS NULL)))
 );
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_template jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS planned_production boolean NOT NULL DEFAULT false;

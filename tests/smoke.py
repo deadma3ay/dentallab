@@ -183,6 +183,64 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     print("OK: incomplete templates, per-position quality and production release after checked partial receipts")
 
 
+def verify_accountant(owner,clinic_user,other,invoice,password):
+    email=f"qa-accounting-{uuid.uuid4().hex[:12]}@example.test"
+    original=owner.request("document",id=invoice)
+    related=original["related"][0]["id"]
+    clinic_user.request("invite-accountant",dict(email=email),expect=403)
+    old=owner.request("invite-accountant",dict(email=email))["token"]
+    pending=next(row for row in owner.request("accounting-staff")["invitations"] if row["email"]==email)
+    assert "token" not in pending and "token_hash" not in pending
+    other.request("accountant-invite-revoke",dict(id=pending["id"]),expect=404)
+    owner.request("accountant-invite-revoke",dict(id=pending["id"]))
+
+    accountant=Client()
+    accountant.session()
+    registration=dict(email=email,password=password,name="Проверочный бухгалтер")
+    accountant.request("register",dict(registration,token=old),expect=403)
+    token=owner.request("invite-accountant",dict(email=email.upper()))["token"]
+    accountant.request("register",dict(registration,token=token,email="wrong-"+email),expect=403)
+    accountant.request("register",dict(registration,token=token))
+    account=accountant.session()
+    assert account["role"]=="accountant" and account["clinic_id"] is None
+    assert email not in {row["email"] for row in owner.request("accounting-staff")["invitations"]}
+    assert all(row["kind"]=="invoice" for row in accountant.request("documents",finance="0",kind="act")["rows"])
+    row=accountant.request("document",id=invoice)
+    assert row["kind"]=="invoice" and row["related"]==[] and "doctor" not in row["snapshot"]
+    with accountant.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="pdf",id=invoice)),timeout=15) as result:
+        assert result.headers["Content-Type"]=="application/pdf" and result.read().startswith(b"%PDF-")
+    accountant.request("document",id=related,expect=404)
+    accountant.request("pdf",id=related,expect=404)
+    for action in ("orders","clinics","settings","accounting-staff","billing-preparations","clinic-chat","purchase-workspace"):
+        accountant.request(action,expect=403)
+    for action in ("issue","document-revise","invite-accountant","supplier-paid"):
+        accountant.request(action,{},expect=403)
+    assert original["clinic_id"] in {row["id"] for row in accountant.request("finance-clinics")}
+    today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    assert accountant.request("reconciliation",**{"clinic":original["clinic_id"],"from":today,"to":today})["count"]>=1
+    accountant.request("payment",dict(id=related,amount="1.00",reference="QA-OTHER-KIND"),expect=404)
+    payment=dict(id=invoice,amount="1.00",reference="QA-ACCOUNT-"+uuid.uuid4().hex[:8])
+    accountant.request("payment",payment)
+    accountant.request("payment",payment)
+    stored=[entry for entry in owner.request("document",id=invoice)["payments"] if entry["reference"]==payment["reference"]]
+    assert len(stored)==1 and int(stored[0]["amount"])==100
+    assert has_notification(owner,"payment",invoice)
+
+    other.request("accountant-access",dict(id=account["id"],enabled=False),expect=404)
+    owner.request("accountant-access",dict(id=account["id"],enabled=False))
+    accountant.request("documents",expect=401)
+    denied=Client()
+    denied.session()
+    denied.request("login",dict(email=email,password=password),expect=401)
+    owner.request("accountant-access",dict(id=account["id"],enabled=True))
+    accountant.request("documents",expect=401)
+    assert accountant.session() is None
+    accountant.request("login",dict(email=email,password=password))
+    assert accountant.session()["role"]=="accountant"
+    accountant.request("documents")
+    print("OK: accountant invitation, restricted finance access, payment, revocation and new sign-in")
+
+
 def main():
     password = secrets.token_urlsafe(27)
     owner = Client()
@@ -971,6 +1029,7 @@ def main():
     clinic_user.request("notification-read-all",{})
     assert clinic_user.request("notifications",summary="1")["unread"]==0
     verify_production_cycle(owner,clinic_user)
+    verify_accountant(owner,clinic_user,other,invoice,password)
 
     repeat = Client()
     repeat.session()

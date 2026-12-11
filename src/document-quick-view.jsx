@@ -41,7 +41,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
           {snapshot.conditions&&<p className="whitespace-pre-line text-sm text-muted-foreground">{snapshot.conditions}</p>}
           {billing&&<p className="text-sm">Скидка {billing.discount_rate/100}% · Доставка {rub(billing.delivery)}</p>}
         </section>}
-        <section className="space-y-2 border-t pt-4" aria-label="Связанные документы">
+        {user.role!=='accountant'&&<section className="space-y-2 border-t pt-4" aria-label="Связанные документы">
           <h3 className="text-sm font-[650]">Связанные документы</h3>
           {doc.related.map(row=><div key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-2.5">
             <FileText size={17} className="text-muted-foreground" />
@@ -57,7 +57,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
             {(snapshot.orders??[{id:doc.order_id,number:snapshot.order_number}]).map(order=><Button size="sm" key={order.id}
               variant="link" className="px-0" asChild><a href={'#/orders/'+order.id}>Заказ № {order.number}</a></Button>)}
           </div>
-        </section>
+        </section>}
         <section className="border-t pt-2">
           <Button type="button" variant="ghost" aria-expanded={lines} onClick={()=>setLines(!lines)}><ChevronDown />Позиции документа</Button>
           {lines&&<Table aria-label="Позиции документа">

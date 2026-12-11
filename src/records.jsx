@@ -99,7 +99,8 @@ export function Document({ id, user, csrf, params }) {
   const mutation = useMutation(csrf)
   const [open,setOpen] = useState(false)
   const from=params.get('from')??''
-  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+  const back=user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
+    isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot
@@ -111,7 +112,7 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
         {!doc.archived&&user.role==='owner'&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
-        {!doc.archived&&user.role==='owner'&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
+        {!doc.archived&&['owner','accountant'].includes(user.role)&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
           <DialogContent>
             <DialogHeader><DialogTitle>Оплата счёта</DialogTitle><DialogDescription>Остаток к оплате {rub(balance)}.</DialogDescription></DialogHeader>
@@ -128,7 +129,7 @@ export function Document({ id, user, csrf, params }) {
         </Dialog>}
       </Heading>
       <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
-      <Card className="no-print mt-4 shadow-none">
+      {user.role!=='accountant'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           {(data.orders??[{id:doc.order_id,number:data.order_number}]).map(order=><Button size="sm" variant="outline" asChild key={order.id}>
@@ -137,7 +138,7 @@ export function Document({ id, user, csrf, params }) {
             <a href={'#/documents/'+related.id+'?from='+encodeURIComponent(back)}><FileText />{docLabels[related.kind]} № {related.number} от {date(related.issued_on??related.created_at)}</a>
           </Button>)}
         </CardContent>
-      </Card>
+      </Card>}
       {doc.history.length>0&&<Card className="no-print mt-4 shadow-none">
         <CardHeader><CardTitle>История редакций</CardTitle></CardHeader>
         <CardContent><ul className="divide-y text-sm">

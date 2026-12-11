@@ -8,8 +8,8 @@ import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
 const route='#/finance/reconciliation'
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 
-export function Reconciliation({ params }) {
-  const clinics=useQuery('clinics')
+export function Reconciliation({ params, financeOnly=false }) {
+  const clinics=useQuery('finance-clinics')
   const selected=params.get('clinic')??''
   const from=params.get('from')??''
   const to=params.get('to')??''
@@ -17,7 +17,7 @@ export function Reconciliation({ params }) {
   const start=end.slice(0,7)+'-01'
   return <>
     <Heading title="Сверка расчётов" description="Счета, изменения сумм и оплаты по датам регистрации"
-      back={selected?clinicPath(selected,'finance'):'#/finance'} />
+      back={selected&&!financeOnly?clinicPath(selected,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
       <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
         event.preventDefault()

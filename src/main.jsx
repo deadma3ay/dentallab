@@ -19,6 +19,7 @@ import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
 import { Reconciliation } from './reconciliation'
+import { Staff } from './staff'
 import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
@@ -44,7 +45,7 @@ const navigation = [
   ['logistics','Логистика',Truck],
   ['documents','Документы',FileText],
   ['finance','Финансы',Wallet,true],
-  ['technicians','Техники',Wrench,true],
+  ['staff','Сотрудники',Wrench,true],
   ['settings','Настройки',Settings2,true],
 ]
 
@@ -104,7 +105,8 @@ function Navigation({ user, route, onLogout }) {
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
       {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':
-        user.role==='courier'?key==='logistics':(!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+        user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
+          (!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
           <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
@@ -135,12 +137,14 @@ function Workspace({ session, route, refresh }) {
   const {section,id,params} = route
   const technician = user.role==='technician'
   const courier=user.role==='courier'
+  const accountant=user.role==='accountant'
   const summary=useQuery('notifications',{summary:'1'})
   useEffect(()=>{
     const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
     return ()=>clearInterval(timer)
   },[])
-  const crumbs = section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+  const crumbs = section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
+    accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
   let page
   if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
@@ -149,6 +153,10 @@ function Workspace({ session, route, refresh }) {
       <ProductionQueue technician csrf={csrf} />
   } else if (courier) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
+  } else if (accountant) {
+    page=section==='documents'&&id&&id!=='new'&&id!=='preparation'?<Document id={id} user={user} csrf={csrf} params={params} />:
+      section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly key={params.toString()} params={params} />:
+        <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
@@ -157,6 +165,8 @@ function Workspace({ session, route, refresh }) {
     page=<ProductionQueue csrf={csrf} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
+  } else if (section==='staff' && owner) {
+    page=<Staff csrf={csrf} />
   } else if (section==='clinics' && owner) {
     const clinicMode=params.get('mode')
     if (!id) page=<Clinics csrf={csrf} />
