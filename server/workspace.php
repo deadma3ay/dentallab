@@ -36,6 +36,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' ORDER BY name,id",[$lab])->fetchAll();
     }
     if ($action==='courier-route') return courierRoute($db,$user,$params);
+    if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
     if ($action === 'clinics') {
         owner($user);
@@ -48,6 +49,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         $scope = [$lab,$order['id']];
+        $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
         $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source FROM order_items
@@ -299,6 +301,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
     if ($action==='courier-action') return courierAction($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
+    if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);
     }
@@ -367,6 +370,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         requireValue(!$order['planned_production'] || !in_array($next,['modeling','production','quality','ready','transferred','delivered'],true),
             'Статус определяется по заданиям, контролю и доставке.',409);
+        if ($order['source']==='digital'&&in_array($next,['modeling','production','quality','ready'],true))
+            requireReviewedCad($db,$order);
         if ($order['warranty']) {
             requireValue(!in_array($next,['transferred','delivered'],true),'Завершите этап в заявке повторной доставки.',409);
             if (in_array($next,['modeling','production','quality','ready'],true))
@@ -399,6 +404,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
         requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);
         if ($order['warranty']&&$action==='timer-start') requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
+        if ($order['source']==='digital'&&$action==='timer-start') requireReviewedCad($db,$order);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
         if ($action==='timer-start') {
             query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id) VALUES (?,?,?)
@@ -409,6 +415,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     } elseif ($action === 'operation') {
         requireValue(!$order['planned_production'],'Используйте производственные задания заказа.',409);
         if ($order['warranty']) requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
+        if ($order['source']==='digital') requireReviewedCad($db,$order);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),
             'Операции добавляются после приёмки и до готовности.',409);
         $timer = null;

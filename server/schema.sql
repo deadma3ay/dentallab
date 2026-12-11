@@ -534,3 +534,40 @@ CREATE TABLE IF NOT EXISTS courier_route_versions (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (lab_id,courier_id,visit_date,revision)
 );
+CREATE TABLE IF NOT EXISTS cad_series (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    title text NOT NULL,
+    format text NOT NULL CHECK (format IN ('stl','ply','obj')),
+    current_version integer NOT NULL DEFAULT 0 CHECK (current_version BETWEEN 0 AND 20),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    UNIQUE (lab_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS cad_series_title ON cad_series(lab_id,order_id,lower(title),format);
+CREATE TABLE IF NOT EXISTS cad_versions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    series_id uuid NOT NULL,
+    version integer NOT NULL CHECK (version BETWEEN 1 AND 20),
+    bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 20971520),
+    sha256 text NOT NULL,
+    decision text NOT NULL DEFAULT 'pending' CHECK (decision IN ('pending','approved','rejected')),
+    decision_note text NOT NULL DEFAULT '',
+    uploaded_at timestamptz NOT NULL DEFAULT now(),
+    author_id uuid NOT NULL REFERENCES users(id),
+    decided_at timestamptz,
+    decided_by uuid REFERENCES users(id),
+    FOREIGN KEY (lab_id,series_id) REFERENCES cad_series(lab_id,id),
+    UNIQUE (lab_id,series_id,version),
+    UNIQUE (lab_id,series_id,sha256)
+);
+CREATE OR REPLACE FUNCTION dental_source_ready(scope_lab uuid,target_order uuid,manual_reference text)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN EXISTS(SELECT 1 FROM cad_series s WHERE s.lab_id=scope_lab AND s.order_id=target_order)
+        THEN NOT EXISTS(
+            SELECT 1 FROM cad_series s LEFT JOIN cad_versions v
+                ON v.lab_id=s.lab_id AND v.series_id=s.id AND v.version=s.current_version
+            WHERE s.lab_id=scope_lab AND s.order_id=target_order AND v.decision IS DISTINCT FROM 'approved'
+        ) ELSE manual_reference<>'' END
+$$;

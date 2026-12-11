@@ -18,6 +18,7 @@ import { DocumentEditor } from './document-editor'
 import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
+import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
@@ -133,7 +134,8 @@ function Workspace({ session, route, refresh }) {
   const crumbs = courier?'Мой маршрут':technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
   let page
   if (technician) {
-    page=<ProductionQueue technician csrf={csrf} />
+    page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
+      <ProductionQueue technician csrf={csrf} />
   } else if (courier) {
     page=<CourierWorkspace user={user} csrf={csrf} />
   } else if (section==='orders') {

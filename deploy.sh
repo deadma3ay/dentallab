@@ -22,5 +22,8 @@ install -m 0600 dist/index.html server/private/frontend.next
 mv server/private/frontend.next server/private/frontend.html
 install -m 0644 server/public-api.php "$site/www/.dental-api.next"
 install -m 0644 server/index.php "$site/www/.dental-index.next"
+if [ ! -e "$site/www/.user.ini" ]; then
+    install -m 0644 server/cad-upload.ini "$site/www/.user.ini"
+fi
 mv "$site/www/.dental-api.next" "$site/www/api.php"
 mv "$site/www/.dental-index.next" "$site/www/index.php"

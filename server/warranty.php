@@ -82,7 +82,7 @@ function warrantyDecision(PDO $db,array $user,array $data): array {
 }
 
 function warrantySourceReady(PDO $db,array $order): bool {
-    if ($order['source']==='digital') return $order['digital_source_ref']!=='';
+    if ($order['source']==='digital') return digitalSourceReady($db,$order);
     return (bool)query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='pickup'
         AND status='completed' LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
 }

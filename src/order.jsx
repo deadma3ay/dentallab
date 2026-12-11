@@ -15,6 +15,7 @@ import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
 import { OrderProduction } from './production'
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
+import { CadFiles } from './cad'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -31,7 +32,7 @@ const priceLabels={contract:'Индивидуальный прайс',discount:'
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
-  const [tab, setTab] = useState(['chat','work','warranty'].includes(params.get('tab')) ? params.get('tab') : 'main')
+  const [tab, setTab] = useState(['chat','work','warranty','files'].includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
@@ -59,6 +60,7 @@ export function Order({ id, params, user, csrf }) {
         <TabsTrigger value="main">Основное</TabsTrigger>
         <TabsTrigger value="work">Работы</TabsTrigger>
         {isOwner&&<TabsTrigger value="stock">Материалы</TabsTrigger>}
+        <TabsTrigger value="files">Файлы</TabsTrigger>
         <TabsTrigger value="chat">Переписка</TabsTrigger>
         <TabsTrigger value="logistics">Логистика</TabsTrigger>
         <TabsTrigger value="docs">Документы</TabsTrigger>
@@ -100,7 +102,7 @@ export function Order({ id, params, user, csrf }) {
         </div>
       </TabsContent>
       <TabsContent value="work">
-        {isOwner&&order.warranty&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
+        {isOwner&&order.warranty&&!order.has_cad_files&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
           <WarrantySourceForm order={order} csrf={csrf} onSave={result.refresh} />}
         {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} />}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
@@ -123,6 +125,7 @@ export function Order({ id, params, user, csrf }) {
         </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
       </TabsContent>
       {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
+      <TabsContent value="files"><CadFiles orderId={id} csrf={csrf} onChange={result.refresh} /></TabsContent>
       <TabsContent value="chat" className="p-5">
         <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button></div>
         {order.messages.length ? <ul className="mb-4 space-y-3">

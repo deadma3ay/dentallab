@@ -15,6 +15,8 @@ require __DIR__ . '/branches.php';
 require __DIR__ . '/pricing.php';
 require __DIR__ . '/warranty.php';
 require __DIR__ . '/courier.php';
+require __DIR__ . '/mesh.php';
+require __DIR__ . '/cad.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 dentalHttps();
@@ -31,7 +33,10 @@ try {
     requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
     $action = $_GET['action'] ?? 'session';
     requireValue(is_string($action),'Неверное действие.',400);
-    if ($method === 'POST') {
+    if ($method==='POST'&&$action==='cad-upload') {
+        requireValue(str_starts_with($_SERVER['CONTENT_TYPE']??'','multipart/form-data;'),'Ожидается загрузка файла.',415);
+        requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 20 МБ.',413);
+    } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
         $limit=$action==='warranty-photo-add'?1010000:65536;
         $raw = file_get_contents('php://input',false,null,0,$limit+1);
@@ -66,10 +71,12 @@ try {
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
-        if ($user['role']==='technician') requireValue($action==='production-queue','Раздел недоступен технику.',403);
+        if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download'],true),
+            'Раздел недоступен технику.',403);
         if ($user['role']==='courier') requireValue($action==='courier-route','Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
+        if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
         $result = readWorkspace($db,$user,$action,$_GET);
     } else {
         requireValue(hash_equals($_SESSION['csrf'],$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''),'Обновите страницу и повторите действие.',403);
@@ -86,7 +93,7 @@ try {
             if ($user['role']==='technician') requireValue(in_array($action,['production-start','production-finish'],true),
                 'Действие недоступно технику.',403);
             if ($user['role']==='courier') requireValue($action==='courier-action','Курьеру доступны только назначенные точки.',403);
-            $result = writeWorkspace($db,$user,$action,$data,$raw);
+            $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
         }
     }
     echo json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);

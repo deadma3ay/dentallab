@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from 'react'
 export async function api(action = 'session', params = {}, options = {}) {
   const { data, csrf, requestId, signal } = options
   const query = new URLSearchParams({ action, ...params })
+  const multipart=data instanceof FormData
   const request = data === undefined ? { signal } : {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
+      ...(!multipart&&{'Content-Type': 'application/json'}),
       'X-CSRF-Token': csrf,
       'X-Request-Id': requestId ?? crypto.randomUUID(),
     },
-    body: JSON.stringify(data),
+    body: multipart?data:JSON.stringify(data),
     signal,
   }
   const response = await fetch('/api.php?' + query, request)

@@ -77,7 +77,7 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
     }
     return query($db,"SELECT t.*,i.name AS item_name,o.number,o.status AS order_status,o.due_on,o.priority,
         m.name AS material,m.sku AS material_sku,m.unit,
-        CASE WHEN o.source='digital' THEN o.digital_source_ref<>''
+        CASE WHEN o.source='digital' THEN dental_source_ready(o.lab_id,o.id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.kind='pickup' AND l.status='completed') END AS source_ready,
         EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id
@@ -122,6 +122,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         requireValue(($order['planned_production']||$order['warranty'])&&in_array($order['status'],['accepted','modeling','production','quality'],true),
             'Подтверждение доступно для принятого заказа до готовности.',409);
         requireValue($order['source']==='digital','Физический заказ открывается после передачи слепка в лабораторию.',409);
+        requireValue(!hasCadFiles($db,$order),'Согласуйте текущие версии на вкладке «Файлы».',409);
         query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',
             [text($data,'reference','Ссылка или номер проверенного исходного файла',240,true),...$scope]);
         return ['id'=>$id];
@@ -130,6 +131,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         'У заказа нет активного производственного плана.',409);
     if ($action==='production-quality') {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
+        if ($order['source']==='digital') requireReviewedCad($db,$order);
         requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
         query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',
             [$user['id'],...$scope]);

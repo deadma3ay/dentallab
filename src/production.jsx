@@ -81,7 +81,9 @@ export function ProductionQueue({ technician=false, csrf }) {
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=><TableRow key={task.id}>
             <TableCell>{task.name}<small className="block text-muted-foreground">{task.item_name}</small></TableCell>
-            <TableCell>{technician?'№ '+task.number:<a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
+            <TableCell>{technician?<><span>№ {task.number}</span>
+              <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
+              <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
               {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
@@ -140,7 +142,9 @@ export function OrderProduction({ order, csrf, refresh }) {
   }
   return <section className="space-y-4 p-5">
     <Problem>{mutation.error}</Problem>
-    {active&&order.source==='digital'&&!order.tasks.every(task=>task.source_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
+    {active&&order.source==='digital'&&order.has_cad_files&&!order.tasks.every(task=>task.source_ready)&&
+      <p className="text-sm text-muted-foreground">Согласуйте текущие версии на вкладке «Файлы».</p>}
+    {active&&order.source==='digital'&&!order.has_cad_files&&!order.tasks.every(task=>task.source_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
       <Field label="Ссылка или номер проверенного исходного файла" name="reference" required maxLength={240} />
       <Button type="submit" variant="outline" disabled={mutation.pending}>Подтвердить получение файла</Button>
     </form>}

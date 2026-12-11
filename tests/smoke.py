@@ -90,6 +90,27 @@ def sample_photo():
             chunk(b"IEND",b""))
 
 
+def mesh_upload(client, order, name, contents, expect=200, series=""):
+    boundary="DentalBoundary"+uuid.uuid4().hex
+    fields={"order":order}
+    if series:
+        fields["series"]=series
+    body=b"".join((f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode()
+                  for key,value in fields.items())
+    body+=(f'--{boundary}\r\nContent-Disposition: form-data; name="mesh"; filename="{name}"\r\n'
+           'Content-Type: application/octet-stream\r\n\r\n').encode()+contents+f"\r\n--{boundary}--\r\n".encode()
+    request=urllib.request.Request(ORIGIN+"/api.php?action=cad-upload",data=body,headers={
+        "Content-Type":"multipart/form-data; boundary="+boundary,"X-CSRF-Token":client.csrf})
+    try:
+        response=client.http.open(request,timeout=60)
+    except urllib.error.HTTPError as error:
+        response=error
+    with response:
+        result=json.load(response)
+        assert response.status==expect, (response.status,expect,result)
+        return result
+
+
 def main():
     password = secrets.token_urlsafe(27)
     owner = Client()
@@ -669,6 +690,39 @@ def main():
     for step in ("depart","arrive","deliver"):
         driver.request("courier-action",dict(id=branch_delivery,step=step))
     assert owner.request("order",id=period_order)["status"]=="delivered"
+
+    mesh=b"solid fixture\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid fixture\n"
+    mesh_price=owner.request("catalog",id=planned_item,clinic=clinic)["price"]
+    mesh_line=dict(planned_line,catalog_price=mesh_price)
+    mesh_order=clinic_user.request("new-order",dict(draft,title="Цифровой тест CAD",source="digital",items=[mesh_line]))["id"]
+    other.request("cad-files",order=mesh_order,expect=404)
+    technician.request("cad-files",order=mesh_order,expect=404)
+    driver.request("cad-files",order=mesh_order,expect=403)
+    mesh_upload(other,mesh_order,"demo.stl",mesh,expect=404)
+    mesh_upload(clinic_user,mesh_order,"demo.zip",mesh,expect=422)
+    files_capability=owner.request("cad-files",order=mesh_order)
+    if files_capability["can_upload"]:
+        first=mesh_upload(clinic_user,mesh_order,"demo.stl",mesh)
+        assert mesh_upload(clinic_user,mesh_order,"demo.stl",mesh)==first
+        clinic_user.request("cad-decision",dict(id=first["id"],decision="approved"),expect=403)
+        owner.request("cad-decision",dict(id=first["id"],decision="approved"))
+        owner.request("status",dict(id=mesh_order,status="accepted"))
+        candidate=owner.request("order",id=mesh_order)["tasks"][0]
+        assert candidate["source_ready"]
+        second=mesh_upload(clinic_user,mesh_order,"demo.stl",mesh.replace(b"vertex 1",b"vertex 2"))
+        assert second["version"]==2
+        assert not owner.request("order",id=mesh_order)["tasks"][0]["source_ready"]
+        owner.request("cad-decision",dict(id=first["id"],decision="approved"),expect=409)
+        other.request("cad-download",id=second["id"],expect=404)
+        with clinic_user.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="cad-download",id=second["id"])),timeout=15) as result:
+            assert result.read()==mesh.replace(b"vertex 1",b"vertex 2")
+        owner.request("cad-decision",dict(id=second["id"],decision="approved"))
+        assert owner.request("order",id=mesh_order)["tasks"][0]["source_ready"]
+        print("OK: live CAD upload, deduplication, versions, approval and protected download")
+    else:
+        mesh_upload(clinic_user,mesh_order,"demo.stl",mesh,expect=503)
+        assert owner.request("cad-files",order=mesh_order)["files"]==[]
+        print("OK: CAD live upload remains closed without current scanner signatures")
 
     repeat = Client()
     repeat.session()

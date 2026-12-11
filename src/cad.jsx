@@ -1,0 +1,95 @@
+import { useState } from 'react'
+import { Download, Upload } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { api, useMutation, useQuery } from './api'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+
+const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
+const fileSize=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
+
+export function CadFiles({ orderId,csrf,onChange,staff=false }) {
+  const result=useQuery('cad-files',{order:orderId})
+  const [uploading,setUploading]=useState(false)
+  const [error,setError]=useState('')
+  async function upload(event) {
+    event.preventDefault()
+    const form=event.currentTarget
+    const data=new FormData(form)
+    if (data.get('series')==='new') data.delete('series')
+    data.set('order',orderId)
+    setUploading(true);setError('')
+    try {
+      await api('cad-upload',{},{data,csrf})
+      form.reset();result.refresh();onChange?.()
+    } catch (failure) { setError(failure.message) }
+    finally { setUploading(false) }
+  }
+  return <section className="space-y-4 p-5">
+    {staff&&<Heading title="Исходники задания" back="#/production" />}
+    <Result state={result}>{data=>{
+      const bySeries=new Map()
+      for (const row of data.files) {
+        if (!bySeries.has(row.id)) bySeries.set(row.id,[])
+        bySeries.get(row.id).push(row)
+      }
+      const groups=[...bySeries.values()]
+      const current=groups.map(rows=>rows[0])
+      return <>
+        {data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
+          <div className="form-grid">
+            {current.length>0&&<Choice label="Исходник" name="series" defaultValue="new"
+              options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
+            <Field label="Файл STL, PLY или OBJ до 20 МБ" name="mesh" type="file" accept=".stl,.ply,.obj" required />
+          </div>
+          <Problem>{error}</Problem>
+          <Button type="submit" disabled={uploading}><Upload />{uploading?'Проверяем файл…':'Загрузить исходник'}</Button>
+        </form>:data.editable&&<p className="text-sm text-muted-foreground">Загрузка откроется после обновления антивирусных баз.</p>}
+        {!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
+        {groups.map(rows=><Card className="gap-3 shadow-none" key={rows[0].id}>
+          <CardHeader><CardTitle>{rows[0].title}.{rows[0].format}</CardTitle></CardHeader>
+          <CardContent className="space-y-3">{rows.map(row=>{
+            const latest=row.version===row.current_version
+            return <article className="space-y-2 border-t pt-3" key={row.version_id}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-sm">Версия {row.version}</strong>
+                  <Badge variant={latest?'default':'outline'}>{latest?stateLabels[row.decision]:'История · '+stateLabels[row.decision]}</Badge>
+                </div>
+                <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
+                  <Download />Скачать</a></Button>
+              </div>
+              <p className="text-sm text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
+              {row.decided_at&&<p className="text-sm">{row.decided_by} · {date(row.decided_at,true)}{row.decision_note&&' · '+row.decision_note}</p>}
+              {data.can_review&&latest&&row.decision==='pending'&&<ReviewCad row={row} started={data.work_started}
+                csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
+            </article>
+          })}</CardContent>
+        </Card>)}
+      </>
+    }}</Result>
+  </section>
+}
+
+function ReviewCad({ row,started,csrf,onChange }) {
+  const mutation=useMutation(csrf)
+  const [confirmed,setConfirmed]=useState(false)
+  return <form className="space-y-3" onSubmit={event=>{
+    event.preventDefault()
+    const decision=event.nativeEvent.submitter?.value??'approved'
+    mutation.send('cad-decision',{id:row.version_id,decision,existing_work_confirmed:confirmed,...fields(event.currentTarget)},onChange)
+  }}>
+    <Field label="Комментарий к решению" name="note" maxLength={600} />
+    {started&&<Label><Checkbox checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
+      Проверил, как новая версия влияет на начатые работы
+    </Label>}
+    <Problem>{mutation.error}</Problem>
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" value="approved" disabled={mutation.pending||(started&&!confirmed)}>Согласовать</Button>
+      <Button type="submit" value="rejected" variant="outline" disabled={mutation.pending}>Отклонить</Button>
+    </div>
+  </form>
+}
