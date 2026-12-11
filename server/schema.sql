@@ -385,13 +385,14 @@ CREATE TABLE IF NOT EXISTS document_revisions (
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner','clinic','technician'));
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner','clinic','technician','courier'));
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS technician boolean NOT NULL DEFAULT false;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS courier boolean NOT NULL DEFAULT false;
 ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_check;
 ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_scope_check;
 ALTER TABLE invitations ADD CONSTRAINT invitations_scope_check CHECK (
-    (technician AND lab_id IS NOT NULL AND clinic_id IS NULL) OR
-    (NOT technician AND ((lab_id IS NULL) = (clinic_id IS NULL)))
+    ((technician<>courier) AND lab_id IS NOT NULL AND clinic_id IS NULL) OR
+    (NOT technician AND NOT courier AND ((lab_id IS NULL) = (clinic_id IS NULL)))
 );
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_template jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS planned_production boolean NOT NULL DEFAULT false;
@@ -519,3 +520,17 @@ CREATE TABLE IF NOT EXISTS warranty_photos (
     FOREIGN KEY (lab_id,claim_id) REFERENCES warranty_claims(lab_id,id)
 );
 CREATE INDEX IF NOT EXISTS warranty_photos_claim ON warranty_photos(lab_id,claim_id);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS courier_id uuid REFERENCES users(id);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_position integer CHECK (route_position>0);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS arrived_at timestamptz;
+CREATE INDEX IF NOT EXISTS logistics_courier_day ON logistics_requests(lab_id,courier_id,visit_date,route_position);
+CREATE TABLE IF NOT EXISTS courier_route_versions (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    courier_id uuid NOT NULL REFERENCES users(id),
+    visit_date date NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    points jsonb NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,courier_id,visit_date,revision)
+);

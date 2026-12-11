@@ -22,6 +22,10 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $filter = ' AND r.clinic_id=?';
         $params[] = $user['clinic_id'];
     }
+    if ($user['role']==='courier') {
+        $filter .= ' AND r.courier_id=?';
+        $params[]=$user['id'];
+    }
     $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=? AND r.id=? $filter",
@@ -36,9 +40,40 @@ function cancelPendingOrderVisits(PDO $db,array $user,string $order): void {
     $lab=$user['lab_id'];
     $canceled=query($db,"UPDATE logistics_requests SET status='canceled' WHERE lab_id=? AND order_id=? AND kind<>'return'
         AND status IN ('new','scheduled','failed') RETURNING id",[$lab,$order])->fetchAll(PDO::FETCH_COLUMN);
-    foreach($canceled as $request)
-        query($db,"INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,'canceled',?)",
-            [$lab,$request,$user['id'],'Отменён связанный заказ']);
+    foreach($canceled as $request) recordLogisticsEvent($db,$user,$request,'canceled','Отменён связанный заказ');
+}
+
+function recordLogisticsEvent(PDO $db,array $user,string $request,string $status,string $note): void {
+    query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?)',
+        [$user['lab_id'],$request,$user['id'],$status,$note]);
+}
+
+function visitWindow(array $data): array {
+    $date=optionalDate($data,'visit_date','Дата визита');
+    requireValue($date!==null,'Укажите дату визита.');
+    $from=text($data,'window_from','Время с',5,true);
+    $to=text($data,'window_to','Время до',5,true);
+    $time='/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D';
+    requireValue(preg_match($time,$from)===1&&preg_match($time,$to)===1&&$to>$from,'Укажите корректное окно визита.');
+    return [$date,$from,$to];
+}
+
+function rescheduleVisit(PDO $db,array $user,array $data): array {
+    owner($user);
+    $current=logisticsRecord($db,$user,id($data['id']??null));
+    requireValue(in_array($current['status'],['new','scheduled','failed'],true)&&
+        ($current['order_status']!=='canceled'||$current['kind']==='return'),'Визит нельзя перенести в этом статусе.',409);
+    [$date,$from,$to]=visitWindow($data);
+    requireValue([$date,$from,$to]!==[$current['visit_date'],substr($current['window_from'],0,5),substr($current['window_to'],0,5)],
+        'Выберите другое окно визита.');
+    $note=text($data,'note','Причина переноса',350,true);
+    $state=$current['courier']!==''?'scheduled':'new';
+    query($db,'UPDATE logistics_requests SET status=?,visit_date=?,window_from=?,window_to=?,arrived_at=NULL,route_position=NULL
+        WHERE lab_id=? AND id=?',[$state,$date,$from,$to,$user['lab_id'],$current['id']]);
+    recordLogisticsEvent($db,$user,$current['id'],'rescheduled',
+        $current['visit_date'].' '.substr($current['window_from'],0,5).'–'.substr($current['window_to'],0,5).
+        ' → '.$date.' '.$from.'–'.$to.' · '.$note);
+    return ['id'=>$current['id']];
 }
 
 function logisticsRead(PDO $db, array $user, string $action, array $params): array {
@@ -98,13 +133,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
                 AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Доставка уже создана.',409);
         }
-        $visit = text($data,'visit_date','Дата визита',10,true);
-        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$visit);
-        requireValue($parsed && $parsed->format('Y-m-d')===$visit && $visit>='2000-01-01' && $visit<='2100-12-31','Укажите дату визита.');
-        $from = text($data,'window_from','Время с',5,true);
-        $to = text($data,'window_to','Время до',5,true);
-        $time = '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D';
-        requireValue(preg_match($time,$from)===1 && preg_match($time,$to)===1 && $to>$from,'Укажите корректное окно визита.');
+        [$visit,$from,$to]=visitWindow($data);
         $address=$branch['address']??text($data,'address','Адрес',240,true);
         $contact=text($data,'contact','Контакт',200);
         if ($contact==='') $contact=$branch?branchContact($branch):'';
@@ -118,27 +147,37 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($orderId&&$kind==='delivery'&&($order['planned_production']||$order['warranty']))
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
-    } else {
-        owner($user);
-        $request = id($data['id'] ?? null);
-        $current = logisticsRecord($db,$user,$request);
-        $status = text($data,'status','Статус',20,true);
-        requireValue(in_array($status,logisticsNext($current),true),'Этот переход недоступен.',409);
-        $courier = $status==='scheduled' ? text($data,'courier','Курьер',100,true) : $current['courier'];
-        $note = text($data,'note','Причина',500,$status==='failed');
-        query($db,'UPDATE logistics_requests SET courier=?,status=? WHERE lab_id=? AND id=?',[$courier,$status,$lab,$request]);
-        if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed'],true)) {
-            $order=visibleOrder($db,$user,$current['order_id']);
-            if ($order['planned_production']||$order['warranty']) {
-                $next=$status==='on_way'?'transferred':'delivered';
-                if ($order['status']!==$next) {
-                    requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
-                    productionStatus($db,$user,$order,$next);
-                }
+        recordLogisticsEvent($db,$user,$request,$status,$note);
+        return ['id'=>$request];
+    }
+    owner($user);
+    $request=id($data['id']??null);
+    $current=logisticsRecord($db,$user,$request);
+    $status=text($data,'status','Статус',20,true);
+    $note=text($data,'note','Причина',500,$status==='failed');
+    requireValue(in_array($status,logisticsNext($current),true),'Этот переход недоступен.',409);
+    if ($status==='scheduled') {
+        $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id']):null;
+        $name=$courier['name']??text($data,'courier','Курьер',100,true);
+        query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL WHERE lab_id=? AND id=?',
+            [$name,$courier['id']??null,$lab,$request]);
+    }
+    advanceLogistics($db,$user,$current,$status,$note);
+    return ['id'=>$request];
+}
+
+function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note): void {
+    $lab=$user['lab_id'];
+    query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
+    if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed'],true)) {
+        $order=visibleOrder($db,$user,$current['order_id']);
+        if ($order['planned_production']||$order['warranty']) {
+            $next=$status==='on_way'?'transferred':'delivered';
+            if ($order['status']!==$next) {
+                requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
+                productionStatus($db,$user,$order,$next);
             }
         }
     }
-    query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?)',
-        [$lab,$request,$user['id'],$status,$note]);
-    return ['id'=>$request];
+    recordLogisticsEvent($db,$user,$current['id'],$status,$note);
 }

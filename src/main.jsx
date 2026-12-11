@@ -18,6 +18,7 @@ import { DocumentEditor } from './document-editor'
 import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
+import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
@@ -97,9 +98,10 @@ function Navigation({ user, route, onLogout }) {
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
-      {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':(!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+      {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':
+        user.role==='courier'?key==='logistics':(!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
-          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{label}</span></a>
+          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
       </SidebarMenuItem>)}
     </SidebarMenu></SidebarContent>
@@ -127,10 +129,13 @@ function Workspace({ session, route, refresh }) {
   const owner = user.role==='owner'
   const {section,id,params} = route
   const technician = user.role==='technician'
-  const crumbs = technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+  const courier=user.role==='courier'
+  const crumbs = courier?'Мой маршрут':technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
   let page
   if (technician) {
     page=<ProductionQueue technician csrf={csrf} />
+  } else if (courier) {
+    page=<CourierWorkspace user={user} csrf={csrf} />
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
@@ -162,11 +167,13 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='suppliers' && owner) {
     page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
   } else if (section==='logistics') {
-    page=id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
-      : id ? <LogisticsItem id={id} csrf={csrf} /> : <Logistics user={user} params={params} />
+    page=id==='routes'&&owner?<CourierPlanner csrf={csrf} />:id==='couriers'&&owner?<CourierStaff csrf={csrf} />:
+      id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
+      : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} />
   } else page=<Dashboard />
   async function onLogout() {
     await logout.send('logout',{},async()=>{
+      if (courier) clearCourierStorage(user)
       window.history.replaceState(null,'','/#/')
       await refresh()
     })

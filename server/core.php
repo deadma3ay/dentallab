@@ -135,16 +135,17 @@ function access(PDO $db, string $action, array $data): array {
     $db->beginTransaction();
     try {
         $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
-            AND expires_at>now() RETURNING lab_id,clinic_id,technician', [hash('sha256',$token)])->fetch();
+            AND expires_at>now() RETURNING lab_id,clinic_id,technician,courier', [hash('sha256',$token)])->fetch();
         requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
         $lab = $invite['lab_id'];
         if ($lab === null) {
             $lab = query($db, 'INSERT INTO labs(name) VALUES (?) RETURNING id',
                 [text($data,'lab','Название лаборатории',100,true)])->fetchColumn();
         }
+        $role=$invite['courier']?'courier':($invite['technician']?'technician':($invite['clinic_id']?'clinic':'owner'));
         $user = query($db, 'INSERT INTO users(lab_id,clinic_id,role,name,email,password_hash)
             VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',
-            [$lab,$invite['clinic_id'],$invite['technician']?'technician':($invite['clinic_id']?'clinic':'owner'),$name,$email,$hash])->fetchColumn();
+            [$lab,$invite['clinic_id'],$role,$name,$email,$hash])->fetchColumn();
         requireValue(is_string($user), 'Этот адрес уже используется.', 409);
         $db->commit();
     } catch (Throwable $e) {
@@ -171,9 +172,9 @@ function visibleOrder(PDO $db, array $user, mixed $orderId): array {
     return $order;
 }
 
-function newToken(PDO $db, ?string $lab = null, ?string $clinic = null, bool $technician = false): string {
+function newToken(PDO $db, ?string $lab = null, ?string $clinic = null, ?string $staff = null): string {
     $token = bin2hex(random_bytes(24));
-    query($db, 'INSERT INTO invitations(token_hash,lab_id,clinic_id,technician) VALUES (?,?,?,?)',
-        [hash('sha256',$token),$lab,$clinic,$technician?'true':'false']);
+    query($db, 'INSERT INTO invitations(token_hash,lab_id,clinic_id,technician,courier) VALUES (?,?,?,?,?)',
+        [hash('sha256',$token),$lab,$clinic,$staff==='technician'?'true':'false',$staff==='courier'?'true':'false']);
     return $token;
 }

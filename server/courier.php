@@ -1,0 +1,88 @@
+<?php
+declare(strict_types=1);
+
+function courierAccount(PDO $db,string $lab,mixed $courier): array {
+    $account=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='courier'",[$lab,id($courier)])->fetch();
+    requireValue((bool)$account,'Курьер не найден.',404);
+    return $account;
+}
+
+function courierActions(array $point): array {
+    $transitions=logisticsNext($point);
+    if ($point['status']==='scheduled'&&in_array('on_way',$transitions,true)) return ['depart'];
+    if ($point['status']!=='on_way'||!in_array('failed',$transitions,true)) return [];
+    if (!$point['arrived_at']) return ['arrive','problem'];
+    return [$point['kind']==='pickup'?'collect':'deliver','problem'];
+}
+
+function courierRoute(PDO $db,array $user,array $params): array {
+    $lab=$user['lab_id'];
+    $driver=$user['role']==='courier';
+    if (!$driver) owner($user);
+    $courier=$driver?['id'=>$user['id'],'name'=>$user['name']]:courierAccount($db,$lab,$params['courier']??null);
+    $date=optionalDate($params,'date','Дата маршрута')??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $key=[$lab,$courier['id'],$date];
+    $visible=$driver?' AND r.route_position IS NOT NULL':'';
+    $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
+        r.arrived_at,o.status AS order_status,c.name AS clinic,
+        (SELECT max(e.created_at) FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) AS last_event_at
+        FROM logistics_requests r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
+        LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
+        WHERE r.lab_id=? AND r.courier_id=? AND r.visit_date=? AND r.status<>'canceled' $visible
+        ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$key)->fetchAll();
+    $latest=query($db,'SELECT revision,created_at FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
+        ORDER BY revision DESC LIMIT 1',$key)->fetch()?:null;
+    $validator=hash('sha256',json_encode([$key,$latest,$points],JSON_THROW_ON_ERROR));
+    foreach($points as &$point) {
+        $point['actions']=courierActions($point);
+        unset($point['order_status']);
+    }
+    return ['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
+}
+
+function publishCourierRoute(PDO $db,array $user,array $data): array {
+    owner($user);
+    $plan=courierRoute($db,$user,$data);
+    requireValue(hash_equals($plan['validator'],text($data,'validator','Версия маршрута',64,true)),
+        'Визиты изменились. Обновите маршрут перед публикацией.',409);
+    $assigned=$plan['points'];
+    $ids=$data['points']??null;
+    requireValue(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=100&&count($ids)===count($assigned),
+        'Маршрут должен включать все точки дня, до 100 точек.');
+    $order=array_map('id',$ids);
+    $byId=array_column($assigned,null,'id');
+    requireValue(count(array_unique($order))===count($assigned)&&!array_diff($order,array_keys($byId)),
+        'В маршруте есть повторяющиеся или недоступные точки.');
+    $lab=$user['lab_id'];
+    $courier=$plan['courier']['id'];
+    $date=$plan['date'];
+    foreach($assigned as $index=>$point) {
+        requireValue($point['status']==='scheduled'||$point['id']===$order[$index],
+            'Текущие, завершённые и проблемные визиты нельзя переставлять.',409);
+    }
+    foreach($order as $index=>$point)
+        query($db,'UPDATE logistics_requests SET route_position=? WHERE lab_id=? AND id=?',[$index+1,$lab,$point]);
+    $snapshot=array_map(static fn(string $id): array => $byId[$id],$order);
+    $revision=($plan['published']['revision']??0)+1;
+    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id) VALUES (?,?,?,?,?,?)',
+        [$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id']]);
+    return ['revision'=>$revision];
+}
+
+function courierAction(PDO $db,array $user,array $data): array {
+    requireValue($user['role']==='courier','Действие доступно назначенному курьеру.',403);
+    $visit=logisticsRecord($db,$user,id($data['id']??null));
+    requireValue($visit['route_position']!==null,'Дождитесь публикации маршрута.',409);
+    $action=text($data,'step','Действие',16,true);
+    requireValue(in_array($action,courierActions($visit),true),'Действие недоступно для этого визита.',409);
+    if ($action==='arrive') {
+        query($db,'UPDATE logistics_requests SET arrived_at=now() WHERE lab_id=? AND id=?',
+            [$user['lab_id'],$visit['id']]);
+        recordLogisticsEvent($db,$user,$visit['id'],'arrived','');
+        return ['id'=>$visit['id'],'status'=>'on_way'];
+    }
+    $status=match($action) { 'depart'=>'on_way','collect'=>'picked_up','deliver'=>'completed','problem'=>'failed' };
+    $note=text($data,'note','Причина',500,$status==='failed');
+    advanceLogistics($db,$user,$visit,$status,$note);
+    return ['id'=>$visit['id'],'status'=>$status];
+}

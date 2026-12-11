@@ -31,6 +31,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         owner($user);
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
     }
+    if ($action==='couriers') {
+        owner($user);
+        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' ORDER BY name,id",[$lab])->fetchAll();
+    }
+    if ($action==='courier-route') return courierRoute($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
     if ($action === 'clinics') {
         owner($user);
@@ -260,7 +265,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['invite','invite-technician'],true)) {
+            if (!in_array($action,['invite','invite-technician','invite-courier'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -291,6 +296,9 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
     $lab = $user['lab_id'];
     if (in_array($action, ['logistics-new','logistics-status'], true)) return logisticsWrite($db,$user,$action,$data);
+    if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
+    if ($action==='courier-action') return courierAction($db,$user,$data);
+    if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);
     }
@@ -300,9 +308,9 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
     if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
-    if ($action==='invite-technician') {
+    if (in_array($action,['invite-technician','invite-courier'],true)) {
         owner($user);
-        return ['token'=>newToken($db,$lab,null,true)];
+        return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
     if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
         return productionWrite($db,$user,$action,$data);

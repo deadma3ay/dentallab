@@ -14,6 +14,7 @@ require __DIR__ . '/billing.php';
 require __DIR__ . '/branches.php';
 require __DIR__ . '/pricing.php';
 require __DIR__ . '/warranty.php';
+require __DIR__ . '/courier.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 dentalHttps();
@@ -66,6 +67,7 @@ try {
         $user = account($db);
         session_write_close();
         if ($user['role']==='technician') requireValue($action==='production-queue','Раздел недоступен технику.',403);
+        if ($user['role']==='courier') requireValue($action==='courier-route','Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         $result = readWorkspace($db,$user,$action,$_GET);
@@ -83,6 +85,7 @@ try {
             session_write_close();
             if ($user['role']==='technician') requireValue(in_array($action,['production-start','production-finish'],true),
                 'Действие недоступно технику.',403);
+            if ($user['role']==='courier') requireValue($action==='courier-action','Курьеру доступны только назначенные точки.',403);
             $result = writeWorkspace($db,$user,$action,$data,$raw);
         }
     }

@@ -12,7 +12,7 @@ import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields }
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
-  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена'}
+  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку'}
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
 const showWindow = row => row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
@@ -23,6 +23,7 @@ export function Logistics({ user, params, inline=false }) {
   const create = '#/logistics/new'+(order?'?order='+encodeURIComponent(order):'')
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
+      {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
       <Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
@@ -97,7 +98,7 @@ export function NewLogistics({ user, csrf, params }) {
   </>
 }
 
-export function LogisticsItem({ id, csrf }) {
+export function LogisticsItem({ id, csrf, user }) {
   const result=useQuery('logistics-item',{id})
   const mutation=useMutation(csrf)
   const [next,setNext]=useState(null)
@@ -117,16 +118,20 @@ export function LogisticsItem({ id, csrf }) {
         </dl>
         {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()
-          mutation.send('logistics-status',{id,status:next??row.next[0],...fields(event.currentTarget)},()=>{
+          const values=fields(event.currentTarget)
+          mutation.send('logistics-status',{id,status:next??row.next[0],...values,
+            courier_id:values.assignment==='manual'?undefined:values.assignment},()=>{
             setNext(null);result.refresh()
           })
         }}>
           <Choice label="Действие" value={next??row.next[0]} onValueChange={setNext} options={row.next.map(value=>[value,statusNames[value]])} />
-          {(next??row.next[0])==='scheduled'&&<Field label="Курьер" name="courier" required maxLength={100} defaultValue={row.courier} />}
+          {(next??row.next[0])==='scheduled'&&<CourierAssignee row={row} />}
           {(next??row.next[0])==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
           <Problem>{mutation.error}</Problem>
           <Button className="w-fit" type="submit" disabled={mutation.pending}>{statusNames[next??row.next[0]]}</Button>
         </form>}
+        {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&(row.order_status!=='canceled'||row.kind==='return')&&
+          <RescheduleForm row={row} csrf={csrf} refresh={result.refresh} />}
       </CardContent>
     </Card>
     <section className="panel" aria-label="История заявки"><Table>
@@ -134,4 +139,34 @@ export function LogisticsItem({ id, csrf }) {
       <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>
     </Table></section>
   </>}</Result>
+}
+
+function CourierAssignee({ row }) {
+  const people=useQuery('couriers')
+  const [selected,setSelected]=useState(row.courier_id??'manual')
+  return <Result state={people}>{staff=><>
+    <Choice label="Назначение" name="assignment" value={selected} onValueChange={setSelected}
+      options={[[ 'manual','Указать имя без кабинета' ],...staff.map(person=>[person.id,person.name])]} />
+    {selected==='manual'&&<Field label="Курьер" name="courier" required maxLength={100} defaultValue={row.courier} />}
+  </>}</Result>
+}
+
+function RescheduleForm({ row,csrf,refresh }) {
+  const mutation=useMutation(csrf)
+  return <details className="border-t pt-4">
+    <summary className="cursor-pointer text-sm font-medium">Перенести визит</summary>
+    <form className="mt-3 max-w-xl space-y-3" onSubmit={event=>{
+      event.preventDefault()
+      mutation.send('logistics-reschedule',{id:row.id,...fields(event.currentTarget)},refresh)
+    }}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Новая дата" type="date" name="visit_date" required defaultValue={row.visit_date} />
+        <Field label="Время с" type="time" name="window_from" required defaultValue={row.window_from.slice(0,5)} />
+        <Field label="Время до" type="time" name="window_to" required defaultValue={row.window_to.slice(0,5)} />
+      </div>
+      <Field label="Причина переноса" name="note" maxLength={350} required />
+      <Problem>{mutation.error}</Problem>
+      <Button size="sm" type="submit" disabled={mutation.pending}>Сохранить перенос</Button>
+    </form>
+  </details>
 }

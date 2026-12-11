@@ -33,7 +33,7 @@ export function useQuery(action, params = {}) {
     setResult({ loading: true })
     api(action, JSON.parse(key), { signal: controller.signal }).then(
       data => setResult({ data }),
-      error => { if (!controller.signal.aborted) setResult({ error: error.message, expired: error.status === 401 }) }
+      error => { if (!controller.signal.aborted) setResult({ error: error.message, expired: error.status === 401, status: error.status }) }
     )
     return () => controller.abort()
   }, [action, key, version])
