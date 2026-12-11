@@ -9,7 +9,7 @@ INSERT INTO users (id,lab_id,name,email,password_hash,role) VALUES
      'Synthetic owner','restore@example.test','not-a-valid-password-hash','owner');
 INSERT INTO orders (id,lab_id,clinic_id,number,title,due_on,source,priority,status,total) VALUES
     ('40000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
-     '20000000-0000-4000-8000-000000000001',1,'Synthetic order A','2090-02-01','digital','urgent','ready',25000),
+     '20000000-0000-4000-8000-000000000001',1,'Synthetic order A','2090-02-01','digital','urgent','delivered',25000),
     ('40000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002',
      '20000000-0000-4000-8000-000000000002',1,'Synthetic order B','2090-02-02','physical','normal','new',0),
     ('40000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',
@@ -24,6 +24,15 @@ UPDATE documents SET revision=2 WHERE id='50000000-0000-4000-8000-000000000001';
 INSERT INTO payments (lab_id,document_id,amount,reference,author_id) VALUES
     ('10000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',
      10000,'Synthetic partial payment','30000000-0000-4000-8000-000000000001');
+INSERT INTO cad_series (id,lab_id,order_id,title,format,current_version) VALUES
+    ('70000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
+     '40000000-0000-4000-8000-000000000001','Synthetic model','obj',1);
+INSERT INTO warranty_claims (id,lab_id,original_order_id,reason,items,reported_by) VALUES
+    ('80000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
+     '40000000-0000-4000-8000-000000000001','Synthetic claim','[]','30000000-0000-4000-8000-000000000001');
+INSERT INTO warranty_photos (lab_id,claim_id,author_id,jpeg_base64) VALUES
+    ('10000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',
+     '30000000-0000-4000-8000-000000000001','/9j/2Q==');
 INSERT INTO materials (id,lab_id,sku,name,unit,minimum,target,stock,reserved) VALUES
     ('60000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      'RESTORE-QA','Synthetic material','g',0,0,750,250);

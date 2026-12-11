@@ -46,7 +46,7 @@ pg_restore --schema-only --no-owner --no-acl --single-transaction --exit-on-erro
 psql -X -v ON_ERROR_STOP=1 --single-transaction -d fixture -q -f "$project/tests/restore-fixture.sql"
 
 # Run the regular application backup entry point with a private test configuration.
-cp "$project/server/admin.php" "$project/server/core.php" "$work/"
+cp "$project/server/admin.php" "$project/server/core.php" "$project/server/backup.php" "$work/"
 cat >"$work/private/database.php" <<PHP
 <?php
 return [
@@ -57,10 +57,29 @@ return [
     'password' => '',
 ];
 PHP
-"$php_bin" "$work/admin.php" backup
-set -- "$work/private/backups/"*.dump
+relative="cad/10000000-0000-4000-8000-000000000001/70000000-0000-4000-8000-000000000002"
+mkdir -p "$work/private/$(dirname "$relative")"
+printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' >"$work/private/$relative"
+printf 'Not referenced by a CAD version' >"$work/private/$(dirname "$relative")/unreferenced"
+mesh_bytes=$(wc -c <"$work/private/$relative" | tr -d ' ')
+mesh_digest=$(sha256sum "$work/private/$relative" | cut -d ' ' -f 1)
+psql -X -v ON_ERROR_STOP=1 -v "mesh_bytes=$mesh_bytes" -v "mesh_digest=$mesh_digest" -d fixture -q <<'SQL'
+INSERT INTO cad_versions (id,lab_id,series_id,version,bytes,sha256,author_id) VALUES
+    ('70000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001',
+     '70000000-0000-4000-8000-000000000001',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000001');
+SQL
+"$php_bin" "$work/admin.php" backup-bundle
+set -- "$work/private/backups/"dental-*
 test "$#" -eq 1
-pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d restored "$1"
+bundle=$1
+"$php_bin" "$work/admin.php" verify-bundle "$bundle"
+test ! -e "$bundle/$(dirname "$relative")/unreferenced"
+pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d restored "$bundle/database.dump"
+mkdir -p "$work/restored-storage/$(dirname "$relative")"
+cp "$bundle/$relative" "$work/restored-storage/$relative"
+cmp "$work/private/$relative" "$work/restored-storage/$relative"
+restored_digest=$(psql -X -v ON_ERROR_STOP=1 -At -d restored -c 'SELECT sha256 FROM cad_versions')
+test "$mesh_digest" = "$restored_digest"
 
 fingerprint() {
     psql -X -v ON_ERROR_STOP=1 -At -d "$1" -f "$project/tests/restore-verify.sql"
@@ -69,4 +88,18 @@ before=$(fingerprint fixture)
 after=$(fingerprint restored)
 test -n "$before"
 test "$before" = "$after"
-echo "Restored database matches the synthetic source across orders, documents, payments and stock."
+sed '1s/v 0/v 9/' "$work/private/$relative" >"$bundle/$relative"
+if "$php_bin" "$work/admin.php" verify-bundle "$bundle" >"$work/rejected.log" 2>&1; then
+    echo "A modified CAD file passed verification." >&2
+    exit 1
+fi
+grep -q 'Backup file is missing or differs from its manifest' "$work/rejected.log"
+mv "$work/private/$relative" "$work/missing-mesh"
+if "$php_bin" "$work/admin.php" backup-bundle >"$work/missing.log" 2>&1; then
+    echo "A bundle without a referenced CAD file was finalized." >&2
+    exit 1
+fi
+grep -q 'Backup file is missing or differs from its manifest' "$work/missing.log"
+set -- "$work/private/backups/"dental-*
+test "$#" -eq 1
+echo "Restored database and CAD file match the synthetic source. Missing and modified files are rejected."
