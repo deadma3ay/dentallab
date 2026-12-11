@@ -72,12 +72,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source FROM order_items
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
-        $order['messages'] = query($db,'SELECT m.id,m.body,m.created_at,u.name AS author FROM messages m
-            JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll();
+        $order['messages'] = decodeChatPhotos(query($db,'SELECT m.id,m.body,m.created_at,u.name AS author,'.chatPhotoSql(false).' FROM messages m
+            JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll());
         $order['operations'] = query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
@@ -96,8 +96,13 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         $included=query($db,'SELECT anchor_order_id,amount FROM period_invoice_orders WHERE lab_id=? AND order_id=?',$scope)->fetch();
         $order['period_billed']=(bool)$included;
-        $order['invoice_total']=$included?$included['amount']:
-            query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
+        $invoice=$included?false:query($db,"SELECT id,total,snapshot->'billing' AS billing FROM documents
+            WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetch();
+        $order['invoice_total']=$included?$included['amount']:($invoice['total']??false);
+        if ($invoice) {
+            $order['invoice_id']=$invoice['id'];
+            $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
+        }
         if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
@@ -112,7 +117,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
                 $state=$states[$item['id']]??'queued';
-                $item['production_state']=$order['status']==='canceled'?'canceled':($state==='finished'&&$order['quality_checked_at']?'ready':$state);
+                $item['production_state']=match($order['status']) {
+                    'canceled'=>'canceled',
+                    'transferred'=>'transferred',
+                    'delivered','closed'=>'delivered',
+                    default=>$state==='finished'&&($item['quality_checked_at']||$order['quality_checked_at'])?'ready':$state,
+                };
             }
             unset($item);
         }
@@ -180,7 +190,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $filter=' AND o.clinic_id=?';
     }
     if ($action === 'inbox') {
-        return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic,m.body,m.created_at,u.name AS author
+        return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic,CASE WHEN m.body='' THEN 'Фото' ELSE m.body END AS body,
+            m.created_at,u.name AS author
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             JOIN LATERAL (SELECT body,created_at,author_id,id FROM messages
                 WHERE lab_id=o.lab_id AND order_id=o.id ORDER BY id DESC LIMIT 1) m ON true
@@ -420,8 +431,10 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         return ['ok'=>true];
     }
     if ($action === 'message') {
+        [$body,$photos]=chatMessageContent($data);
         $message=query($db,'INSERT INTO messages(lab_id,order_id,author_id,body) VALUES (?,?,?,?) RETURNING id',
-            [$lab,$order['id'],$user['id'],text($data,'body','Сообщение',3000,true)])->fetchColumn();
+            [$lab,$order['id'],$user['id'],$body])->fetchColumn();
+        insertChatPhotos($db,$lab,$message,$photos,false);
         notifyOrder($db,$user,$order['id'],'message','message:'.$message);
         return ['ok'=>true];
     }

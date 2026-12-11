@@ -2,6 +2,7 @@
 declare(strict_types=1);
 ini_set('display_errors','0');
 require __DIR__ . '/core.php';
+require __DIR__ . '/photos.php';
 require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/logistics.php';
@@ -44,7 +45,11 @@ try {
         requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 20 МБ.',413);
     } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
-        $limit=$action==='warranty-photo-add'?1010000:65536;
+        $limit=match($action) {
+            'message','clinic-chat-send'=>3020000,
+            'warranty-photo-add'=>1010000,
+            default=>65536,
+        };
         $raw = file_get_contents('php://input',false,null,0,$limit+1);
         requireValue(strlen($raw)<=$limit,'Запрос слишком большой.',413);
         try {
@@ -65,6 +70,7 @@ try {
     ini_set('session.gc_maxlifetime','43200');
     session_save_path(__DIR__ . '/private/sessions');
     session_name('__Host-dental');
+    session_cache_limiter('');
     session_set_cookie_params(['path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
     session_start();
     if (isset($_SESSION['issued']) && (time() - $_SESSION['issued']) > 43200) {
@@ -82,6 +88,7 @@ try {
         if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
+        if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
         if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
         $result = readWorkspace($db,$user,$action,$_GET);
     } else {

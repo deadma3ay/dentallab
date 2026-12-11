@@ -465,6 +465,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS digital_source_ref text NOT NULL DEF
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_draft jsonb;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
 CREATE TABLE IF NOT EXISTS production_tasks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
@@ -699,6 +701,27 @@ CREATE TABLE IF NOT EXISTS clinic_chat_reads (
     last_read_id bigint NOT NULL,
     PRIMARY KEY (lab_id,clinic_id,user_id),
     FOREIGN KEY (lab_id,clinic_id,last_read_id) REFERENCES clinic_messages(lab_id,clinic_id,id)
+);
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='clinic_messages'::regclass AND conname='clinic_message_text_length') THEN
+        ALTER TABLE clinic_messages DROP CONSTRAINT IF EXISTS clinic_messages_body_check;
+        ALTER TABLE clinic_messages ADD CONSTRAINT clinic_message_text_length CHECK (length(body)<=3000);
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS messages_lab_scope ON messages(lab_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS clinic_messages_lab_scope ON clinic_messages(lab_id,id);
+CREATE TABLE IF NOT EXISTS chat_photos (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_message_id bigint,
+    clinic_message_id bigint,
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
+    jpeg_base64 text NOT NULL CHECK (length(jpeg_base64) BETWEEN 1 AND 1000000),
+    CHECK ((order_message_id IS NOT NULL)<>(clinic_message_id IS NOT NULL)),
+    UNIQUE (lab_id,order_message_id,position),
+    UNIQUE (lab_id,clinic_message_id,position),
+    FOREIGN KEY (lab_id,order_message_id) REFERENCES messages(lab_id,id),
+    FOREIGN KEY (lab_id,clinic_message_id) REFERENCES clinic_messages(lab_id,id)
 );
 INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
     SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,

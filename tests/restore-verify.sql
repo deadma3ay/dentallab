@@ -3,6 +3,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT count(*) FROM cad_versions)<>1 OR (SELECT count(*) FROM warranty_photos)<>1
+        OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050
         OR EXISTS(SELECT 1 FROM materials m WHERE m.stock<>(SELECT COALESCE(sum(l.remaining),0)
@@ -33,6 +34,8 @@ SELECT jsonb_build_object(
     'cad_versions',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM cad_versions t),
     'warranty_claims',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM warranty_claims t),
     'warranty_photos',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM warranty_photos t),
+    'clinic_messages',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_messages t),
+    'chat_photos',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM chat_photos t),
     'materials',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM materials t),
     'reservations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY material_id,order_id) FROM stock_reservations t),
     'lots',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lots t),

@@ -119,11 +119,14 @@ export function ProcurementOverview() {
       </Table>
     </section>}
     {data.alerts.length>0&&<Card className="gap-3 shadow-none">
-      <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки ниже минимума</CardTitle></CardHeader>
+      <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки и дефицит</CardTitle></CardHeader>
       <CardContent><ul className="grid gap-2 text-sm sm:grid-cols-2">
         {data.alerts.map(item=><li className="flex justify-between gap-2 rounded-lg border px-3 py-2" key={item.id}>
           <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
-          <span className="text-muted-foreground">{qty(item.available)} из {qty(item.minimum)} {item.unit}</span>
+          <div className="text-right text-muted-foreground">
+            <div>Доступно {qty(item.available)} {item.unit} · минимум {qty(item.minimum)} {item.unit}</div>
+            {Number(item.production_deficit)>0&&<div>Не хватает заданиям {qty(item.production_deficit)} {item.unit}</div>}
+          </div>
         </li>)}
       </ul></CardContent>
     </Card>}

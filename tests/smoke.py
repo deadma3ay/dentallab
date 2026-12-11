@@ -124,6 +124,64 @@ def mesh_upload(client, order, name, contents, expect=200, series=""):
         return result
 
 
+def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
+    suffix=uuid.uuid4().hex[:8]
+    material=owner.request("material",dict(name="QA материал",sku="CYCLE-M-"+suffix,unit="г",minimum="0",target="0"))["id"]
+    supplier=owner.request("supplier",dict(name="QA поставщик "+suffix,email="qa@example.test"))["id"]
+    owner.request("supplier-material",dict(supplier_id=supplier,material_id=material,supplier_sku="CYCLE-"+suffix,preferred=True,unit_price="10"))
+    items=[]
+    for label in ("Моделирование","Фрезеровка"):
+        catalog=owner.request("catalog-item",dict(name=label,sku=f"CYCLE-{len(items)}-{suffix}",unit="шт.",price="120",active=True))["id"]
+        price=clinic_user.request("catalog",q=f"CYCLE-{len(items)}-{suffix}")["rows"][0]["price"]
+        items.append(dict(catalog_id=catalog,catalog_price=price,quantity=1))
+    operation=dict(name="QA операция",assignee="QA техник",minutes="10")
+    owner.request("production-template",dict(id=items[0]["catalog_id"],steps=[operation]))
+    order=clinic_user.request("new-order",dict(title="QA позиции "+suffix,source="digital",due_on=due_on,
+        priority="urgent",items=items))["id"]
+    owner.request("status",dict(id=order,status="accepted"))
+    unplanned=next(row for row in owner.request("production-unplanned") if row["id"]==order)
+    assert int(unplanned["missing_templates"])==1
+    owner.request("production-plan",dict(order_id=order),expect=409)
+    owner.request("production-template",dict(id=items[1]["catalog_id"],steps=[dict(operation,material_id=material,quantity="2")]))
+    owner.request("production-plan",dict(order_id=order))
+    owner.request("production-source",dict(order_id=order,reference="QA-"+suffix))
+    plan=owner.request("order",id=order)
+    first,second=plan["tasks"]
+    first_quality=dict(order_id=order,item_id=first["item_id"],checked=True)
+    second_quality=dict(order_id=order,item_id=second["item_id"],checked=True)
+    owner.request("production-quality",first_quality,expect=409)
+    owner.request("production-finish",dict(order_id=order,id=first["id"],minutes=8))
+    owner.request("production-quality",first_quality)
+    owner.request("production-quality",first_quality,expect=409)
+    owner.request("production-quality",second_quality,expect=409)
+    progress=clinic_user.request("order",id=order)
+    assert progress["status"]=="production"
+    assert [item["production_state"] for item in progress["items"]]==["ready","blocked"]
+    assert not owner.request("order",id=order)["delivery_draft"]
+    batch=owner.request("purchase-prepare",dict(supplier_id=supplier))["id"]
+    purchase=owner.request("purchase-batch",id=batch)
+    assert {row["id"]:int(row["missing"]) for row in purchase["waiting_orders"]}=={order:2000}
+    line=purchase["items"][0]["id"]
+    owner.request("purchase-sent",dict(id=batch))
+    owner.request("supplier-invoice",dict(id=batch,invoice_number=suffix,invoice_date="2026-12-01",invoice_amount="20"))
+    owner.request("purchase-paid",dict(id=batch,paid_on="2026-12-02",payment_reference=suffix))
+    receipt=dict(id=batch,checked=True,quantities={line:"1"})
+    owner.request("purchase-check",receipt)
+    partial=owner.request("purchase-batch",id=batch)
+    assert partial["status"]=="partial" and int(partial["waiting_orders"][0]["missing"])==1000
+    owner.request("production-start",dict(order_id=order,id=second["id"]),expect=409)
+    owner.request("purchase-check",receipt)
+    assert owner.request("purchase-batch",id=batch)["waiting_orders"]==[]
+    owner.request("production-start",dict(order_id=order,id=second["id"]))
+    owner.request("production-finish",dict(order_id=order,id=second["id"],minutes=11,quantity="2"))
+    assert owner.request("order",id=order)["status"]=="quality"
+    owner.request("production-quality",second_quality)
+    ready=owner.request("order",id=order)
+    assert ready["status"]=="ready" and all(item["quality_checked_at"] for item in ready["items"])
+    assert ready["delivery_draft"] is not None
+    print("OK: incomplete templates, per-position quality and production release after checked partial receipts")
+
+
 def main():
     password = secrets.token_urlsafe(27)
     owner = Client()
@@ -212,6 +270,20 @@ def main():
     assert clinic_user.request("clinic-chat")["unread"]==1
     assert not any(row["type"]=="clinic_message" for row in clinic_user.request("notifications",unread="1")["rows"])
     clinic_user.request("notification-settings",dict(messages=True))
+    attachment=base64.b64encode(sample_photo()).decode()
+    clinic_user.request("clinic-chat-send",dict(body="",photos=[]),expect=422)
+    owner.request("clinic-chat-send",dict(clinic=clinic,body="QA некорректное фото",photos=["not base64"]),expect=422)
+    attachment_message=owner.request("clinic-chat-send",dict(clinic=clinic,body="",photos=[attachment]))["id"]
+    attachment_row=next(row for row in clinic_user.request("clinic-chat")["rows"] if row["id"]==attachment_message)
+    chat_photo=attachment_row["photos"][0]
+    assert attachment_row["body"]==""
+    other.request("chat-photo",id=chat_photo,expect=404)
+    with clinic_user.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="chat-photo",id=chat_photo)),timeout=15) as result:
+        image=result.read()
+        assert result.headers["Content-Type"]=="image/jpeg" and image.startswith(b"\xff\xd8") and b"fixture metadata" not in image
+    owner.request("message",dict(id=secret_order,body="",photos=[attachment]))
+    foreign_photo=owner.request("order",id=secret_order)["messages"][0]["photos"][0]
+    clinic_user.request("chat-photo",id=foreign_photo,expect=404)
 
     price_data = dict(name="Каталожная коронка", sku="CAT-CROWN", unit="шт.", price="730.40", material="Цирконий")
     item = owner.request("catalog-item", price_data)["id"]
@@ -428,6 +500,8 @@ def main():
     edited_order=owner.request("order",id=order_id)
     check_money(edited_order["total"],360100)
     check_money(edited_order["invoice_total"],370100)
+    assert edited_order["invoice_id"] == invoice
+    assert edited_order["invoice_breakdown"] == dict(base=360100,discount_rate=0,discount=0,delivery=10000)
     for status in ("transferred", "delivered", "closed"):
         owner.request("status", {"id":order_id, "status":status})
     assert owner.request("order", id=order_id)["status"] == "closed"
@@ -483,8 +557,11 @@ def main():
     technician.request("production-start", dict(order_id=planned,id=design["id"]))
     technician.request("production-finish", dict(order_id=planned,id=design["id"]))
     owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
+    owner.request("production-quality", dict(order_id=planned,item_id=plan["items"][0]["id"],checked=True), expect=409)
     owner.request("supplier-material", dict(supplier_id=supplier, material_id=planned_stock,
                   supplier_sku="SYN-PROD", preferred=True, unit_price="10"))
+    alert=next(row for row in owner.request("purchase-workspace")["alerts"] if row["id"]==planned_stock)
+    assert int(alert["production_deficit"]) == 2500
     shortage_batch = owner.request("purchase-prepare", dict(supplier_id=supplier))["id"]
     waiting = owner.request("purchase-batch", id=shortage_batch)["waiting_orders"]
     assert waiting[0]["id"] == planned and int(waiting[0]["missing"]) == 2500
@@ -515,7 +592,7 @@ def main():
     assert {lot["label"]:int(lot["quantity"]) for lot in consumption["lots"]} == {"Ближайшая":750,"Поздняя":1500}
     owner.request("clinic-billing",dict(id=clinic,mode="per_order"))
     clinic_user.request("billing-preparations",expect=403)
-    owner.request("production-quality", dict(order_id=planned,checked=True))
+    owner.request("production-quality", dict(order_id=planned,item_id=plan["items"][0]["id"],checked=True))
     ready = owner.request("order", id=planned)
     assert ready["status"] == "ready" and ready["delivery_draft"]["address"] == clinic_details["mailing_address"]
     assert ready["items"][0]["production_state"] == "ready"
@@ -523,9 +600,11 @@ def main():
     delivery = owner.request("logistics-new", dict(pickup, kind="delivery", order_id=planned))["id"]
     owner.request("logistics-status", dict(id=delivery,status="scheduled",courier="Тестовый курьер"))
     owner.request("logistics-status", dict(id=delivery,status="on_way"))
-    assert owner.request("order", id=planned)["status"] == "transferred"
+    transferred=owner.request("order", id=planned)
+    assert transferred["status"] == "transferred" and transferred["items"][0]["production_state"] == "transferred"
     owner.request("logistics-status", dict(id=delivery,status="completed"))
-    assert owner.request("order", id=planned)["status"] == "delivered"
+    delivered=clinic_user.request("order", id=planned)
+    assert delivered["status"] == "delivered" and delivered["items"][0]["production_state"] == "delivered"
     planned_preview=owner.request("document-preview", id=planned)
     check_money(planned_preview["total"], 146080)
     assert [row["order_id"] for row in owner.request("billing-preparations")] == [planned]
@@ -872,6 +951,7 @@ def main():
     assert not has_notification(clinic_user,"overdue",overdue)
     clinic_user.request("notification-read-all",{})
     assert clinic_user.request("notifications",summary="1")["unread"]==0
+    verify_production_cycle(owner,clinic_user)
 
     repeat = Client()
     repeat.session()

@@ -18,7 +18,8 @@ function clinicChatThreads(PDO $db,array $user,array $params): array {
     $page=min(10000,max(1,(int)($params['page']??1)));
     $base="FROM clinics c WHERE c.lab_id=? AND strpos(lower(c.name),lower(?))>0 $filter";
     return ['count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
-        'rows'=>query($db,"SELECT c.id,c.name,latest.body,latest.created_at,latest.id::text AS message_id,
+        'rows'=>query($db,"SELECT c.id,c.name,CASE WHEN latest.body='' THEN 'Фото' ELSE latest.body END AS body,
+            latest.created_at,latest.id::text AS message_id,
             (SELECT count(*) FROM clinic_messages m WHERE m.lab_id=c.lab_id AND m.clinic_id=c.id AND m.author_id<>?
                 AND m.id>COALESCE(history.last_read_id,0)) AS unread
             FROM clinics c LEFT JOIN LATERAL (
@@ -39,7 +40,7 @@ function readClinicChat(PDO $db,array $user,array $params): array {
     $bindings=[...$scope,$term];
     if ($before) $bindings[]=$before;
     $rows=query($db,"SELECT m.id::text AS id,m.body,m.created_at,u.name AS author,u.id AS author_id,
-        m.order_id,o.number AS order_number
+        m.order_id,o.number AS order_number,".chatPhotoSql(true)."
         FROM clinic_messages m JOIN users u ON u.lab_id=m.lab_id AND u.id=m.author_id
         LEFT JOIN orders o ON o.lab_id=m.lab_id AND o.clinic_id=m.clinic_id AND o.id=m.order_id
         WHERE m.lab_id=? AND m.clinic_id=? AND strpos(lower(m.body),lower(?))>0 $filter
@@ -47,7 +48,7 @@ function readClinicChat(PDO $db,array $user,array $params): array {
     $more=count($rows)>50;
     if ($more) array_pop($rows);
     return ['clinic'=>query($db,'SELECT id,name FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch(),
-        'rows'=>$rows,'older'=>$more?$rows[49]['id']:null,
+        'rows'=>decodeChatPhotos($rows),'older'=>$more?$rows[49]['id']:null,
         'unread'=>(int)query($db,'SELECT count(*) FROM clinic_messages m
             LEFT JOIN clinic_chat_reads r ON r.lab_id=m.lab_id AND r.clinic_id=m.clinic_id AND r.user_id=?
             WHERE m.lab_id=? AND m.clinic_id=? AND m.author_id<>? AND m.id>COALESCE(r.last_read_id,0)',
@@ -76,8 +77,10 @@ function writeClinicChat(PDO $db,array $user,string $action,array $data): array 
         $order=query($db,'SELECT id FROM orders WHERE lab_id=? AND clinic_id=? AND number=?',[$lab,$clinic,$number])->fetchColumn();
         requireValue(is_string($order),'Заказ этой клиники не найден.',404);
     }
+    [$body,$photos]=chatMessageContent($data);
     $message=query($db,'INSERT INTO clinic_messages(lab_id,clinic_id,author_id,order_id,body) VALUES (?,?,?,?,?) RETURNING id::text',
-        [$lab,$clinic,$user['id'],$order,text($data,'body','Сообщение',3000,true)])->fetchColumn();
+        [$lab,$clinic,$user['id'],$order,$body])->fetchColumn();
+    insertChatPhotos($db,$lab,$message,$photos,true);
     notify($db,$lab,'clinic_message','clinic-message:'.$message,'clinic_chat',$clinic,
         $user['role']==='owner'?'clinic':'owners',$clinic,$user['id']);
     return ['id'=>$message];

@@ -44,8 +44,10 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
         $steps=json_decode($line['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
         if ($steps!==[]) $stepsByLine[$line['id']]=$steps;
     }
-    if (!$required&&$stepsByLine===[]) return;
-    requireValue($lines!==[]&&count($lines)===count($stepsByLine),'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
+    if ($lines===[]||count($lines)!==count($stepsByLine)) {
+        requireValue(!$required,'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
+        return;
+    }
     requireValue(!(bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',$scope)->fetchColumn()
         && !(bool)query($db,'SELECT 1 FROM stock_reservations WHERE lab_id=? AND order_id=? AND quantity>0 LIMIT 1',$scope)->fetchColumn()
         && !activeTimer($db,...$scope),'У заказа уже есть ручные операции или резерв.',409);
@@ -142,6 +144,39 @@ function prepareDeliveryDraft(PDO $db,array $order): void {
         [json_encode($draft,JSON_THROW_ON_ERROR),$order['lab_id'],$order['id']]);
 }
 
+function confirmProductionQuality(PDO $db,array $user,array $order,array $data): array {
+    $scope=[$user['lab_id'],$order['id']];
+    requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
+    if ($order['source']==='digital') requireReviewedCad($db,$order);
+    $itemFilter='';
+    $itemScope=[];
+    if (isset($data['item_id'])) {
+        $itemId=$data['item_id'];
+        requireValue((is_int($itemId)||is_string($itemId))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$itemId)===1,
+            'Выберите позицию заказа.');
+        $itemFilter='AND i.id::text=?';
+        $itemScope[]=(string)$itemId;
+    } else {
+        requireValue($order['status']==='quality','Сначала завершите все операции.',409);
+    }
+    $checked=query($db,"UPDATE order_items i SET quality_checked_at=now(),quality_checked_by=?
+        WHERE i.lab_id=? AND i.order_id=? $itemFilter AND i.quality_checked_at IS NULL
+        AND EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
+        AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
+            AND t.item_id=i.id AND t.finished_at IS NULL) RETURNING i.id",[$user['id'],...$scope,...$itemScope])->fetchColumn();
+    requireValue($checked!==false,'Позиция уже проверена или её операции ещё не завершены.',409);
+    $remaining=query($db,'SELECT 1 FROM order_items WHERE lab_id=? AND order_id=? AND quality_checked_at IS NULL LIMIT 1',
+        $scope)->fetchColumn();
+    if (!$remaining) {
+        requireValue($order['status']==='quality','Сначала завершите все операции.',409);
+        query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',[$user['id'],...$scope]);
+        prepareDeliveryDraft($db,$order);
+        productionStatus($db,$user,$order,'ready');
+        prepareBilling($db,$order);
+    }
+    return ['id'=>$order['id']];
+}
+
 function productionWrite(PDO $db,array $user,string $action,array $data): array {
     if (!in_array($action,['production-start','production-finish'],true)||$user['role']!=='technician') owner($user);
     $lab=$user['lab_id'];
@@ -164,17 +199,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
         'У заказа нет активного производственного плана.',409);
-    if ($action==='production-quality') {
-        requireValue($order['status']==='quality','Сначала завершите все операции.',409);
-        if ($order['source']==='digital') requireReviewedCad($db,$order);
-        requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
-        query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',
-            [$user['id'],...$scope]);
-        prepareDeliveryDraft($db,$order);
-        productionStatus($db,$user,$order,'ready');
-        prepareBilling($db,$order);
-        return ['id'=>$id];
-    }
+    if ($action==='production-quality') return confirmProductionQuality($db,$user,$order,$data);
     $taskId=id($data['id']??null);
     $task=null;
     foreach(productionTasks($db,$user,$id) as $candidate) {

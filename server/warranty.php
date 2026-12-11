@@ -94,22 +94,8 @@ function warrantyPhotoAdd(PDO $db,array $user,array $data): array {
     $lab=$user['lab_id'];
     requireValue((int)query($db,'SELECT count(*) FROM warranty_photos WHERE lab_id=? AND claim_id=?',[$lab,$claim['id']])->fetchColumn()<6,
         'К рекламации можно приложить до шести фотографий.');
-    requireValue(function_exists('imagecreatefromstring'),'Обработка фото временно недоступна.',503);
-    $encoded=text($data,'image','Фото',1000000,true);
-    $bytes=base64_decode($encoded,true);
-    requireValue(is_string($bytes)&&strlen($bytes)<=750000,'Проверьте размер фото.');
-    $dimensions=@getimagesizefromstring($bytes);
-    requireValue($dimensions&&in_array($dimensions[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG],true)
-        &&$dimensions[0]<=3000&&$dimensions[1]<=3000&&$dimensions[0]*$dimensions[1]<=6000000,
-        'Приложите изображение JPEG или PNG до 3000 пикселей по стороне.');
-    $photo=@imagecreatefromstring($bytes);
-    requireValue((bool)$photo,'Не удалось прочитать изображение.');
-    ob_start();
-    $written=imagejpeg($photo,null,82);
-    $normalized=ob_get_clean();
-    requireValue($written&&is_string($normalized)&&strlen($normalized)<=750000,'Не удалось сохранить фото нужного размера.');
     $id=query($db,'INSERT INTO warranty_photos(lab_id,claim_id,author_id,jpeg_base64) VALUES (?,?,?,?) RETURNING id',
-        [$lab,$claim['id'],$user['id'],base64_encode($normalized)])->fetchColumn();
+        [$lab,$claim['id'],$user['id'],normalizedPhoto($data)])->fetchColumn();
     return ['id'=>$id];
 }
 
@@ -118,8 +104,5 @@ function streamWarrantyPhoto(PDO $db,array $user,array $params): never {
         [$user['lab_id'],id($params['id']??null)])->fetch();
     requireValue((bool)$photo,'Фото не найдено.',404);
     visibleWarranty($db,$user,$photo['claim_id']);
-    header('Content-Type: image/jpeg');
-    header('Content-Disposition: inline; filename="warranty-photo.jpg"');
-    echo base64_decode($photo['jpeg_base64'],true);
-    exit;
+    streamPrivatePhoto($photo['jpeg_base64'],'warranty-photo.jpg');
 }

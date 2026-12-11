@@ -33,6 +33,14 @@ INSERT INTO warranty_claims (id,lab_id,original_order_id,reason,items,reported_b
 INSERT INTO warranty_photos (lab_id,claim_id,author_id,jpeg_base64) VALUES
     ('10000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',
      '30000000-0000-4000-8000-000000000001','/9j/2Q==');
+WITH posted AS (
+    INSERT INTO clinic_messages(lab_id,clinic_id,author_id,order_id,body) VALUES (
+        '10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',
+        '30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','Synthetic attachment'
+    ) RETURNING id,lab_id
+)
+INSERT INTO chat_photos(lab_id,clinic_message_id,position,jpeg_base64)
+    SELECT lab_id,id,0,'/9j/2Q==' FROM posted;
 INSERT INTO materials (id,lab_id,sku,name,unit,minimum,target,stock,reserved) VALUES
     ('60000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      'RESTORE-QA','Synthetic material','g',0,0,750,250);

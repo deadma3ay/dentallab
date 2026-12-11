@@ -7,7 +7,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
@@ -18,6 +17,7 @@ import { operationAmount, operationQuantityLabel, operationRateUnit, operationUn
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
+import { ChatComposer, ChatPhotos } from './chat-composer'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -28,7 +28,7 @@ const transitionLabels = {
 const activeWork = ['accepted','modeling','production','quality']
 const canIssue = ['ready','transferred','delivered','closed']
 const positionState = {queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
-  ready:'Готова',canceled:'Отменена'}
+  ready:'Готова',transferred:'Передана в доставку',delivered:'Доставлена',canceled:'Отменена'}
 const priceLabels={contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
 
 export function Order({ id, params, user, csrf }) {
@@ -86,7 +86,7 @@ export function Order({ id, params, user, csrf }) {
         </div>
         <Table aria-label="Позиции заказа" className="min-w-[590px]">
           <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
-            {order.planned_production&&<TableHead>Производство</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
+            {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
@@ -97,10 +97,8 @@ export function Order({ id, params, user, csrf }) {
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
-        <div className="flex flex-wrap justify-end gap-3 border-t px-5 py-4 text-sm">
-          <span className="text-muted-foreground">Стоимость работ и позиций</span><strong className="fin-value">{rub(order.total)}</strong>
-          {order.invoice_total!==false&&<><span className="text-muted-foreground">{order.period_billed?'Сумма заказа в сводном счёте':'К оплате по счёту'}</span>
-            <strong className="fin-value">{rub(order.invoice_total)}</strong></>}
+        <div className="flex justify-end border-t px-5 py-4">
+          <OrderTotals order={order} />
         </div>
       </TabsContent>
       <TabsContent value="work">
@@ -134,18 +132,11 @@ export function Order({ id, params, user, csrf }) {
         {order.messages.length ? <ul className="mb-4 space-y-3">
           {order.messages.slice().reverse().map(message => <li key={message.id} className="max-w-3xl rounded-lg border bg-background px-3 py-2">
             <div className="mb-1 flex flex-wrap items-baseline gap-2"><strong className="text-sm">{message.author}</strong><time className="text-xs text-muted-foreground" dateTime={message.created_at}>{date(message.created_at,true)}</time></div>
-            <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
+            {message.body&&<p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>}
+            <ChatPhotos ids={message.photos} />
           </li>)}
         </ul> : <Empty icon={MessageSquare} title="Сообщений пока нет" message="Переписка видна лаборатории и этой клинике." />}
-        <form className="space-y-2" onSubmit={event => {
-          event.preventDefault()
-          const form = event.currentTarget
-          save('message', fields(form), () => form.reset())
-        }}>
-          <Label htmlFor="message">Сообщение</Label>
-          <Textarea id="message" name="body" placeholder="Напишите сообщение по заказу" maxLength={3000} required />
-          <Button type="submit" disabled={update.pending}>Отправить</Button>
-        </form>
+        <ChatComposer send={data=>save('message',data)} pending={update.pending} />
       </TabsContent>
       <TabsContent value="logistics" className="p-5">
         {isOwner&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
@@ -203,6 +194,25 @@ export function Order({ id, params, user, csrf }) {
       </DialogContent>
     </Dialog>
   </>}</Result>
+}
+
+function OrderTotals({ order }) {
+  const billing=order.invoice_breakdown
+  const rows=[['Стоимость работ и позиций',order.total]]
+  if (billing) {
+    if (Number(billing.base)!==Number(order.total)) rows.push(['Стоимость позиций по редакции счёта',billing.base])
+    if (Number(billing.discount)>0) rows.push(['Скидка по счёту',-Number(billing.discount)])
+    if (Number(billing.delivery)>0) rows.push(['Доставка по счёту',billing.delivery])
+  }
+  if (order.invoice_total!==false) {
+    const label=order.period_billed?'Сумма заказа в сводном счёте':'Итого по счёту'
+    rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id}>{label}</a>:label,order.invoice_total])
+  }
+  return <dl className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1 text-sm">
+    {rows.map(([label,amount],index)=><div className="contents" key={index}>
+      <dt className="text-muted-foreground">{label}</dt><dd className="fin-value text-right font-semibold">{rub(amount)}</dd>
+    </div>)}
+  </dl>
 }
 
 function TimerDisplay({ timer }) {

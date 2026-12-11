@@ -1,11 +1,10 @@
 import { useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, MessageSquare, RefreshCw, Send } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, MessageSquare, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Textarea } from '@/components/ui/textarea'
-import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
-import { Empty, Field, Heading, Problem, Result, SearchBox, date, fields } from './ui'
+import { ChatComposer, ChatPhotos } from './chat-composer'
+import { Empty, Heading, Result, SearchBox, date } from './ui'
 
 export const clinicChatPath = clinic => '#/messages/clinic?clinic='+clinic
 
@@ -62,11 +61,8 @@ export function ClinicChat({ clinic,user,csrf,returnTo,refreshCount }) {
   const cursor=history.at(-1)??''
   const result=useQuery('clinic-chat',{clinic,q:term,before:cursor})
   const mutation=useMutation(csrf)
-  function send(event) {
-    event.preventDefault()
-    const form=event.currentTarget
-    mutation.send('clinic-chat-send',{clinic,...fields(form)},()=>{
-      form.reset()
+  function send(data) {
+    return mutation.send('clinic-chat-send',{clinic,...data},()=>{
       setQuery('')
       setTerm('')
       setHistory([])
@@ -101,7 +97,8 @@ export function ClinicChat({ clinic,user,csrf,returnTo,refreshCount }) {
           className={'max-w-3xl rounded-lg border px-3 py-2 '+(row.author_id===user.id?'self-end bg-secondary':'self-start bg-background')}>
           <div className="flex flex-wrap items-baseline gap-2"><strong className="text-sm">{row.author}</strong>
             <time className="text-xs text-muted-foreground" dateTime={row.created_at}>{date(row.created_at,true)}</time></div>
-          <p className="whitespace-pre-wrap break-words text-sm">{row.body}</p>
+          {row.body&&<p className="whitespace-pre-wrap break-words text-sm">{row.body}</p>}
+          <ChatPhotos ids={row.photos} />
           {row.order_id&&<a className="table-link text-sm" href={'#/orders/'+row.order_id+'?from='+encodeURIComponent(returnTo)}>
             Заказ № {row.order_number}</a>}
         </li>)}
@@ -111,14 +108,6 @@ export function ClinicChat({ clinic,user,csrf,returnTo,refreshCount }) {
         <Button type="button" variant="outline" size="sm" disabled={!history.length} onClick={()=>setHistory(history.slice(0,-1))}>Более новые</Button>
       </div>}
     </>}</Result>
-    <form className="space-y-3 border-t p-4" onSubmit={send}>
-      <Label htmlFor="clinic-chat-body">Сообщение</Label>
-      <Textarea id="clinic-chat-body" name="body" maxLength={3000} required />
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Номер связанного заказа" name="order_number" inputMode="numeric" pattern="[1-9][0-9]{0,5}" />
-        <Button type="submit" disabled={mutation.pending}><Send />Отправить</Button>
-      </div>
-      <Problem>{mutation.error}</Problem>
-    </form>
+    <ChatComposer className="border-t p-4" send={send} pending={mutation.pending} error={mutation.error} allowOrderLink />
   </section>
 }
