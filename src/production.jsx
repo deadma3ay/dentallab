@@ -1,0 +1,168 @@
+import { useState } from 'react'
+import { Plus, Timer, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useMutation, useQuery } from './api'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+
+const qty = amount => String(Number(amount)/1000)
+const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
+
+function taskState(task) {
+  if (task.finished_at) return 'Завершено'
+  if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
+  if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
+  if (!task.source_ready) return 'Ожидает исходных данных'
+  if (task.prior_open) return 'Ожидает предыдущую операцию'
+  if (!task.assignee) return 'Нужен исполнитель'
+  return task.started_at?'В работе':'Можно начать'
+}
+
+export function ProductionTemplate({ item, csrf }) {
+  const stock=useQuery('stock',{options:'1'})
+  const mutation=useMutation(csrf)
+  const [steps,setSteps]=useState(()=>item.production_template.map(step=>({...step,quantity:qty(step.quantity),key:crypto.randomUUID()})))
+  const [saved,setSaved]=useState(false)
+  function change(index,patch) {
+    setSteps(rows=>rows.map((row,i)=>i===index?{...row,...patch}:row))
+    setSaved(false)
+  }
+  return <section className="panel mt-4 space-y-4 p-5">
+    <h2 className="font-semibold">Шаблон производства</h2>
+    <p className="text-sm text-muted-foreground">Операции выполняются по порядку. Время и расход задаются на одну конструкцию.</p>
+    <Result state={stock}>{materials=><form className="space-y-4" onSubmit={event=>{
+      event.preventDefault()
+      mutation.send('production-template',{id:item.id,steps},()=>setSaved(true))
+    }}>
+      {steps.map((step,index)=><fieldset key={step.key} className="space-y-3 rounded-lg border p-4">
+        <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Операция {index+1}</legend>
+          <Button type="button" size="icon" variant="ghost" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}><Trash2 /></Button></div>
+        <div className="form-grid">
+          <Field label="Название" name={'name-'+index} required value={step.name} onChange={event=>change(index,{name:event.target.value})} />
+          <Field label="Исполнитель по умолчанию" name={'assignee-'+index} value={step.assignee} onChange={event=>change(index,{assignee:event.target.value})} />
+          <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
+            value={step.minutes} onChange={event=>change(index,{minutes:event.target.value})} />
+          <Choice label="Складской материал" name={'material-'+index} value={step.material_id||'none'}
+            onValueChange={value=>change(index,{material_id:value==='none'?'':value})}
+            options={[['none','Без расхода'],...materials.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
+          {step.material_id&&<Field label="Расход на конструкцию" name={'quantity-'+index} value={step.quantity} required
+            onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
+        </div>
+      </fieldset>)}
+      <Problem>{mutation.error}</Problem>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" disabled={steps.length>=12} onClick={()=>{
+          setSteps(rows=>[...rows,{key:crypto.randomUUID(),name:'',assignee:'',minutes:'',material_id:'',quantity:''}]);setSaved(false)
+        }}><Plus />Операция</Button>
+        <Button type="submit" disabled={mutation.pending}>Сохранить шаблон</Button>
+        {saved&&<span role="status" className="text-sm text-muted-foreground">Шаблон сохранён</span>}
+      </div>
+    </form>}</Result>
+  </section>
+}
+
+export function ProductionQueue({ technician=false, csrf }) {
+  const result=useQuery('production-queue')
+  const mutation=useMutation(csrf)
+  const [assignee,setAssignee]=useState('')
+  function run(action,task,data={}) {
+    mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
+  }
+  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'} />
+    <Problem>{mutation.error}</Problem>
+    <Result state={result}>{tasks=>{
+      const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
+      const visible=tasks.filter(task=>assignee==='all'||!assignee||task.assignee===assignee)
+      return <section className="panel">
+        {!technician&&<div className="max-w-xs p-4"><Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
+          onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} /></div>}
+        {visible.length?<Table aria-label="Производственные задания">
+          <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
+            <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
+          <TableBody>{visible.map(task=><TableRow key={task.id}>
+            <TableCell>{task.name}<small className="block text-muted-foreground">{task.item_name}</small></TableCell>
+            <TableCell>{technician?'№ '+task.number:<a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
+            <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
+            <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
+              {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>:<Empty title="Заданий пока нет" />}
+      </section>
+    }}</Result></>
+}
+
+function TaskWork({ task,pending,run }) {
+  if (task.finished_at||!task.source_ready||task.prior_open||deficit(task)!==0||!task.assignee) return null
+  return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
+    event.preventDefault()
+    run('production-finish',task,fields(event.currentTarget))
+  }}>
+    {!task.started_at&&<Button type="button" variant="outline" disabled={pending} onClick={()=>run('production-start',task)}><Timer />Запустить таймер</Button>}
+    <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
+    {task.material&&<Field label={'Фактический расход, '+task.unit} name="quantity" required inputMode="decimal" />}
+    <Button type="submit" disabled={pending}>Завершить операцию</Button>
+  </form>
+}
+
+export function Technicians({ csrf }) {
+  const result=useQuery('technicians')
+  const mutation=useMutation(csrf)
+  const [invite,setInvite]=useState('')
+  return <><Heading title="Техники" description="Доступ к назначенным производственным заданиям">
+    <Button disabled={mutation.pending} onClick={()=>mutation.send('invite-technician',{},response=>{
+      setInvite(location.origin+'/#/activate/'+response.token)
+    })}>Пригласить техника</Button>
+  </Heading>
+    <Problem>{mutation.error}</Problem>
+    {invite&&<section className="panel mb-4 p-4"><Field label="Одноразовая ссылка на 24 часа" readOnly value={invite}
+      onFocus={event=>event.target.select()} /></section>}
+    <Result state={result}>{staff=><section className="panel">
+      {staff.length?<ul className="divide-y">{staff.map(person=><li key={person.id} className="px-5 py-3">{person.name}</li>)}</ul>:
+        <Empty title="Нет приглашённых техников с активированной учётной записью" />}
+    </section>}</Result>
+  </>
+}
+
+export function OrderProduction({ order, csrf, refresh }) {
+  const mutation=useMutation(csrf)
+  const staff=useQuery('technicians')
+  function send(action, data={}) { mutation.send(action,{order_id:order.id,...data},refresh) }
+  function submit(action,event,data={}) {
+    event.preventDefault()
+    send(action,{...fields(event.currentTarget),...data})
+  }
+  const active=['accepted','production','quality'].includes(order.status)
+  if (!order.planned_production) {
+    return order.status==='accepted'&&order.items.every(item=>item.catalog_item_id)&&<div className="space-y-2 px-5 pt-4">
+      <Problem>{mutation.error}</Problem>
+      <Button variant="outline" disabled={mutation.pending} onClick={()=>send('production-plan')}>Создать план из каталога</Button>
+    </div>
+  }
+  return <section className="space-y-4 p-5">
+    <Problem>{mutation.error}</Problem>
+    {active&&order.source==='digital'&&!order.tasks.every(task=>task.source_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
+      <Field label="Ссылка или номер проверенного исходного файла" name="reference" required maxLength={240} />
+      <Button type="submit" variant="outline" disabled={mutation.pending}>Подтвердить получение файла</Button>
+    </form>}
+    {active&&order.source==='physical'&&order.tasks.some(task=>!task.source_ready)&&
+      <p className="text-sm text-muted-foreground">Производство откроется после завершения забора и передачи слепка в лабораторию.</p>}
+    {order.tasks.map(task=>{
+      return <article key={task.id} className="space-y-3 rounded-lg border p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>{task.name} · {task.item_name}</strong><span className="text-sm">{taskState(task)}</span></div>
+        <p className="text-sm text-muted-foreground">
+          Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
+          {task.material&&(' · '+task.material+' ('+task.material_sku+') · '+(task.finished_at?'списано '+qty(task.actual_quantity):'резерв '+qty(task.reserved_quantity)+' из '+qty(task.required_quantity))+' '+task.unit)}
+          {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
+        </p>
+        {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
+          <Result state={staff}>{people=>people.length?<Choice label="Техник с доступом" name="technician_id" required
+            defaultValue={task.technician_id??undefined} options={people.map(person=>[person.id,person.name])} />:
+            <Field label="Исполнитель" name="assignee" defaultValue={task.assignee} required maxLength={100} />}</Result>
+          <Button type="submit" variant="outline" disabled={mutation.pending}>Назначить</Button>
+        </form>}
+        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
+      </article>
+    })}
+    {order.status==='quality'&&<Button disabled={mutation.pending} onClick={()=>send('production-quality',{checked:true})}>Подтвердить контроль качества</Button>}
+  </section>
+}

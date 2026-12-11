@@ -21,6 +21,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
+    if ($action==='production-queue') return productionTasks($db,$user);
+    if ($action==='billing-preparations') return billingPreparations($db,$user);
+    if ($action==='technicians') {
+        owner($user);
+        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
+    }
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
     if ($action === 'clinics') {
         owner($user);
@@ -42,11 +48,30 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['operations'] = query($db,'SELECT name,minutes,rate,included FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
+        $order['invoice_total']=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
+        if ($order['planned_production']) {
+            $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
+            if (!$clinic) $order['tasks']=productionTasks($db,$user,$order['id']);
+            if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
+            $states=query($db,"SELECT item_id,CASE
+                WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
+                WHEN bool_or(finished_at IS NULL AND reserved_quantity<required_quantity) THEN 'blocked'
+                WHEN bool_or(started_at IS NOT NULL OR finished_at IS NOT NULL) THEN 'active'
+                ELSE 'queued' END AS state FROM production_tasks
+                WHERE lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
+            foreach($order['items'] as &$item) {
+                $state=$states[$item['id']]??'queued';
+                $item['production_state']=$order['status']==='canceled'?'canceled':($state==='finished'&&$order['quality_checked_at']?'ready':$state);
+            }
+            unset($item);
+        }
         if (!$clinic) {
             $order['reserves'] = query($db,'SELECT m.id,m.name,m.unit,r.quantity FROM stock_reservations r
                 JOIN materials m ON m.lab_id=r.lab_id AND m.id=r.material_id
                 WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
             $order['timer'] = activeTimer($db,$lab,$order['id']) ?: null;
+        } else {
+            unset($order['digital_source_ref'],$order['delivery_draft'],$order['quality_checked_by']);
         }
         return $order;
     }
@@ -200,7 +225,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if ($action !== 'invite') {
+            if (!in_array($action,['invite','invite-technician'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -235,8 +260,16 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         return stockWrite($db,$user,$action,$data);
     }
     if (in_array($action,['catalog-item','catalog-active'],true)) return catalogWrite($db,$user,$action,$data);
+    if ($action==='production-template') return saveProductionTemplate($db,$user,$data);
+    if ($action==='clinic-billing') return saveBillingMode($db,$user,$data);
+    if ($action==='invite-technician') {
+        owner($user);
+        return ['token'=>newToken($db,$lab,null,true)];
+    }
+    if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
+        return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
-        'purchase-sent','supplier-invoice','purchase-paid','purchase-check','purchase-cancel'],true)) return procurementWrite($db,$user,$action,$data);
+        'purchase-mail-reconcile','purchase-sent','supplier-invoice','purchase-paid','purchase-check','purchase-cancel'],true)) return procurementWrite($db,$user,$action,$data);
     if ($action === 'clinic') {
         return saveParty($db,$user,'clinic',$data);
     }
@@ -281,11 +314,21 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'status') {
         $next = text($data,'status','Статус',20,true);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
+        requireValue(!$order['planned_production'] || !in_array($next,['modeling','production','quality','ready','transferred','delivered'],true),
+            'Статус определяется по заданиям, контролю и доставке.',409);
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
+        if ($next==='accepted') buildProductionPlan($db,$user,$order);
+        if ($next==='ready') prepareBilling($db,$order);
         if (in_array($next,['canceled','ready'],true)) {
             if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
             else finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
+            if ($next==='canceled'&&$order['planned_production']) {
+                $materials=query($db,'SELECT DISTINCT material_id FROM production_tasks WHERE lab_id=? AND order_id=? AND material_id IS NOT NULL',
+                    [$lab,$order['id']])->fetchAll(PDO::FETCH_COLUMN);
+                query($db,'UPDATE production_tasks SET reserved_quantity=0 WHERE lab_id=? AND order_id=?',[$lab,$order['id']]);
+                foreach($materials as $material) allocateProductionMaterial($db,$user,$material);
+            }
         }
         addEvent($db,$user,$order['id'],$next);
     } elseif ($action === 'quote') {
@@ -308,6 +351,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
+        requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
         if ($action==='timer-start') {
             query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id) VALUES (?,?,?)
@@ -316,6 +360,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             finishTimer($db,$lab,$order['id'],'canceled');
         }
     } elseif ($action === 'operation') {
+        requireValue(!$order['planned_production'],'Используйте производственные задания заказа.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),
             'Операции добавляются после приёмки и до готовности.',409);
         $timer = null;

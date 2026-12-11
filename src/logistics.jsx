@@ -44,12 +44,14 @@ export function Logistics({ user, params, inline=false }) {
 
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
+  const deliveryDraft = Boolean(!user.clinic_id&&order&&params.get('kind')==='delivery')
+  const sourceOrder = useQuery(deliveryDraft?'order':'session',deliveryDraft?{id:order}:{})
   const availableClinics = useQuery(user.clinic_id ? 'session' : 'clinics')
   const mutation = useMutation(csrf)
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
-    <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
+    <Result state={sourceOrder}>{source=><Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
       <Card className="max-w-3xl shadow-none">
         <CardHeader><CardTitle>Параметры визита</CardTitle></CardHeader>
@@ -60,11 +62,11 @@ export function NewLogistics({ user, csrf, params }) {
           })
         }}>
           <div className="form-grid">
-            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue="pickup" />}
+            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue={deliveryDraft?'delivery':'pickup'} />}
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" options={clinics.map(c=>[c.id,c.name])} />}
           </div>
-          <Field label="Адрес" name="address" required maxLength={240} />
-          <Field label="Контакт на точке" name="contact" required maxLength={200} />
+          <Field label="Адрес" name="address" required maxLength={240} defaultValue={source.delivery_draft?.address} />
+          <Field label="Контакт на точке" name="contact" required maxLength={200} defaultValue={source.delivery_draft?.contact} />
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Дата визита" name="visit_date" type="date" required />
             <Field label="Время с" name="window_from" type="time" required />
@@ -76,7 +78,7 @@ export function NewLogistics({ user, csrf, params }) {
           <Button type="submit" disabled={mutation.pending}>Создать заявку</Button>
         </form></CardContent>
       </Card>}
-    </Result>
+    </Result>}</Result>
   </>
 }
 

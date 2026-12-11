@@ -22,6 +22,14 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     }
     $batch=procurementBatch($db,$lab,id($params['id']??null));
     $batch['items']=purchaseLines($db,$lab,$batch['id']);
+    $batch['waiting_orders']=query($db,"SELECT o.id,o.number,o.title,m.name,m.unit,
+        sum(t.required_quantity-t.reserved_quantity) AS missing
+        FROM purchase_orders p JOIN production_tasks t ON t.lab_id=p.lab_id AND t.material_id=p.material_id
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        WHERE p.lab_id=? AND p.batch_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
+            AND o.status IN ('accepted','production','quality')
+        GROUP BY o.id,m.id ORDER BY o.number,m.name",[$lab,$batch['id']])->fetchAll();
     $batch['receipts']=query($db,'SELECT id,lines,note,created_at FROM purchase_receipts
         WHERE lab_id=? AND batch_id=? ORDER BY created_at DESC,id',[$lab,$batch['id']])->fetchAll();
     foreach($batch['receipts'] as &$receipt) $receipt['lines']=json_decode($receipt['lines'],true,16,JSON_THROW_ON_ERROR);
@@ -102,7 +110,8 @@ function queuePurchaseMail(PDO $db,array $batch): void {
     requireValue(purchaseMailSender()!==null,'Для отправки подключите почту закупок.',409);
     [$subject,$body]=purchaseLetter($batch,purchaseLines($db,$batch['lab_id'],$batch['id']));
     query($db,'INSERT INTO purchase_mail(lab_id,batch_id,recipient,subject,body) VALUES (?,?,?,?,?)
-        ON CONFLICT(lab_id,batch_id) DO NOTHING',[$batch['lab_id'],$batch['id'],$batch['recipient'],$subject,$body]);
+        ON CONFLICT(lab_id,batch_id) DO UPDATE SET state=\'queued\',handled_at=NULL,created_at=now()
+        WHERE purchase_mail.state=\'failed\'',[$batch['lab_id'],$batch['id'],$batch['recipient'],$subject,$body]);
 }
 
 function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=false): ?string {
@@ -176,7 +185,16 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
     $batch=procurementBatch($db,$lab,id($data['id']??null));
     $id=$batch['id'];
     if ($action==='purchase-mail-queue') {
+        requireValue($batch['mail_state']!=='sending','Проверьте результат предыдущей отправки перед повтором.',409);
         queuePurchaseMail($db,$batch);
+    } elseif ($action==='purchase-mail-reconcile') {
+        requireValue($batch['status']==='prepared'&&$batch['mail_state']==='sending','Письмо не требует сверки.',409);
+        $sent=$data['sent']??null;
+        requireValue(is_bool($sent),'Укажите результат сверки.');
+        $changed=query($db,"UPDATE purchase_mail SET state=?,handled_at=now() WHERE lab_id=? AND batch_id=? AND state='sending'
+            AND handled_at<now()-interval '15 minutes' RETURNING id",[$sent?'submitted':'failed',$lab,$id])->fetchColumn();
+        requireValue((bool)$changed,'Обработка письма ещё может выполняться. Сверка доступна через 15 минут.',409);
+        if ($sent) query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=?",[$lab,$id]);
     } elseif ($action==='purchase-sent') {
         requireValue($batch['status']==='prepared' && !in_array($batch['mail_state'],['queued','sending'],true),
             'Лист уже обработан или находится в очереди почты.',409);

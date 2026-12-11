@@ -13,6 +13,7 @@ import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
+import { OrderProduction } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -22,11 +23,13 @@ const transitionLabels = {
 }
 const activeWork = ['accepted','modeling','production','quality']
 const canIssue = ['ready','transferred','delivered','closed']
+const positionState = {queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
+  ready:'Готова',canceled:'Отменена'}
 
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
-  const [tab, setTab] = useState(params.get('tab') === 'chat' ? 'chat' : 'main')
+  const [tab, setTab] = useState(['chat','work'].includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
@@ -72,21 +75,26 @@ export function Order({ id, params, user, csrf }) {
           </div>}
         </div>
         <Table aria-label="Позиции заказа" className="min-w-[590px]">
-          <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
+            {order.planned_production&&<TableHead>Производство</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
-            <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell><TableCell className="text-right">{rub(item.quantity * item.unit_price)}</TableCell>
+            <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
+            {order.planned_production&&<TableCell>{positionState[item.production_state]}</TableCell>}
+            <TableCell className="text-right">{rub(item.quantity * item.unit_price)}</TableCell>
           </TableRow>)}</TableBody>
         </Table>
-        <div className="flex justify-end gap-3 border-t px-5 py-4 text-sm">
-          <span className="text-muted-foreground">Итого с работами</span><strong className="fin-value">{rub(order.total)}</strong>
+        <div className="flex flex-wrap justify-end gap-3 border-t px-5 py-4 text-sm">
+          <span className="text-muted-foreground">Стоимость работ и позиций</span><strong className="fin-value">{rub(order.total)}</strong>
+          {order.invoice_total!==false&&<><span className="text-muted-foreground">К оплате по счёту</span><strong className="fin-value">{rub(order.invoice_total)}</strong></>}
         </div>
       </TabsContent>
       <TabsContent value="work">
+        {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} />}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <h2 className="font-[650]">Операции</h2>
-          {isOwner && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
+          {isOwner && !order.planned_production && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
             {order.timer ? <>
               <TimerDisplay timer={order.timer} />
               <Button variant="ghost" size="sm" disabled={update.pending} onClick={()=>save('timer-cancel',{})}>Сбросить</Button>
@@ -101,7 +109,7 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{work.name}</TableCell><TableCell>{work.minutes}</TableCell><TableCell>{rub(work.rate)}</TableCell>
             <TableCell className="text-right">{work.included ? 'Включено' : rub(work.minutes * work.rate)}</TableCell>
           </TableRow>)}</TableBody>
-        </Table> : <Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
+        </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
       </TabsContent>
       {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
       <TabsContent value="chat" className="p-5">
@@ -123,6 +131,8 @@ export function Order({ id, params, user, csrf }) {
         </form>
       </TabsContent>
       <TabsContent value="logistics" className="p-5">
+        {isOwner&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
+          Открыть черновик доставки</a></Button>}
         <Logistics inline user={user} params={new URLSearchParams({order:id})} />
       </TabsContent>
       <TabsContent value="docs" className="p-5">

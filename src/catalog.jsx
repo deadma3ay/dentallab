@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, useMutation, useQuery } from './api'
+import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
 function useCatalogSearch(active) {
@@ -76,10 +77,10 @@ export function CatalogEditor({ id, csrf }) {
   const state=useQuery(id ? 'catalog' : 'session',id ? {id} : {})
   return <>
     <Heading title={id?'Позиция каталога':'Новая позиция'} back="#/catalog" />
-    <Result state={state}>{item=><Card className="max-w-3xl shadow-none">
+    <Result state={state}>{item=><><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Данные позиции</CardTitle></CardHeader>
       <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash='/catalog'}} /></CardContent>
-    </Card>}</Result>
+    </Card>{id&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
   </>
 }
 

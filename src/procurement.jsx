@@ -12,7 +12,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён'}
-const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Отправка не завершена'}
+const mailStates={queued:'В очереди',sending:'Результат отправки требует проверки',submitted:'Передан почте',failed:'Ошибка отправки'}
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 
@@ -121,7 +121,9 @@ export function ProcurementOverview() {
         <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
           <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
           <TableCell>{batch.supplier_name}</TableCell><TableCell className="fin-value">{rub(batch.amount)}</TableCell>
-          <TableCell><Badge variant="outline">{stages[batch.status]}</Badge></TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
+          <TableCell><Badge variant="outline">{stages[batch.status]}</Badge>
+            {['sending','failed'].includes(batch.mail_state)&&<span className="mt-1 block text-xs text-muted-foreground">{mailStates[batch.mail_state]}</span>}
+          </TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ClipboardList} title="Закупочных листов пока нет" message="Их можно сформировать из черновиков материалов по одному поставщику." />}
     </section>
@@ -158,6 +160,11 @@ export function PurchaseBatch({ id,csrf }) {
           </TableRow>)}</TableBody>
         </Table>
       </section>
+      {batch.waiting_orders.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>Заказы, ожидающие материалы</CardTitle></CardHeader>
+        <CardContent><ul className="space-y-2 text-sm">{batch.waiting_orders.map(row=><li key={row.id+'-'+row.name}>
+          <a className="table-link" href={'#/orders/'+row.id+'?tab=work'}>Заказ № {row.number} · {row.title}</a>
+          <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
+        </li>)}</ul></CardContent></Card>}
       <Problem>{mutation.error}</Problem>
       {batch.status==='prepared'&&<Card className="shadow-none">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
@@ -169,11 +176,18 @@ export function PurchaseBatch({ id,csrf }) {
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
               {copied==='purchase'?'Скопировано':'Скопировать письмо'}</Button>
-            {batch.mail_ready&&!batch.mail_state&&<Button disabled={mutation.pending||!batch.recipient}
-              onClick={()=>mutation.send('purchase-mail-queue',{id},result.refresh)}>Поставить в очередь</Button>}
+            {batch.mail_ready&&(!batch.mail_state||batch.mail_state==='failed')&&<Button disabled={mutation.pending||!batch.recipient}
+              onClick={()=>mutation.send('purchase-mail-queue',{id},result.refresh)}>{batch.mail_state==='failed'?'Повторить отправку':'Поставить в очередь'}</Button>}
             {!['queued','sending'].includes(batch.mail_state)&&<Button disabled={mutation.pending}
               onClick={()=>mutation.send('purchase-sent',{id},result.refresh)}>Отметить отправку</Button>}
           </div>
+          {batch.mail_state==='sending'&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
+            const value=fields(event.currentTarget).result
+            submit('purchase-mail-reconcile',event,{sent:value==='sent'})
+          }}>
+            <Choice label="Результат сверки с почтой" name="result" required options={[[ 'sent','Письмо отправлено' ],[ 'failed','Письмо точно не отправлено' ]]} />
+            <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить результат</Button>
+          </form>}
         </CardContent>
       </Card>}
       {batch.invoice_number&&<Card className="shadow-none"><CardHeader><CardTitle>Входящий счёт и оплата</CardTitle></CardHeader>

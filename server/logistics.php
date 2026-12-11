@@ -63,6 +63,11 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $kind = text($data,'kind','Тип заявки',20,true);
         requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
+        if ($kind==='delivery'&&($order['planned_production']??false)) {
+            requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
+            requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
+                AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Доставка уже создана.',409);
+        }
         $visit = text($data,'visit_date','Дата визита',10,true);
         $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$visit);
         requireValue($parsed && $parsed->format('Y-m-d')===$visit && $visit>='2000-01-01' && $visit<='2100-12-31','Укажите дату визита.');
@@ -74,6 +79,8 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment)
             VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,text($data,'address','Адрес',240,true),
                 text($data,'contact','Контакт',200,true),$visit,$from,$to,text($data,'comment','Комментарий для курьера',500)])->fetchColumn();
+        if ($orderId&&$kind==='delivery'&&$order['planned_production'])
+            query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
     } else {
         owner($user);
         $request = id($data['id'] ?? null);
@@ -83,6 +90,16 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $courier = $status==='scheduled' ? text($data,'courier','Курьер',100,true) : $current['courier'];
         $note = text($data,'note','Причина',500,$status==='failed');
         query($db,'UPDATE logistics_requests SET courier=?,status=? WHERE lab_id=? AND id=?',[$courier,$status,$lab,$request]);
+        if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed'],true)) {
+            $order=visibleOrder($db,$user,$current['order_id']);
+            if ($order['planned_production']) {
+                $next=$status==='on_way'?'transferred':'delivered';
+                if ($order['status']!==$next) {
+                    requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
+                    productionStatus($db,$user,$order,$next);
+                }
+            }
+        }
     }
     query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?)',
         [$lab,$request,$user['id'],$status,$note]);

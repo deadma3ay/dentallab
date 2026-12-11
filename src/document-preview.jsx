@@ -68,17 +68,17 @@ function Signature({ heading,party }) {
   </div>
 }
 
-export function NewDocument({ csrf }) {
+export function NewDocument({ csrf, params }) {
   const orders=useQuery('document-orders')
-  const [id,setId]=useState('')
+  const [id,setId]=useState(params?.get('order')??'')
   return <>
     <Heading title="Новый документ" description="Выберите заказ, проверьте позиции и реквизиты перед выпуском" back="#/documents" />
     <Result state={orders}>{rows=>rows.length?<Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <Choice label="Заказ-наряд" options={rows.map(row=>[row.id,'№ '+row.number+' · '+row.title+' · '+row.clinic])}
-          value={id} onValueChange={setId} />
-        {id&&<IssueDocuments key={id} orderId={id} csrf={csrf} />}
+          value={rows.some(row=>row.id===id)?id:''} onValueChange={setId} />
+        {id&&<IssueDocuments key={id} orderId={id} csrf={csrf} prepared={params?.get('prepared')==='1'} />}
       </CardContent>
     </Card>:<Card className="shadow-none"><Empty icon={FileText} title="Нет готовых заказов" message="Документы можно выпускать после производства.">
       <Button variant="outline" asChild><a href="#/orders">Перейти к заказам</a></Button>
@@ -86,10 +86,10 @@ export function NewDocument({ csrf }) {
   </>
 }
 
-export function IssueDocuments({ orderId, csrf }) {
+export function IssueDocuments({ orderId, csrf, prepared=false }) {
   const [kind,setKind]=useState('invoice')
-  const [act,setAct]=useState(false)
-  const [detail,setDetail]=useState(false)
+  const [act,setAct]=useState(prepared)
+  const [detail,setDetail]=useState(prepared)
   const [due,setDue]=useState('')
   const [open,setOpen]=useState(false)
   const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]]

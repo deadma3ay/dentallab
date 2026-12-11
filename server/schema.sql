@@ -384,3 +384,52 @@ CREATE TABLE IF NOT EXISTS document_revisions (
     PRIMARY KEY (lab_id, document_id, revision),
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner','clinic','technician'));
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS technician boolean NOT NULL DEFAULT false;
+ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_check;
+ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_scope_check;
+ALTER TABLE invitations ADD CONSTRAINT invitations_scope_check CHECK (
+    (technician AND lab_id IS NOT NULL AND clinic_id IS NULL) OR
+    (NOT technician AND ((lab_id IS NULL) = (clinic_id IS NULL)))
+);
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_template jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS planned_production boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS digital_source_ref text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_draft jsonb;
+CREATE TABLE IF NOT EXISTS production_tasks (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL REFERENCES order_items(id),
+    position integer NOT NULL,
+    name text NOT NULL,
+    assignee text NOT NULL DEFAULT '',
+    planned_minutes integer NOT NULL CHECK (planned_minutes>0),
+    material_id uuid,
+    required_quantity bigint NOT NULL DEFAULT 0 CHECK (required_quantity>=0),
+    reserved_quantity bigint NOT NULL DEFAULT 0 CHECK (reserved_quantity BETWEEN 0 AND required_quantity),
+    actual_quantity bigint CHECK (actual_quantity>=0),
+    started_at timestamptz,
+    finished_at timestamptz,
+    actual_minutes integer CHECK (actual_minutes>0),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,material_id) REFERENCES materials(lab_id,id),
+    UNIQUE (lab_id,item_id,position)
+);
+CREATE INDEX IF NOT EXISTS production_tasks_material ON production_tasks(lab_id,material_id,order_id) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS production_tasks_order ON production_tasks(lab_id,order_id);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS technician_id uuid REFERENCES users(id);
+CREATE INDEX IF NOT EXISTS production_tasks_technician ON production_tasks(lab_id,technician_id);
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS billing_mode text NOT NULL DEFAULT 'manual'
+    CHECK (billing_mode IN ('manual','per_order','monthly'));
+CREATE TABLE IF NOT EXISTS billing_preparations (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    mode text NOT NULL CHECK (mode IN ('per_order','monthly')),
+    ready_on date NOT NULL DEFAULT ((now() AT TIME ZONE 'Asia/Yekaterinburg')::date),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    PRIMARY KEY (lab_id,order_id)
+);

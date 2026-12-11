@@ -51,7 +51,10 @@ export function Documents({ user, params, finance=false }) {
   const activeTab=finance?'invoice':applied.kind
   return <>
     <Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
-      {!finance&&user.role==='owner'&&<Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>}
+      {!finance&&user.role==='owner'&&<>
+        <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
+        <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
+      </>}
     </Heading>
     {finance&&result.data?.totals&&<Card className="mb-6 shadow-none"><CardContent className="grid gap-3 sm:grid-cols-3">
       {[['Выставлено',result.data.totals.total],['Получено',result.data.totals.paid],['К оплате',result.data.totals.total-result.data.totals.paid]]

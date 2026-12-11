@@ -16,6 +16,8 @@ import { Documents } from './document-register'
 import { NewDocument } from './document-preview'
 import { DocumentEditor } from './document-editor'
 import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
+import { ProductionQueue, Technicians } from './production'
+import { BillingPreparations } from './billing'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
@@ -30,11 +32,12 @@ const navigation = [
   ['messages','Сообщения',MessageSquare],
   ['production','Производство',Wrench,true],
   ['stock','Склад',Boxes,true],
-  ['suppliers','Контрагенты',Building2,true],
+  ['suppliers','Контрагенты лаборатории',Building2,true],
   ['purchases','Закупки',ShoppingCart,true],
   ['logistics','Логистика',Truck],
   ['documents','Документы',FileText],
   ['finance','Финансы',Wallet,true],
+  ['technicians','Техники',Wrench,true],
   ['settings','Настройки',Settings2,true],
 ]
 
@@ -93,7 +96,7 @@ function Navigation({ user, route, onLogout }) {
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
-      {navigation.filter(([,, ,owner])=>!owner||user.role==='owner').map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+      {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':(!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
           <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{label}</span></a>
         </SidebarMenuButton>
@@ -122,14 +125,19 @@ function Workspace({ session, route, refresh }) {
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
   const {section,id,params} = route
-  const crumbs = navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+  const technician = user.role==='technician'
+  const crumbs = technician?'Мои задания':navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
   let page
-  if (section==='orders') {
+  if (technician) {
+    page=<ProductionQueue technician csrf={csrf} />
+  } else if (section==='orders') {
     if (id==='new') page=<NewOrder user={user} csrf={csrf} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
-    page=<Orders params={params} production />
+    page=<ProductionQueue />
+  } else if (section==='technicians' && owner) {
+    page=<Technicians csrf={csrf} />
   } else if (section==='clinics' && owner) {
     page=<Clinics csrf={csrf} />
   } else if (section==='settings' && owner) {
@@ -139,7 +147,8 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='messages') {
     page=<Inbox />
   } else if (section==='documents') {
-    page=id==='new'&&owner?<NewDocument csrf={csrf} />
+    page=id==='preparation'&&owner?<BillingPreparations />
+      : id==='new'&&owner?<NewDocument csrf={csrf} params={params} />
       : id&&owner&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='finance' && owner) {

@@ -1,0 +1,184 @@
+<?php
+declare(strict_types=1);
+
+function saveProductionTemplate(PDO $db,array $user,array $data): array {
+    owner($user);
+    $steps=$data['steps']??null;
+    requireValue(is_array($steps)&&array_is_list($steps)&&count($steps)<=12,'Добавьте до 12 операций.');
+    $template=[];
+    foreach($steps as $step) {
+        requireValue(is_array($step),'Проверьте данные операции.');
+        $material=text($step,'material_id','Материал',36);
+        $template[]=['name'=>text($step,'name','Операция',120,true),'assignee'=>text($step,'assignee','Исполнитель',100),
+            'minutes'=>countValue($step['minutes']??null,480),
+            'material_id'=>$material!==''?stockMaterial($db,$user['lab_id'],id($material))['id']:null,
+            'quantity'=>$material!==''?milliQuantity($step['quantity']??null):0];
+    }
+    $item=query($db,'UPDATE catalog_items SET production_template=? WHERE lab_id=? AND id=? RETURNING id',
+        [json_encode($template,JSON_THROW_ON_ERROR),$user['lab_id'],id($data['id']??null)])->fetchColumn();
+    requireValue(is_string($item),'Позиция каталога не найдена.',404);
+    return ['id'=>$item];
+}
+
+function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false): void {
+    $scope=[$user['lab_id'],$order['id']];
+    $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template FROM order_items i
+        LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+        WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',$scope)->fetchAll();
+    $stepsByLine=[];
+    foreach($lines as $line) {
+        $steps=json_decode($line['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
+        if ($steps!==[]) $stepsByLine[$line['id']]=$steps;
+    }
+    if (!$required&&$stepsByLine===[]) return;
+    requireValue(count($lines)===count($stepsByLine),'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
+    requireValue(!(bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',$scope)->fetchColumn()
+        && !(bool)query($db,'SELECT 1 FROM stock_reservations WHERE lab_id=? AND order_id=? AND quantity>0 LIMIT 1',$scope)->fetchColumn()
+        && !activeTimer($db,...$scope),'У заказа уже есть ручные операции или резерв.',409);
+    query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=?',$scope);
+    $materials=[];
+    foreach($lines as $line) {
+        foreach($stepsByLine[$line['id']] as $position=>$step) {
+            query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,planned_minutes,material_id,required_quantity)
+                VALUES (?,?,?,?,?,?,?,?,?)',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
+                    $step['minutes']*$line['quantity'],$step['material_id'],$step['quantity']*$line['quantity']]);
+            if ($step['material_id']) $materials[$step['material_id']]=true;
+        }
+    }
+    foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material);
+}
+
+function allocateProductionMaterial(PDO $db,array $user,string $material): void {
+    $lab=$user['lab_id'];
+    $row=stockMaterial($db,$lab,$material);
+    $available=(int)$row['stock']-(int)$row['reserved'];
+    $tasks=query($db,"SELECT t.id,t.order_id,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
+            AND o.status IN ('accepted','modeling','production','quality')
+        ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position",[$lab,$material])->fetchAll();
+    foreach($tasks as $task) {
+        $amount=min($available,(int)$task['missing']);
+        if ($amount===0) break;
+        query($db,'UPDATE production_tasks SET reserved_quantity=reserved_quantity+? WHERE lab_id=? AND id=?',[$amount,$lab,$task['id']]);
+        stockMovement($db,$user,$material,$task['order_id'],'reserve',$amount,'Резерв по производственному заданию');
+        $available-=$amount;
+    }
+    refreshPurchaseDraft($db,$lab,$material);
+}
+
+function productionTasks(PDO $db,array $user,?string $order=null): array {
+    requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
+    $where=$order ? 'AND o.id=?' : "AND o.status IN ('accepted','modeling','production','quality')";
+    $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
+    if ($user['role']==='technician') {
+        $where.=' AND t.technician_id=?';
+        $scope[]=$user['id'];
+    }
+    return query($db,"SELECT t.*,i.name AS item_name,o.number,o.status AS order_status,o.due_on,o.priority,
+        m.name AS material,m.sku AS material_sku,m.unit,
+        CASE WHEN o.source='digital' THEN o.digital_source_ref<>''
+            ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
+                AND l.kind='pickup' AND l.status='completed') END AS source_ready,
+        EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id
+            AND x.position<t.position AND x.finished_at IS NULL) AS prior_open
+        FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        JOIN order_items i ON i.id=t.item_id
+        LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position LIMIT 250",
+        $scope)->fetchAll();
+}
+
+function productionStatus(PDO $db,array $user,array $order,string $next): void {
+    query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$user['lab_id'],$order['id']]);
+    addEvent($db,$user,$order['id'],$next);
+}
+
+function productionWrite(PDO $db,array $user,string $action,array $data): array {
+    if (!in_array($action,['production-start','production-finish'],true)||$user['role']!=='technician') owner($user);
+    $lab=$user['lab_id'];
+    $order=visibleOrder($db,$user,$data['order_id']??null);
+    $id=$order['id'];
+    $scope=[$lab,$id];
+    if ($action==='production-plan') {
+        requireValue($order['status']==='accepted'&&!$order['planned_production'],'План можно создать для принятого заказа без плана.',409);
+        buildProductionPlan($db,$user,$order,true);
+        return ['id'=>$id];
+    }
+    requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
+        'У заказа нет активного производственного плана.',409);
+    if ($action==='production-source') {
+        requireValue($order['source']==='digital','Физический заказ открывается после передачи слепка в лабораторию.',409);
+        query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',
+            [text($data,'reference','Ссылка или номер проверенного исходного файла',240,true),...$scope]);
+        return ['id'=>$id];
+    }
+    if ($action==='production-quality') {
+        requireValue($order['status']==='quality','Сначала завершите все операции.',409);
+        requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
+        query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',
+            [$user['id'],...$scope]);
+        $clinic=query($db,'SELECT address,delivery_address,mailing_address,contact,phone FROM clinics WHERE lab_id=? AND id=?',
+            [$lab,$order['clinic_id']])->fetch();
+        $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
+            'contact'=>implode(' · ',array_filter([$clinic['contact'],$clinic['phone']]))];
+        query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',[json_encode($draft,JSON_THROW_ON_ERROR),...$scope]);
+        productionStatus($db,$user,$order,'ready');
+        prepareBilling($db,$order);
+        return ['id'=>$id];
+    }
+    $taskId=id($data['id']??null);
+    $task=null;
+    foreach(productionTasks($db,$user,$id) as $candidate) {
+        if ($candidate['id']===$taskId) $task=$candidate;
+    }
+    requireValue($task!==null,'Задание не найдено.',404);
+    requireValue(!$task['finished_at'],'Задание уже завершено.',409);
+    if ($action==='production-assign') {
+        requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
+        $technician=null;
+        if (($data['technician_id']??'')!=='') {
+            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician'",
+                [$lab,id($data['technician_id'])])->fetch();
+            requireValue((bool)$technician,'Техник не найден.',404);
+        }
+        query($db,'UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?',
+            [$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
+        return ['id'=>$taskId];
+    }
+    requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
+    requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
+    requireValue((int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
+    requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
+    if ($action==='production-start') {
+        requireValue(!$task['started_at'],'Таймер уже запущен.',409);
+        query($db,'UPDATE production_tasks SET started_at=now() WHERE lab_id=? AND id=?',[$lab,$taskId]);
+        if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
+        return ['id'=>$taskId];
+    }
+    requireValue($action==='production-finish','Действие недоступно.',404);
+    $minutes=$data['minutes']??'';
+    if ($minutes==='') {
+        requireValue((bool)$task['started_at'],'Введите фактическое время или запустите таймер.');
+        $elapsed=(int)query($db,'SELECT ceil(extract(epoch FROM now()-started_at)/60)
+            FROM production_tasks WHERE lab_id=? AND id=?',[$lab,$taskId])->fetchColumn();
+        $minutes=max(1,$elapsed);
+    }
+    $minutes=countValue($minutes,1440);
+    $actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;
+    $reserved=(int)$task['reserved_quantity'];
+    requireValue($actual<=$reserved,'Фактический расход превышает резерв задания.',409);
+    query($db,'UPDATE production_tasks SET finished_at=now(),actual_minutes=?,actual_quantity=?,reserved_quantity=0 WHERE lab_id=? AND id=?',
+        [$minutes,$actual,$lab,$taskId]);
+    query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id) VALUES (?,?,?,?,0,true,?)',
+        [$lab,$id,$task['name'],$minutes,$user['id']]);
+    if ($task['material_id']) {
+        if ($actual>0) stockMovement($db,$user,$task['material_id'],$id,'consume',$actual,$task['name']);
+        if ($reserved>$actual) stockMovement($db,$user,$task['material_id'],$id,'release',$reserved-$actual,'Возврат остатка задания');
+        allocateProductionMaterial($db,$user,$task['material_id']);
+    }
+    if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
+    if (!query($db,'SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=? AND finished_at IS NULL LIMIT 1',$scope)->fetchColumn())
+        productionStatus($db,$user,$order,'quality');
+    return ['id'=>$taskId];
+}

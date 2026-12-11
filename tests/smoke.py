@@ -313,15 +313,98 @@ def main():
         check_money(revised["total"], 370100)
         check_money(clinic_user.request("document", id=document_id, version=original["revision"])["total"], 360100)
     owner.request("document-revise", dict(revision, revision=updated["revision"], discount="100"), expect=409)
+    edited_order=owner.request("order",id=order_id)
+    check_money(edited_order["total"],360100)
+    check_money(edited_order["invoice_total"],370100)
     for status in ("transferred", "delivered", "closed"):
         owner.request("status", {"id":order_id, "status":status})
     assert owner.request("order", id=order_id)["status"] == "closed"
+
+    planned_stock = owner.request("material", dict(material_data, sku="PROD-ZR", minimum="0", target="0"))["id"]
+    planned_item = owner.request("catalog-item", dict(price_data, sku="PROD-CROWN"))["id"]
+    template = dict(id=planned_item, steps=[
+        dict(name="Моделирование", assignee="Техник А", minutes="10"),
+        dict(name="Фрезеровка", assignee="Техник Б", minutes="15", material_id=planned_stock, quantity="1.25")])
+    clinic_user.request("production-template", template, expect=403)
+    owner.request("production-template", template)
+    planned_line = dict(catalog_id=planned_item, catalog_price=73040, quantity=2)
+    planned = clinic_user.request("new-order", dict(draft, items=[planned_line], priority="urgent"))["id"]
+    owner.request("status", dict(id=planned, status="accepted"))
+    plan = owner.request("order", id=planned)
+    assert plan["planned_production"] and len(plan["tasks"]) == 2
+    assert plan["items"][0]["production_state"] == "blocked"
+    design, milling = plan["tasks"]
+    assert int(design["planned_minutes"]) == 20
+    assert int(milling["required_quantity"]) == 2500 and int(milling["reserved_quantity"]) == 0
+    owner.request("status", dict(id=planned, status="production"), expect=409)
+    owner.request("production-start", dict(order_id=planned,id=design["id"]), expect=409)
+    owner.request("production-source", dict(order_id=planned,reference="SYN-CAD-001"))
+    owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
+    technician_token = owner.request("invite-technician", {})["token"]
+    technician = Client()
+    technician.register("Техник А", technician_token, password)
+    assert technician.session()["role"] == "technician"
+    technician.request("order", id=planned, expect=403)
+    technician.request("production-quality", dict(order_id=planned,checked=True), expect=403)
+    assert not technician.request("production-queue")
+    technician_id = owner.request("technicians")[0]["id"]
+    other.request("production-assign", dict(order_id=planned,id=design["id"],technician_id=technician_id), expect=404)
+    owner.request("production-assign", dict(order_id=planned,id=design["id"],technician_id=technician_id))
+    assert [task["id"] for task in technician.request("production-queue")] == [design["id"]]
+    technician.request("production-start", dict(order_id=planned,id=milling["id"]), expect=404)
+    technician.request("production-start", dict(order_id=planned,id=design["id"]))
+    technician.request("production-finish", dict(order_id=planned,id=design["id"]))
+    owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
+    owner.request("supplier-material", dict(supplier_id=supplier, material_id=planned_stock,
+                  supplier_sku="SYN-PROD", preferred=True, unit_price="10"))
+    shortage_batch = owner.request("purchase-prepare", dict(supplier_id=supplier))["id"]
+    waiting = owner.request("purchase-batch", id=shortage_batch)["waiting_orders"]
+    assert waiting[0]["id"] == planned and int(waiting[0]["missing"]) == 2500
+    owner.request("stock-receipt", dict(material=planned_stock,quantity="2.5",note="Проверочный приход"))
+    assert owner.request("purchase-batch", id=shortage_batch)["waiting_orders"] == []
+    owner.request("production-start", dict(order_id=planned,id=milling["id"]))
+    owner.request("production-finish", dict(order_id=planned,id=milling["id"],minutes=8,quantity="2.25"))
+    assert owner.request("order", id=planned)["status"] == "quality"
+    assert int(owner.request("material", id=planned_stock)["stock"]) == 250
+    owner.request("clinic-billing",dict(id=clinic,mode="per_order"))
+    clinic_user.request("billing-preparations",expect=403)
+    owner.request("production-quality", dict(order_id=planned,checked=True))
+    ready = owner.request("order", id=planned)
+    assert ready["status"] == "ready" and ready["delivery_draft"]["address"] == clinic_details["mailing_address"]
+    assert ready["items"][0]["production_state"] == "ready"
+    assert "delivery_draft" not in clinic_user.request("order", id=planned)
+    delivery = owner.request("logistics-new", dict(pickup, kind="delivery", order_id=planned))["id"]
+    owner.request("logistics-status", dict(id=delivery,status="scheduled",courier="Тестовый курьер"))
+    owner.request("logistics-status", dict(id=delivery,status="on_way"))
+    assert owner.request("order", id=planned)["status"] == "transferred"
+    owner.request("logistics-status", dict(id=delivery,status="completed"))
+    assert owner.request("order", id=planned)["status"] == "delivered"
+    planned_preview=owner.request("document-preview", id=planned)
+    check_money(planned_preview["total"], 146080)
+    assert [row["order_id"] for row in owner.request("billing-preparations")] == [planned]
+    owner.request("issue",dict(id=planned,kind="invoice",with_act=True,with_detail=True,preview_hash=planned_preview["preview_hash"]))
+    assert owner.request("billing-preparations")==[]
+
+    owner.request("clinic-billing",dict(id=clinic2,mode="monthly"))
+    owner.request("production-template",dict(id=planned_item,steps=[dict(name="Контрольный этап",assignee="Техник Б",minutes=10)]))
+    period_order=owner.request("new-order",dict(draft,clinic=clinic2,items=[planned_line],source="physical"))["id"]
+    owner.request("status",dict(id=period_order,status="accepted"))
+    period_task=owner.request("order",id=period_order)["tasks"][0]["id"]
+    finish=dict(order_id=period_order,id=period_task,minutes=12)
+    owner.request("production-finish",finish,expect=409)
+    period_pickup=owner.request("logistics-new",dict(pickup,order_id=period_order))["id"]
+    for status in ("scheduled","on_way","picked_up","completed"):
+        owner.request("logistics-status",dict(id=period_pickup,status=status,courier="Тестовый курьер"))
+    owner.request("production-finish",finish)
+    owner.request("production-quality",dict(order_id=period_order,checked=True))
+    monthly=owner.request("billing-preparations")
+    assert monthly[0]["order_id"]==period_order and monthly[0]["mode"]=="monthly" and len(monthly[0]["period"])==7
 
     repeat = Client()
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: auth, tenant/clinic boundaries, order, chat, logistics, concurrent stock reserve, purchase, snapshots, partial payment, replay")
+    print("OK: tenant boundaries, document revisions, procurement receipts, production tasks, technician access, stock allocation, delivery, replay")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:

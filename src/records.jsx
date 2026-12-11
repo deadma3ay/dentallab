@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DocumentPaper } from './document-preview'
 import { PartyEditor } from './party-editor'
+import { ClinicBillingRule } from './billing'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, rub } from './ui'
 
@@ -15,6 +16,7 @@ export function Clinics({ csrf }) {
   const result = useQuery('clinics')
   const mutation = useMutation(csrf)
   const [dialog, openDialog] = useState(null)
+  const [billing,setBilling] = useState(null)
   const [invite, setInvite] = useState(null)
   const [copied, setCopied] = useState(false)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
@@ -35,6 +37,7 @@ export function Clinics({ csrf }) {
           <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+            {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}},
           ]} /></TableCell>
         </TableRow>)}</TableBody>
       </Table> : <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
@@ -45,6 +48,13 @@ export function Clinics({ csrf }) {
       {dialog && <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[560px]">
         <DialogHeader><DialogTitle>{dialog.id ? 'Карточка клиники' : 'Новая клиника'}</DialogTitle><DialogDescription>Контакты и реквизиты для заказов и документов.</DialogDescription></DialogHeader>
         <PartyEditor party={dialog} mutation={mutation} onSave={()=>{openDialog(null);result.refresh()}} />
+      </DialogContent>}
+    </Dialog>
+    <Dialog open={Boolean(billing)} onOpenChange={open=>{if(!open)setBilling(null)}}>
+      {billing&&<DialogContent>
+        <DialogHeader><DialogTitle>Правило подготовки для «{billing.name}»</DialogTitle>
+          <DialogDescription>Действует для заказов, которые станут готовы после сохранения.</DialogDescription></DialogHeader>
+        <ClinicBillingRule clinic={billing} mutation={mutation} onSave={()=>{setBilling(null);result.refresh()}} />
       </DialogContent>}
     </Dialog>
     <Dialog open={invite!==null} onOpenChange={open=>{if(!open)setInvite(null)}}>

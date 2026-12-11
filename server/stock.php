@@ -35,6 +35,10 @@ function stockMaterial(PDO $db, string $lab, string $material): array {
 function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     $row = stockMaterial($db,$lab,$material);
     $available = (int)$row['stock']-(int)$row['reserved'];
+    $available-=(int)query($db,"SELECT COALESCE(sum(t.required_quantity-t.reserved_quantity),0) FROM production_tasks t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL
+            AND o.status IN ('accepted','modeling','production','quality')",[$lab,$material])->fetchColumn();
     if ($available < (int)$row['minimum']) {
         query($db,'INSERT INTO stock_alerts(lab_id,material_id) VALUES (?,?)
             ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING',[$lab,$material]);
@@ -80,7 +84,8 @@ function stockMovement(PDO $db, array $user, string $material, ?string $order, s
     query($db,'UPDATE materials SET stock=?,reserved=? WHERE lab_id=? AND id=?',[$stock,$reserved,$lab,$material]);
     query($db,'INSERT INTO stock_movements(lab_id,material_id,order_id,author_id,kind,quantity,note) VALUES (?,?,?,?,?,?,?)',
         [$lab,$material,$order,$user['id'],$kind,$quantity,$note]);
-    refreshPurchaseDraft($db,$lab,$material);
+    if (in_array($kind,['receipt','purchase'],true)) allocateProductionMaterial($db,$user,$material);
+    else refreshPurchaseDraft($db,$lab,$material);
 }
 
 function releaseOrderStock(PDO $db, array $user, string $order): void {
@@ -163,6 +168,7 @@ function stockWrite(PDO $db, array $user, string $action, array $data): array {
     $kind = match($action) { 'stock-receipt'=>'receipt','stock-reserve'=>'reserve',default=>'release' };
     if ($kind!=='receipt') {
         $order = visibleOrder($db,$user,$data['id']??null);
+        requireValue(!$order['planned_production'],'Резерв связан с производственными заданиями.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Резерв доступен после приёмки заказа до его готовности.',409);
     }
     stockMovement($db,$user,$material,$order['id']??null,$kind,milliQuantity($data['quantity']??null),

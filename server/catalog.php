@@ -4,9 +4,10 @@ declare(strict_types=1);
 function catalogRead(PDO $db, array $user, array $params): array {
     if (isset($params['id'])) {
         owner($user);
-        $row = query($db,'SELECT id,name,sku,unit,price,material,active FROM catalog_items WHERE lab_id=? AND id=?',
+        $row = query($db,'SELECT id,name,sku,unit,price,material,active,production_template FROM catalog_items WHERE lab_id=? AND id=?',
             [$user['lab_id'],id($params['id'])])->fetch();
         requireValue((bool)$row,'Позиция каталога не найдена.',404);
+        $row['production_template']=json_decode($row['production_template'],true,8,JSON_THROW_ON_ERROR);
         return $row;
     }
     $args = [$user['lab_id']];
