@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+
+function reviseDocument(PDO $db,array $user,array $data): array {
+    owner($user);
+    $lab=$user['lab_id'];
+    $id=id($data['id']??null);
+    $document=query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,$id])->fetch();
+    requireValue((bool)$document,'Документ не найден.',404);
+    requireValue((int)$document['revision']===countValue($data['revision']??null,999999),
+        'У документа есть более новая редакция. Откройте её и повторите изменение.',409);
+    $snapshot=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
+    foreach (['seller'=>'lab','client'=>'clinic'] as $side=>$kind) {
+        $submitted = $data[$side]??[];
+        requireValue(is_array($submitted),'Проверьте реквизиты.');
+        $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);
+    }
+    $submitted=$data['items']??null;
+    requireValue(is_array($submitted)&&array_is_list($submitted)&&count($submitted)>=1&&count($submitted)<=20,
+        'Укажите от 1 до 20 позиций.');
+    $positions=[];
+    $base=0;
+    $previousUsed=[];
+    foreach ($submitted as $item) {
+        requireValue(is_array($item),'Проверьте позиции документа.');
+        $quantity=countValue($item['quantity']??null,100);
+        $original=$item['original_index']??null;
+        if ($original!==null) {
+            requireValue(is_int($original)&&isset($snapshot['items'][$original])&&!isset($previousUsed[$original]),'Позиция не найдена.',409);
+            $previousUsed[$original]=true;
+            $past=$snapshot['items'][$original];
+        } else $past=null;
+
+        if (isset($item['catalog_id'])) {
+            $selected=findCatalogItem($db,$lab,$item['catalog_id']);
+            requireValue((string)($item['catalog_price']??'')===(string)$selected['price'],
+                'Цена в каталоге изменилась. Выберите позицию заново.',409);
+            $line=['name'=>$selected['name'],'sku'=>$selected['sku'],'unit'=>$selected['unit'],
+                'unit_price'=>(int)$selected['price'],'catalog_item_id'=>$selected['id'],'quantity'=>$quantity];
+        } elseif (!empty($past['catalog_item_id'])) {
+            $line=$past;
+            $line['quantity']=$quantity;
+        } else {
+            $unit=text($item,'unit','Единица',16,true);
+            requireValue(isset(STOCK_UNITS[$unit])||($past&&($past['unit']??'')===$unit),'Выберите единицу из списка.');
+            $line=['name'=>text($item,'name','Наименование',120,true),'sku'=>text($item,'sku','Артикул',48),'unit'=>$unit,
+                'unit_price'=>money($item['price']??null),'quantity'=>$quantity];
+        }
+        $base+=(int)$line['unit_price']*$quantity;
+        $positions[]=$line;
+    }
+    foreach ($snapshot['operations'] as $operation) {
+        if (!$operation['included']) $base+=(int)$operation['rate']*(int)$operation['minutes'];
+    }
+    requireValue($base<=10000000000,'Сумма строк превышает допустимый предел.');
+    $rate=money($data['discount']??'0');
+    requireValue($rate<=10000,'Скидка должна быть от 0 до 100%.');
+    $discount=intdiv($base*$rate+5000,10000);
+    $delivery=money($data['delivery']??'0');
+    $total=$base-$discount+$delivery;
+    requireValue($total<=10000000000,'Итог превышает допустимый предел.');
+    $conditions=text($data,'conditions','Условия поставки',1200);
+    $date=optionalDate($data,'issued_on','Дата документа');
+    $due=optionalDate($data,'pay_due_on','Оплатить до');
+    $snapshot['items']=$positions;
+    $snapshot['conditions']=$conditions;
+    $snapshot['billing']=['base'=>$base,'discount_rate'=>$rate,'discount'=>$discount,'delivery'=>$delivery];
+    $paid=(int)query($db,"SELECT COALESCE(sum(p.amount),0) FROM payments p
+        JOIN documents d ON d.id=p.document_id AND d.lab_id=p.lab_id WHERE d.lab_id=? AND d.order_id=? AND d.kind='invoice'",
+        [$lab,$document['order_id']])->fetchColumn();
+    requireValue($total>=$paid,'Сумма редакции не может быть меньше уже учтённых оплат.',409);
+    $family=query($db,'SELECT * FROM documents WHERE lab_id=? AND order_id=?',[$lab,$document['order_id']])->fetchAll();
+    $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
+    foreach($family as $member) {
+        query($db,'INSERT INTO document_revisions(lab_id,document_id,revision,snapshot,total,issued_on,pay_due_on,valid_from,replaced_by)
+            VALUES (?,?,?,?,?,?,?,?,?)',[$lab,$member['id'],$member['revision'],$member['snapshot'],$member['total'],
+                $member['issued_on'],$member['pay_due_on'],$member['revised_at']??$member['created_at'],$user['id']]);
+        $memberDate=$member['id']===$id ? $date : $member['issued_on'];
+        $memberDue=$member['id']===$id&&$member['kind']==='invoice' ? $due : $member['pay_due_on'];
+        query($db,'UPDATE documents SET snapshot=?,total=?,issued_on=?,pay_due_on=?,revision=revision+1,revised_at=now()
+            WHERE lab_id=? AND id=?',[$encoded,$total,$memberDate,$memberDue,$lab,$member['id']]);
+    }
+    return ['id'=>$id,'revision'=>(int)$document['revision']+1];
+}
+
+function archivedDocument(PDO $db,string $lab,array $document,array $params): array {
+    $document['history']=query($db,'SELECT revision,total,valid_from,archived_at FROM document_revisions
+        WHERE lab_id=? AND document_id=? ORDER BY revision DESC',[$lab,$document['id']])->fetchAll();
+    if (!isset($params['version'])) return $document;
+    $version=countValue($params['version'],999999);
+    if ($version===(int)$document['revision']) return $document;
+    $record=query($db,'SELECT snapshot,total,issued_on,pay_due_on,revision,valid_from FROM document_revisions
+        WHERE lab_id=? AND document_id=? AND revision=?',[$lab,$document['id'],$version])->fetch();
+    requireValue((bool)$record,'Редакция документа не найдена.',404);
+    return array_replace($document,$record,['archived'=>true]);
+}

@@ -1,0 +1,173 @@
+import { useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight, Download, Eye, FileCheck, FileText, ListTree, Pencil, Plus, SlidersHorizontal } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Dialog } from '@/components/ui/dialog'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useQuery } from './api'
+import { DocumentQuickView } from './document-quick-view'
+import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, rub } from './ui'
+
+const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация']]
+const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
+  ['paid','Оплачен'],['overdue','Просрочен'],['none','Статус не указан']]
+const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
+const defaultFilters={kind:'all',period:'all',payment:'all',from:'',to:''}
+const payNames=Object.fromEntries(payments)
+const docIcons={invoice:FileText,act:FileCheck,detail:ListTree}
+
+function getFilters(params) {
+  return Object.fromEntries(Object.entries(defaultFilters).map(([field,initial])=>[field,params.get(field)??initial]))
+}
+
+export function Documents({ user, params, finance=false }) {
+  const section=finance?'finance':'documents'
+  const initialQuery=params.get('q')??''
+  const applied=getFilters(params)
+  const [query,setQuery]=useState(initialQuery)
+  const [filtersOpen,setFiltersOpen]=useState(false)
+  const page=Math.max(1,Number(params.get('page'))||1)
+  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page})
+  const filtersActive=Boolean(initialQuery || Object.entries(applied).some(([field,value])=>value!==defaultFilters[field]))
+  function change(updates,replace=false) {
+    const next=new URLSearchParams(params)
+    for (const [field,value] of Object.entries(updates)) {
+      if (value===''||value==='all'||(field==='page'&&value===1)||(field==='period'&&value==='custom')) next.delete(field)
+      else next.set(field,value)
+    }
+    const hash='#/'+section+(next.size?'?'+next:'')
+    if (replace) { window.history.replaceState(null,'',hash); window.dispatchEvent(new HashChangeEvent('hashchange')) }
+    else window.location.hash=hash
+  }
+  useEffect(()=>setQuery(initialQuery),[initialQuery])
+  useEffect(()=>{
+    if (query.trim()===initialQuery) return
+    const debounce=setTimeout(()=>change({q:query.trim(),page:1},true),250)
+    return ()=>clearTimeout(debounce)
+  },[query,initialQuery,params])
+  const activeTab=finance?'invoice':applied.kind
+  return <>
+    <Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
+      {!finance&&user.role==='owner'&&<Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>}
+    </Heading>
+    {finance&&result.data?.totals&&<Card className="mb-6 shadow-none"><CardContent className="grid gap-3 sm:grid-cols-3">
+      {[['Выставлено',result.data.totals.total],['Получено',result.data.totals.paid],['К оплате',result.data.totals.total-result.data.totals.paid]]
+        .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
+    </CardContent></Card>}
+    <section className="panel" aria-label="Реестр документов">
+      <Tabs value={activeTab} onValueChange={kind=>change({kind,page:1})} className="gap-0">
+        <div className="registry-toolbar">
+          <TabsList className="line-tabs" aria-label="Тип документа">
+            {(finance?[['invoice','Счета']]:types).map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
+          </TabsList>
+          <div className="registry-tools">
+            <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
+            <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
+              {filtersOpen&&<DocumentFilters applied={applied} finance={finance} query={initialQuery}
+                onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
+            </Sheet>
+          </div>
+        </div>
+        <TabsContent value={activeTab}>
+          <Result state={result}>{data=><>
+            {filtersActive&&<div className="registry-results">
+              <span>Найдено: {data.count} из {data.all}</span>
+              <Button variant="ghost" size="sm" onClick={()=>{setQuery('');change({...defaultFilters,q:'',page:1})}}>Сбросить фильтры</Button>
+            </div>}
+            <div className="border-t">
+              {data.rows.length?<DocumentTable rows={data.rows} finance={finance} user={user} returnTo={'#/'+section+(params.size?'?'+params:'')} />
+                :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
+                  message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
+            </div>
+            {data.count>20&&<div className="flex items-center justify-between gap-2 border-t px-5 py-3">
+              <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
+              <div className="flex gap-2">
+                <Button size="icon-sm" variant="outline" aria-label="Предыдущая страница" disabled={page<=1} onClick={()=>change({page:page-1})}><ChevronLeft /></Button>
+                <Button size="icon-sm" variant="outline" aria-label="Следующая страница" disabled={page*20>=data.count} onClick={()=>change({page:page+1})}><ChevronRight /></Button>
+              </div>
+            </div>}
+          </>}</Result>
+        </TabsContent>
+      </Tabs>
+    </section>
+  </>
+}
+
+function DocumentFilters({ applied,finance,query,onApply }) {
+  const [draft,setDraft]=useState(applied)
+  const [forCount,setForCount]=useState(applied)
+  const valid=!draft.from || !draft.to || draft.from<=draft.to
+  useEffect(()=>{
+    if (!valid) return
+    const timer=setTimeout(()=>setForCount(draft),220)
+    return ()=>clearTimeout(timer)
+  },[draft,valid])
+  const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1})
+  const update=value=>setDraft(current=>({...current,...value}))
+  return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
+    <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Журнал документов</SheetDescription></SheetHeader>
+    <div className="filters-body">
+      {!finance&&<FilterGroup label="Тип документа" value={draft.kind} values={types} onChange={kind=>update({kind})} />}
+      <FilterGroup label="Дата создания" value={draft.from||draft.to?'':draft.period} values={periods}
+        onChange={period=>update({period,from:'',to:''})} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="С" type="date" value={draft.from} onChange={event=>update({from:event.target.value,period:'all'})} />
+        <Field label="По" type="date" value={draft.to} onChange={event=>update({to:event.target.value,period:'all'})} />
+      </div>
+      {!valid&&<Problem>Дата «По» должна быть не раньше даты «С».</Problem>}
+      <FilterGroup label="Оплата счёта" value={draft.payment} values={finance?payments.filter(([key])=>key!=='none'):payments}
+        onChange={payment=>update({payment})} />
+    </div>
+    <SheetFooter>
+      <Button variant="outline" onClick={()=>setDraft(defaultFilters)}>Сбросить</Button>
+      <Button disabled={!valid} onClick={()=>onApply(draft)}>{count.data&&forCount===draft?'Показать · '+count.data.count:'Показать документы'}</Button>
+    </SheetFooter>
+  </SheetContent>
+}
+
+function DocumentTable({ rows,finance,returnTo,user }) {
+  const [selected,setSelected]=useState(null)
+  return <><Table aria-label="Выпущенные документы" className="doc-table min-w-[740px]">
+    <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead>
+      <TableHead className="text-right">Сумма</TableHead>{finance&&<TableHead className="text-right">Остаток</TableHead>}<TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+    <TableBody>{rows.map(doc=>{
+      const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
+      const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
+      const Icon=docIcons[doc.kind]
+      const tone=doc.payment_state==='paid'?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
+      return <TableRow key={doc.id}>
+        <TableCell className="whitespace-normal">
+          <div className="flex items-center gap-3">
+            <span className="doc-kind-icon" data-kind={doc.kind}><Icon size={16} /></span>
+            <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {doc.kind==='invoice'?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
+                  :doc.invoice_number?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
+              </div>
+            </div>
+          </div>
+        </TableCell>
+        <TableCell className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
+        <TableCell className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
+        <TableCell className="fin-value text-right">{rub(doc.total)}</TableCell>
+        {finance&&<TableCell className="fin-value text-right">{rub(doc.total-doc.paid)}</TableCell>}
+        <TableCell><div className="flex justify-end gap-1">
+          <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
+          <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>
+          <Actions label={'Действия: '+title} items={[
+            ...(user.role==='owner'?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
+            {text:'Открыть документ',icon:FileText,href},
+          ]} />
+        </div></TableCell>
+      </TableRow>
+    })}</TableBody>
+  </Table>
+    <Dialog open={selected!==null} onOpenChange={open=>{if(!open)setSelected(null)}}>
+      {selected&&<DocumentQuickView key={selected} id={selected} user={user} returnTo={returnTo} onSelect={setSelected} />}
+    </Dialog>
+  </>
+}

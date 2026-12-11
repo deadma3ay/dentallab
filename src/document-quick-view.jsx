@@ -1,0 +1,75 @@
+import { useState } from 'react'
+import { ChevronDown, Download, FileText, Pencil } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useQuery } from './api'
+import { Actions, Result, date, docLabels, rub } from './ui'
+
+export function DocumentQuickView({ id, user, returnTo, onSelect }) {
+  const result=useQuery('document',{id})
+  const [lines,setLines]=useState(false)
+  const full='#/documents/'+id+'?from='+encodeURIComponent(returnTo)
+  const edit=full+'&mode=edit'
+  const title=result.data ? docLabels[result.data.kind]+' № '+result.data.number+' от '+date(result.data.issued_on??result.data.created_at) : 'Предпросмотр документа'
+  return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[672px]">
+    <DialogHeader>
+      <DialogTitle className="text-xl">{title}</DialogTitle>
+      <DialogDescription>{result.data?'Заказ № '+result.data.snapshot.order_number+' · '+result.data.snapshot.title:'Карточка документа'}</DialogDescription>
+    </DialogHeader>
+    <Result state={result}>{doc=>{
+      const {snapshot}=doc
+      const billing=snapshot.billing
+      const client=snapshot.client
+      const paid=doc.payments.reduce((sum,pay)=>sum+Number(pay.amount),0)
+      return <>
+        <div className="flex flex-wrap items-center gap-2"><strong className="text-2xl tabular-nums">{rub(doc.total)}</strong>
+          {doc.kind==='invoice'&&<Badge variant="outline">{paid>=Number(doc.total)?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
+          {doc.revision>1&&<Badge variant="secondary">Редакция {doc.revision}</Badge>}
+        </div>
+        <section className="space-y-2 border-t pt-4" aria-label="Контрагент">
+          <h3 className="text-sm font-[650]">Контрагент</h3>
+          <p className="font-medium">{client.legal_name || client.name}</p>
+          {client.inn&&<p className="text-sm text-muted-foreground">ИНН {client.inn}{client.kpp?' · КПП '+client.kpp:''}</p>}
+        </section>
+        {(snapshot.conditions||billing)&&<section className="space-y-2 border-t pt-4">
+          <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-[650]">Условия</h3>
+            {user.role==='owner'&&<Button asChild size="sm" variant="ghost"><a href={edit}><Pencil />Изменить</a></Button>}</div>
+          {snapshot.conditions&&<p className="whitespace-pre-line text-sm text-muted-foreground">{snapshot.conditions}</p>}
+          {billing&&<p className="text-sm">Скидка {billing.discount_rate/100}% · Доставка {rub(billing.delivery)}</p>}
+        </section>}
+        <section className="space-y-2 border-t pt-4" aria-label="Связанные документы">
+          <h3 className="text-sm font-[650]">Связанные документы</h3>
+          {doc.related.map(row=><div key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-2.5">
+            <FileText size={17} className="text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <button type="button" className="text-left text-sm font-medium text-primary" onClick={()=>onSelect(row.id)}>
+                {docLabels[row.kind]} № {row.number} от {date(row.issued_on??row.created_at)}
+              </button>
+              <p className="text-sm text-muted-foreground">{rub(row.total)}</p>
+            </div>
+            <Button asChild size="sm" variant="outline"><a href={'/api.php?action=pdf&id='+row.id}><Download />PDF</a></Button>
+          </div>)}
+          <Button size="sm" variant="link" className="px-0" asChild><a href={'#/orders/'+doc.order_id}>Открыть заказ № {snapshot.order_number}</a></Button>
+        </section>
+        <section className="border-t pt-2">
+          <Button type="button" variant="ghost" aria-expanded={lines} onClick={()=>setLines(!lines)}><ChevronDown />Позиции документа</Button>
+          {lines&&<Table aria-label="Позиции документа">
+            <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
+            <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}</TableCell>
+              <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
+              {snapshot.operations.map((item,index)=><TableRow key={'work'+index}><TableCell>{item.name}</TableCell><TableCell>{item.minutes} мин</TableCell>
+                <TableCell className="text-right">{item.included?'Включено':rub(item.minutes*item.rate)}</TableCell></TableRow>)}
+            </TableBody>
+          </Table>}
+        </section>
+        <DialogFooter className="flex-wrap border-t pt-4 sm:justify-start">
+          <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
+          {user.role==='owner'&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
+          <Actions label="Действия документа" items={[{text:'Открыть документ',href:full,icon:FileText}]} />
+        </DialogFooter>
+      </>
+    }}</Result>
+  </DialogContent>
+}

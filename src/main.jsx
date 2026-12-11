@@ -1,0 +1,196 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Boxes, Building2, ChevronDown, ClipboardList, FileText, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
+import '@fontsource-variable/onest'
+import './index.css'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
+import { api, useMutation } from './api'
+import { Dashboard, NewOrder, Orders } from './orders'
+import { Order } from './order'
+import { Clinics, Document, Settings } from './records'
+import { Documents } from './document-register'
+import { NewDocument } from './document-preview'
+import { DocumentEditor } from './document-editor'
+import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
+import { Logistics, LogisticsItem, NewLogistics } from './logistics'
+import { Material, Purchases, Stock } from './stock'
+import { Inbox } from './inbox'
+import { Catalog, CatalogEditor } from './catalog'
+import { Field, Loading, Problem, fields } from './ui'
+
+const navigation = [
+  ['','Главная',House],
+  ['orders','Заказы',ClipboardList],
+  ['clinics','Клиники',Building2,true],
+  ['catalog','Каталог',Package,true],
+  ['messages','Сообщения',MessageSquare],
+  ['production','Производство',Wrench,true],
+  ['stock','Склад',Boxes,true],
+  ['suppliers','Контрагенты',Building2,true],
+  ['purchases','Закупки',ShoppingCart,true],
+  ['logistics','Логистика',Truck],
+  ['documents','Документы',FileText],
+  ['finance','Финансы',Wallet,true],
+  ['settings','Настройки',Settings2,true],
+]
+
+function locationState() {
+  const [path,query] = window.location.hash.slice(1).split('?',2)
+  const [,section='',id] = (path || '/').split('/')
+  return { section,id,params:new URLSearchParams(query) }
+}
+
+function Brand() {
+  return <span className="inline-flex select-none items-center gap-2.5 text-[19px] font-[680] tracking-tight text-foreground">
+    <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Layers3 size={17} strokeWidth={2} /></span>
+    Dental
+  </span>
+}
+
+function Access({ session, route, refresh }) {
+  const mutation = useMutation(session.csrf)
+  const invite = route.section === 'activate' ? route.id : ''
+  const title = invite ? 'Активировать приглашение' : 'Вход в кабинет'
+  return <main className="grid min-h-svh place-items-center px-4 py-10">
+    <div className="w-full max-w-[410px]">
+      <div className="mb-5 flex justify-center"><Brand /></div>
+      <Card className="gap-5 shadow-none">
+        <CardHeader>
+          <CardTitle className="text-xl">{title}</CardTitle>
+          <CardDescription>{invite ? 'Укажите данные для входа в Dental.' : 'Кабинет зуботехнической лаборатории'}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="grid gap-4" onSubmit={event=>{
+            event.preventDefault()
+            const data = fields(event.currentTarget)
+            mutation.send(invite ? 'register' : 'login', { ...data, ...(invite ? {token:invite} : {}) }, async()=>{
+              window.history.replaceState(null,'','/#/')
+              await refresh()
+            })
+          }}>
+            {invite && <>
+              <Field label="Ваше имя" name="name" required maxLength={100} autoComplete="name" />
+              <Field label="Название лаборатории (для владельца)" name="lab" maxLength={100} autoComplete="organization" />
+            </>}
+            <Field label="Электронная почта" name="email" type="email" autoComplete="username" required maxLength={254} />
+            <Field label="Пароль" name="password" type="password" autoComplete={invite?'new-password':'current-password'} minLength={invite ? 12 : undefined} required />
+            <Problem>{mutation.error}</Problem>
+            <Button className="w-full" type="submit" disabled={mutation.pending}>{invite ? 'Активировать' : 'Войти'}</Button>
+          </form>
+          {invite && <Button asChild variant="link" className="mt-2 px-0"><a href="#/">Ко входу</a></Button>}
+        </CardContent>
+      </Card>
+    </div>
+  </main>
+}
+
+function Navigation({ user, route, onLogout }) {
+  const { setOpenMobile } = useSidebar()
+  return <Sidebar>
+    <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
+    <SidebarContent><SidebarMenu aria-label="Разделы">
+      {navigation.filter(([,, ,owner])=>!owner||user.role==='owner').map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+        <SidebarMenuButton asChild isActive={key===route.section}>
+          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{label}</span></a>
+        </SidebarMenuButton>
+      </SidebarMenuItem>)}
+    </SidebarMenu></SidebarContent>
+    <SidebarFooter><SidebarMenu><SidebarMenuItem>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuButton className="h-12" aria-label="Мой профиль">
+            <Avatar className="size-7 shrink-0" aria-hidden="true"><AvatarFallback className="bg-sidebar-accent text-[11px] font-semibold text-sidebar-accent-foreground">
+              {user.name.trim().split(/\s+/).slice(0,2).map(part=>part.charAt(0).toUpperCase()).join('')}
+            </AvatarFallback></Avatar><span className="min-w-0 flex-1 truncate">{user.name}</span><ChevronDown />
+          </SidebarMenuButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top" sideOffset={4} className="min-w-48">
+          <DropdownMenuLabel><span className="block truncate">{user.name}</span><span className="block max-w-52 truncate text-xs font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
+          <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem></SidebarMenu></SidebarFooter>
+  </Sidebar>
+}
+
+function Workspace({ session, route, refresh }) {
+  const { user,csrf } = session
+  const logout = useMutation(csrf)
+  const owner = user.role==='owner'
+  const {section,id,params} = route
+  const crumbs = navigation.find(([key])=>key===section)?.[1] ?? 'Главная'
+  let page
+  if (section==='orders') {
+    if (id==='new') page=<NewOrder user={user} csrf={csrf} />
+    else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
+    else page=<Orders params={params} />
+  } else if (section==='production' && owner) {
+    page=<Orders params={params} production />
+  } else if (section==='clinics' && owner) {
+    page=<Clinics csrf={csrf} />
+  } else if (section==='settings' && owner) {
+    page=<Settings csrf={csrf} refreshSession={refresh} />
+  } else if (section==='catalog' && owner) {
+    page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
+  } else if (section==='messages') {
+    page=<Inbox />
+  } else if (section==='documents') {
+    page=id==='new'&&owner?<NewDocument csrf={csrf} />
+      : id&&owner&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} />
+      : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
+  } else if (section==='finance' && owner) {
+    page=<Documents finance user={user} params={params} />
+  } else if (section==='stock' && owner) {
+    page=id?<Material id={id} csrf={csrf} />:<Stock csrf={csrf} />
+  } else if (section==='purchases' && owner) {
+    page=id?<PurchaseBatch id={id} csrf={csrf} />:<Purchases csrf={csrf} />
+  } else if (section==='suppliers' && owner) {
+    page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
+  } else if (section==='logistics') {
+    page=id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
+      : id ? <LogisticsItem id={id} csrf={csrf} /> : <Logistics user={user} params={params} />
+  } else page=<Dashboard />
+  async function onLogout() {
+    await logout.send('logout',{},async()=>{
+      window.history.replaceState(null,'','/#/')
+      await refresh()
+    })
+  }
+  return <SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
+    <Navigation user={user} route={route} onLogout={onLogout} />
+    <SidebarInset className="workspace">
+      <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
+        <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span></header>
+      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')}>
+        <Problem>{logout.error}</Problem>
+        {page}
+      </div>
+    </SidebarInset>
+  </SidebarProvider>
+}
+
+function App() {
+  const [session,setSession] = useState(null)
+  const [error,setError] = useState('')
+  const [route,setRoute] = useState(locationState)
+  async function refresh() {
+    setError('')
+    try { setSession(await api()); setRoute(locationState()) }
+    catch (failure) { setError(failure.message) }
+  }
+  useEffect(()=>{
+    refresh()
+    const changed = () => setRoute(locationState())
+    window.addEventListener('hashchange',changed)
+    return ()=>window.removeEventListener('hashchange',changed)
+  },[])
+  if (error) return <main className="mx-auto max-w-lg space-y-3 p-6"><Problem>{error}</Problem><Button variant="outline" onClick={refresh}>Повторить</Button></main>
+  if (!session) return <Loading />
+  return session.user ? <Workspace session={session} route={route} refresh={refresh} /> : <Access session={session} route={route} refresh={refresh} />
+}
+
+createRoot(document.getElementById('root')).render(<App />)

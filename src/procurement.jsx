@@ -1,0 +1,233 @@
+import { useState } from 'react'
+import { Bell, Building2, ClipboardCopy, ClipboardList, Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useMutation, useQuery } from './api'
+import { PartyEditor } from './party-editor'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+
+const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
+  received:'Приёмка завершена',canceled:'Отменён'}
+const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Отправка не завершена'}
+const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
+const qty=milli=>qtyFormatter.format(Number(milli)/1000)
+
+export function SupplierRegister() {
+  const result=useQuery('suppliers')
+  return <>
+    <Heading title="Контрагенты лаборатории" description="Поставщики материалов и их реквизиты">
+      <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить контрагента</a></Button>
+    </Heading>
+    <section className="panel">
+      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]" aria-label="Контрагенты лаборатории">
+        <TableHeader><TableRow><TableHead>Поставщик</TableHead><TableHead>Почта закупок</TableHead><TableHead>Контакт</TableHead>
+          <TableHead>Автоотправка</TableHead></TableRow></TableHeader>
+        <TableBody>{rows.map(supplier=><TableRow key={supplier.id}>
+          <TableCell><a className="table-link" href={'#/suppliers/'+supplier.id}>{supplier.name}</a>
+            {supplier.inn&&<div className="text-xs text-muted-foreground">ИНН {supplier.inn}</div>}</TableCell>
+          <TableCell>{supplier.email||'—'}</TableCell><TableCell>{[supplier.phone,supplier.contact].filter(Boolean).join(' · ')||'—'}</TableCell>
+          <TableCell><Badge variant="outline">{supplier.auto_email?'Разрешена':'Выключена'}</Badge></TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте контрагента и назначьте его в карточке материала." />}</Result>
+    </section>
+  </>
+}
+
+export function Supplier({ id,csrf }) {
+  const result=useQuery(id?'supplier':'session',id?{id}:{})
+  const mutation=useMutation(csrf)
+  const auto=useMutation(csrf)
+  return <>
+    <Heading title={id?'Реквизиты поставщика':'Новый контрагент'} back="#/suppliers" />
+    <Result state={result}>{source=><>
+      <Card className="mb-4 shadow-none">
+        <CardHeader><CardTitle>Контрагент</CardTitle></CardHeader>
+        <CardContent><PartyEditor party={id?source:{}} supplier mutation={mutation} onSave={saved=>{
+          if (id) result.refresh()
+          else window.location.hash='/suppliers/'+saved.id
+        }}/></CardContent>
+      </Card>
+      {id&&<Card className="shadow-none">
+        <CardHeader><CardTitle>Автоотправка закупок</CardTitle></CardHeader>
+        <CardContent><form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          const values=fields(event.currentTarget)
+          auto.send('supplier-auto',{id,auto_budget:values.auto_budget,auto_email:values.auto_email==='on'},result.refresh)
+        }}>
+          <Label className="gap-2"><Checkbox name="auto_email" defaultChecked={source.auto_email} />Разрешить автоматически отправлять закупочные листы</Label>
+          <Field label="Дневной лимит автозакупок, ₽" name="auto_budget" inputMode="decimal" defaultValue={(source.auto_budget/100).toFixed(2)} required />
+          <p className="text-sm text-muted-foreground">Для каждого материала укажите максимальное количество и назначьте этого поставщика основным.</p>
+          <Problem>{auto.error}</Problem><Button type="submit" disabled={auto.pending}>Сохранить</Button>
+        </form></CardContent>
+      </Card>}
+    </>}</Result>
+  </>
+}
+
+export function MaterialVendors({ material,csrf,refresh }) {
+  const result=useQuery('suppliers')
+  const mutation=useMutation(csrf)
+  const [selected,setSelected]=useState('')
+  const linked=material.suppliers.find(row=>row.supplier_id===selected)
+  return <Card className="mt-4 shadow-none">
+    <CardHeader><CardTitle>Поставщики материала</CardTitle></CardHeader>
+    <CardContent className="space-y-4">
+      {material.suppliers.length>0&&<ul className="divide-y rounded-lg border">
+        {material.suppliers.map(row=><li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm" key={row.supplier_id}>
+          <div><a className="table-link" href={'#/suppliers/'+row.supplier_id}>{row.name}</a>
+            <p className="mt-1 text-xs text-muted-foreground">{row.supplier_sku} · {rub(row.unit_price)} / {material.unit}</p></div>
+          {row.preferred&&<Badge variant="outline">Основной</Badge>}
+        </li>)}
+      </ul>}
+      <Result state={result}>{rows=>rows.length?<form key={selected} className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        const values=fields(event.currentTarget)
+        mutation.send('supplier-material',{...values,material_id:material.id,preferred:values.preferred==='on'},refresh)
+      }}>
+        <Choice label="Поставщик" name="supplier_id" options={rows.map(row=>[row.id,row.name])} required value={selected} onValueChange={setSelected} />
+        <div className="form-grid">
+          <Field label="Артикул поставщика" name="supplier_sku" maxLength={64} required defaultValue={linked?.supplier_sku} />
+          <Field label={'Цена за '+material.unit+', ₽'} name="unit_price" defaultValue={linked?(linked.unit_price/100).toFixed(2):''} inputMode="decimal" required />
+          <Field label={'Лимит одной автозакупки, '+material.unit} name="auto_limit" defaultValue={linked?String(linked.auto_limit/1000):'0'} inputMode="decimal" required />
+        </div>
+        <Label className="gap-2"><Checkbox defaultChecked={linked?.preferred??material.suppliers.length===0} name="preferred" />Основной поставщик материала</Label>
+        <Problem>{mutation.error}</Problem><Button type="submit" disabled={mutation.pending}>Сохранить привязку</Button>
+      </form>:<Button asChild variant="outline"><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>}</Result>
+    </CardContent>
+  </Card>
+}
+
+export function ProcurementOverview() {
+  const overview=useQuery('purchase-workspace')
+  return <Result state={overview}>{data=><div className="mb-4 space-y-4">
+    {data.alerts.length>0&&<Card className="gap-3 shadow-none">
+      <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки ниже минимума</CardTitle></CardHeader>
+      <CardContent><ul className="grid gap-2 text-sm sm:grid-cols-2">
+        {data.alerts.map(item=><li className="flex justify-between gap-2 rounded-lg border px-3 py-2" key={item.id}>
+          <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
+          <span className="text-muted-foreground">{qty(item.available)} из {qty(item.minimum)} {item.unit}</span>
+        </li>)}
+      </ul></CardContent>
+    </Card>}
+    <section className="panel" aria-label="Закупочные листы">
+      <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
+      {data.batches.length?<Table className="min-w-[590px]">
+        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead><TableHead>Сумма</TableHead>
+          <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
+        <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
+          <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
+          <TableCell>{batch.supplier_name}</TableCell><TableCell className="fin-value">{rub(batch.amount)}</TableCell>
+          <TableCell><Badge variant="outline">{stages[batch.status]}</Badge></TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={ClipboardList} title="Закупочных листов пока нет" message="Их можно сформировать из черновиков материалов по одному поставщику." />}
+    </section>
+  </div>}</Result>
+}
+
+export function PurchaseBatch({ id,csrf }) {
+  const result=useQuery('purchase-batch',{id})
+  const mutation=useMutation(csrf)
+  const [copied,setCopied]=useState('')
+  function submit(action,event,extra={}) {
+    event.preventDefault()
+    mutation.send(action,{id,...fields(event.currentTarget),...extra},result.refresh)
+  }
+  async function copy(letter,key) {
+    try { await navigator.clipboard.writeText(letter.subject+'\n\n'+letter.body);setCopied(key) }
+    catch { mutation.setError('Не удалось скопировать. Выделите текст письма вручную.') }
+  }
+  return <Result state={result}>{batch=><>
+    <Heading title={'Закупочный лист № '+batch.number} description={batch.supplier_name} back="#/purchases">
+      <Badge variant="outline">{stages[batch.status]}</Badge>
+    </Heading>
+    <div className="space-y-4">
+      <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
+        <h2 className="font-[650]">Позиции поставки</h2><strong>{rub(batch.amount)}</strong></div>
+        <Table className="min-w-[630px]" aria-label="Позиции закупочного листа">
+          <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
+            <TableHead>Заказано</TableHead><TableHead>Принято</TableHead><TableHead>Осталось</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
+          <TableBody>{batch.items.map(row=><TableRow key={row.id}>
+            <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
+            <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}</TableCell>
+            <TableCell>{qty(row.received)} {row.item.unit}</TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
+            <TableCell>{rub(row.item.unit_price)}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </section>
+      <Problem>{mutation.error}</Problem>
+      {batch.status==='prepared'&&<Card className="shadow-none">
+        <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm">Поставщику · {batch.recipient||'Почта в карточке не указана'}</p>
+          <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm">{batch.subject}{'\n\n'}{batch.message}</pre>
+          {batch.mail_state&&<p className="text-sm text-muted-foreground">{mailStates[batch.mail_state]}</p>}
+          {!batch.mail_ready&&<p className="text-sm text-muted-foreground">Для отправки из Dental нужен подключённый почтовый отправитель.</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
+              {copied==='purchase'?'Скопировано':'Скопировать письмо'}</Button>
+            {batch.mail_ready&&!batch.mail_state&&<Button disabled={mutation.pending||!batch.recipient}
+              onClick={()=>mutation.send('purchase-mail-queue',{id},result.refresh)}>Поставить в очередь</Button>}
+            {!['queued','sending'].includes(batch.mail_state)&&<Button disabled={mutation.pending}
+              onClick={()=>mutation.send('purchase-sent',{id},result.refresh)}>Отметить отправку</Button>}
+          </div>
+        </CardContent>
+      </Card>}
+      {batch.invoice_number&&<Card className="shadow-none"><CardHeader><CardTitle>Входящий счёт и оплата</CardTitle></CardHeader>
+        <CardContent className="space-y-2 text-sm"><p>Счёт № {batch.invoice_number} от {date(batch.invoice_date)} · {rub(batch.invoice_amount)}</p>
+          {batch.invoice_source&&<p>Источник · {batch.invoice_source}</p>}
+          {batch.paid_on&&<p>Оплата {date(batch.paid_on)} · {batch.payment_reference}</p>}
+        </CardContent></Card>}
+      {batch.status==='sent'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать входящий счёт</CardTitle></CardHeader>
+        <CardContent><form className="space-y-4" onSubmit={event=>submit('supplier-invoice',event)}>
+          <div className="form-grid">
+            <Field label="Номер входящего счёта" name="invoice_number" required maxLength={80} />
+            <Field label="Дата счёта" name="invoice_date" type="date" required />
+            <Field label="Сумма счёта, ₽" name="invoice_amount" required inputMode="decimal" defaultValue={(batch.amount/100).toFixed(2)} />
+            <Field label="Источник счёта" name="invoice_source" placeholder="Например, письмо поставщика от 12.12" maxLength={240} />
+          </div>
+          <Button type="submit" disabled={mutation.pending}>Сохранить входящий счёт</Button>
+        </form></CardContent></Card>}
+      {batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>
+        <CardContent><form className="space-y-4" onSubmit={event=>submit('purchase-paid',event)}>
+          <div className="form-grid"><Field label="Дата оплаты" name="paid_on" type="date" required />
+            <Field label="Платёжное поручение" name="payment_reference" required maxLength={100} /></div>
+          <Button type="submit" disabled={mutation.pending}>Отметить оплату</Button>
+        </form></CardContent></Card>}
+      {['paid','partial'].includes(batch.status)&&<Card className="shadow-none">
+        <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>
+        <CardContent><form key={batch.receipts.length} className="space-y-4" onSubmit={event=>{
+          const values=fields(event.currentTarget)
+          const quantities=Object.fromEntries(batch.items.filter(row=>Number(row.quantity)>Number(row.received)).map(row=>[row.id,values['actual-'+row.id]]))
+          submit('purchase-check',event,{checked:values.checked==='on',quantities})
+        }}>
+          <div className="form-grid">{batch.items.filter(row=>Number(row.quantity)>Number(row.received)).map(row=><div key={row.id} className="rounded-lg border p-3">
+            <h3 className="font-medium">{row.item.name}</h3>
+            <p className="my-1 text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit}</p>
+            <Field label={'Проверено по факту, '+row.item.unit} name={'actual-'+row.id} inputMode="decimal" required />
+          </div>)}</div>
+          <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
+          <Label className="gap-2"><Checkbox name="checked" required />Фактические количества проверены</Label>
+          <Button type="submit" disabled={mutation.pending}>Подтвердить приёмку</Button>
+        </form></CardContent>
+      </Card>}
+      {batch.discrepancy&&<Card className="shadow-none">
+        <CardHeader><CardTitle>Письмо о недопоставке</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm">{batch.discrepancy.subject}{'\n\n'}{batch.discrepancy.body}</pre>
+          <Button variant="outline" type="button" onClick={()=>copy(batch.discrepancy,'discrepancy')}><ClipboardCopy />
+            {copied==='discrepancy'?'Скопировано':'Скопировать письмо'}</Button>
+        </CardContent>
+      </Card>}
+      {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
+        <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
+          <p className="font-medium">{date(receipt.created_at,true)}</p>
+          {receipt.lines.map((line,index)=><p key={index}>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}</p>)}
+          {receipt.note&&<p className="text-muted-foreground">{receipt.note}</p>}
+        </div>)}</CardContent></Card>}
+    </div>
+  </>}</Result>
+}

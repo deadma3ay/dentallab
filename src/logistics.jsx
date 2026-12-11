@@ -1,0 +1,118 @@
+import { Truck, Plus, Eye } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
+import { useState } from 'react'
+import { useMutation, useQuery } from './api'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+
+const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
+const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
+  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена'}
+const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
+  completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
+const showWindow = row => row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
+
+export function Logistics({ user, params, inline=false }) {
+  const order = params.get('order')
+  const result = useQuery('logistics',order ? {order} : {})
+  const create = '#/logistics/new'+(order?'?order='+encodeURIComponent(order):'')
+  return <>
+    {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
+      <Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>
+    </Heading>}
+    {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
+    <section className={inline?'':'panel'} aria-label="Логистические заявки">
+      <Result state={result}>{rows=>rows.length?<Table aria-label="Заявки" className="min-w-[670px]">
+        <TableHeader><TableRow><TableHead>Заявка</TableHead><TableHead>Адрес</TableHead><TableHead>Визит</TableHead><TableHead>Курьер</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+        <TableBody>{rows.map(row=>{
+          const href = '#/logistics/'+row.id
+          return <TableRow key={row.id}><TableCell>
+            <a className="table-link" href={href}>{kinds[row.kind]} · {row.clinic}</a>
+            {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
+          </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
+            <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge></TableCell>
+            <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
+        })}</TableBody>
+      </Table>:<Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}</Result>
+    </section>
+  </>
+}
+
+export function NewLogistics({ user, csrf, params }) {
+  const order = params.get('order')
+  const availableClinics = useQuery(user.clinic_id ? 'session' : 'clinics')
+  const mutation = useMutation(csrf)
+  const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
+  return <>
+    <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
+    <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
+      <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
+      <Card className="max-w-3xl shadow-none">
+        <CardHeader><CardTitle>Параметры визита</CardTitle></CardHeader>
+        <CardContent><form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          mutation.send('logistics-new',{kind:'pickup',...fields(event.currentTarget),order_id:order??''},r=>{
+            window.location.hash='/logistics/'+r.id
+          })
+        }}>
+          <div className="form-grid">
+            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue="pickup" />}
+            {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" options={clinics.map(c=>[c.id,c.name])} />}
+          </div>
+          <Field label="Адрес" name="address" required maxLength={240} />
+          <Field label="Контакт на точке" name="contact" required maxLength={200} />
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Дата визита" name="visit_date" type="date" required />
+            <Field label="Время с" name="window_from" type="time" required />
+            <Field label="Время до" name="window_to" type="time" required />
+          </div>
+          <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
+            <Textarea id="courier-comment" name="comment" maxLength={500} placeholder="Например, вход со двора" /></div>
+          <Problem>{mutation.error}</Problem>
+          <Button type="submit" disabled={mutation.pending}>Создать заявку</Button>
+        </form></CardContent>
+      </Card>}
+    </Result>
+  </>
+}
+
+export function LogisticsItem({ id, csrf }) {
+  const result=useQuery('logistics-item',{id})
+  const mutation=useMutation(csrf)
+  const [next,setNext]=useState(null)
+  return <Result state={result}>{row=><>
+    <Heading title={kinds[row.kind]} description={row.clinic + ' · ' + date(row.visit_date)} back="#/logistics">
+      <Badge variant="outline">{states[row.status]}</Badge>
+    </Heading>
+    <Card className="mb-4 shadow-none">
+      <CardHeader><CardTitle>Визит</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        <dl className="grid gap-4 text-sm sm:grid-cols-3">
+          {[['Адрес',row.address],['Контакт',row.contact],['Окно',showWindow(row)],['Курьер',row.courier||'—'],['Комментарий',row.comment||'—']].map(([label,value])=>
+            <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1">{value}</dd></div>)}
+          {row.order_id&&<div><dt className="text-xs text-muted-foreground">Заказ</dt><dd className="mt-1"><a className="text-primary underline" href={'#/orders/'+row.order_id}>Открыть заказ</a></dd></div>}
+        </dl>
+        {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
+          event.preventDefault()
+          mutation.send('logistics-status',{id,status:next??row.next[0],...fields(event.currentTarget)},()=>{
+            setNext(null);result.refresh()
+          })
+        }}>
+          <Choice label="Действие" value={next??row.next[0]} onValueChange={setNext} options={row.next.map(value=>[value,statusNames[value]])} />
+          {(next??row.next[0])==='scheduled'&&<Field label="Курьер" name="courier" required maxLength={100} defaultValue={row.courier} />}
+          {(next??row.next[0])==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
+          <Problem>{mutation.error}</Problem>
+          <Button className="w-fit" type="submit" disabled={mutation.pending}>{statusNames[next??row.next[0]]}</Button>
+        </form>}
+      </CardContent>
+    </Card>
+    <section className="panel" aria-label="История заявки"><Table>
+      <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
+      <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>
+    </Table></section>
+  </>}</Result>
+}

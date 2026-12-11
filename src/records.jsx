@@ -1,0 +1,144 @@
+import { useState } from 'react'
+import { Building2, ClipboardCopy, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { DocumentPaper } from './document-preview'
+import { PartyEditor } from './party-editor'
+import { useMutation, useQuery } from './api'
+import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, rub } from './ui'
+
+export function Clinics({ csrf }) {
+  const result = useQuery('clinics')
+  const mutation = useMutation(csrf)
+  const [dialog, openDialog] = useState(null)
+  const [invite, setInvite] = useState(null)
+  const [copied, setCopied] = useState(false)
+  function edit(clinic) { mutation.setError(''); openDialog(clinic) }
+  function issue(clinic) {
+    setCopied(false)
+    mutation.send('invite',{id:clinic.id},response=>{
+      setInvite({name:clinic.name,url:window.location.origin + '/#/activate/' + response.token})
+    })
+  }
+  return <>
+    <Heading title="Клиники" description="Контрагенты лаборатории, адреса и контакты"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
+    {!dialog && <Problem>{mutation.error}</Problem>}
+    <section className="panel" aria-label="Реестр клиник">
+      <Result state={result}>{clinics=>clinics.length ? <Table aria-label="Клиники" className="min-w-[590px]">
+        <TableHeader><TableRow><TableHead>Клиника</TableHead><TableHead>Адрес</TableHead><TableHead>Контакт</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+        <TableBody>{clinics.map(clinic=><TableRow key={clinic.id}>
+          <TableCell><button type="button" className="table-link" onClick={()=>edit(clinic)}>{clinic.name}</button><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div></TableCell>
+          <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
+          <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
+            {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+          ]} /></TableCell>
+        </TableRow>)}</TableBody>
+      </Table> : <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
+        <Button onClick={()=>edit({})}><Plus />Добавить клинику</Button>
+      </Empty>}</Result>
+    </section>
+    <Dialog open={dialog!==null} onOpenChange={open=>{if(!open)openDialog(null)}}>
+      {dialog && <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[560px]">
+        <DialogHeader><DialogTitle>{dialog.id ? 'Карточка клиники' : 'Новая клиника'}</DialogTitle><DialogDescription>Контакты и реквизиты для заказов и документов.</DialogDescription></DialogHeader>
+        <PartyEditor party={dialog} mutation={mutation} onSave={()=>{openDialog(null);result.refresh()}} />
+      </DialogContent>}
+    </Dialog>
+    <Dialog open={invite!==null} onOpenChange={open=>{if(!open)setInvite(null)}}>
+      {invite && <DialogContent>
+        <DialogHeader><DialogTitle>Приглашение для «{invite.name}»</DialogTitle><DialogDescription>Одноразовая ссылка действует 24 часа и открывает доступ к заказам этой клиники. Передайте её уполномоченному сотруднику.</DialogDescription></DialogHeader>
+        <Label htmlFor="clinic-invitation">Ссылка приглашения</Label>
+        <Input id="clinic-invitation" readOnly value={invite.url} onFocus={event=>event.target.select()} />
+        <DialogFooter><Button onClick={async()=>{
+          try { await navigator.clipboard.writeText(invite.url); setCopied(true) } catch { document.querySelector('#clinic-invitation')?.select() }
+        }}><ClipboardCopy />{copied ? 'Скопировано' : 'Копировать ссылку'}</Button></DialogFooter>
+      </DialogContent>}
+    </Dialog>
+  </>
+}
+
+export function Settings({ csrf, refreshSession }) {
+  const result = useQuery('settings')
+  const mutation = useMutation(csrf)
+  const [saved, setSaved] = useState(false)
+  return <>
+    <Heading title="Настройки" description="Реквизиты лаборатории для новых документов" />
+    <Result state={result}>{lab=><Card className="max-w-3xl shadow-none">
+      <CardHeader><CardTitle>Реквизиты лаборатории</CardTitle></CardHeader>
+      <CardContent>
+        <PartyEditor party={lab} mutation={mutation} lab onSave={async()=>{
+          setSaved(true)
+          await refreshSession()
+        }} />
+        {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
+      </CardContent>
+    </Card>}</Result>
+  </>
+}
+
+export function Document({ id, user, csrf, params }) {
+  const version=params.get('version')
+  const result = useQuery('document',version?{id,version}:{id})
+  const mutation = useMutation(csrf)
+  const [open,setOpen] = useState(false)
+  const from=params.get('from')??''
+  const back=/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+  const full='#/documents/'+id+'?from='+encodeURIComponent(back)
+  return <Result state={result}>{doc=>{
+    const data = doc.snapshot
+    const balance = Number(doc.total) - doc.payments.reduce((sum,p)=>sum+Number(p.amount),0)
+    const title = docLabels[doc.kind] + ' № ' + doc.number
+    return <>
+      <Heading title={title} description={'Заказ № ' + data.order_number + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
+        <Button variant="outline" onClick={()=>window.print()}><Printer />Печать</Button>
+        <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
+        {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
+        {!doc.archived&&user.role==='owner'&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
+        {!doc.archived&&user.role==='owner'&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Оплата счёта</DialogTitle><DialogDescription>Остаток к оплате {rub(balance)}.</DialogDescription></DialogHeader>
+            <form className="space-y-4" onSubmit={event=>{
+              event.preventDefault()
+              mutation.send('payment',{id,...fields(event.currentTarget)},()=>{setOpen(false);result.refresh()})
+            }}>
+              <Field label="Сумма, ₽" name="amount" required inputMode="decimal" defaultValue={(balance/100).toFixed(2)} />
+              <Field label="Номер платежа" name="reference" maxLength={100} required />
+              <Problem>{mutation.error}</Problem>
+              <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить</Button></DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>}
+      </Heading>
+      <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
+      <Card className="no-print mt-4 shadow-none">
+        <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" asChild><a href={'#/orders/'+doc.order_id}>Заказ № {data.order_number}</a></Button>
+          {doc.related.map(related=><Button size="sm" variant="outline" asChild key={related.id}>
+            <a href={'#/documents/'+related.id+'?from='+encodeURIComponent(back)}><FileText />{docLabels[related.kind]} № {related.number} от {date(related.issued_on??related.created_at)}</a>
+          </Button>)}
+        </CardContent>
+      </Card>
+      {doc.history.length>0&&<Card className="no-print mt-4 shadow-none">
+        <CardHeader><CardTitle>История редакций</CardTitle></CardHeader>
+        <CardContent><ul className="divide-y text-sm">
+          {doc.history.map(item=><li key={item.revision} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <a className="text-primary underline-offset-3 hover:underline" href={full+'&version='+item.revision}>Редакция {item.revision} · {date(item.valid_from,true)}</a>
+            <span>{rub(item.total)}</span>
+          </li>)}
+        </ul></CardContent>
+      </Card>}
+      {!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
+        <CardHeader><CardTitle>Оплата · остаток {rub(balance)}</CardTitle></CardHeader>
+        <CardContent>
+          {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
+          {doc.payments.length ? <ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul> : <p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
+        </CardContent>
+      </Card>}
+    </>
+  }}</Result>
+}

@@ -1,0 +1,386 @@
+CREATE TABLE IF NOT EXISTS labs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    legal_name text NOT NULL DEFAULT '',
+    inn text NOT NULL DEFAULT '',
+    bank_details text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS clinics (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    name text NOT NULL,
+    legal_name text NOT NULL DEFAULT '',
+    inn text NOT NULL DEFAULT '',
+    address text NOT NULL DEFAULT '',
+    contact text NOT NULL DEFAULT '',
+    UNIQUE (lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS users (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    clinic_id uuid,
+    name text NOT NULL,
+    email text NOT NULL UNIQUE,
+    password_hash text NOT NULL,
+    role text NOT NULL CHECK (role IN ('owner', 'clinic')),
+    CHECK ((role = 'clinic') = (clinic_id IS NOT NULL)),
+    FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS invitations (
+    token_hash text PRIMARY KEY,
+    lab_id uuid REFERENCES labs(id),
+    clinic_id uuid,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '1 day',
+    used_at timestamptz,
+    CHECK ((lab_id IS NULL) = (clinic_id IS NULL)),
+    FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    clinic_id uuid NOT NULL,
+    number integer NOT NULL,
+    title text NOT NULL,
+    due_on date NOT NULL,
+    doctor text NOT NULL DEFAULT '',
+    case_code text NOT NULL DEFAULT '',
+    source text NOT NULL CHECK (source IN ('digital','physical')),
+    priority text NOT NULL CHECK (priority IN ('normal','urgent')),
+    status text NOT NULL DEFAULT 'new' CHECK (status IN
+        ('new','waiting','accepted','modeling','production','quality','ready','transferred','delivered','closed','canceled')),
+    total bigint NOT NULL CHECK (total BETWEEN 0 AND 10000000000),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id),
+    UNIQUE (lab_id, id),
+    UNIQUE (lab_id, number)
+);
+CREATE INDEX IF NOT EXISTS orders_clinic ON orders(lab_id, clinic_id, number DESC);
+CREATE INDEX IF NOT EXISTS orders_due ON orders(lab_id, status, due_on);
+CREATE TABLE IF NOT EXISTS order_items (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    name text NOT NULL,
+    teeth text NOT NULL,
+    material text NOT NULL,
+    shade text NOT NULL,
+    quantity int NOT NULL CHECK (quantity BETWEEN 1 AND 100),
+    unit_price bigint NOT NULL CHECK (unit_price BETWEEN 0 AND 1000000000),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS order_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    status text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    body text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE INDEX IF NOT EXISTS messages_order_latest ON messages(lab_id,order_id,id DESC);
+CREATE TABLE IF NOT EXISTS operations (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    name text NOT NULL,
+    minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+    rate bigint NOT NULL CHECK (rate BETWEEN 0 AND 1000000000),
+    included boolean NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('invoice','act','detail')),
+    number int NOT NULL,
+    snapshot jsonb NOT NULL,
+    total bigint NOT NULL CHECK (total >= 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id, id),
+    UNIQUE (lab_id, order_id, kind),
+    UNIQUE (lab_id, kind, number),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS payments (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount > 0),
+    reference text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id, document_id, reference),
+    FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS requests (
+    user_id uuid NOT NULL REFERENCES users(id),
+    key uuid NOT NULL,
+    digest text NOT NULL,
+    result jsonb NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS access_limits (
+    bucket text PRIMARY KEY,
+    start_time timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL
+);
+CREATE TABLE IF NOT EXISTS logistics_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    clinic_id uuid NOT NULL,
+    order_id uuid,
+    kind text NOT NULL CHECK (kind IN ('pickup','delivery','return')),
+    address text NOT NULL,
+    contact text NOT NULL,
+    visit_date date NOT NULL,
+    window_from time NOT NULL,
+    window_to time NOT NULL,
+    comment text NOT NULL,
+    courier text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'new' CHECK (status IN
+        ('new','scheduled','on_way','picked_up','completed','failed','canceled')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (window_to > window_from),
+    UNIQUE (lab_id, id),
+    FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE INDEX IF NOT EXISTS logistics_visit ON logistics_requests(lab_id, visit_date, window_from);
+CREATE TABLE IF NOT EXISTS logistics_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    status text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, request_id) REFERENCES logistics_requests(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS materials (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    sku text NOT NULL,
+    name text NOT NULL,
+    unit text NOT NULL,
+    minimum bigint NOT NULL CHECK (minimum >= 0),
+    target bigint NOT NULL CHECK (target >= minimum),
+    stock bigint NOT NULL DEFAULT 0 CHECK (stock >= 0),
+    reserved bigint NOT NULL DEFAULT 0 CHECK (reserved >= 0 AND reserved <= stock),
+    UNIQUE (lab_id, id),
+    UNIQUE (lab_id, sku)
+);
+CREATE TABLE IF NOT EXISTS stock_reservations (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    quantity bigint NOT NULL CHECK (quantity >= 0),
+    PRIMARY KEY (lab_id, material_id, order_id),
+    FOREIGN KEY (lab_id, material_id) REFERENCES materials(lab_id, id),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS stock_movements (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    order_id uuid,
+    author_id uuid NOT NULL REFERENCES users(id),
+    kind text NOT NULL CHECK (kind IN ('receipt','reserve','consume','release','purchase')),
+    quantity bigint NOT NULL CHECK (quantity > 0),
+    note text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, material_id) REFERENCES materials(lab_id, id),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    quantity bigint NOT NULL CHECK (quantity > 0),
+    received bigint NOT NULL DEFAULT 0 CHECK (received BETWEEN 0 AND quantity),
+    supplier text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','ordered','received','canceled')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, material_id) REFERENCES materials(lab_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS purchase_active_draft ON purchase_orders(lab_id,material_id) WHERE status='draft';
+CREATE TABLE IF NOT EXISTS operation_timers (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    ended_at timestamptz,
+    result text CHECK (result IN ('completed','canceled')),
+    CHECK ((ended_at IS NULL) = (result IS NULL)),
+    FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_operation_timer ON operation_timers(lab_id,order_id) WHERE ended_at IS NULL;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS timer_id uuid UNIQUE REFERENCES operation_timers(id);
+CREATE TABLE IF NOT EXISTS catalog_items (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    name text NOT NULL,
+    sku text NOT NULL,
+    unit text NOT NULL,
+    material text NOT NULL DEFAULT '',
+    price bigint NOT NULL CHECK (price BETWEEN 0 AND 1000000000),
+    active boolean NOT NULL DEFAULT true,
+    UNIQUE (lab_id, id),
+    UNIQUE (lab_id, sku)
+);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS catalog_item_id uuid REFERENCES catalog_items(id);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS sku text NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT 'шт.';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS pay_due_on date;
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS kpp text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS ogrn text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS bank_account text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS bik text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS bank_name text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS delivery_address text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS mailing_address text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS correspondent_account text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS signer_position text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS signer_name text NOT NULL DEFAULT '';
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS signer_authority text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS address text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS mailing_address text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS delivery_address text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS kpp text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS ogrn text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS bank_name text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS bik text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS bank_account text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS correspondent_account text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS signer_position text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS signer_name text NOT NULL DEFAULT '';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS signer_authority text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS suppliers (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    name text NOT NULL,
+    legal_name text NOT NULL,
+    inn text NOT NULL,
+    kpp text NOT NULL,
+    ogrn text NOT NULL,
+    address text NOT NULL,
+    mailing_address text NOT NULL,
+    delivery_address text NOT NULL,
+    bank_name text NOT NULL,
+    bik text NOT NULL,
+    bank_account text NOT NULL,
+    correspondent_account text NOT NULL,
+    phone text NOT NULL,
+    email text NOT NULL,
+    signer_position text NOT NULL,
+    signer_name text NOT NULL,
+    signer_authority text NOT NULL,
+    contact text NOT NULL,
+    auto_email boolean NOT NULL DEFAULT false,
+    auto_budget bigint NOT NULL DEFAULT 0 CHECK (auto_budget >= 0),
+    UNIQUE (lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS supplier_materials (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    supplier_id uuid NOT NULL,
+    supplier_sku text NOT NULL,
+    unit_price bigint NOT NULL CHECK (unit_price BETWEEN 0 AND 1000000000),
+    preferred boolean NOT NULL DEFAULT false,
+    auto_limit bigint NOT NULL DEFAULT 0 CHECK (auto_limit >= 0),
+    PRIMARY KEY (lab_id, material_id, supplier_id),
+    FOREIGN KEY (lab_id, material_id) REFERENCES materials(lab_id, id),
+    FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS preferred_supplier ON supplier_materials(lab_id,material_id) WHERE preferred;
+CREATE TABLE IF NOT EXISTS stock_alerts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    opened_at timestamptz NOT NULL DEFAULT now(),
+    resolved_at timestamptz,
+    FOREIGN KEY (lab_id, material_id) REFERENCES materials(lab_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS open_stock_alert ON stock_alerts(lab_id,material_id) WHERE resolved_at IS NULL;
+INSERT INTO stock_alerts(lab_id,material_id) SELECT lab_id,id FROM materials WHERE stock-reserved<minimum
+ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING;
+CREATE TABLE IF NOT EXISTS purchase_batches (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    supplier_id uuid NOT NULL,
+    number integer NOT NULL,
+    supplier_name text NOT NULL,
+    recipient text NOT NULL,
+    amount bigint NOT NULL CHECK (amount >= 0),
+    status text NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','sent','invoiced','paid','partial','received','canceled')),
+    automatic boolean NOT NULL DEFAULT false,
+    invoice_number text NOT NULL DEFAULT '',
+    invoice_date date,
+    invoice_amount bigint CHECK (invoice_amount >= 0),
+    invoice_source text NOT NULL DEFAULT '',
+    paid_on date,
+    payment_reference text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id, id),
+    UNIQUE (lab_id, number),
+    FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
+);
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS batch_id uuid REFERENCES purchase_batches(id);
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS item_snapshot jsonb;
+CREATE INDEX IF NOT EXISTS purchase_lines_batch ON purchase_orders(lab_id,batch_id);
+CREATE TABLE IF NOT EXISTS purchase_mail (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    recipient text NOT NULL,
+    subject text NOT NULL,
+    body text NOT NULL,
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','sending','submitted','failed')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    handled_at timestamptz,
+    UNIQUE (lab_id, batch_id),
+    FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS purchase_receipts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    lines jsonb NOT NULL,
+    note text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id)
+);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS issued_on date;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS revised_at timestamptz;
+CREATE TABLE IF NOT EXISTS document_revisions (
+    lab_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    revision integer NOT NULL,
+    snapshot jsonb NOT NULL,
+    total bigint NOT NULL CHECK (total >= 0),
+    issued_on date,
+    pay_due_on date,
+    valid_from timestamptz NOT NULL,
+    archived_at timestamptz NOT NULL DEFAULT now(),
+    replaced_by uuid NOT NULL REFERENCES users(id),
+    PRIMARY KEY (lab_id, document_id, revision),
+    FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
+);

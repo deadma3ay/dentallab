@@ -1,0 +1,212 @@
+import { useEffect, useState } from 'react'
+import { ArrowRight, ClipboardList, FileText, MessageSquare, Plus, RefreshCw, Timer } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
+import { useMutation, useQuery } from './api'
+import { Logistics } from './logistics'
+import { Reserve, quantity } from './stock'
+import { CatalogPicker } from './catalog'
+import { IssueDocuments } from './document-preview'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
+
+const transitionLabels = {
+  waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
+  production: 'Передать в производство', quality: 'Передать на контроль', ready: 'Отметить готовым',
+  transferred: 'Отметить передачу', delivered: 'Отметить доставку', closed: 'Завершить заказ', canceled: 'Отменить заказ',
+}
+const activeWork = ['accepted','modeling','production','quality']
+const canIssue = ['ready','transferred','delivered','closed']
+
+export function Order({ id, params, user, csrf }) {
+  const result = useQuery('order', { id })
+  const update = useMutation(csrf)
+  const [tab, setTab] = useState(params.get('tab') === 'chat' ? 'chat' : 'main')
+  const [showCancel, setShowCancel] = useState(false)
+  const [showPricing, setShowPricing] = useState(false)
+  const isOwner = user.role === 'owner'
+  const from = params.get('from')
+  const back = from === '#/' || /^#\/(?:orders|production|messages)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
+  const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
+    await after?.(response)
+    if (action !== 'issue') result.refresh()
+  })
+
+  return <Result state={result}>{order => <>
+    <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
+      <Status value={order.status} />
+      {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
+        items={order.next.map(value => ({
+          text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
+          onSelect: () => value==='canceled' ? setShowCancel(true) : save('status',{status:value}),
+        }))} />}
+    </Heading>
+    <div className="mb-3"><Problem>{update.error}</Problem></div>
+    <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
+      <TabsList className="line-tabs" aria-label="Разделы заказа">
+        <TabsTrigger value="main">Основное</TabsTrigger>
+        <TabsTrigger value="work">Работы</TabsTrigger>
+        {isOwner&&<TabsTrigger value="stock">Материалы</TabsTrigger>}
+        <TabsTrigger value="chat">Переписка</TabsTrigger>
+        <TabsTrigger value="logistics">Логистика</TabsTrigger>
+        <TabsTrigger value="docs">Документы</TabsTrigger>
+        <TabsTrigger value="history">История</TabsTrigger>
+      </TabsList>
+      <TabsContent value="main">
+        <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
+          {[['Клиника',order.clinic],['Срок',date(order.due_on)],['Врач',order.doctor || '—'],['Код случая',order.case_code || '—'],
+            ['Исходные данные',sourceLabels[order.source]],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
+            <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd></div>)}
+        </dl>
+        <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
+          <h2 className="font-[650]">Позиции</h2>
+          {['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
+            <CatalogPicker owner={isOwner} csrf={csrf} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20}
+              onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />
+            {isOwner&&order.items.some(item=>!item.catalog_item_id)&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Задать цены</Button>}
+          </div>}
+        </div>
+        <Table aria-label="Позиции заказа" className="min-w-[590px]">
+          <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
+          <TableBody>{order.items.map(item => <TableRow key={item.id}>
+            <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
+            <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
+            <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell><TableCell className="text-right">{rub(item.quantity * item.unit_price)}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+        <div className="flex justify-end gap-3 border-t px-5 py-4 text-sm">
+          <span className="text-muted-foreground">Итого с работами</span><strong className="fin-value">{rub(order.total)}</strong>
+        </div>
+      </TabsContent>
+      <TabsContent value="work">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <h2 className="font-[650]">Операции</h2>
+          {isOwner && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
+            {order.timer ? <>
+              <TimerDisplay timer={order.timer} />
+              <Button variant="ghost" size="sm" disabled={update.pending} onClick={()=>save('timer-cancel',{})}>Сбросить</Button>
+            </> : <Button variant="outline" size="sm" disabled={update.pending} onClick={()=>save('timer-start',{})}><Timer />Запустить таймер</Button>}
+            <OperationForm pending={update.pending} error={update.error} timer={order.timer}
+              reserved={order.reserves} onSave={data=>save('operation',data)} />
+          </div>}
+        </div>
+        {order.operations.length ? <Table aria-label="Операции">
+          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Минуты</TableHead><TableHead>Тариф за минуту</TableHead><TableHead className="text-right">К начислению</TableHead></TableRow></TableHeader>
+          <TableBody>{order.operations.map((work,index) => <TableRow key={index}>
+            <TableCell>{work.name}</TableCell><TableCell>{work.minutes}</TableCell><TableCell>{rub(work.rate)}</TableCell>
+            <TableCell className="text-right">{work.included ? 'Включено' : rub(work.minutes * work.rate)}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table> : <Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
+      </TabsContent>
+      {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
+      <TabsContent value="chat" className="p-5">
+        <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button></div>
+        {order.messages.length ? <ul className="mb-4 space-y-3">
+          {order.messages.slice().reverse().map(message => <li key={message.id} className="max-w-3xl rounded-lg border bg-background px-3 py-2">
+            <div className="mb-1 flex flex-wrap items-baseline gap-2"><strong className="text-sm">{message.author}</strong><time className="text-xs text-muted-foreground" dateTime={message.created_at}>{date(message.created_at,true)}</time></div>
+            <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
+          </li>)}
+        </ul> : <Empty icon={MessageSquare} title="Сообщений пока нет" message="Переписка видна лаборатории и этой клинике." />}
+        <form className="space-y-2" onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          save('message', fields(form), () => form.reset())
+        }}>
+          <Label htmlFor="message">Сообщение</Label>
+          <Textarea id="message" name="body" placeholder="Напишите сообщение по заказу" maxLength={3000} required />
+          <Button type="submit" disabled={update.pending}>Отправить</Button>
+        </form>
+      </TabsContent>
+      <TabsContent value="logistics" className="p-5">
+        <Logistics inline user={user} params={new URLSearchParams({order:id})} />
+      </TabsContent>
+      <TabsContent value="docs" className="p-5">
+        <OrderDocuments order={order} isOwner={isOwner} csrf={csrf} />
+      </TabsContent>
+      <TabsContent value="history">
+        <Table aria-label="История заказа">
+          <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
+          <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} /></TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
+        </Table>
+      </TabsContent>
+    </Tabs>
+    <Dialog open={showCancel} onOpenChange={setShowCancel}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Отменить заказ № {order.number}</DialogTitle><DialogDescription>Отмена сохранится в истории заказа.</DialogDescription></DialogHeader>
+        <DialogFooter><DialogClose asChild><Button variant="outline">Вернуться</Button></DialogClose>
+          <Button variant="destructive" disabled={update.pending} onClick={() => save('status',{status:'canceled'},()=>setShowCancel(false))}>Отменить заказ</Button></DialogFooter>
+        <Problem>{update.error}</Problem>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={showPricing} onOpenChange={setShowPricing}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Цены позиций</DialogTitle><DialogDescription>Цены фиксируются при приёмке заказа.</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={event => {
+          event.preventDefault()
+          const data = fields(event.currentTarget)
+          save('quote',{prices:order.items.map(item=>data[String(item.id)])},()=>setShowPricing(false))
+        }}>
+          <div className="grid max-h-[55vh] gap-3 overflow-y-auto p-0.5">
+            {order.items.map(item=><Field key={item.id} label={item.name + ', ₽ за ед.'} name={String(item.id)} inputMode="decimal" defaultValue={(item.unit_price/100).toFixed(2)} readOnly={Boolean(item.catalog_item_id)} required />)}
+          </div>
+          <Problem>{update.error}</Problem>
+          <DialogFooter><Button type="submit" disabled={update.pending}>Сохранить цены</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </>}</Result>
+}
+
+function TimerDisplay({ timer }) {
+  const [seconds,setSeconds]=useState(Number(timer.seconds))
+  useEffect(()=>{
+    const started=performance.now()
+    setSeconds(Number(timer.seconds))
+    const tick=setInterval(()=>setSeconds(Number(timer.seconds)+Math.floor((performance.now()-started)/1000)),1000)
+    return ()=>clearInterval(tick)
+  },[timer])
+  const label = [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
+  return <div className="flex items-center gap-2 px-2 text-sm tabular-nums" aria-label="Время с начала операции"><Timer size={16}/>{label}</div>
+}
+
+function OperationForm({ onSave, pending, error, reserved, timer }) {
+  const [open, setOpen] = useState(false)
+  const [included, setIncluded] = useState(false)
+  const [material,setMaterial] = useState('none')
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild><Button variant="outline" size="sm"><Plus />{timer?'Завершить работу':'Добавить работу'}</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Производственная операция</DialogTitle><DialogDescription>Укажите фактическое время и коммерческий тариф.</DialogDescription></DialogHeader>
+      <form className="space-y-4" onSubmit={async event => {
+        event.preventDefault()
+        if (await onSave({ ...fields(event.currentTarget),included,use_timer:Boolean(timer) })) setOpen(false)
+      }}>
+        <Field label="Название работы" name="name" required maxLength={120} />
+        <div className="form-grid">{timer ? <div className="field"><Label>Фактическое время</Label><TimerDisplay timer={timer} /></div>
+          : <Field label="Длительность, мин" name="minutes" type="number" min="1" max="1440" required />}
+          <Field label="За минуту, ₽" name="rate" inputMode="decimal" defaultValue="0" required /></div>
+        <div className="flex items-center gap-2"><Checkbox id="included" checked={included} onCheckedChange={value=>setIncluded(value===true)} /><Label htmlFor="included">Включено в цену заказа</Label></div>
+        {reserved.length>0&&<Choice label="Списать из резерва" name="material" value={material} onValueChange={setMaterial}
+          options={[[ 'none','Без списания' ],...reserved.map(row=>[row.id,row.name+' · '+quantity(row.quantity)+' '+row.unit])]} />}
+        {material!=='none'&&<Field name="quantity" label="Количество к списанию" inputMode="decimal" required />}
+        <Problem>{error}</Problem>
+        <DialogFooter><Button type="submit" disabled={pending}>Сохранить работу</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+}
+
+function OrderDocuments({ order, isOwner, csrf }) {
+  const result = useQuery('order-documents',{id:order.id})
+  return <>
+    <Result state={result}>{docs => docs.length
+      ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
+      : <Empty icon={FileText} title="Документы ещё не выпущены" message="Выпуск доступен после завершения производства." />}</Result>
+    {isOwner && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
+  </>
+}

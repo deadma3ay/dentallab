@@ -1,0 +1,90 @@
+<?php
+declare(strict_types=1);
+
+function logisticsNext(array $request): array {
+    return match ($request['status']) {
+        'new'=>['scheduled','canceled'],
+        'scheduled'=>['on_way','canceled'],
+        'on_way'=>[$request['kind']==='pickup'?'picked_up':'completed','failed'],
+        'picked_up'=>['completed'],
+        'failed'=>['scheduled','canceled'],
+        default=>[],
+    };
+}
+
+function logisticsRecord(PDO $db, array $user, string $requestId): array {
+    $params = [$user['lab_id'],$requestId];
+    $filter = '';
+    if ($user['clinic_id']) {
+        $filter = ' AND r.clinic_id=?';
+        $params[] = $user['clinic_id'];
+    }
+    $record = query($db,"SELECT r.*,c.name AS clinic FROM logistics_requests r
+        JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id WHERE r.lab_id=? AND r.id=? $filter",
+        $params)->fetch();
+    requireValue((bool)$record,'Заявка не найдена.',404);
+    return $record;
+}
+
+function logisticsRead(PDO $db, array $user, string $action, array $params): array {
+    $lab = $user['lab_id'];
+    if ($action === 'logistics-item') {
+        $record = logisticsRecord($db,$user,id($params['id'] ?? null));
+        $record['next'] = $user['clinic_id'] ? [] : logisticsNext($record);
+        $record['events'] = query($db,'SELECT e.status,e.note,e.created_at,u.name AS author FROM logistics_events e
+            JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',[$lab,$record['id']])->fetchAll();
+        return $record;
+    }
+    $filter = '';
+    $values = [$lab];
+    if ($user['clinic_id']) {
+        $filter = ' AND r.clinic_id=?';
+        $values[] = $user['clinic_id'];
+    }
+    if (isset($params['order'])) {
+        $order = visibleOrder($db,$user,$params['order']);
+        $filter .= ' AND r.order_id=?';
+        $values[] = $order['id'];
+    }
+    return query($db,"SELECT r.*,c.name AS clinic,o.number AS order_number FROM logistics_requests r
+        JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
+        LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
+        WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
+}
+
+function logisticsWrite(PDO $db, array $user, string $action, array $data): array {
+    $lab = $user['lab_id'];
+    $note = '';
+    if ($action === 'logistics-new') {
+        $orderId = ($data['order_id'] ?? '') === '' ? null : id($data['order_id']);
+        $order = $orderId ? visibleOrder($db,$user,$orderId) : null;
+        $clinic = $user['clinic_id'] ?? ($order['clinic_id'] ?? id($data['clinic'] ?? null));
+        requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);
+        $kind = text($data,'kind','Тип заявки',20,true);
+        requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
+        if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
+        $visit = text($data,'visit_date','Дата визита',10,true);
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$visit);
+        requireValue($parsed && $parsed->format('Y-m-d')===$visit && $visit>='2000-01-01' && $visit<='2100-12-31','Укажите дату визита.');
+        $from = text($data,'window_from','Время с',5,true);
+        $to = text($data,'window_to','Время до',5,true);
+        $time = '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D';
+        requireValue(preg_match($time,$from)===1 && preg_match($time,$to)===1 && $to>$from,'Укажите корректное окно визита.');
+        $status = 'new';
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment)
+            VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,text($data,'address','Адрес',240,true),
+                text($data,'contact','Контакт',200,true),$visit,$from,$to,text($data,'comment','Комментарий для курьера',500)])->fetchColumn();
+    } else {
+        owner($user);
+        $request = id($data['id'] ?? null);
+        $current = logisticsRecord($db,$user,$request);
+        $status = text($data,'status','Статус',20,true);
+        requireValue(in_array($status,logisticsNext($current),true),'Этот переход недоступен.',409);
+        $courier = $status==='scheduled' ? text($data,'courier','Курьер',100,true) : $current['courier'];
+        $note = text($data,'note','Причина',500,$status==='failed');
+        query($db,'UPDATE logistics_requests SET courier=?,status=? WHERE lab_id=? AND id=?',[$courier,$status,$lab,$request]);
+    }
+    query($db,'INSERT INTO logistics_events(lab_id,request_id,author_id,status,note) VALUES (?,?,?,?,?)',
+        [$lab,$request,$user['id'],$status,$note]);
+    return ['id'=>$request];
+}

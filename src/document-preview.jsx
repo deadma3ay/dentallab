@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { Eye, FileText } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMutation, useQuery } from './api'
+import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
+
+export function DocumentPaper({ snapshot, total, kind, title }) {
+  const {seller,client,items,operations}=snapshot
+  return <Card className="print-document w-full shadow-none">
+    <CardHeader className="border-b">
+      <CardTitle className="text-xl">{title}</CardTitle>
+      <p className="text-sm text-muted-foreground">Заказ № {snapshot.order_number} · {snapshot.title}</p>
+    </CardHeader>
+    <CardContent className="space-y-6">
+      <div className="form-grid text-sm">
+        <PartySummary heading="Исполнитель" party={seller} />
+        <PartySummary heading="Заказчик" party={client} />
+      </div>
+      {snapshot.conditions&&<p className="whitespace-pre-line text-sm"><strong>Условия поставки</strong><br />{snapshot.conditions}</p>}
+      <Table aria-label="Строки документа">
+        <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
+        <TableBody>
+          {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
+            <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
+          {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}</TableCell><TableCell>{work.minutes} мин</TableCell>
+            <TableCell>{rub(work.rate)}</TableCell><TableCell className="text-right">{work.included?'Включено':rub(work.minutes*work.rate)}</TableCell></TableRow>)}
+        </TableBody>
+      </Table>
+      <div className="space-y-1 border-t pt-4 text-right text-sm">
+        {Boolean(snapshot.billing?.discount)&&<p>Скидка {snapshot.billing.discount_rate/100}% · {rub(snapshot.billing.discount)}</p>}
+        {Boolean(snapshot.billing?.delivery)&&<p>Доставка · {rub(snapshot.billing.delivery)}</p>}
+        <p>Итого <strong className="ml-2">{rub(total)}</strong></p>
+      </div>
+      {kind==='act'&&<div className="grid gap-6 py-6 text-sm sm:grid-cols-2">
+        <Signature heading="Исполнитель" party={seller} /><Signature heading="Заказчик" party={client} />
+      </div>}
+    </CardContent>
+  </Card>
+}
+
+function PartySummary({ heading,party }) {
+  const details=[
+    ['ИНН',party.inn],['КПП',party.kpp],['ОГРН / ОГРНИП',party.ogrn],['Юридический адрес',party.address],
+    ['Почтовый адрес',party.mailing_address],['Адрес доставки',party.delivery_address],
+    ['Банк',party.bank_name],['БИК',party.bik],['Р/с',party.bank_account],['К/с',party.correspondent_account],
+    ['Телефон',party.phone],['Почта',party.email],
+  ]
+  return <section>
+    <p className="mb-1 text-muted-foreground">{heading}</p><p className="mb-2 font-semibold">{party.legal_name || party.name}</p>
+    <dl className="space-y-0.5">{details.filter(([,value])=>value).map(([label,value])=><div key={label} className="break-words">
+      <dt className="inline text-muted-foreground">{label} </dt> <dd className="inline">{value}</dd>
+    </div>)}</dl>
+    {party.bank_details&&<p className="whitespace-pre-line break-words">{party.bank_details}</p>}
+  </section>
+}
+
+function Signature({ heading,party }) {
+  const signer=[party.signer_position,party.signer_name].filter(Boolean).join(' · ')
+  return <div><p>{heading} __________________</p>
+    {signer&&<p className="mt-1">{signer}</p>}
+    {party.signer_authority&&<p className="text-muted-foreground">{party.signer_authority}</p>}
+  </div>
+}
+
+export function NewDocument({ csrf }) {
+  const orders=useQuery('document-orders')
+  const [id,setId]=useState('')
+  return <>
+    <Heading title="Новый документ" description="Выберите заказ, проверьте позиции и реквизиты перед выпуском" back="#/documents" />
+    <Result state={orders}>{rows=>rows.length?<Card className="max-w-3xl shadow-none">
+      <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        <Choice label="Заказ-наряд" options={rows.map(row=>[row.id,'№ '+row.number+' · '+row.title+' · '+row.clinic])}
+          value={id} onValueChange={setId} />
+        {id&&<IssueDocuments key={id} orderId={id} csrf={csrf} />}
+      </CardContent>
+    </Card>:<Card className="shadow-none"><Empty icon={FileText} title="Нет готовых заказов" message="Документы можно выпускать после производства.">
+      <Button variant="outline" asChild><a href="#/orders">Перейти к заказам</a></Button>
+    </Empty></Card>}</Result>
+  </>
+}
+
+export function IssueDocuments({ orderId, csrf }) {
+  const [kind,setKind]=useState('invoice')
+  const [act,setAct]=useState(false)
+  const [detail,setDetail]=useState(false)
+  const [due,setDue]=useState('')
+  const [open,setOpen]=useState(false)
+  const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]]
+  return <>
+    <form className="space-y-3" onSubmit={event=>{event.preventDefault();setOpen(true)}}>
+      <div className="flex flex-wrap items-end gap-3">
+        <Choice label="Тип документа" options={Object.entries(docLabels)} value={kind} onValueChange={setKind} />
+        {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
+        <Button type="submit"><Eye />Предпросмотр</Button>
+      </div>
+      {kind==='invoice'&&<div className="flex flex-wrap gap-4">
+        {secondary.map(([key,label,checked,select])=><Label key={key} className="gap-2">
+          <Checkbox checked={checked} onCheckedChange={value=>select(value===true)} />{label}
+        </Label>)}
+      </div>}
+    </form>
+    <Dialog open={open} onOpenChange={setOpen}>
+      {open&&<PreviewDialog orderId={orderId} csrf={csrf} kind={kind}
+        extra={{pay_due_on:due,with_act:kind==='invoice'&&act,with_detail:kind==='invoice'&&detail}} />}
+    </Dialog>
+  </>
+}
+
+function PreviewDialog({ orderId, csrf, kind, extra }) {
+  const result=useQuery('document-preview',{id:orderId})
+  const mutation=useMutation(csrf)
+  const types=[kind,...(extra.with_act?['act']:[]),...(extra.with_detail?['detail']:[])]
+  return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
+    <DialogHeader><DialogTitle>Проверка перед выпуском</DialogTitle>
+      <DialogDescription>Проверьте реквизиты, позиции и итоговую сумму.</DialogDescription></DialogHeader>
+    <Result state={result}>{data=><>
+      <Tabs defaultValue="data">
+        <TabsList aria-label="Предпросмотр документов"><TabsTrigger value="data">Данные</TabsTrigger>
+          {types.map(type=><TabsTrigger key={type} value={type}>{docLabels[type]}</TabsTrigger>)}
+        </TabsList>
+        <TabsContent value="data" className="space-y-4 pt-3">
+          <dl className="form-grid text-sm">
+            {[['Заказ','№ '+data.snapshot.order_number+' · '+data.snapshot.title],
+              ['Заказчик',data.snapshot.client.legal_name || data.snapshot.client.name],
+              ['Исполнитель',data.snapshot.seller.legal_name || data.snapshot.seller.name],
+              ['К оплате',rub(data.total)],
+              ...(extra.pay_due_on&&kind==='invoice'?[['Оплатить до',date(extra.pay_due_on)]]:[])]
+              .map(([label,value])=><div key={label} className="rounded-lg border bg-background p-3">
+                <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{value}</dd>
+              </div>)}
+          </dl>
+        </TabsContent>
+        {types.map(type=><TabsContent key={type} value={type}><DocumentPaper snapshot={data.snapshot} total={data.total}
+          title={docLabels[type]} kind={type} /></TabsContent>)}
+      </Tabs>
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>
+        {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
+        <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
+          'issue',{id:orderId,kind,preview_hash:data.preview_hash,...extra},response=>{window.location.hash='/documents/'+response.id},
+        )}>{types.length>1?'Выпустить документы':'Выпустить документ'}</Button>
+      </DialogFooter>
+    </>}</Result>
+  </DialogContent>
+}

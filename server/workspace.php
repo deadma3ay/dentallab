@@ -1,0 +1,466 @@
+<?php
+declare(strict_types=1);
+
+const STAGES = [
+    'new'=>['waiting','accepted','canceled'],
+    'waiting'=>['accepted','canceled'],
+    'accepted'=>['modeling','production','canceled'],
+    'modeling'=>['production','canceled'],
+    'production'=>['quality','canceled'],
+    'quality'=>['production','ready','canceled'],
+    'ready'=>['transferred'],
+    'transferred'=>['delivered'],
+    'delivered'=>['closed'],
+    'closed'=>[],
+    'canceled'=>[],
+];
+
+function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    $lab = $user['lab_id'];
+    $clinic = $user['clinic_id'];
+    if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
+    if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
+    if ($action==='catalog') return catalogRead($db,$user,$params);
+    if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
+    if ($action === 'clinics') {
+        owner($user);
+        return query($db,'SELECT * FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
+    }
+    if ($action === 'settings') {
+        owner($user);
+        return query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch();
+    }
+    if ($action === 'order') {
+        $order = visibleOrder($db,$user,$params['id'] ?? null);
+        $scope = [$lab,$order['id']];
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit FROM order_items
+            WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
+            JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
+        $order['messages'] = query($db,'SELECT m.id,m.body,m.created_at,u.name AS author FROM messages m
+            JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll();
+        $order['operations'] = query($db,'SELECT name,minutes,rate,included FROM operations
+            WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        $order['next'] = $clinic ? [] : STAGES[$order['status']];
+        if (!$clinic) {
+            $order['reserves'] = query($db,'SELECT m.id,m.name,m.unit,r.quantity FROM stock_reservations r
+                JOIN materials m ON m.lab_id=r.lab_id AND m.id=r.material_id
+                WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
+            $order['timer'] = activeTimer($db,$lab,$order['id']) ?: null;
+        }
+        return $order;
+    }
+    if ($action === 'document') {
+        $doc = query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,id($params['id'] ?? null)])->fetch();
+        requireValue((bool)$doc,'Документ не найден.',404);
+        visibleOrder($db,$user,$doc['order_id']);
+        $doc = archivedDocument($db,$lab,$doc,$params);
+        $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
+        $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
+            WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
+        $doc['related'] = query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
+            WHERE lab_id=? AND order_id=? AND id<>? ORDER BY kind DESC',[$lab,$doc['order_id'],$doc['id']])->fetchAll();
+        return $doc;
+    }
+    if ($action==='document-preview') {
+        owner($user);
+        $order = visibleOrder($db,$user,$params['id'] ?? null);
+        requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
+        $snapshot = documentSnapshot($db,$order);
+        $total=documentTotalForOrder($db,$order);
+        return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
+    }
+    if ($action==='document-orders') {
+        owner($user);
+        return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic FROM orders o
+            JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=?
+            AND o.status IN ('ready','transferred','delivered','closed') ORDER BY o.number DESC LIMIT 100",[$lab])->fetchAll();
+    }
+    if ($action === 'order-documents') {
+        $order = visibleOrder($db,$user,$params['id'] ?? null);
+        return query($db,'SELECT id,kind,number FROM documents WHERE lab_id=? AND order_id=? ORDER BY created_at DESC',
+            [$lab,$order['id']])->fetchAll();
+    }
+    $scope = $clinic ? [$lab,$clinic] : [$lab];
+    $filter = $clinic ? ' AND o.clinic_id=?' : '';
+    if ($action === 'inbox') {
+        return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic,m.body,m.created_at,u.name AS author
+            FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+            JOIN LATERAL (SELECT body,created_at,author_id,id FROM messages
+                WHERE lab_id=o.lab_id AND order_id=o.id ORDER BY id DESC LIMIT 1) m ON true
+            JOIN users u ON u.id=m.author_id
+            WHERE o.lab_id=? $filter ORDER BY m.id DESC LIMIT 100",$scope)->fetchAll();
+    }
+    if ($action === 'documents') {
+        return documentRegister($db,$user,$params,$scope,$filter);
+    }
+    if ($action === 'dashboard') {
+        return query($db,"SELECT count(*) FILTER(WHERE o.status NOT IN ('closed','canceled','delivered')) AS active,
+            count(*) FILTER(WHERE o.status NOT IN ('ready','transferred','delivered','closed','canceled')
+                AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date) AS overdue,
+            count(*) FILTER(WHERE o.status='ready') AS ready,
+            count(*) FILTER(WHERE o.status IN ('accepted','modeling','production','quality')) AS production
+            FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
+    }
+    requireValue($action === 'orders','Раздел не найден.',404);
+    $search = text($params,'q','Поиск',100);
+    if ($search !== '') {
+        $filter .= " AND strpos(lower(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),lower(?))>0";
+        $scope[] = $search;
+    }
+    $status = text($params,'status','Статус',20);
+    if (isset(STAGES[$status])) {
+        $filter .= ' AND o.status=?';
+        $scope[] = $status;
+    }
+    if ($status === 'active') $filter .= " AND o.status NOT IN ('closed','canceled','delivered')";
+    if ($status === 'overdue') $filter .= " AND o.status NOT IN ('ready','transferred','delivered','closed','canceled')
+        AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
+    if ($status === 'work') $filter .= " AND o.status IN ('accepted','modeling','production','quality')";
+    $page = min(100000,max(1,(int)($params['page'] ?? 1)));
+    $offset = ($page-1)*20;
+    $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
+    $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
+    return [
+        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,c.name AS clinic
+            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
+        'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),
+    ];
+}
+
+function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
+    $finance = ($params['finance'] ?? '')==='1';
+    if ($finance) {
+        owner($user);
+        $filter .= " AND d.kind='invoice'";
+    }
+    $today = "(now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
+    $created = "(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date";
+    $paid = 'COALESCE(paid.sum,0)';
+    $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>=d.total THEN 'paid'
+        WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
+    $base = "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
+        LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
+        WHERE d.lab_id=? $filter";
+    $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
+    $where = '';
+    $kind = text($params,'kind','Тип документа',12);
+    if (!$finance && in_array($kind,['invoice','act','detail'],true)) {
+        $where .= ' AND d.kind=?';
+        $scope[] = $kind;
+    }
+    $keyword = text($params,'q','Поиск',100);
+    if ($keyword!=='') {
+        $where .= " AND strpos(lower(concat_ws(' ',d.number,o.number,o.title,d.snapshot->'client'->>'name',
+            d.snapshot->'client'->>'inn',to_char($created,'DD.MM.YYYY'),(d.total::numeric/100)::numeric(14,2)::text)),lower(?))>0";
+        $scope[] = str_replace(',','.',$keyword);
+    }
+    $period = text($params,'period','Период',12);
+    if (in_array($period,['quarter','year'],true)) {
+        $where .= " AND date_trunc(?, $created::timestamp)=date_trunc(?, $today::timestamp)";
+        array_push($scope,$period,$period);
+    }
+    $from = optionalDate($params,'from','С');
+    $to = optionalDate($params,'to','По');
+    requireValue(!$from || !$to || $from<=$to,'Дата «По» должна быть не раньше даты «С».');
+    if ($from) { $where .= " AND $created>=?::date"; $scope[]=$from; }
+    if ($to) { $where .= " AND $created<=?::date"; $scope[]=$to; }
+    $payment = text($params,'payment','Оплата',12);
+    if (in_array($payment,['paid','partial','overdue','unpaid','none'],true)) {
+        $where .= " AND ($payState)=?";
+        $scope[] = $payment;
+    }
+    $page = min(100000,max(1,(int)($params['page'] ?? 1)));
+    $offset = ($page-1)*20;
+    $base .= $where;
+    $result = [
+        'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
+            d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
+            (SELECT parent.number FROM documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=d.order_id AND parent.kind='invoice') AS invoice_number,
+            $paid AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
+        'count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
+        'all'=>$all,
+    ];
+    if ($finance) $result['totals']=query($db,"SELECT COALESCE(sum(d.total),0) AS total,COALESCE(sum($paid),0) AS paid $base",$scope)->fetch();
+    return $result;
+}
+
+function writeWorkspace(PDO $db, array $user, string $action, array $data, string $raw): array {
+    $lab = $user['lab_id'];
+    $key = id($_SERVER['HTTP_X_REQUEST_ID'] ?? null);
+    $digest = hash('sha256',$action . "\n" . $raw);
+    $db->beginTransaction();
+    try {
+        // The lab row serializes numbering and financial changes in this small pilot.
+        query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
+        $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
+        if ($prior) {
+            requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
+            $result = json_decode($prior['result'],true,16,JSON_THROW_ON_ERROR);
+        } else {
+            $result = applyChange($db,$user,$action,$data);
+            // Invitations contain a one-time credential. Its plaintext is never persisted.
+            if ($action !== 'invite') {
+                query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
+                    [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
+            }
+        }
+        $db->commit();
+        return $result;
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+}
+
+function addEvent(PDO $db, array $user, string $order, string $status): void {
+    query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status) VALUES (?,?,?,?)',
+        [$user['lab_id'],$order,$user['id'],$status]);
+}
+
+function activeTimer(PDO $db, string $lab, string $order): array|false {
+    return query($db,'SELECT id,started_at,extract(epoch FROM clock_timestamp()-started_at)::int AS seconds
+        FROM operation_timers WHERE lab_id=? AND order_id=? AND ended_at IS NULL',[$lab,$order])->fetch();
+}
+
+function finishTimer(PDO $db, string $lab, string $order, string $result): void {
+    query($db,'UPDATE operation_timers SET ended_at=clock_timestamp(),result=?
+        WHERE lab_id=? AND order_id=? AND ended_at IS NULL',[$result,$lab,$order]);
+}
+
+function applyChange(PDO $db, array $user, string $action, array $data): array {
+    $lab = $user['lab_id'];
+    if (in_array($action, ['logistics-new','logistics-status'], true)) return logisticsWrite($db,$user,$action,$data);
+    if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','purchase-order','purchase-receive'], true)) {
+        return stockWrite($db,$user,$action,$data);
+    }
+    if (in_array($action,['catalog-item','catalog-active'],true)) return catalogWrite($db,$user,$action,$data);
+    if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
+        'purchase-sent','supplier-invoice','purchase-paid','purchase-check','purchase-cancel'],true)) return procurementWrite($db,$user,$action,$data);
+    if ($action === 'clinic') {
+        return saveParty($db,$user,'clinic',$data);
+    }
+    if ($action === 'invite') {
+        owner($user);
+        $clinic = id($data['id'] ?? null);
+        requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
+            'Клиника не найдена.',404);
+        return ['token'=>newToken($db,$lab,$clinic)];
+    }
+    if ($action === 'settings') {
+        saveParty($db,$user,'lab',$data);
+        return ['ok'=>true];
+    }
+    if ($action === 'new-order') return createOrder($db,$user,$data);
+    if ($action === 'payment') return addPayment($db,$user,$data);
+    if ($action === 'document-revise') return reviseDocument($db,$user,$data);
+    $order = visibleOrder($db,$user,$data['id'] ?? null);
+    if ($action==='order-catalog') {
+        requireValue(in_array($order['status'],['new','waiting'],true),'Позиции фиксируются при приёмке.',409);
+        $items = $data['items'] ?? null;
+        $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=?',[$lab,$order['id']])->fetchColumn();
+        requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)+$count<=20,
+            'В заказе может быть до 20 позиций.');
+        $total = (int)$order['total'];
+        foreach ($items as $item) {
+            requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
+            $line = orderLine($db,$user,$item);
+            $total += $line[4]*$line[5];
+            insertOrderLine($db,$lab,$order['id'],$line);
+        }
+        requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
+        query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
+        return ['ok'=>true];
+    }
+    if ($action === 'message') {
+        query($db,'INSERT INTO messages(lab_id,order_id,author_id,body) VALUES (?,?,?,?)',
+            [$lab,$order['id'],$user['id'],text($data,'body','Сообщение',3000,true)]);
+        return ['ok'=>true];
+    }
+    owner($user);
+    if ($action === 'status') {
+        $next = text($data,'status','Статус',20,true);
+        requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
+        query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
+        if (in_array($next,['canceled','ready'],true)) {
+            if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
+            else finishTimer($db,$lab,$order['id'],'canceled');
+            releaseOrderStock($db,$user,$order['id']);
+        }
+        addEvent($db,$user,$order['id'],$next);
+    } elseif ($action === 'quote') {
+        requireValue(in_array($order['status'],['new','waiting'],true),'Цены фиксируются при приёмке.',409);
+        $lines = query($db,'SELECT id,quantity,unit_price,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',
+            [$lab,$order['id']])->fetchAll();
+        $prices = $data['prices'] ?? null;
+        requireValue(is_array($prices) && array_is_list($prices) && count($lines)===count($prices),'Проверьте цены всех позиций.');
+        $total = 0;
+        foreach ($lines as $index => $line) {
+            if ($line['catalog_item_id']) {
+                $total += (int)$line['unit_price'] * (int)$line['quantity'];
+                continue;
+            }
+            $price = money($prices[$index]);
+            $total += $price * (int)$line['quantity'];
+            query($db,'UPDATE order_items SET unit_price=? WHERE lab_id=? AND order_id=? AND id=?',
+                [$price,$lab,$order['id'],$line['id']]);
+        }
+        requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
+        query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
+    } elseif ($action === 'timer-start' || $action==='timer-cancel') {
+        requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
+        if ($action==='timer-start') {
+            query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id) VALUES (?,?,?)
+                ON CONFLICT(lab_id,order_id) WHERE ended_at IS NULL DO NOTHING",[$lab,$order['id'],$user['id']]);
+        } else {
+            finishTimer($db,$lab,$order['id'],'canceled');
+        }
+    } elseif ($action === 'operation') {
+        requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),
+            'Операции добавляются после приёмки и до готовности.',409);
+        $timer = null;
+        if (($data['use_timer'] ?? false)===true) {
+            $timer = activeTimer($db,$lab,$order['id']);
+            requireValue((bool)$timer,'Таймер уже завершён.',409);
+            $minutes = max(1,(int)ceil((int)$timer['seconds']/60));
+            requireValue($minutes<=1440,'Таймер превысил 24 часа. Сбросьте его и укажите фактические минуты.',409);
+            finishTimer($db,$lab,$order['id'],'completed');
+        } else {
+            $minutes = countValue($data['minutes'] ?? null,1440);
+        }
+        $rate = money($data['rate'] ?? null);
+        $included = ($data['included'] ?? false) === true;
+        $total = (int)$order['total'] + ($included ? 0 : $minutes * $rate);
+        requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
+        $material = text($data,'material','Материал',36);
+        if ($material !== '' && $material !== 'none') {
+            stockMovement($db,$user,id($material),$order['id'],'consume',milliQuantity($data['quantity']??null),
+                text($data,'name','Операция',120,true));
+        }
+        query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,timer_id)
+            VALUES (?,?,?,?,?,?,?,?)',[$lab,$order['id'],text($data,'name','Операция',120,true),$minutes,$rate,
+                $included ? 'true' : 'false',$user['id'],$timer['id']??null]);
+        query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
+    } elseif ($action === 'issue') {
+        return issueDocument($db,$order,$data);
+    } else {
+        throw new RequestError('Операция не найдена.',404);
+    }
+    return ['ok'=>true];
+}
+
+function createOrder(PDO $db, array $user, array $data): array {
+    $lab = $user['lab_id'];
+    $clinic = $user['clinic_id'] ?? id($data['clinic'] ?? null);
+    requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
+        'Клиника не найдена.',404);
+    $source = text($data,'source','Источник',20,true);
+    $priority = text($data,'priority','Приоритет',20,true);
+    requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),
+        'Выберите источник и приоритет.');
+    $due = text($data,'due_on','Срок',10,true);
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$due);
+    requireValue($parsed && $parsed->format('Y-m-d')===$due && $due>='2000-01-01' && $due<='2100-12-31','Укажите дату в поле «Срок».');
+    $items = $data['items'] ?? null;
+    requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)<=20,'Добавьте от 1 до 20 позиций.');
+    $total = 0;
+    $lines = [];
+    foreach ($items as $item) {
+        requireValue(is_array($item),'Проверьте позиции заказа.');
+        $line = orderLine($db,$user,$item);
+        $lines[] = $line;
+        $total += $line[4]*$line[5];
+    }
+    requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
+    $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
+    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor,case_code,source,priority,total)
+        VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
+            text($data,'doctor','Врач',100),text($data,'case_code','Код случая',48),$source,$priority,$total])->fetchColumn();
+    foreach ($lines as $line) {
+        insertOrderLine($db,$lab,$order,$line);
+    }
+    addEvent($db,$user,$order,'new');
+    return ['id'=>$order];
+}
+
+function issueDocument(PDO $db, array $order, array $data): array {
+    $lab = $order['lab_id'];
+    $kind = text($data,'kind','Тип документа',20,true);
+    requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
+    requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
+    $kinds = [$kind];
+    if ($kind==='invoice') {
+        foreach (['act','detail'] as $related) {
+            if (($data['with_' . $related] ?? false)===true) $kinds[] = $related;
+        }
+    }
+    $snapshot = documentSnapshot($db,$order);
+    $total = documentTotalForOrder($db,$order);
+    if (isset($data['preview_hash'])) {
+        requireValue(hash_equals(documentVersion($snapshot,$total),text($data,'preview_hash','Версия предпросмотра',64,true)),
+            'Данные изменились. Обновите предпросмотр перед выпуском.',409);
+    }
+    $issued = [];
+    foreach ($kinds as $current) {
+        $prior = query($db,'SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind=?',[$lab,$order['id'],$current])->fetchColumn();
+        if ($prior) {
+            $issued[$current] = $prior;
+            continue;
+        }
+        $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$current])->fetchColumn();
+        $issued[$current] = query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on)
+            VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$order['id'],$current,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,
+                $current==='invoice'?optionalDate($data,'pay_due_on','Оплатить до'):null])->fetchColumn();
+    }
+    return ['id'=>$issued[$kind],'documents'=>$issued];
+}
+
+function documentTotalForOrder(PDO $db,array $order): int {
+    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=?
+        ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
+    return $issued===false?(int)$order['total']:(int)$issued;
+}
+
+function documentVersion(array $snapshot, int $total): string {
+    // PostgreSQL JSONB can reorder object keys, so canonicalize maps for stable previews.
+    $normalize = static function(array $values) use (&$normalize): array {
+        if (!array_is_list($values)) ksort($values);
+        foreach ($values as &$value) if (is_array($value)) $value = $normalize($value);
+        return $values;
+    };
+    return hash('sha256',json_encode([$normalize($snapshot),$total],JSON_THROW_ON_ERROR));
+}
+
+function documentSnapshot(PDO $db, array $order): array {
+    $lab = $order['lab_id'];
+    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=?
+        ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
+    if ($prior) return json_decode($prior,true,16,JSON_THROW_ON_ERROR);
+    return [
+        'order_number'=>$order['number'],'title'=>$order['title'],
+        'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
+        'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
+        'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
+        'operations'=>query($db,'SELECT name,minutes,rate,included FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
+    ];
+}
+
+function addPayment(PDO $db, array $user, array $data): array {
+    owner($user);
+    $lab = $user['lab_id'];
+    $doc = id($data['id'] ?? null);
+    $total = query($db,"SELECT total FROM documents WHERE lab_id=? AND id=? AND kind='invoice'",[$lab,$doc])->fetchColumn();
+    requireValue($total !== false,'Счёт не найден.',404);
+    $amount = money($data['amount'] ?? null);
+    $reference = text($data,'reference','Номер платежа',100,true);
+    $prior = query($db,'SELECT amount FROM payments WHERE lab_id=? AND document_id=? AND reference=?',[$lab,$doc,$reference])->fetchColumn();
+    if ($prior !== false) {
+        requireValue((int)$prior===$amount,'Платёж с этим номером уже зарегистрирован.',409);
+        return ['ok'=>true];
+    }
+    $paid = query($db,'SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND document_id=?',[$lab,$doc])->fetchColumn();
+    requireValue($amount>0 && $amount<=(int)$total-(int)$paid,'Сумма должна быть положительной и не превышать остаток.');
+    query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?)',
+        [$lab,$doc,$amount,$reference,$user['id']]);
+    return ['ok'=>true];
+}

@@ -1,0 +1,87 @@
+<?php
+declare(strict_types=1);
+ini_set('display_errors','0');
+require __DIR__ . '/core.php';
+require __DIR__ . '/workspace.php';
+require __DIR__ . '/logistics.php';
+require __DIR__ . '/stock.php';
+require __DIR__ . '/catalog.php';
+require __DIR__ . '/parties.php';
+require __DIR__ . '/document-edit.php';
+require __DIR__ . '/procurement.php';
+require __DIR__ . '/transport.php';
+require __DIR__ . '/statement.php';
+dentalHttps();
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('X-Robots-Tag: noindex, nofollow');
+header('Referrer-Policy: no-referrer');
+header('Strict-Transport-Security: max-age=86400');
+
+try {
+    $method = $_SERVER['REQUEST_METHOD'];
+    requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
+    if ($method === 'POST') {
+        requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
+        $raw = file_get_contents('php://input',false,null,0,65537);
+        requireValue(strlen($raw)<=65536,'Запрос слишком большой.',413);
+        try {
+            $data = json_decode($raw,true,24,JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new RequestError('Неверный JSON.',400);
+        }
+        requireValue(is_array($data),'Неверный запрос.',400);
+    }
+    $action = $_GET['action'] ?? 'session';
+    requireValue(is_string($action),'Неверное действие.',400);
+    $db = db();
+    if ($method === 'GET' && $action === 'health') {
+        query($db,'SELECT 1 FROM labs LIMIT 1');
+        echo '{"ok":true}';
+        exit;
+    }
+    ini_set('session.use_strict_mode','1');
+    ini_set('session.use_only_cookies','1');
+    ini_set('session.gc_maxlifetime','43200');
+    session_save_path(__DIR__ . '/private/sessions');
+    session_name('__Host-dental');
+    session_set_cookie_params(['path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
+    session_start();
+    if (isset($_SESSION['issued']) && (time() - $_SESSION['issued']) > 43200) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+    }
+    $_SESSION['csrf'] ??= bin2hex(random_bytes(24));
+    if ($method === 'GET' && $action === 'session') {
+        $result = ['user'=>isset($_SESSION['user']) ? account($db) : null,'csrf'=>$_SESSION['csrf']];
+    } elseif ($method === 'GET') {
+        $user = account($db);
+        session_write_close();
+        if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+        $result = readWorkspace($db,$user,$action,$_GET);
+    } else {
+        requireValue(hash_equals($_SESSION['csrf'],$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''),'Обновите страницу и повторите действие.',403);
+        if ($action === 'logout') {
+            $_SESSION = [];
+            session_regenerate_id(true);
+            $result = ['ok'=>true];
+        } elseif (in_array($action,['login','register'],true)) {
+            requireValue(!isset($_SESSION['user']),'Вы уже вошли в кабинет.',409);
+            $result = access($db,$action,$data);
+        } else {
+            $user = account($db);
+            session_write_close();
+            $result = writeWorkspace($db,$user,$action,$data,$raw);
+        }
+    }
+    echo json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+} catch (RequestError $e) {
+    http_response_code($e->getCode());
+    echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);
+} catch (Throwable $e) {
+    error_log('Dental request error: ' . get_class($e) . ' ' . $e->getCode() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+    http_response_code(500);
+    echo '{"error":"Не удалось выполнить запрос. Повторите позже."}';
+}

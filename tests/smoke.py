@@ -1,0 +1,335 @@
+import http.cookiejar
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+
+ORIGIN = os.environ.get("DENTAL_TEST_ORIGIN", "https://dental.localhost")
+
+if os.environ.get("DENTAL_TEST_ADDRESS"):
+    hostname = urllib.parse.urlsplit(ORIGIN).hostname
+    resolve = socket.getaddrinfo
+
+    def test_address(host, *args, **kwargs):
+        return resolve(os.environ["DENTAL_TEST_ADDRESS"] if host == hostname else host, *args, **kwargs)
+
+    socket.getaddrinfo = test_address
+
+
+class Client:
+    def __init__(self):
+        self.http = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        )
+        self.csrf = None
+
+    def request(self, action, body=None, expect=200, key=None, **params):
+        path = "/api.php?" + urllib.parse.urlencode(dict(action=action, **params))
+        headers = {}
+        payload = None
+        if body is not None:
+            headers = {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": self.csrf or "",
+                "X-Request-Id": key or str(uuid.uuid4()),
+            }
+            payload = json.dumps(body).encode()
+        try:
+            response = self.http.open(
+                urllib.request.Request(ORIGIN + path, data=payload, headers=headers), timeout=12
+            )
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            body = response.read()
+            try:
+                result = json.loads(body)
+            except json.JSONDecodeError as error:
+                raise AssertionError((action, response.status, response.headers.get("Content-Type"), body[:300])) from error
+            assert response.status == expect, (action, expect, response.status, result)
+            return result
+
+    def session(self):
+        session = self.request("session")
+        self.csrf = session["csrf"]
+        return session["user"]
+
+    def register(self, label, token, password):
+        assert self.session() is None
+        email = f"synthetic-{secrets.token_hex(5)}@example.test"
+        self.request("register", dict(token=token, email=email, password=password,
+                                      lab=label, name=label))
+        assert self.session()["email"] == email
+        return email
+
+
+def owner_token():
+    return subprocess.check_output(["php8.5", "server/admin.php", "invite"], text=True).strip()
+
+
+def check_money(actual, expected):
+    assert int(actual) == expected, (actual, expected)
+
+
+def main():
+    password = secrets.token_urlsafe(27)
+    owner = Client()
+    assert owner.request("health") == {"ok": True}
+    owner.request("orders", expect=401)
+    owner.request("login", {"email": "unused@example.test", "password": "unsubmitted test string"}, expect=403)
+    email = owner.register("Проверочная лаборатория", owner_token(), password)
+    other = Client()
+    other.register("Изолированная лаборатория", owner_token(), password)
+
+    clinic_details = dict(name="Клиника «Орион»", inn="7712345678", kpp="770101001", ogrn="1234567890123",
+                          address="Тестовая улица, 1", mailing_address="Тестовая улица, 2", email="clinic@example.test",
+                          bank_name="Банк клиента", bik="044525225", bank_account="40702810000000000001",
+                          correspondent_account="30101810000000000001", signer_name="Проверочный подписант")
+    clinic = owner.request("clinic", clinic_details)["id"]
+    owner.request("clinic", {"id":clinic, "phone":"+7 900 000-00-00"})
+    assert next(row for row in owner.request("clinics") if row["id"] == clinic)["kpp"] == clinic_details["kpp"]
+    clinic2 = owner.request("clinic", {"name": "Клиника «Север»"})["id"]
+    other.request("clinic", {"id": clinic, "name": "Чужая карточка"}, expect=404)
+    clinic_token = owner.request("invite", {"id": clinic})["token"]
+    clinic_user = Client()
+    clinic_email = clinic_user.register("Администратор Орион", clinic_token, password)
+    clinic_user.request("clinics", expect=403)
+    used = Client()
+    used.session()
+    used.request("register", dict(token=clinic_token, email="repeat@example.test",
+                                  password=password, name="Повтор"), expect=403)
+
+    draft = dict(title="Коронки для теста", clinic=clinic2, source="digital", priority="normal",
+                 due_on="2030-01-01", case_code="SYN-001", doctor="Тестовый врач",
+                 items=[dict(name="Коронка", teeth="11, 12", material="Цирконий", shade="A2", quantity="2", price="1500.50")])
+    key = str(uuid.uuid4())
+    order_id = clinic_user.request("new-order", draft, key=key)["id"]
+    assert clinic_user.request("new-order", draft, key=key)["id"] == order_id
+    clinic_user.request("new-order", dict(draft, title="Повтор с изменением"), key=key, expect=409)
+    order = owner.request("order", id=order_id)
+    assert order["clinic_id"] == clinic
+    check_money(order["total"], 0)
+    other.request("order", id=order_id, expect=404)
+    secret_order = owner.request("new-order", dict(draft, title="Заказ другой клиники"))["id"]
+    clinic_user.request("order", id=secret_order, expect=404)
+    assert [row["id"] for row in clinic_user.request("orders")["rows"]] == [order_id]
+
+    price_data = dict(name="Каталожная коронка", sku="CAT-CROWN", unit="шт.", price="730.40", material="Цирконий")
+    item = owner.request("catalog-item", price_data)["id"]
+    assert clinic_user.request("catalog", q="cat-crown")["count"] == 1
+    assert other.request("catalog", q="cat-crown")["count"] == 0
+    linked_line = dict(catalog_id=item, catalog_price=73040, quantity=2, price="0.01")
+    linked_order = clinic_user.request("new-order", dict(draft, title="Проверка каталога", case_code="CAT-001", items=[linked_line]))["id"]
+    check_money(owner.request("order", id=linked_order)["total"], 146080)
+    owner.request("catalog-item", dict(price_data, id=item, price="750.00"))
+    clinic_user.request("order-catalog", dict(id=linked_order, items=[linked_line]), expect=409)
+    clinic_user.request("order-catalog", dict(id=linked_order, items=[dict(linked_line, catalog_price=75000, quantity=1)]))
+    owner.request("quote", dict(id=linked_order, prices=["1","1"]))
+    check_money(owner.request("order", id=linked_order)["total"], 221080)
+    owner.request("catalog-active", dict(id=item, active=False))
+    assert clinic_user.request("catalog", q="cat-crown")["count"] == 0
+
+    pickup = dict(kind="pickup", order_id=order_id, address="Тестовая улица, 1", contact="Тестовый контакт",
+                  visit_date="2030-01-01", window_from="09:00", window_to="12:00")
+    clinic_user.request("logistics-new", dict(pickup, window_to="08:00"), expect=422)
+    dispatch = clinic_user.request("logistics-new", pickup)["id"]
+    other.request("logistics-item", id=dispatch, expect=404)
+    owner.request("logistics-status", dict(id=dispatch,status="scheduled",courier="Тестовый курьер"))
+    owner.request("logistics-status", dict(id=dispatch,status="on_way"))
+    owner.request("logistics-status", dict(id=dispatch,status="completed"), expect=409)
+    owner.request("logistics-status", dict(id=dispatch,status="picked_up"))
+    owner.request("logistics-status", dict(id=dispatch,status="completed"))
+    assert len(clinic_user.request("logistics-item", id=dispatch)["events"]) == 5
+
+    material_data = dict(name="Цирконий (тест)", sku="SYN-ZR", unit="г", minimum="2", target="4")
+    assert ["г","Грамм (г)"] in owner.request("stock-units")
+    owner.request("material", dict(material_data, unit=""), expect=422)
+    owner.request("material", dict(material_data, unit="неизвестная единица"), expect=422)
+    material = owner.request("material", material_data)["id"]
+    assert owner.request("material", id=material)["unit"] == "г"
+    clinic_user.request("stock", expect=403)
+    other.request("material", id=material, expect=404)
+    purchase = next(row for row in owner.request("purchases") if row["status"] == "draft")
+    owner.request("purchase-order", dict(id=purchase["id"],supplier="Тестовый поставщик"))
+    owner.request("purchase-receive", dict(id=purchase["id"],quantity="2.500"))
+    owner.request("purchase-receive", dict(id=purchase["id"],quantity="1.501"), expect=409)
+    owner.request("purchase-receive", dict(id=purchase["id"],quantity="1.500"))
+
+    managed = owner.request("material", dict(material_data, sku="SYN-BATCH"))["id"]
+    supplier = owner.request("supplier", dict(name="Проверочный поставщик", email="test@example.test"))["id"]
+    owner.request("supplier-material", dict(supplier_id=supplier, material_id=managed,
+                  supplier_sku="SYN-04", preferred=True, unit_price="15.50"))
+    assert managed in {row["id"] for row in owner.request("purchase-workspace")["alerts"]}
+    batch = owner.request("purchase-prepare", dict(supplier_id=supplier))["id"]
+    owner.request("purchase-prepare", dict(supplier_id=supplier), expect=409)
+    other.request("purchase-batch", id=batch, expect=404)
+    clinic_user.request("purchase-batch", id=batch, expect=403)
+    prepared = owner.request("purchase-batch", id=batch)
+    assert prepared["status"] == "prepared" and "SYN-04" in prepared["message"]
+    check_money(prepared["amount"], 6200)
+    line = prepared["items"][0]["id"]
+    receive = dict(id=batch, checked=True, quantities={line:"1.25"})
+    owner.request("purchase-check", receive, expect=409)
+    owner.request("purchase-sent", dict(id=batch))
+    owner.request("supplier-invoice", dict(id=batch, invoice_number="TEST-4", invoice_date="2026-12-01",
+                  invoice_amount="62.00", invoice_source="Тестовый счёт"))
+    owner.request("purchase-paid", dict(id=batch, paid_on="2026-12-02", payment_reference="TEST-4"))
+    owner.request("purchase-check", dict(receive, checked=False), expect=422)
+    owner.request("purchase-check", receive)
+    partial = owner.request("purchase-batch", id=batch)
+    assert partial["status"] == "partial" and "2,75" in partial["discrepancy"]["body"]
+    assert int(owner.request("material", id=managed)["stock"]) == 1250
+    owner.request("purchase-check", dict(receive, quantities={line:"2.751"}), expect=409)
+    final_receipt = dict(receive, quantities={line:"2.75"})
+    receipt_key = str(uuid.uuid4())
+    owner.request("purchase-check", final_receipt, key=receipt_key)
+    owner.request("purchase-check", final_receipt, key=receipt_key)
+    complete = owner.request("purchase-batch", id=batch)
+    assert complete["status"] == "received" and len(complete["receipts"]) == 2
+    assert int(owner.request("material", id=managed)["stock"]) == 4000
+
+    owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
+    clinic_user.request("status", {"id":order_id, "status":"accepted"}, expect=403)
+    owner.request("quote", {"id":order_id, "prices":["1500.50"]})
+    for status in ("accepted", "modeling", "production"):
+        owner.request("status", {"id":order_id, "status":status})
+    owner.request("status", {"id":secret_order, "status":"accepted"})
+    def reserve(order):
+        try:
+            owner.request("stock-reserve", dict(id=order,material=material,quantity="4"))
+            return order
+        except AssertionError as error:
+            assert error.args[0][:3] == ("stock-reserve", 200, 409), error
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winner = [order for order in pool.map(reserve, (order_id, secret_order)) if order]
+    assert len(winner) == 1
+    if winner[0] == secret_order:
+        owner.request("status", {"id":secret_order, "status":"canceled"})
+        owner.request("stock-reserve", dict(id=order_id,material=material,quantity="4"))
+    owner.request("quote", {"id":order_id, "prices":["1"]}, expect=409)
+    operation = {"id":order_id,"name":"CAD","minutes":"20","rate":"30","included":False}
+    key = str(uuid.uuid4())
+    consumption = dict(operation,material=material,quantity="0.250")
+    owner.request("operation", consumption, key=key)
+    owner.request("operation", consumption, key=key)
+    owner.request("timer-start", {"id":order_id})
+    timer = owner.request("order", id=order_id)["timer"]
+    owner.request("timer-start", {"id":order_id})
+    assert owner.request("order", id=order_id)["timer"]["started_at"] == timer["started_at"]
+    owner.request("status", {"id":order_id, "status":"quality"})
+    owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
+    owner.request("operation", dict(operation, name="Финишная обработка", included=True, use_timer=True))
+    assert owner.request("order", id=order_id)["timer"] is None
+    owner.request("status", {"id":order_id, "status":"ready"})
+    stock = owner.request("material", id=material)
+    assert int(stock["stock"]) == 3750 and int(stock["reserved"]) == 0
+    consume = [row for row in stock["movements"] if row["kind"] == "consume"]
+    assert len(consume) == 1 and consume[0]["order_id"] == order_id and consume[0]["clinic"] == "Клиника «Орион»"
+    assert consume[0]["order_title"] == "Коронки для теста" and consume[0]["note"] == "CAD"
+    clinic_user.request("message", {"id":order_id,"body":"Проверка общей переписки"})
+    assert owner.request("inbox")[0]["id"] == order_id and clinic_user.request("inbox")[0]["id"] == order_id
+    assert not other.request("inbox")
+    order = owner.request("order", id=order_id)
+    check_money(order["total"], 360100)
+    assert len(order["operations"]) == 2 and len(order["history"]) == 6 and order["messages"][0]["body"]
+    assert owner.request("orders", q="sYn-001", status="ready")["count"] == 1
+
+    lab_details = dict(name="Проверочная лаборатория", legal_name="ООО «Проверочная лаборатория»", inn="6600000000",
+                       kpp="660001001", ogrn="1111111111111", address="Тестовый адрес лаборатории",
+                       bank_name="Банк лаборатории", bank_account="40702810000000000002", bik="044525226",
+                       correspondent_account="30101810000000000002", signer_name="Тестовый директор",
+                       signer_position="Директор", signer_authority="Устав")
+    owner.request("settings", lab_details)
+    assert owner.request("settings")["bank_account"] == lab_details["bank_account"]
+    preview = owner.request("document-preview", id=order_id)
+    check_money(preview["total"], 360100)
+    assert len(preview["preview_hash"]) == 64
+    assert preview["snapshot"]["seller"]["correspondent_account"] == lab_details["correspondent_account"]
+    assert preview["snapshot"]["client"]["kpp"] == clinic_details["kpp"]
+    clinic_user.request("document-preview", id=order_id, expect=403)
+    issue = dict(id=order_id, kind="invoice", with_act=True, with_detail=True,
+                 preview_hash=preview["preview_hash"], pay_due_on="2030-01-01")
+    owner.request("settings", {"name":"Проверочная лаборатория","legal_name":"Временные реквизиты"})
+    owner.request("issue", issue, expect=409)
+    owner.request("settings", lab_details)
+    issued = owner.request("issue", issue)
+    invoice = issued["id"]
+    assert owner.request("issue", issue) == issued
+    for kind, document_id in issued["documents"].items():
+        assert owner.request("issue", dict(id=order_id,kind=kind))["id"] == document_id
+        check_money(clinic_user.request("document", id=document_id)["total"], 360100)
+        assert len(clinic_user.request("document", id=document_id)["related"]) == 2
+    assert owner.request("document", id=invoice)["pay_due_on"] == "2030-01-01"
+    other.request("document", id=invoice, expect=404)
+    owner.request("settings", {"name":"Проверочная лаборатория","legal_name":"Новые реквизиты"})
+    saved_snapshot = owner.request("document", id=invoice)["snapshot"]
+    assert saved_snapshot["seller"]["legal_name"] == lab_details["legal_name"]
+    assert saved_snapshot["seller"]["signer_authority"] == "Устав"
+    assert saved_snapshot["client"]["mailing_address"] == clinic_details["mailing_address"]
+
+    payment = dict(id=invoice, amount="1100.00", reference="TEST-001")
+    clinic_user.request("payment", payment, expect=403)
+    owner.request("payment", payment)
+    owner.request("payment", payment)
+    owner.request("payment", dict(payment, amount="1.00"), expect=409)
+    owner.request("payment", dict(payment, amount="2501.01", reference="TEST-002"), expect=422)
+    payments = owner.request("document", id=invoice)["payments"]
+    assert len(payments) == 1
+    check_money(payments[0]["amount"], 110000)
+    totals = owner.request("documents", finance="1")["totals"]
+    check_money(totals["total"], 360100)
+    check_money(totals["paid"], 110000)
+    assert owner.request("documents", kind="invoice", payment="partial", period="year", q="3601.00")["count"] == 1
+    assert owner.request("documents", kind="invoice", payment="paid")["count"] == 0
+    assert owner.request("documents", kind="act", payment="none")["count"] == 1
+    assert owner.request("documents", to="2000-01-01")["count"] == 0
+    with clinic_user.http.open(ORIGIN + "/api.php?" + urllib.parse.urlencode(dict(action="pdf", id=invoice)), timeout=12) as response:
+        pdf = response.read()
+        assert response.headers["Content-Type"] == "application/pdf" and pdf.startswith(b"%PDF-")
+        assert 'filename="dental-invoice-' in response.headers["Content-Disposition"]
+    other.request("pdf", id=invoice, expect=404)
+    original = owner.request("document", id=invoice)
+    lines = [dict(original_index=index, name=row["name"], sku=row.get("sku",""), unit=row["unit"],
+                  price=f'{row["unit_price"]/100:.2f}', quantity=row["quantity"])
+             for index,row in enumerate(original["snapshot"]["items"])]
+    revision = dict(id=invoice, revision=original["revision"], items=lines, delivery="100.00",
+                    issued_on="2026-12-01", conditions="Условия после редактирования")
+    clinic_user.request("document-revise", revision, expect=403)
+    updated = owner.request("document-revise", revision)
+    owner.request("document-revise", revision, expect=409)
+    for kind, document_id in issued["documents"].items():
+        revised = clinic_user.request("document", id=document_id)
+        assert revised["revision"] == updated["revision"]
+        check_money(revised["total"], 370100)
+        check_money(clinic_user.request("document", id=document_id, version=original["revision"])["total"], 360100)
+    owner.request("document-revise", dict(revision, revision=updated["revision"], discount="100"), expect=409)
+    for status in ("transferred", "delivered", "closed"):
+        owner.request("status", {"id":order_id, "status":status})
+    assert owner.request("order", id=order_id)["status"] == "closed"
+
+    repeat = Client()
+    repeat.session()
+    repeat.request("login", {"email":email,"password":password})
+    assert repeat.session()["email"] == email
+    print("OK: auth, tenant/clinic boundaries, order, chat, logistics, concurrent stock reserve, purchase, snapshots, partial payment, replay")
+    if "--browser-fixture" in sys.argv:
+        filename = "server/private/browser-fixture.json"
+        with open(filename, "w", encoding="utf-8") as file:
+            json.dump(dict(email=email, password=password, clinic_email=clinic_email,
+                           order_id=order_id, invoice=invoice), file)
+        with open("server/private/sample-invoice.pdf", "wb") as file:
+            file.write(pdf)
+
+
+if __name__ == "__main__":
+    main()

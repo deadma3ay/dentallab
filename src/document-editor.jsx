@@ -1,0 +1,196 @@
+import { useEffect, useRef, useState } from 'react'
+import { Eye, Plus, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
+import { useMutation, useQuery } from './api'
+import { CatalogPicker } from './catalog'
+import { DocumentPaper } from './document-preview'
+import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
+
+const editTitles={invoice:'счёта',act:'акта',detail:'детализации'}
+const todayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'})
+const textMoney=cents=>(Number(cents??0)/100).toFixed(2)
+const cents=raw=>{
+  const match=String(raw).trim().match(/^([0-9]{1,8})(?:[.,]([0-9]{1,2}))?$/)
+  return match?Number(match[1])*100+Number((match[2]??'').padEnd(2,'0')):0
+}
+const partyMain=[
+  ['name','Краткое название',100],['legal_name','Полное юридическое наименование',160],
+  ['inn','ИНН',12],['kpp','КПП',9],['ogrn','ОГРН или ОГРНИП',15],['address','Юридический адрес',240],
+]
+const partyMore=[
+  ['mailing_address','Почтовый адрес',240],['delivery_address','Адрес доставки',240],['bank_name','Наименование банка',160],
+  ['bik','БИК',9],['bank_account','Расчётный счёт',20],['correspondent_account','Корреспондентский счёт',20],
+  ['phone','Телефон',40],['email','Электронная почта',254],['signer_position','Должность подписанта',100],
+  ['signer_name','ФИО подписанта',160],['signer_authority','Основание полномочий',240],
+]
+
+export function DocumentEditor({ id,params,csrf }) {
+  const data=useQuery('document',{id})
+  const units=useQuery('stock-units')
+  const from=params.get('from')??''
+  const back=/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:'#/documents'
+  return <Result state={data}>{current=><Result state={units}>{options=>
+    <Editing current={current} csrf={csrf} units={options} back={back} reload={data.refresh}/>
+  }</Result>}</Result>
+}
+
+function Editing({ current,csrf,units,back,reload }) {
+  const mutation=useMutation(csrf)
+  const form=useRef(null)
+  const [dialog,setDialog]=useState(false)
+  const [wide,setWide]=useState(()=>matchMedia('(min-width: 1440px)').matches)
+  const [parties,setParties]=useState(()=>({seller:current.snapshot.seller,client:current.snapshot.client}))
+  const [conditions,setConditions]=useState(current.snapshot.conditions??'')
+  const [discount,setDiscount]=useState(textMoney(current.snapshot.billing?.discount_rate))
+  const [delivery,setDelivery]=useState(textMoney(current.snapshot.billing?.delivery))
+  const [issued,setIssued]=useState(current.issued_on??todayFormat.format(new Date(current.created_at)))
+  const [due,setDue]=useState(current.pay_due_on??'')
+  const [lines,setLines]=useState(()=>current.snapshot.items.map((row,index)=>({
+    ...row,original_index:index,key:crypto.randomUUID(),unit:row.unit??'шт.',price:textMoney(row.unit_price),
+  })))
+  useEffect(()=>{
+    const query=matchMedia('(min-width: 1440px)')
+    const change=event=>{setWide(event.matches);if(event.matches)setDialog(false)}
+    query.addEventListener('change',change)
+    return ()=>query.removeEventListener('change',change)
+  },[])
+  const types=[current,...current.related]
+  const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
+    current.snapshot.operations.reduce((sum,row)=>sum+(row.included?0:row.minutes*row.rate),0)
+  const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
+  const total=base-reduction+cents(delivery)
+  const snapshot={...current.snapshot,...parties,conditions,
+    items:lines.map(row=>({...row,unit_price:cents(row.price)})),
+    billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)},
+  }
+  const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
+  const updateLine=(key,values)=>setLines(existing=>existing.map(row=>row.key===key?{...row,...values}:row))
+  function addCatalog(selected) {
+    if (lines.length+selected.length>20) return false
+    setLines([...lines,...selected.map(item=>({
+      key:crypto.randomUUID(),name:item.name,sku:item.sku,unit:item.unit,quantity:'1',price:textMoney(item.price),
+      catalog_id:item.id,catalog_price:item.price,
+    }))])
+    return true
+  }
+  function save() {
+    if (!form.current?.reportValidity() || !lines.length) return
+    mutation.send('document-revise',{id:current.id,revision:current.revision,...parties,
+      items:lines.map(({key,...item})=>item),conditions,discount,delivery,issued_on:issued,pay_due_on:due},
+      ()=>{window.location.hash=full})
+  }
+  const presentPreview=()=>form.current?.reportValidity() && setDialog(true)
+  const preview=<RevisionPreview types={types} snapshot={snapshot} total={total}
+    issued={issued} save={save} mutation={mutation} reload={reload} />
+
+  return <>
+    <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
+      description={types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
+    <div className="document-editor-layout">
+      <form ref={form} onSubmit={event=>{event.preventDefault();wide?save():presentPreview()}} className="min-w-0 space-y-4">
+        <PartyFields title="Контрагент" party={parties.client} change={values=>setParties({...parties,client:{...parties.client,...values}})} />
+        <PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />
+        <Card className="shadow-none">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
+            <CatalogPicker owner={true} csrf={csrf} onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
+          <CardContent className="space-y-4">
+            {lines.map((row,index)=>{
+              const fixed=Boolean(row.catalog_id||row.catalog_item_id)
+              const set=(name,event)=>updateLine(row.key,{[name]:event.target.value})
+              return <div key={row.key} className="space-y-3 rounded-lg border p-3">
+                <Field label="Наименование" value={row.name} onChange={event=>set('name',event)} required maxLength={120} readOnly={fixed} />
+                <div className="form-grid">
+                  <Field label="Артикул" value={row.sku??''} onChange={event=>set('sku',event)} maxLength={48} readOnly={fixed} />
+                  <Choice label="Ед." options={units} value={row.unit} onValueChange={unit=>updateLine(row.key,{unit})} disabled={fixed} />
+                  <Field label="Кол-во" type="number" min="1" max="100" required value={row.quantity} onChange={event=>set('quantity',event)} />
+                  <Field label="Цена, ₽" value={row.price} onChange={event=>set('price',event)} required inputMode="decimal" readOnly={fixed} />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm"><span>Сумма {rub(row.quantity*cents(row.price))}</span>
+                  <Button type="button" size="icon-sm" variant="outline" aria-label={'Удалить позицию '+(index+1)}
+                    disabled={lines.length===1} onClick={()=>setLines(lines.filter(item=>item.key!==row.key))}><Trash2 /></Button>
+                </div>
+              </div>
+            })}
+            <Button type="button" variant="ghost" disabled={lines.length>=20} onClick={()=>setLines([...lines,{
+              key:crypto.randomUUID(),name:'',sku:'',unit:'шт.',quantity:'1',price:'0',
+            }])}><Plus />Добавить вручную</Button>
+          </CardContent>
+        </Card>
+        <Card className="shadow-none">
+          <CardHeader><CardTitle>Параметры документа</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <div className="form-grid">
+              <Field label="Дата документа" type="date" required value={issued} onChange={event=>setIssued(event.target.value)} />
+              {current.kind==='invoice'&&<Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />}
+              <Field label="Скидка, %" inputMode="decimal" required value={discount} onChange={event=>setDiscount(event.target.value)} />
+              <Field label="Доставка, ₽" inputMode="decimal" required value={delivery} onChange={event=>setDelivery(event.target.value)} />
+            </div>
+            <div className="field"><Label htmlFor="edit-document-conditions">Условия поставки</Label>
+              <Textarea id="edit-document-conditions" maxLength={1200} value={conditions} onChange={event=>setConditions(event.target.value)} /></div>
+          </CardContent>
+        </Card>
+        {!wide&&<div className="flex items-center justify-between gap-2 rounded-xl border bg-card p-3">
+          <p>К оплате <strong>{rub(total)}</strong></p><Button type="submit" variant="outline"><Eye />Предпросмотр</Button>
+        </div>}
+      </form>
+      {wide&&<aside aria-label="Предпросмотр" className="document-preview-panel">
+        <Card className="gap-3 shadow-none">
+          <CardHeader><CardTitle>Предпросмотр</CardTitle></CardHeader>
+          <CardContent>{preview}</CardContent>
+        </Card>
+      </aside>}
+    </div>
+    {!wide&&<Dialog open={dialog} onOpenChange={setDialog}>
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
+        <DialogHeader><DialogTitle>Предпросмотр</DialogTitle><DialogDescription>Проверьте новую редакцию перед сохранением.</DialogDescription></DialogHeader>
+        {preview}
+      </DialogContent>
+    </Dialog>}
+  </>
+}
+
+function PartyFields({title,party,change}) {
+  const [expanded,setExpanded]=useState(title==='Контрагент')
+  const [extra,setExtra]=useState(false)
+  const field=([name,label,maxLength])=><Field key={name} label={label} maxLength={maxLength}
+    value={party[name]??''} onChange={event=>change({[name]:event.target.value})} required={name==='name'} />
+  return <Card className="gap-3 shadow-none">
+    <CardHeader className="flex items-center justify-between gap-2">
+      <CardTitle>{title}</CardTitle><Button type="button" size="sm" variant="ghost" aria-expanded={expanded}
+        onClick={()=>setExpanded(!expanded)}>{expanded?'Свернуть':'Редактировать'}</Button>
+    </CardHeader>
+    <CardContent>
+      {!expanded&&<p className="text-sm">{party.legal_name || party.name}</p>}
+      <div hidden={!expanded}>
+        <div className="form-grid">{partyMain.map(field)}</div>
+        <Button type="button" variant="ghost" size="sm" className="my-2" aria-expanded={extra} onClick={()=>setExtra(!extra)}>Дополнительные реквизиты</Button>
+        {extra&&<div className="form-grid">{partyMore.map(field)}</div>}
+      </div>
+    </CardContent>
+  </Card>
+}
+
+function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload }) {
+  return <div className="space-y-3">
+    <Tabs defaultValue={types[0].kind}>
+      <TabsList aria-label="Предпросмотр документов">{types.map(row=><TabsTrigger key={row.id} value={row.kind}>{docLabels[row.kind]}</TabsTrigger>)}</TabsList>
+      {types.map((row,index)=><TabsContent key={row.id} value={row.kind} className="document-preview-scroll">
+        <DocumentPaper snapshot={snapshot} kind={row.kind} total={total}
+          title={docLabels[row.kind]+' № '+row.number+' от '+date(index===0&&issued?issued:row.issued_on??row.created_at)} />
+      </TabsContent>)}
+    </Tabs>
+    <Problem>{mutation.error}</Problem>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+      <span className="text-sm">К оплате <strong>{rub(total)}</strong></span>
+      <div className="flex flex-wrap gap-2">
+        {mutation.error?.includes('новая редакция')&&<Button type="button" variant="outline" onClick={reload}>Открыть новую редакцию</Button>}
+        <Button type="button" disabled={mutation.pending} onClick={save}>Сохранить изменения</Button>
+      </div>
+    </div>
+  </div>
+}

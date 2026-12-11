@@ -1,0 +1,179 @@
+<?php
+declare(strict_types=1);
+
+final class RequestError extends RuntimeException {}
+
+function db(): PDO {
+    $secrets = databaseSettings();
+    return new PDO($secrets['dsn'], $secrets['user'], $secrets['password'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+}
+
+function databaseSettings(): array {
+    $local = __DIR__ . '/private/database.php';
+    if (is_file($local)) {
+        $secrets = require $local;
+    } else {
+        $env = dirname(__DIR__,2) . '/etc/environment';
+        $read = static fn(string $key): string => trim(file_get_contents("$env/$key"));
+        $host = $read('DBHOST');
+        $database = $read('DBNAME');
+        $user = $read('DBUSER');
+        if (preg_match('/^(c[0-9]+)_dental_perminov_digital$/D',$database,$account)!==1 ||
+            $user!==$database || preg_match('/^postgres\.' . $account[1] . '\.h[0-9]+$/D',$host)!==1) {
+            throw new RuntimeException('Unexpected Dental database settings.');
+        }
+        $secrets = ['dsn'=>"pgsql:host=$host;dbname=$database",'user'=>$user,'password'=>$read('DBPASS'),
+            'host'=>$host,'database'=>$database];
+    }
+    return $secrets;
+}
+
+function query(PDO $db, string $sql, array $params = []): PDOStatement {
+    $statement = $db->prepare($sql);
+    $statement->execute($params);
+    return $statement;
+}
+
+function requireValue(bool $ok, string $message, int $status = 422): void {
+    if (!$ok) throw new RequestError($message, $status);
+}
+
+function text(array $data, string $field, string $label, int $max, bool $required = false): string {
+    $value = $data[$field] ?? '';
+    requireValue(is_string($value), "Проверьте поле «{$label}».");
+    $value = trim($value);
+    requireValue(!$required || $value !== '', "Заполните поле «{$label}».");
+    requireValue(!str_contains($value, "\0") && mb_strlen($value) <= $max, "Проверьте длину поля «{$label}».");
+    return $value;
+}
+
+function id(mixed $value): string {
+    requireValue(is_string($value) && preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $value) === 1,
+        'Неверный идентификатор.', 400);
+    return $value;
+}
+
+function countValue(mixed $value, int $max): int {
+    requireValue((is_string($value) || is_int($value)) && preg_match('/^[1-9][0-9]{0,5}$/D', (string)$value) === 1
+        && (int)$value <= $max, 'Проверьте целое количество или длительность.');
+    return (int)$value;
+}
+
+function money(mixed $value): int {
+    requireValue((is_string($value) || is_int($value)) &&
+        preg_match('/^([0-9]{1,8})(?:[.,]([0-9]{1,2}))?$/D', trim((string)$value), $m) === 1,
+        'Укажите сумму в рублях с точностью до двух знаков.');
+    $cents = (int)$m[1] * 100 + (int)str_pad($m[2] ?? '', 2, '0');
+    requireValue($cents <= 1000000000, 'Сумма превышает допустимый предел.');
+    return $cents;
+}
+
+function optionalDate(array $data,string $key,string $label): ?string {
+    $value = text($data,$key,$label,10);
+    if ($value==='') return null;
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$value);
+    requireValue($parsed && $parsed->format('Y-m-d')===$value && $value>='2000-01-01' && $value<='2100-12-31',
+        "Укажите корректную дату в поле «{$label}».");
+    return $value;
+}
+
+function optionalDigits(array $data,string $key,string $label,array $lengths): string {
+    $value = text($data,$key,$label,max($lengths));
+    requireValue($value==='' || (ctype_digit($value) && in_array(strlen($value),$lengths,true)),
+        "Проверьте поле «{$label}».");
+    return $value;
+}
+
+function account(PDO $db): array {
+    $userId = $_SESSION['user'] ?? null;
+    requireValue(is_string($userId), 'Войдите в кабинет.', 401);
+    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name
+        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=?', [$userId])->fetch();
+    requireValue((bool)$user, 'Войдите в кабинет.', 401);
+    return $user;
+}
+
+function rateLimit(PDO $db, string $action, int $max): void {
+    $key = hash('sha256', $action . ':' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+    $attempts = query($db, "INSERT INTO access_limits(bucket,attempts) VALUES (?,1)
+        ON CONFLICT(bucket) DO UPDATE SET
+        attempts=CASE WHEN access_limits.start_time < now()-interval '10 minutes' THEN 1 ELSE access_limits.attempts+1 END,
+        start_time=CASE WHEN access_limits.start_time < now()-interval '10 minutes' THEN now() ELSE access_limits.start_time END
+        RETURNING attempts", [$key])->fetchColumn();
+    requireValue((int)$attempts <= $max, 'Слишком много попыток. Попробуйте через 10 минут.', 429);
+}
+
+function signIn(string $user): array {
+    session_regenerate_id(true);
+    $_SESSION = ['user' => $user, 'csrf' => bin2hex(random_bytes(24)), 'issued' => time()];
+    return ['ok' => true];
+}
+
+function access(PDO $db, string $action, array $data): array {
+    rateLimit($db, $action, $action === 'login' ? 20 : 10);
+    $email = strtolower(text($data,'email','Почта',254,true));
+    $password = text($data,'password','Пароль',128,true);
+    requireValue(filter_var($email, FILTER_VALIDATE_EMAIL) !== false, 'Проверьте адрес почты.');
+    // bcrypt has a 72 byte input limit.
+    requireValue(strlen($password) <= 72, 'Укажите пароль длиной до 72 байт.');
+    if ($action === 'login') {
+        $user = query($db, 'SELECT id,password_hash FROM users WHERE email=?', [$email])->fetch();
+        $verified = password_verify($password, $user['password_hash'] ??
+            '$2y$12$4GYbc6D5ob3eVP.KVRNGYe7Guxu.EHRlfQlMFzwY.CI93BT98NeQK');
+        requireValue($user && $verified, 'Не удалось войти. Проверьте почту и пароль.', 401);
+        return signIn($user['id']);
+    }
+
+    $token = text($data,'token','Приглашение',100,true);
+    requireValue(mb_strlen($password) >= 12, 'Укажите пароль от 12 символов.');
+    $name = text($data,'name','Имя',100,true);
+    $hash = password_hash($password,PASSWORD_DEFAULT);
+    $db->beginTransaction();
+    try {
+        $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
+            AND expires_at>now() RETURNING lab_id,clinic_id', [hash('sha256',$token)])->fetch();
+        requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
+        $lab = $invite['lab_id'];
+        if ($lab === null) {
+            $lab = query($db, 'INSERT INTO labs(name) VALUES (?) RETURNING id',
+                [text($data,'lab','Название лаборатории',100,true)])->fetchColumn();
+        }
+        $user = query($db, 'INSERT INTO users(lab_id,clinic_id,role,name,email,password_hash)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',
+            [$lab,$invite['clinic_id'],$invite['clinic_id'] ? 'clinic' : 'owner',$name,$email,$hash])->fetchColumn();
+        requireValue(is_string($user), 'Этот адрес уже используется.', 409);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    return signIn($user);
+}
+
+function owner(array $user): void {
+    requireValue($user['role'] === 'owner', 'Доступно сотруднику лаборатории.', 403);
+}
+
+function visibleOrder(PDO $db, array $user, mixed $orderId): array {
+    $sql = 'SELECT o.*, c.name AS clinic FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+        WHERE o.lab_id=? AND o.id=?';
+    $params = [$user['lab_id'],id($orderId)];
+    if ($user['clinic_id']) {
+        $sql .= ' AND o.clinic_id=?';
+        $params[] = $user['clinic_id'];
+    }
+    $order = query($db,$sql,$params)->fetch();
+    requireValue((bool)$order, 'Заказ не найден.', 404);
+    return $order;
+}
+
+function newToken(PDO $db, ?string $lab = null, ?string $clinic = null): string {
+    $token = bin2hex(random_bytes(24));
+    query($db, 'INSERT INTO invitations(token_hash,lab_id,clinic_id) VALUES (?,?,?)',
+        [hash('sha256',$token),$lab,$clinic]);
+    return $token;
+}

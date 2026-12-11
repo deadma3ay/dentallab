@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMutation, useQuery } from './api'
+import { CatalogPicker } from './catalog'
+import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, rub, sourceLabels, statusLabels } from './ui'
+
+const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
+const newOrder = '#/orders/new'
+
+export function Dashboard() {
+  const counts = useQuery('dashboard')
+  const orders = useQuery('orders')
+  const cards = [
+    { key: 'active', label: 'Активные заказы', icon: ClipboardList, filter: 'active' },
+    { key: 'overdue', label: 'Просрочено', icon: CalendarClock, filter: 'overdue' },
+    { key: 'production', label: 'В работе', icon: Wrench, filter: 'work' },
+    { key: 'ready', label: 'Готовы к передаче', icon: PackageCheck, filter: 'ready' },
+  ]
+  return <>
+    <Heading title="Главная" description="Заказы и сроки вашей лаборатории">
+      <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>
+    </Heading>
+    <Result state={counts}>{data => <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+      {cards.map(({ key, label, icon: Icon, filter }) => <Card key={key} className="gap-1 py-0 shadow-none">
+        <a className="block rounded-xl p-4 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" href={'#/orders?status=' + filter}>
+          <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground"><Icon size={16} />{label}</div>
+          <span className="text-2xl font-[680] tabular-nums">{data[key]}</span>
+        </a>
+      </Card>)}
+    </div>}</Result>
+    <section className="panel" aria-labelledby="latest-orders">
+      <div className="flex items-center justify-between gap-3 px-5 py-3">
+        <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
+        <Button size="sm" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
+      </div>
+      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from="#/" />}</Result>
+    </section>
+  </>
+}
+
+function OrdersTable({ rows, from, sort, onSort }) {
+  if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
+  return <Table aria-label="Заказы" className="min-w-[670px]">
+    <TableHeader><TableRow>
+      <TableHead>Заказ</TableHead><TableHead>Клиника</TableHead><TableHead>Статус</TableHead>
+      <TableHead aria-sort={sort === 'due' ? 'ascending' : undefined}>
+        {onSort ? <Button variant="ghost" size="sm" className="-ml-2 text-xs" onClick={onSort}>Срок<ArrowDownUp /></Button> : 'Срок'}
+      </TableHead>
+      <TableHead className="text-right">Сумма</TableHead><TableHead className="w-16 text-right"><span className="sr-only">Действия</span></TableHead>
+    </TableRow></TableHeader>
+    <TableBody>{rows.map(row => <TableRow key={row.id}>
+      <TableCell>
+        <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
+        <div className="mt-1 text-xs text-muted-foreground">{sourceLabels[row.source]}{row.priority === 'urgent' && ' · Срочный'}</div>
+      </TableCell>
+      <TableCell>{row.clinic}</TableCell><TableCell><Status value={row.status} /></TableCell>
+      <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
+      <TableCell className="fin-value text-right">{rub(row.total)}</TableCell>
+      <TableCell className="text-right"><Actions label={'Действия заказа № ' + row.number} items={[{ text: 'Открыть заказ', icon: Eye, href: route(row.id, from) }]} /></TableCell>
+    </TableRow>)}</TableBody>
+  </Table>
+}
+
+const filters = [['all','Все'],['new','Новые'],['work','В работе'],['ready','Готовые'],['closed','Завершённые']]
+const extraFilters = [['active','Активные'],['overdue','Просроченные'], ...Object.entries(statusLabels).filter(([key]) => !filters.some(([value]) => value === key))]
+
+export function Orders({ params, production=false }) {
+  const section = production ? '/production' : '/orders'
+  const initialQuery = params.get('q') ?? ''
+  const status = params.get('status') ?? (production?'work':'all')
+  const sort = params.get('sort') ?? 'number'
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const [query, setQuery] = useState(initialQuery)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [filterStatus, setFilterStatus] = useState(status)
+  const [filterSort, setFilterSort] = useState(sort)
+  const result = useQuery('orders', { q: initialQuery, status, sort, page })
+  const change = (updates, replace=false) => {
+    const next = new URLSearchParams(params)
+    for (const [k,v] of Object.entries(updates)) {
+      if (v === '' || (k === 'page' && v === 1) || (k === 'status' && v === (production?'work':'all'))) next.delete(k)
+      else next.set(k,v)
+    }
+    const hash = '#' + section + (next.size ? '?' + next : '')
+    if (replace) {
+      window.history.replaceState(null,'',hash)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    } else window.location.hash = hash
+  }
+  useEffect(()=>setQuery(initialQuery),[initialQuery])
+  useEffect(()=>{
+    if (query.trim()===initialQuery) return
+    const debounce = setTimeout(()=>change({q:query.trim(),page:1},true),250)
+    return ()=>clearTimeout(debounce)
+  },[query,initialQuery,params])
+  const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, extraFilters.find(([v]) => v === status)?.[1] ?? status]]
+  return <>
+    <Heading title={production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+      {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
+    </Heading>
+    <section className="panel" aria-label="Реестр заказов">
+      <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
+        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder="Номер, клиника, врач или код случая" />
+        <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort) } }}>
+          <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
+          <SheetContent side="right" className="w-full sm:max-w-sm">
+            <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Настройте список заказов.</SheetDescription></SheetHeader>
+            <div className="filters-body">
+              <FilterGroup label="Статус" values={[...filters, ...extraFilters]} value={filterStatus} onChange={setFilterStatus} />
+              <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
+            </div>
+            <SheetFooter>
+              <Button variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(production?'work':'all') }}>Сбросить</Button>
+              <Button onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1 }); setFilterOpen(false) }}>Применить</Button>
+            </SheetFooter>
+          </SheetContent>
+        </Sheet>
+      </form>
+      <Tabs value={status} onValueChange={value => change({ status: value, page: 1 })} className="gap-0">
+        <TabsList className="line-tabs" aria-label="Статус заказа">{tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList>
+        <TabsContent value={status}>
+      <Result state={result}>{data => <>
+        <OrdersTable rows={data.rows} from={'#' + section + (params.size ? '?' + params : '')} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
+        {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
+          <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
+          <div className="flex gap-2">
+            <Button size="icon-sm" variant="outline" aria-label="Предыдущая страница" disabled={page<=1} onClick={() => change({page:page-1})}><ChevronLeft /></Button>
+            <Button size="icon-sm" variant="outline" aria-label="Следующая страница" disabled={page*20>=data.count} onClick={() => change({page:page+1})}><ChevronRight /></Button>
+          </div>
+        </div>}
+      </>}</Result>
+        </TabsContent>
+      </Tabs>
+    </section>
+  </>
+}
+
+export function NewOrder({ user, csrf }) {
+  const isOwner = user.role === 'owner'
+  const clinics = useQuery(isOwner ? 'clinics' : 'session')
+  const mutation = useMutation(csrf)
+  const formElement=useRef(null)
+  const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
+  function initialRowIsBlank() {
+    if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
+    const data=fields(formElement.current)
+    return ['name','teeth','material','shade'].every(key=>!data[key+'0']) && data.quantity0==='1' && (!isOwner || data.price0==='0')
+  }
+  function addCatalog(items) {
+    const base=initialRowIsBlank()?[]:rows
+    if (base.length+items.length>20) return false
+    setRows([...base,...items.map(catalog=>({key:crypto.randomUUID(),catalog}))])
+    return true
+  }
+  function submit(event) {
+    event.preventDefault()
+    const form = fields(event.currentTarget)
+    const items = rows.map(({catalog}, index) => ({
+      ...Object.fromEntries(['name','teeth','material','shade','quantity','price']
+        .filter(field => field !== 'price' || isOwner).map(field => [field,form[field+index]])),
+      ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
+    }))
+    const { clinic, title, source, priority, due_on, doctor, case_code } = form
+    mutation.send('new-order', { clinic, title, source, priority, due_on, doctor, case_code, items }, result => {
+      window.location.hash = route(result.id)
+    })
+  }
+  return <>
+    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back="#/orders" />
+    <Result state={clinics}>{data => isOwner && !data.length
+      ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
+        <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
+      : <form ref={formElement} onSubmit={submit} className="space-y-4">
+        <Card className="gap-4 shadow-none">
+          <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
+          <CardContent className="form-grid">
+            {isOwner && <Choice required label="Клиника" name="clinic" options={data.map(clinic => [clinic.id,clinic.name])} />}
+            <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
+            <Field label="Срок" name="due_on" type="date" required />
+            <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />
+            <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
+            <Field label="Врач" name="doctor" maxLength={100} />
+            <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
+          </CardContent>
+        </Card>
+        <Card className="gap-4 shadow-none">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle>Позиции заказа</CardTitle>
+            <CatalogPicker owner={isOwner} csrf={csrf} remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog} disabled={rows.length>=20} />
+          </CardHeader>
+          <CardContent className="space-y-4">{rows.map(({key,catalog},index) => <div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
+            {catalog&&<p className="mb-2 text-xs text-muted-foreground">{catalog.sku} · {catalog.unit}</p>}
+            <div className="item-fields">
+            <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={Boolean(catalog)} />
+            <Field label="Зубы FDI" name={'teeth'+index} placeholder="11, 12" maxLength={100} />
+            <Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />
+            <Field label="Оттенок" name={'shade'+index} maxLength={40} />
+            <Field label="Количество" name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
+            {(isOwner || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
+            <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
+            </div>
+          </div>)}
+          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={()=>setRows([...rows,{key:crypto.randomUUID()}])}><Plus />Добавить вручную</Button></CardContent>
+        </Card>
+        <Problem>{mutation.error}</Problem>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" asChild><a href="#/orders">Отмена</a></Button>
+          <Button type="submit" disabled={mutation.pending}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
+        </div>
+      </form>}
+    </Result>
+  </>
+}

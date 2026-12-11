@@ -1,0 +1,121 @@
+import { useId } from 'react'
+import { ArrowLeft, CircleAlert, Ellipsis, Search } from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { cn } from '@/lib/utils'
+
+export const statusLabels = {
+  new: 'Новый', waiting: 'Ожидает исходных данных', accepted: 'Принят',
+  modeling: 'Моделирование', production: 'В производстве', quality: 'Контроль качества',
+  ready: 'Готов', transferred: 'Передан', delivered: 'Доставлен', closed: 'Завершён', canceled: 'Отменён',
+}
+export const sourceLabels = { digital: 'Цифровой', physical: 'Физический' }
+export const docLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
+export const financial = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
+export const rub = cents => financial.format(Number(cents) / 100)
+const localDate = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Yekaterinburg' })
+const localDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Yekaterinburg' })
+export function date(value, time = false) {
+  return value ? (time ? localDateTime : localDate).format(new Date(value)) : '—'
+}
+
+export function Heading({ title, description, back, children }) {
+  return <div className="page-heading no-print">
+    <div className="flex items-start gap-3">
+      {back && <Button asChild size="icon" variant="outline"><a href={back} aria-label="Назад"><ArrowLeft /></a></Button>}
+      <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+    </div>
+    {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+  </div>
+}
+
+export function Field({ label, className, ...props }) {
+  const id = useId()
+  return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Input {...props} id={id} /></div>
+}
+
+export function Choice({ label, options, className, placeholder='Выберите значение', ...props }) {
+  const id = useId()
+  return <div className={cn('field', className)}>
+    <Label htmlFor={id}>{label}</Label>
+    <Select {...props}>
+      <SelectTrigger id={id} className="w-full"><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectContent position="popper" sideOffset={4}>
+        {options.map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  </div>
+}
+
+export function Problem({ children }) {
+  return children ? <Alert variant="destructive" role="alert"><CircleAlert /><AlertDescription>{children}</AlertDescription></Alert> : null
+}
+export function Loading() {
+  return <div role="status" aria-label="Загрузка" className="space-y-2 p-5">
+    <Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-3/4" />
+  </div>
+}
+export function Result({ state, children }) {
+  if (state.loading) return <Loading />
+  if (state.expired) return <Problem>Сессия истекла. <a className="underline" href="/">Войти снова</a></Problem>
+  if (state.error) return <div className="space-y-3"><Problem>{state.error}</Problem><Button variant="outline" onClick={state.refresh}>Повторить</Button></div>
+  return children(state.data)
+}
+
+export function SearchBox({ value, onChange, placeholder, label='Поиск заказов' }) {
+  return <InputGroup className="min-w-52 flex-1">
+    <InputGroupAddon><Search /></InputGroupAddon>
+    <InputGroupInput type="search" aria-label={label} value={value} onChange={onChange} placeholder={placeholder} />
+  </InputGroup>
+}
+
+export function FilterGroup({ label,value,values,onChange }) {
+  return <div className="field">
+    <p className="text-sm font-[650]">{label}</p>
+    <ToggleGroup aria-label={label} type="single" value={value}
+      onValueChange={next=>{if(next)onChange(next)}} className="filter-choices">
+      {values.map(([key,text])=><ToggleGroupItem key={key} value={key}>{text}</ToggleGroupItem>)}
+    </ToggleGroup>
+  </div>
+}
+
+export function Status({ value }) {
+  const palette = ['ready','delivered','closed'].includes(value) ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+    : value === 'canceled' ? 'bg-red-50 text-red-800 border-red-200'
+    : value === 'waiting' ? 'bg-amber-50 text-amber-900 border-amber-200'
+    : ['new','accepted'].includes(value) ? 'bg-secondary text-secondary-foreground border-border'
+    : 'bg-accent text-accent-foreground border-border'
+  return <Badge variant="outline" className={cn('rounded-md px-2 py-0.5 text-xs font-medium', palette)}>{statusLabels[value]}</Badge>
+}
+
+export function Actions({ label, items, disabled }) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button type="button" aria-label={label} disabled={disabled} size="icon-sm" variant="outline"><Ellipsis /></Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" sideOffset={4} className="min-w-35">
+      {items.map(({ text, icon: Icon, href, onSelect, danger }) => href
+        ? <DropdownMenuItem key={text} asChild><a href={href}>{Icon && <Icon />}{text}</a></DropdownMenuItem>
+        : <DropdownMenuItem key={text} onSelect={onSelect} variant={danger ? 'destructive' : 'default'}>{Icon && <Icon />}{text}</DropdownMenuItem>)}
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
+
+export function Empty({ title, message, icon: Icon, children }) {
+  return <div className="flex min-h-48 flex-col items-center justify-center gap-2 p-8 text-center">
+    {Icon && <span className="mb-1 rounded-lg bg-secondary p-2.5 text-sidebar-foreground"><Icon size={20} /></span>}
+    <h2 className="font-[650]">{title}</h2>
+    {message && <p className="max-w-sm text-sm text-muted-foreground">{message}</p>}
+    {children && <div className="mt-2">{children}</div>}
+  </div>
+}
+
+export const fields = form => Object.fromEntries(new FormData(form))
