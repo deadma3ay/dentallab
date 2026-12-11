@@ -5,7 +5,8 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     owner($user);
     $lab=$user['lab_id'];
     $id=id($data['id']??null);
-    $document=query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,$id])->fetch();
+    $document=query($db,'SELECT d.*,o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        WHERE d.lab_id=? AND d.id=?',[$lab,$id])->fetch();
     requireValue((bool)$document,'Документ не найден.',404);
     requireValue((int)$document['revision']===countValue($data['revision']??null,999999),
         'У документа есть более новая редакция. Откройте её и повторите изменение.',409);
@@ -32,7 +33,7 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         } else $past=null;
 
         if (isset($item['catalog_id'])) {
-            $selected=findCatalogItem($db,$lab,$item['catalog_id']);
+            $selected=findCatalogItem($db,$lab,$document['clinic_id'],$item['catalog_id']);
             requireValue((string)($item['catalog_price']??'')===(string)$selected['price'],
                 'Цена в каталоге изменилась. Выберите позицию заново.',409);
             $line=['name'=>$selected['name'],'sku'=>$selected['sku'],'unit'=>$selected['unit'],

@@ -186,7 +186,7 @@ export function NewOrder({ user, csrf, params }) {
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
             {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
-              {isOwner&&<Choice required label="Клиника" name="clinic" value={selectedClinic} onValueChange={value=>{
+              {isOwner&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={rows.some(row=>row.catalog)} onValueChange={value=>{
                 setSelectedClinic(value);setBranch(null)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
               <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} />
@@ -203,7 +203,9 @@ export function NewOrder({ user, csrf, params }) {
         <Card className="gap-4 shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle>Позиции заказа</CardTitle>
-            <CatalogPicker owner={isOwner} csrf={csrf} remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog} disabled={rows.length>=20} />
+            <CatalogPicker owner={isOwner} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic}
+              remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
+              disabled={rows.length>=20||(isOwner&&!pickupId&&!selectedClinic)} />
           </CardHeader>
           <CardContent className="space-y-4">{rows.map(({key,catalog},index) => <div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
             {catalog&&<p className="mb-2 text-xs text-muted-foreground">{catalog.sku} · {catalog.unit}</p>}

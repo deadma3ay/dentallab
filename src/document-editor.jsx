@@ -97,7 +97,8 @@ function Editing({ current,csrf,units,back,reload }) {
         <PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />
         <Card className="shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
-            <CatalogPicker owner={true} csrf={csrf} onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
+            <CatalogPicker owner={true} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
+              onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
           <CardContent className="space-y-4">
             {lines.map((row,index)=>{
               const fixed=Boolean(row.catalog_id||row.catalog_item_id)

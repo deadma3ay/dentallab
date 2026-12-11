@@ -12,7 +12,7 @@ import { api, useMutation, useQuery } from './api'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
-function useCatalogSearch(active) {
+function useCatalogSearch(active,clinic) {
   const [query,setQuery] = useState('')
   const [page,setPage] = useState(1)
   const [committed,setCommitted] = useState('')
@@ -20,7 +20,7 @@ function useCatalogSearch(active) {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page})
+  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic})
   return {query,setQuery,page,setPage,state}
 }
 
@@ -104,7 +104,7 @@ function CatalogForm({ item, csrf, onSave }) {
   </form>}</Result>
 }
 
-export function CatalogPicker({ owner, csrf, onAdd, remaining, disabled=false }) {
+export function CatalogPicker({ owner, csrf, clinic, onAdd, remaining, disabled=false, addLabel='Добавить в заказ' }) {
   const [open,setOpen] = useState(false)
   const [newItem,setNewItem] = useState(false)
   const [selected,setSelected] = useState({})
@@ -124,11 +124,11 @@ export function CatalogPicker({ owner, csrf, onAdd, remaining, disabled=false })
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />Каталог</Button></PopoverTrigger>
       <PopoverContent align="end" sideOffset={4} aria-label="Подбор позиций" className="catalog-picker">
-        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} />
+        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
           {owner?<Button type="button" variant="ghost" size="sm" onClick={()=>{setOpen(false);setNewItem(true)}}><Plus />Добавить в каталог</Button>:<span />}
           <Button type="button" size="sm" disabled={!count || disabled} onClick={()=>add(Object.values(selected))}>
-            Добавить в заказ{count?' · '+count:''}
+            {addLabel}{count?' · '+count:''}
           </Button>
         </div>
       </PopoverContent>
@@ -138,7 +138,7 @@ export function CatalogPicker({ owner, csrf, onAdd, remaining, disabled=false })
         <DialogHeader><DialogTitle>Новая позиция каталога</DialogTitle><DialogDescription>Укажите артикул, единицу и цену.</DialogDescription></DialogHeader>
         <CatalogForm csrf={csrf} onSave={async result=>{
           try {
-            const item=await api('catalog',{id:result.id})
+            const item=await api('catalog',{id:result.id,...(clinic?{clinic}:{})})
             setLimit(remaining())
             setSelected({...selected,[item.id]:item})
             setNewItem(false)
@@ -151,8 +151,8 @@ export function CatalogPicker({ owner, csrf, onAdd, remaining, disabled=false })
   </>
 }
 
-function CatalogPickerList({ selected,setSelected,limit }) {
-  const search=useCatalogSearch(true)
+function CatalogPickerList({ selected,setSelected,limit,clinic }) {
+  const search=useCatalogSearch(true,clinic)
   const baseId=useId()
   const count=Object.keys(selected).length
   return <>
@@ -180,4 +180,64 @@ function CatalogPickerList({ selected,setSelected,limit }) {
     </div>
     <CatalogPages search={search} count={search.state.data?.count ?? 0} />
   </>
+}
+
+export function ClinicPricing({ id,csrf }) {
+  const clinic=useQuery('clinic-pricing',{clinic:id})
+  const search=useCatalogSearch(false,id)
+  const mutation=useMutation(csrf)
+  const [editing,setEditing]=useState(null)
+  const [saved,setSaved]=useState('')
+  function refresh() {
+    setEditing(null)
+    setSaved('Прайс сохранён')
+    search.state.refresh()
+  }
+  return <Result state={clinic}>{party=><>
+    <Heading title="Прайс клиники" description={party.name} back="#/clinics" />
+    <Card className="mb-4 shadow-none">
+      <CardHeader><CardTitle>Скидка на общий прайс</CardTitle></CardHeader>
+      <CardContent><form className="flex flex-wrap items-end gap-3" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('clinic-discount',{clinic:id,...fields(event.currentTarget)},refresh)
+      }}>
+        <Field label="Скидка, %" name="discount" required inputMode="decimal" defaultValue={(party.catalog_discount/100).toFixed(2)} />
+        <Button type="submit" disabled={mutation.pending}>Сохранить скидку</Button>
+      </form></CardContent>
+    </Card>
+    {!editing&&<Problem>{mutation.error}</Problem>}
+    {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}
+    <section className="panel" aria-label="Прайс клиники">
+      <div className="p-4"><CatalogSearch search={search} className="max-w-sm" /></div>
+      <Result state={search.state}>{data=>data.rows.length?<Table className="min-w-[590px]">
+        <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Общий прайс</TableHead><TableHead>Индивидуальная</TableHead>
+          <TableHead>К оплате за ед.</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+        <TableBody>{data.rows.map(item=><TableRow key={item.id}>
+          <TableCell>{item.name}<small className="block text-muted-foreground">{item.sku}{!item.active&&' · В архиве'}</small></TableCell>
+          <TableCell>{rub(item.list_price)}</TableCell><TableCell>{item.clinic_price===null?'—':rub(item.clinic_price)}</TableCell>
+          <TableCell className="font-medium">{rub(item.price)}</TableCell>
+          <TableCell><Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');mutation.setError('');setEditing(item)}}>Изменить</Button></TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={Package} title="Позиции не найдены" />}</Result>
+      <CatalogPages search={search} count={search.state.data?.count??0} />
+    </section>
+    <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open)setEditing(null)}}>
+      {editing&&<DialogContent>
+        <DialogHeader><DialogTitle>Индивидуальная цена</DialogTitle><DialogDescription>{editing.name}</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,...fields(event.currentTarget)},refresh)
+        }}>
+          <Field label="Цена за единицу, ₽" name="price" required inputMode="decimal" defaultValue={(editing.price/100).toFixed(2)} />
+          <Problem>{mutation.error}</Problem>
+          <div className="flex flex-wrap justify-end gap-2">
+            {editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{
+              mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,remove:true},refresh)
+            }}>Убрать индивидуальную цену</Button>}
+            <Button type="submit" disabled={mutation.pending}>Сохранить</Button>
+          </div>
+        </form>
+      </DialogContent>}
+    </Dialog>
+  </>}</Result>
 }

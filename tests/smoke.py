@@ -427,11 +427,58 @@ def main():
     monthly=owner.request("billing-preparations")
     assert monthly[0]["order_id"]==period_order and monthly[0]["mode"]=="monthly" and len(monthly[0]["period"])==7
 
+    tariff=owner.request("catalog-item",dict(price_data,sku="TARIFF-01",price="100.05"))["id"]
+    clinic_user.request("clinic-pricing",clinic=clinic,expect=403)
+    clinic_user.request("clinic-discount",dict(clinic=clinic,discount="10"),expect=403)
+    owner.request("clinic-discount",dict(clinic=clinic,discount="100.01"),expect=422)
+    owner.request("clinic-discount",dict(clinic=clinic,discount="10.00"))
+    other.request("catalog",clinic=clinic,q="TARIFF-01",expect=404)
+    base=owner.request("catalog",q="TARIFF-01")["rows"][0]
+    check_money(base["price"],10005)
+    discounted=clinic_user.request("catalog",clinic=clinic2,q="TARIFF-01")["rows"][0]
+    assert discounted["pricing_source"]=="discount" and "list_price" not in discounted
+    check_money(discounted["price"],9005)
+    tariff_line=dict(catalog_id=tariff,catalog_price=9005,quantity=2)
+    discounted_order=clinic_user.request("new-order",dict(draft,items=[tariff_line]))["id"]
+    owner.request("clinic-catalog-price",dict(clinic=clinic,item=tariff,price="0"))
+    free_price=owner.request("catalog",clinic=clinic,id=tariff)
+    assert free_price["pricing_source"]=="contract"
+    check_money(free_price["price"],0)
+    clinic_user.request("order-catalog",dict(id=discounted_order,items=[tariff_line]),expect=409)
+    owner.request("order-catalog",dict(id=discounted_order,items=[dict(tariff_line,catalog_price=0,quantity=1)]))
+    owner.request("clinic-catalog-price",dict(clinic=clinic,item=tariff,remove=True))
+    check_money(owner.request("catalog",clinic=clinic,id=tariff)["price"],9005)
+    locked_prices=owner.request("order",id=discounted_order)["items"]
+    assert [row["pricing_source"] for row in locked_prices]==["discount","contract"]
+    assert [int(row["unit_price"]) for row in locked_prices]==[9005,0]
+    correction=dict(id=discounted_order,prices=["85.00","0"],reason="Согласованная цена на две конструкции")
+    clinic_user.request("order-price-override",correction,expect=403)
+    owner.request("order-price-override",dict(correction,reason=""),expect=422)
+    owner.request("order-price-override",correction)
+    corrected=owner.request("order",id=discounted_order)
+    check_money(corrected["total"],17000)
+    assert len(corrected["price_history"])==1 and corrected["price_history"][0]["reason"]==correction["reason"]
+    assert "price_history" not in clinic_user.request("order",id=discounted_order)
+    for status in ("accepted","production","quality","ready"):
+        owner.request("status",dict(id=discounted_order,status=status))
+    owner.request("order-price-override",correction,expect=409)
+    discounted_preview=owner.request("document-preview",id=discounted_order)
+    assert [int(row["unit_price"]) for row in discounted_preview["snapshot"]["items"]]==[8500,0]
+    discounted_invoice=owner.request("issue",dict(id=discounted_order,kind="invoice",
+        preview_hash=discounted_preview["preview_hash"]))["id"]
+    owner.request("clinic-catalog-price",dict(clinic=clinic,item=tariff,price="75.00"))
+    check_money(owner.request("document",id=discounted_invoice)["total"],17000)
+    edited_prices=dict(id=discounted_invoice,revision=1,items=[dict(original_index=0,quantity=2),
+        dict(original_index=1,quantity=1),dict(catalog_id=tariff,catalog_price=7500,quantity=1)])
+    owner.request("document-revise",edited_prices)
+    check_money(owner.request("document",id=discounted_invoice)["total"],24500)
+    check_money(owner.request("document",id=discounted_invoice,version=1)["total"],17000)
+
     repeat = Client()
     repeat.session()
     repeat.request("login", {"email":email,"password":password})
     assert repeat.session()["email"] == email
-    print("OK: tenant boundaries, documents, procurement, production, technician access, stock allocation, clinic branches, pickup-to-order and delivery")
+    print("OK: tenant boundaries, procurement, production, clinic branches, pickup and delivery, clinic pricing, historical prices and revisions")
     if "--browser-fixture" in sys.argv:
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:

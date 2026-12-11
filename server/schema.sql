@@ -452,3 +452,28 @@ CREATE TABLE IF NOT EXISTS clinic_branches (
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS catalog_discount integer NOT NULL DEFAULT 0 CHECK (catalog_discount BETWEEN 0 AND 10000);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS pricing_source text NOT NULL DEFAULT 'legacy'
+    CHECK (pricing_source IN ('legacy','catalog','discount','contract','manual','override'));
+CREATE TABLE IF NOT EXISTS clinic_catalog_prices (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    catalog_item_id uuid NOT NULL,
+    price bigint NOT NULL CHECK (price BETWEEN 0 AND 1000000000),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,catalog_item_id) REFERENCES catalog_items(lab_id,id),
+    PRIMARY KEY (lab_id,clinic_id,catalog_item_id)
+);
+CREATE TABLE IF NOT EXISTS order_price_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL REFERENCES order_items(id),
+    author_id uuid NOT NULL REFERENCES users(id),
+    previous_price bigint NOT NULL,
+    new_price bigint NOT NULL,
+    reason text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_price_events_order ON order_price_events(lab_id,order_id,id DESC);

@@ -38,6 +38,7 @@ export function Clinics({ csrf }) {
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
             {text:'Филиалы',icon:Building2,href:'#/clinics/'+clinic.id},
+            {text:'Прайс',icon:FileText,href:'#/clinics/'+clinic.id+'?mode=pricing'},
             {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}},
           ]} /></TableCell>
         </TableRow>)}</TableBody>

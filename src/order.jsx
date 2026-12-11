@@ -25,6 +25,7 @@ const activeWork = ['accepted','modeling','production','quality']
 const canIssue = ['ready','transferred','delivered','closed']
 const positionState = {queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
   ready:'Готова',canceled:'Отменена'}
+const priceLabels={contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
 
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
@@ -70,9 +71,9 @@ export function Order({ id, params, user, csrf }) {
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           {['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            <CatalogPicker owner={isOwner} csrf={csrf} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20}
+            <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20}
               onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />
-            {isOwner&&order.items.some(item=>!item.catalog_item_id)&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Задать цены</Button>}
+            {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
         <Table aria-label="Позиции заказа" className="min-w-[590px]">
@@ -83,7 +84,9 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{rub(item.quantity * item.unit_price)}</TableCell>
+            <TableCell className="text-right">{rub(item.quantity * item.unit_price)}
+              {priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
+            </TableCell>
           </TableRow>)}</TableBody>
         </Table>
         <div className="flex flex-wrap justify-end gap-3 border-t px-5 py-4 text-sm">
@@ -144,6 +147,15 @@ export function Order({ id, params, user, csrf }) {
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
           <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} /></TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
         </Table>
+        {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
+          <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
+          <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
+            <TableHead>Причина</TableHead><TableHead>Автор и время</TableHead></TableRow></TableHeader>
+            <TableBody>{order.price_history.map(row=><TableRow key={row.id}><TableCell>{row.name}</TableCell>
+              <TableCell>{rub(row.previous_price)} → {rub(row.new_price)}</TableCell><TableCell>{row.reason}</TableCell>
+              <TableCell>{row.author} · {date(row.created_at,true)}</TableCell></TableRow>)}</TableBody>
+          </Table>
+        </section>}
       </TabsContent>
     </Tabs>
     <Dialog open={showCancel} onOpenChange={setShowCancel}>
@@ -160,11 +172,12 @@ export function Order({ id, params, user, csrf }) {
         <form className="space-y-4" onSubmit={event => {
           event.preventDefault()
           const data = fields(event.currentTarget)
-          save('quote',{prices:order.items.map(item=>data[String(item.id)])},()=>setShowPricing(false))
+          save('order-price-override',{prices:order.items.map(item=>data[String(item.id)]),reason:data.reason},()=>setShowPricing(false))
         }}>
           <div className="grid max-h-[55vh] gap-3 overflow-y-auto p-0.5">
-            {order.items.map(item=><Field key={item.id} label={item.name + ', ₽ за ед.'} name={String(item.id)} inputMode="decimal" defaultValue={(item.unit_price/100).toFixed(2)} readOnly={Boolean(item.catalog_item_id)} required />)}
+            {order.items.map(item=><Field key={item.id} label={item.name + ', ₽ за ед.'} name={String(item.id)} inputMode="decimal" defaultValue={(item.unit_price/100).toFixed(2)} required />)}
           </div>
+          <Field label="Причина корректировки" name="reason" maxLength={300} required />
           <Problem>{update.error}</Problem>
           <DialogFooter><Button type="submit" disabled={update.pending}>Сохранить цены</Button></DialogFooter>
         </form>

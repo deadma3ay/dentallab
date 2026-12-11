@@ -22,7 +22,7 @@ import { ClinicBranches } from './branches'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
-import { Catalog, CatalogEditor } from './catalog'
+import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields } from './ui'
 
 const navigation = [
@@ -140,7 +140,8 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='clinics' && owner) {
-    page=id?<ClinicBranches id={id} csrf={csrf} />:<Clinics csrf={csrf} />
+    page=id?(params.get('mode')==='pricing'?<ClinicPricing id={id} csrf={csrf} />:<ClinicBranches id={id} csrf={csrf} />)
+      :<Clinics csrf={csrf} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {

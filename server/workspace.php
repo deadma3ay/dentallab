@@ -24,6 +24,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-queue') return productionTasks($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
+    if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
     if ($action==='technicians') {
         owner($user);
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
@@ -42,7 +43,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $scope = [$lab,$order['id']];
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit FROM order_items
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
@@ -69,6 +70,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             unset($item);
         }
         if (!$clinic) {
+            $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
+                FROM order_price_events p JOIN order_items i ON i.id=p.item_id JOIN users u ON u.id=p.author_id
+                WHERE p.lab_id=? AND p.order_id=? ORDER BY p.id DESC LIMIT 100',$scope)->fetchAll();
             $order['reserves'] = query($db,'SELECT m.id,m.name,m.unit,r.quantity FROM stock_reservations r
                 JOIN materials m ON m.lab_id=r.lab_id AND m.id=r.material_id
                 WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
@@ -81,8 +85,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'document') {
         $doc = query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,id($params['id'] ?? null)])->fetch();
         requireValue((bool)$doc,'Документ не найден.',404);
-        visibleOrder($db,$user,$doc['order_id']);
+        $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
+        $doc['clinic_id']=$order['clinic_id'];
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
@@ -267,6 +272,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='clinic-billing') return saveBillingMode($db,$user,$data);
     if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
+    if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
     if ($action==='invite-technician') {
         owner($user);
         return ['token'=>newToken($db,$lab,null,true)];
@@ -302,7 +308,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $total = (int)$order['total'];
         foreach ($items as $item) {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
-            $line = orderLine($db,$user,$item);
+            $line = orderLine($db,$user,$order['clinic_id'],$item);
             $total += $line[4]*$line[5];
             insertOrderLine($db,$lab,$order['id'],$line);
         }
@@ -336,25 +342,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             }
         }
         addEvent($db,$user,$order['id'],$next);
-    } elseif ($action === 'quote') {
-        requireValue(in_array($order['status'],['new','waiting'],true),'Цены фиксируются при приёмке.',409);
-        $lines = query($db,'SELECT id,quantity,unit_price,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',
-            [$lab,$order['id']])->fetchAll();
-        $prices = $data['prices'] ?? null;
-        requireValue(is_array($prices) && array_is_list($prices) && count($lines)===count($prices),'Проверьте цены всех позиций.');
-        $total = 0;
-        foreach ($lines as $index => $line) {
-            if ($line['catalog_item_id']) {
-                $total += (int)$line['unit_price'] * (int)$line['quantity'];
-                continue;
-            }
-            $price = money($prices[$index]);
-            $total += $price * (int)$line['quantity'];
-            query($db,'UPDATE order_items SET unit_price=? WHERE lab_id=? AND order_id=? AND id=?',
-                [$price,$lab,$order['id'],$line['id']]);
-        }
-        requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
-        query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
+    } elseif (in_array($action,['quote','order-price-override'],true)) {
+        return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
         requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
@@ -424,7 +413,7 @@ function createOrder(PDO $db, array $user, array $data): array {
     $lines = [];
     foreach ($items as $item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
-        $line = orderLine($db,$user,$item);
+        $line = orderLine($db,$user,$clinic,$item);
         $lines[] = $line;
         $total += $line[4]*$line[5];
     }
