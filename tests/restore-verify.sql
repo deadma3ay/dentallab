@@ -1,0 +1,39 @@
+DO $$ BEGIN
+    IF (SELECT count(*) FROM labs)<>2 OR (SELECT count(*) FROM orders WHERE number=1)<>2
+        OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
+        OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
+        OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
+        OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050
+        OR EXISTS(SELECT 1 FROM materials m WHERE m.stock<>(SELECT COALESCE(sum(l.remaining),0)
+            FROM stock_lots l WHERE l.lab_id=m.lab_id AND l.material_id=m.id))
+        OR EXISTS(SELECT 1 FROM materials m WHERE m.reserved<>(SELECT COALESCE(sum(r.quantity),0)
+            FROM stock_reservations r WHERE r.lab_id=m.lab_id AND r.material_id=m.id))
+    THEN
+        RAISE EXCEPTION 'Restored fixture invariants failed';
+    END IF;
+    BEGIN
+        UPDATE orders SET clinic_id='20000000-0000-4000-8000-000000000002'
+            WHERE id='40000000-0000-4000-8000-000000000001';
+        RAISE EXCEPTION 'Restored schema accepted an order with a clinic from another lab';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+END $$;
+
+SELECT jsonb_build_object(
+    'labs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM labs t),
+    'clinics',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinics t),
+    'users',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM users t),
+    'orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t),
+    'documents',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM documents t),
+    'document_revisions',(SELECT jsonb_agg(to_jsonb(t) ORDER BY document_id,revision) FROM document_revisions t),
+    'payments',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM payments t),
+    'materials',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM materials t),
+    'reservations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY material_id,order_id) FROM stock_reservations t),
+    'lots',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lots t),
+    'movements',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_movements t),
+    'links',(SELECT jsonb_agg(to_jsonb(t) ORDER BY movement_id,lot_id) FROM stock_movement_lots t),
+    'audits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lot_audits t),
+    'payment_sequence',(SELECT last_value FROM payments_id_seq),
+    'audit_sequence',(SELECT last_value FROM stock_lot_audits_id_seq)
+);
