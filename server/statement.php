@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 function documentPdf(array $document): never {
-    require dirname(__DIR__) . '/vendor/autoload.php';
     $snapshot = $document['snapshot'];
     $kind = $document['kind'];
     $label = ['invoice'=>'Счёт','act'=>'Акт','detail'=>'Детализация'][$kind];
@@ -85,6 +84,58 @@ function documentPdf(array $document): never {
         '<th class="amount" style="width:21%">Тариф</th><th class="amount" style="width:24%">Сумма</th></tr></thead><tbody>' .
         $rows . '</tbody></table>' . $billing . '<p class="total">Итого ' . $money((int)$document['total']) . '</p>' . $signatures . '</body></html>';
 
+    $revision=((int)$document['revision']>1 || !empty($document['archived']))?'-rev-' . (int)$document['revision']:'';
+    streamDentalPdf($html,'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf');
+}
+
+function purchasePdf(array $batch,array $lines): never {
+    $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $money=static fn(int $amount): string => number_format($amount/100,2,',',' ');
+    $when=(new DateTimeImmutable($batch['created_at']))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'));
+    $title='Закупочный лист № ' . (int)$batch['number'] . ' от ' . $when->format('d.m.Y');
+    $rows='';
+    foreach ($lines as $index=>$line) {
+        $item=$line['item'];
+        $values=[$index+1,$item['name'],$item['supplier_sku'],purchaseQuantity((int)$line['quantity']).' '.$item['unit'],
+            $money((int)$item['unit_price']),$money(purchaseCost((int)$line['quantity'],(int)$item['unit_price']))];
+        $rows.='<tr><td>' . implode('</td><td>',array_map($escape,$values)) . '</td></tr>';
+    }
+    $parties='';
+    foreach (['buyer'=>'Покупатель','supplier'=>'Поставщик'] as $side=>$label) {
+        $party=$batch['parties'][$side]??null;
+        if (!$party) continue;
+        $parties.='<td><strong>' . $label . '</strong><br>' . $escape(($party['legal_name']??'')?:$party['name']);
+        foreach (['inn'=>'ИНН','kpp'=>'КПП','address'=>'Юридический адрес','email'=>'Почта'] as $field=>$caption) {
+            if (!empty($party[$field])) $parties.='<br>' . $caption . ' ' . $escape($party[$field]);
+        }
+        if ($side==='buyer'&&!empty($party['delivery_address'])) {
+            $parties.='<br>Адрес доставки ' . $escape($party['delivery_address']);
+        }
+        $parties.='</td>';
+    }
+    $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>' . $escape($title) . '</title><style>
+        @page { margin: 40pt; }
+        body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }
+        h1 { font-size: 19pt; margin: 0 0 10pt; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .parties { margin: 16pt 0; }
+        .parties td { width: 50%; padding: 0 12pt 0 0; }
+        th, td { padding: 7pt; text-align: left; vertical-align: top; }
+        th { background: #f2f5fa; color: #42516b; }
+        .lines td { border-bottom: 1px solid #dce4f0; }
+        .lines th:nth-child(n+4), .lines td:nth-child(n+4), .total { text-align: right; }
+        .total { font-weight: bold; margin-top: 14pt; }
+        </style><body><h1>' . $escape($title) . '</h1>' .
+        ($batch['status']==='canceled'?'<p><strong>Закупка отменена</strong></p>':'<p>Просим выставить счёт и сообщить срок поставки.</p>') .
+        '<table class="parties"><tbody><tr>' . $parties . '</tr></tbody></table>
+        <table class="lines"><thead><tr><th style="width:5%">№</th><th style="width:29%">Материал</th><th style="width:20%">Артикул</th>
+        <th style="width:15%">Кол-во</th><th style="width:16%">Цена, руб.</th><th style="width:15%">Сумма, руб.</th>
+        </tr></thead><tbody>' . $rows . '</tbody></table><p class="total">Итого ' . $money((int)$batch['amount']) . ' руб.</p></body></html>';
+    streamDentalPdf($html,'dental-purchase-' . (int)$batch['number'] . '-' . $when->format('Y-m-d') . '.pdf');
+}
+
+function streamDentalPdf(string $html,string $filename): never {
+    require_once dirname(__DIR__) . '/vendor/autoload.php';
     $options = new Dompdf\Options([
         'defaultFont'=>'DejaVu Sans','isRemoteEnabled'=>false,'isPhpEnabled'=>false,
         'isJavascriptEnabled'=>false,'chroot'=>dirname(__DIR__) . '/vendor/dompdf/dompdf',
@@ -94,8 +145,6 @@ function documentPdf(array $document): never {
     $renderer->loadHtml($html,'UTF-8');
     $renderer->setPaper('A4');
     $renderer->render();
-    $revision=((int)$document['revision']>1 || !empty($document['archived']))?'-rev-' . (int)$document['revision']:'';
-    $filename = 'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf';
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     echo $renderer->output();

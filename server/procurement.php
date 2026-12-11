@@ -64,6 +64,15 @@ function procurementBatch(PDO $db,string $lab,string $id): array {
     return $batch;
 }
 
+function purchasePdfSource(PDO $db,array $user,array $params): array {
+    owner($user);
+    $batch=procurementBatch($db,$user['lab_id'],id($params['id']??null));
+    $batch['parties']=$batch['party_snapshot']===null
+        ? ['supplier'=>['name'=>$batch['supplier_name'],'email'=>$batch['recipient']]]
+        : json_decode($batch['party_snapshot'],true,8,JSON_THROW_ON_ERROR);
+    return [$batch,purchaseLines($db,$user['lab_id'],$batch['id'])];
+}
+
 function purchaseLines(PDO $db,string $lab,string $batch): array {
     $lines=query($db,'SELECT p.id,p.material_id,p.quantity,p.received,p.item_snapshot
         FROM purchase_orders p WHERE p.lab_id=? AND p.batch_id=? ORDER BY p.created_at,p.id',[$lab,$batch])->fetchAll();
@@ -162,8 +171,12 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
     if (!$eligible) return null;
     requireValue($total<=1000000000,'Закупочный лист превышает допустимую сумму.');
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM purchase_batches WHERE lab_id=?',[$lab])->fetchColumn();
-    $batch=query($db,'INSERT INTO purchase_batches(lab_id,supplier_id,number,supplier_name,recipient,amount,automatic)
-        VALUES (?,?,?,?,?,?,?) RETURNING *',[$lab,$supplierId,$number,$supplier['name'],$supplier['email'],$total,$automatic?'true':'false'])->fetch();
+    $partyFields='name,legal_name,inn,kpp,address,delivery_address,email';
+    $buyer=query($db,"SELECT $partyFields FROM labs WHERE id=?",[$lab])->fetch();
+    $parties=['buyer'=>$buyer,'supplier'=>array_intersect_key($supplier,$buyer)];
+    $batch=query($db,'INSERT INTO purchase_batches(lab_id,supplier_id,number,supplier_name,recipient,amount,automatic,party_snapshot)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING *',[$lab,$supplierId,$number,$supplier['name'],$supplier['email'],$total,
+            $automatic?'true':'false',json_encode($parties,JSON_THROW_ON_ERROR)])->fetch();
     foreach($eligible as $line) {
         $lineId=$line['id'];
         unset($line['id'],$line['auto_limit']);

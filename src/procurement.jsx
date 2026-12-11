@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell, Building2, ClipboardCopy, ClipboardList, Plus } from 'lucide-react'
+import { Bell, Building2, ClipboardCopy, ClipboardList, Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -162,6 +162,7 @@ export function PurchaseBatch({ id,csrf }) {
   return <Result state={result}>{batch=><>
     <Heading title={'Закупочный лист № '+batch.number} description={batch.supplier_name} back="#/purchases">
       <Badge variant="outline">{stages[batch.status]}</Badge>
+      <Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>
     </Heading>
     <div className="space-y-4">
       <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">

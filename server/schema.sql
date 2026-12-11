@@ -341,6 +341,7 @@ CREATE TABLE IF NOT EXISTS purchase_batches (
     UNIQUE (lab_id, number),
     FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
 );
+ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS party_snapshot jsonb;
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS block_expired boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS stock_movement_scope ON stock_movements(lab_id,material_id,id);
 CREATE TABLE IF NOT EXISTS stock_lots (

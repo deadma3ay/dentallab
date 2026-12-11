@@ -2,6 +2,7 @@ import base64
 import http.cookiejar
 import json
 import os
+import re
 import secrets
 import socket
 import struct
@@ -335,6 +336,12 @@ def main():
     owner.request("purchase-prepare", dict(supplier_id=supplier), expect=409)
     other.request("purchase-batch", id=batch, expect=404)
     clinic_user.request("purchase-batch", id=batch, expect=403)
+    other.request("purchase-pdf",id=batch,expect=404)
+    clinic_user.request("purchase-pdf",id=batch,expect=403)
+    with owner.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="purchase-pdf",id=batch)),timeout=15) as result:
+        assert result.headers["Content-Type"]=="application/pdf" and result.headers["Cache-Control"]=="no-store"
+        assert re.search(r'dental-purchase-\d+-\d{4}-\d{2}-\d{2}\.pdf',result.headers["Content-Disposition"])
+        assert result.read().startswith(b"%PDF-")
     prepared = owner.request("purchase-batch", id=batch)
     assert prepared["status"] == "prepared" and "SYN-04" in prepared["message"]
     check_money(prepared["amount"], 6200)

@@ -87,6 +87,7 @@ try {
             'Раздел недоступен технику.',403);
         if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+        if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
         if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
