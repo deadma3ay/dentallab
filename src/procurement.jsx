@@ -12,7 +12,8 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён'}
-const mailStates={queued:'В очереди',sending:'Результат отправки требует проверки',submitted:'Передан почте',failed:'Ошибка отправки'}
+const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Ошибка отправки'}
+const mailIssue=state=>state==='sending'?'Результат отправки неизвестен':mailStates[state]
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 
@@ -104,6 +105,18 @@ export function MaterialVendors({ material,csrf,refresh }) {
 export function ProcurementOverview() {
   const overview=useQuery('purchase-workspace')
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
+    {data.mail_issues?.length>0&&<section className="panel" aria-label="Проблемы с отправкой поставщикам">
+      <h2 className="px-5 py-3 font-[650]">Проблемы с отправкой поставщикам</h2>
+      <Table>
+        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>
+          <TableHead>Состояние</TableHead><TableHead>Последняя попытка</TableHead></TableRow></TableHeader>
+        <TableBody>{data.mail_issues.map(issue=><TableRow key={issue.id}>
+          <TableCell><a className="table-link" href={'#/purchases/'+issue.id}>Закупка № {issue.number}</a></TableCell>
+          <TableCell>{issue.supplier_name}</TableCell><TableCell>{mailIssue(issue.state)}</TableCell>
+          <TableCell>{date(issue.handled_at,true)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </section>}
     {data.alerts.length>0&&<Card className="gap-3 shadow-none">
       <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки ниже минимума</CardTitle></CardHeader>
       <CardContent><ul className="grid gap-2 text-sm sm:grid-cols-2">
@@ -171,7 +184,11 @@ export function PurchaseBatch({ id,csrf }) {
         <CardContent className="space-y-3">
           <p className="text-sm">Поставщику · {batch.recipient||'Почта в карточке не указана'}</p>
           <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm">{batch.subject}{'\n\n'}{batch.message}</pre>
-          {batch.mail_state&&<p className="text-sm text-muted-foreground">{mailStates[batch.mail_state]}</p>}
+          {batch.mail_state&&<p className="text-sm text-muted-foreground">
+            {batch.mail_reconcile_ready?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
+          </p>}
+          {batch.mail_state==='sending'&&!batch.mail_reconcile_ready&&
+            <Button variant="outline" onClick={result.refresh}>Обновить статус</Button>}
           {!batch.mail_ready&&<p className="text-sm text-muted-foreground">Для отправки из Dental нужен подключённый почтовый отправитель.</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
@@ -181,7 +198,7 @@ export function PurchaseBatch({ id,csrf }) {
             {!['queued','sending'].includes(batch.mail_state)&&<Button disabled={mutation.pending}
               onClick={()=>mutation.send('purchase-sent',{id},result.refresh)}>Отметить отправку</Button>}
           </div>
-          {batch.mail_state==='sending'&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
+          {batch.mail_reconcile_ready&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
             const value=fields(event.currentTarget).result
             submit('purchase-mail-reconcile',event,{sent:value==='sent'})
           }}>

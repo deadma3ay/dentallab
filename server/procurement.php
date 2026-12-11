@@ -18,6 +18,11 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             'batches'=>query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100',[$lab])->fetchAll(),
+            'mail_issues'=>query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at
+                FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
+                WHERE pm.lab_id=? AND b.status='prepared' AND (pm.state='failed'
+                    OR (pm.state='sending' AND pm.handled_at<now()-interval '15 minutes'))
+                ORDER BY pm.handled_at NULLS FIRST,b.number LIMIT 100",[$lab])->fetchAll(),
         ];
     }
     $batch=procurementBatch($db,$lab,id($params['id']??null));
@@ -46,8 +51,10 @@ function procurementSupplier(PDO $db,string $lab,string $id): array {
 }
 
 function procurementBatch(PDO $db,string $lab,string $id): array {
-    $batch=query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
-        LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id WHERE b.lab_id=? AND b.id=?',[$lab,$id])->fetch();
+    $batch=query($db,"SELECT b.*,pm.state AS mail_state,
+        COALESCE(pm.state='sending' AND pm.handled_at<now()-interval '15 minutes',false) AS mail_reconcile_ready
+        FROM purchase_batches b
+        LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id WHERE b.lab_id=? AND b.id=?",[$lab,$id])->fetch();
     requireValue((bool)$batch,'Закупочный лист не найден.',404);
     return $batch;
 }
@@ -112,6 +119,16 @@ function queuePurchaseMail(PDO $db,array $batch): void {
     query($db,'INSERT INTO purchase_mail(lab_id,batch_id,recipient,subject,body) VALUES (?,?,?,?,?)
         ON CONFLICT(lab_id,batch_id) DO UPDATE SET state=\'queued\',handled_at=NULL,created_at=now()
         WHERE purchase_mail.state=\'failed\'',[$batch['lab_id'],$batch['id'],$batch['recipient'],$subject,$body]);
+}
+
+function finishPurchaseMail(PDO $db,array $message,bool $accepted): bool {
+    query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$message['lab_id']]);
+    $changed=query($db,"UPDATE purchase_mail SET state=?,handled_at=now()
+        WHERE lab_id=? AND id=? AND state='sending' AND handled_at=? RETURNING id",
+        [$accepted?'submitted':'failed',$message['lab_id'],$message['id'],$message['handled_at']])->fetchColumn();
+    if ($accepted&&$changed) query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=? AND status='prepared'",
+        [$message['lab_id'],$message['batch_id']]);
+    return (bool)$changed;
 }
 
 function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=false): ?string {

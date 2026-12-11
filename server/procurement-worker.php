@@ -42,7 +42,7 @@ foreach($pending as $candidate) {
     try {
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$candidate['lab_id']]);
         $message=query($db,"UPDATE purchase_mail SET state='sending',handled_at=now() WHERE lab_id=? AND id=? AND state='queued'
-            RETURNING id,lab_id,batch_id,recipient,subject,body",[$candidate['lab_id'],$candidate['id']])->fetch();
+            RETURNING id,lab_id,batch_id,recipient,subject,body,handled_at",[$candidate['lab_id'],$candidate['id']])->fetch();
         $db->commit();
     } catch (Throwable $failure) {
         $db->rollBack();
@@ -56,11 +56,9 @@ foreach($pending as $candidate) {
         mail($message['recipient'],mb_encode_mimeheader($message['subject'],'UTF-8','B'),$message['body'],$headers);
     $db->beginTransaction();
     try {
-        query($db,'UPDATE purchase_mail SET state=?,handled_at=now() WHERE lab_id=? AND id=?',
-            [$accepted?'submitted':'failed',$message['lab_id'],$message['id']]);
-        if ($accepted) query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=? AND status='prepared'",
-            [$message['lab_id'],$message['batch_id']]);
+        $changed=finishPurchaseMail($db,$message,$accepted);
         $db->commit();
+        if (!$changed) error_log('Dental supplier mail state changed before transport returned for request ' . $message['id']);
     } catch (Throwable $failure) {
         $db->rollBack();
         // An uncertain handoff stays in 'sending' for inspection rather than being resent.
