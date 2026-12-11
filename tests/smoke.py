@@ -152,15 +152,34 @@ def main():
     used.request("register", dict(token=clinic_token, email="repeat@example.test",
                                   password=password, name="Повтор"), expect=403)
 
+    doctor_data=dict(clinic=clinic,name="Врач тестового заказа",specialty="Ортопед")
+    doctor=owner.request("clinic-doctor",doctor_data)["id"]
+    another_doctor=owner.request("clinic-doctor",dict(doctor_data,clinic=clinic2))["id"]
+    clinic_user.request("clinic-doctor",doctor_data,expect=403)
+    clinic_user.request("clinic-doctors",clinic=clinic2,expect=404)
+    other.request("clinic-doctors",clinic=clinic,expect=404)
+    assert clinic_user.request("clinic-doctors")[0]["id"]==doctor
+
     draft = dict(title="Коронки для теста", clinic=clinic2, source="digital", priority="normal",
                  due_on="2030-01-01", case_code="SYN-001", doctor="Тестовый врач",
                  items=[dict(name="Коронка", teeth="11, 12", material="Цирконий", shade="A2", quantity="2", price="1500.50")])
     key = str(uuid.uuid4())
-    order_id = clinic_user.request("new-order", draft, key=key)["id"]
-    assert clinic_user.request("new-order", draft, key=key)["id"] == order_id
-    clinic_user.request("new-order", dict(draft, title="Повтор с изменением"), key=key, expect=409)
+    order_draft=dict(draft,doctor_id=doctor)
+    clinic_user.request("new-order",dict(draft,doctor_id=another_doctor),expect=404)
+    order_id = clinic_user.request("new-order", order_draft, key=key)["id"]
+    assert clinic_user.request("new-order", order_draft, key=key)["id"] == order_id
+    clinic_user.request("new-order", dict(order_draft, title="Повтор с изменением"), key=key, expect=409)
     order = owner.request("order", id=order_id)
     assert order["clinic_id"] == clinic
+    assert order["doctor"] == doctor_data["name"] and order["doctor_id"] == doctor
+    owner.request("clinic-doctor",dict(doctor_data,id=doctor,name="Исправленное имя врача"))
+    assert [row["id"] for row in clinic_user.request("orders",doctor_id=doctor)["rows"]]==[order_id]
+    assert clinic_user.request("order",id=order_id)["doctor"]==doctor_data["name"]
+    owner.request("clinic-doctor-active",dict(clinic=clinic,id=doctor,active=False))
+    assert clinic_user.request("clinic-doctors",all="1")==[]
+    clinic_user.request("new-order",order_draft,expect=404)
+    assert owner.request("clinic-doctors",clinic=clinic,all="1")[0]["active"] is False
+    owner.request("clinic-doctor-active",dict(clinic=clinic,id=doctor,active=True))
     check_money(order["total"], 0)
     other.request("order", id=order_id, expect=404)
     secret_order = owner.request("new-order", dict(draft, title="Заказ другой клиники"))["id"]

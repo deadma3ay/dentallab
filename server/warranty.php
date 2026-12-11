@@ -66,9 +66,9 @@ function warrantyDecision(PDO $db,array $user,array $data): array {
         $due=optionalDate($data,'due_on','Срок переделки');
         requireValue($due!==null,'Укажите срок переделки.');
         $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
-        $child=query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor,case_code,source,priority,total,branch_snapshot,warranty)
-            VALUES (?,?,?,?,?,?,?,?,\'normal\',0,?,true) RETURNING id',[$lab,$order['clinic_id'],$number,
-                'Гарантийная переделка заказа № '.$order['number'],$due,$order['doctor'],$order['case_code'],
+        $child=query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot,warranty)
+            VALUES (?,?,?,?,?,?,?,?,?,\'normal\',0,?,true) RETURNING id',[$lab,$order['clinic_id'],$number,
+                'Гарантийная переделка заказа № '.$order['number'],$due,$order['doctor_id'],$order['doctor'],$order['case_code'],
                 $source,$order['branch_snapshot']])->fetchColumn();
         foreach(json_decode($claim['items'],true,8,JSON_THROW_ON_ERROR) as $line) {
             query($db,"INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source)

@@ -35,6 +35,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
+    if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
     if ($action==='technicians') {
         owner($user);
@@ -178,6 +179,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
     }
     requireValue($action === 'orders','Раздел не найден.',404);
+    $doctor=null;
+    if (($params['doctor_id']??'')!=='') {
+        $doctorId=id($params['doctor_id']);
+        $doctor=query($db,'SELECT name FROM clinic_doctors WHERE lab_id=? AND id=?'
+            .($clinic?' AND clinic_id=?':''),$clinic?[$lab,$doctorId,$clinic]:[$lab,$doctorId])->fetchColumn();
+        requireValue(is_string($doctor),'Врач не найден.',404);
+        $filter.=' AND o.doctor_id=?';
+        $scope[]=$doctorId;
+    }
     $search = text($params,'q','Поиск',100);
     if ($search !== '') {
         $filter .= " AND strpos(lower(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),lower(?))>0";
@@ -197,9 +207,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     return [
-        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,c.name AS clinic
+        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,c.name AS clinic
             $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
-        'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),
+        'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
     ];
 }
 
@@ -328,6 +338,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='clinic-billing') return saveBillingMode($db,$user,$data);
     if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
+    if (in_array($action,['clinic-doctor','clinic-doctor-active'],true)) return writeClinicDoctor($db,$user,$action,$data);
     if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
     if (in_array($action,['invite-technician','invite-courier'],true)) {
         owner($user);
@@ -484,6 +495,7 @@ function createOrder(PDO $db, array $user, array $data): array {
     $source = text($data,'source','Источник',20,true);
     requireValue(!$pickup||$source==='physical','Создайте физический заказ из заявки на забор.',409);
     $branch=$pickup?$pickup['branch']:selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
+    [$doctorId,$doctor]=orderDoctor($db,$lab,$clinic,$data);
     $priority = text($data,'priority','Приоритет',20,true);
     requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),
         'Выберите источник и приоритет.');
@@ -502,9 +514,9 @@ function createOrder(PDO $db, array $user, array $data): array {
     }
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
-    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor,case_code,source,priority,total,branch_snapshot)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
-            text($data,'doctor','Врач',100),text($data,'case_code','Код случая',48),$source,$priority,$total,
+    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
+            $doctorId,$doctor,text($data,'case_code','Код случая',48),$source,$priority,$total,
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     foreach ($lines as $line) {
@@ -581,7 +593,7 @@ function documentSnapshot(PDO $db, array $order): array {
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) return json_decode($prior,true,16,JSON_THROW_ON_ERROR);
     return [
-        'order_number'=>$order['number'],'title'=>$order['title'],
+        'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
         'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),

@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, useMutation, useQuery } from './api'
+import { ClinicSections } from './clinic-sections'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
@@ -195,6 +196,7 @@ export function ClinicPricing({ id,csrf }) {
   }
   return <Result state={clinic}>{party=><>
     <Heading title="Прайс клиники" description={party.name} back="#/clinics" />
+    <ClinicSections id={id} current="pricing" />
     <Card className="mb-4 shadow-none">
       <CardHeader><CardTitle>Скидка на общий прайс</CardTitle></CardHeader>
       <CardContent><form className="flex flex-wrap items-end gap-3" onSubmit={event=>{

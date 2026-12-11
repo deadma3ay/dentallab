@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
+import { DoctorChoice } from './doctors'
 import { CatalogPicker } from './catalog'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, rub, sourceLabels, statusLabels } from './ui'
 
@@ -59,7 +60,7 @@ function OrdersTable({ rows, from, sort, onSort }) {
         <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
         <div className="mt-1 text-xs text-muted-foreground">{sourceLabels[row.source]}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
-      <TableCell>{row.clinic}</TableCell><TableCell><Status value={row.status} /></TableCell>
+      <TableCell>{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell><TableCell><Status value={row.status} /></TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
       <TableCell className="fin-value text-right">{rub(row.total)}</TableCell>
       <TableCell className="text-right"><Actions label={'Действия заказа № ' + row.number} items={[{ text: 'Открыть заказ', icon: Eye, href: route(row.id, from) }]} /></TableCell>
@@ -76,11 +77,12 @@ export function Orders({ params, production=false }) {
   const status = params.get('status') ?? (production?'work':'all')
   const sort = params.get('sort') ?? 'number'
   const page = Math.max(1, Number(params.get('page')) || 1)
+  const doctorId = params.get('doctor_id')??''
   const [query, setQuery] = useState(initialQuery)
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterStatus, setFilterStatus] = useState(status)
   const [filterSort, setFilterSort] = useState(sort)
-  const result = useQuery('orders', { q: initialQuery, status, sort, page })
+  const result = useQuery('orders', { q: initialQuery, status, sort, page, doctor_id:doctorId })
   const change = (updates, replace=false) => {
     const next = new URLSearchParams(params)
     for (const [k,v] of Object.entries(updates)) {
@@ -126,6 +128,9 @@ export function Orders({ params, production=false }) {
         <TabsList className="line-tabs" aria-label="Статус заказа">{tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value={status}>
       <Result state={result}>{data => <>
+        {data.doctor&&<div className="flex items-center gap-3 border-b px-5 py-2 text-sm">
+          <span>{data.doctor}</span><Button variant="ghost" size="sm" onClick={()=>change({doctor_id:'',page:1})}>Сбросить фильтр по врачу</Button>
+        </div>}
         <OrdersTable rows={data.rows} from={'#' + section + (params.size ? '?' + params : '')} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
@@ -170,9 +175,9 @@ export function NewOrder({ user, csrf, params }) {
         .filter(field => field !== 'price' || isOwner).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
-    const { title, source, priority, due_on, doctor, case_code } = form
+    const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
-      source:pickupId?'physical':source, priority, due_on, doctor, case_code, items }, result => {
+      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items }, result => {
       window.location.hash = route(result.id)
     })
   }
@@ -196,7 +201,7 @@ export function NewOrder({ user, csrf, params }) {
             {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
               <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
-            <Field label="Врач" name="doctor" maxLength={100} />
+            <DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic} />
             <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
           </CardContent>
         </Card>

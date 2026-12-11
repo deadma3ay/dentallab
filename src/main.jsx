@@ -21,6 +21,7 @@ import { BillingPreparations } from './billing'
 import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
 import { ClinicBranches } from './branches'
+import { ClinicDoctors } from './doctors'
 import { Logistics, LogisticsItem, NewLogistics } from './logistics'
 import { Material, Purchases, Stock } from './stock'
 import { Inbox } from './inbox'
@@ -151,12 +152,15 @@ function Workspace({ session, route, refresh }) {
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
-    page=<ProductionQueue />
+    page=<ProductionQueue csrf={csrf} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='clinics' && owner) {
-    page=id?(params.get('mode')==='pricing'?<ClinicPricing id={id} csrf={csrf} />:<ClinicBranches id={id} csrf={csrf} />)
-      :<Clinics csrf={csrf} />
+    const clinicMode=params.get('mode')
+    if (!id) page=<Clinics csrf={csrf} />
+    else if (clinicMode==='pricing') page=<ClinicPricing id={id} csrf={csrf} />
+    else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} />
+    else page=<ClinicBranches id={id} csrf={csrf} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {

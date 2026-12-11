@@ -30,13 +30,16 @@ function documentPdf(array $document): never {
             ($total===null?'Включено':$money($total)) . '</td></tr>';
     };
     $rows = '';
+    $doctors=$kind==='detail'?array_column($snapshot['orders']??[],'doctor','number'):[];
+    $orderLabel=static fn(int|string $number): string =>
+        'Заказ № '.$number.(!empty($doctors[$number])?' · '.$doctors[$number]:'');
     foreach ($snapshot['items'] as $item) {
         $name = $item['name'] . (!empty($item['sku'])?' · ' . $item['sku']:'');
-        if (isset($item['order_number'])) $name='Заказ № ' . $item['order_number'] . ' · ' . $name;
+        if (isset($item['order_number'])) $name=$orderLabel($item['order_number']) . ' · ' . $name;
         $rows .= $row($name,$item['quantity'] . ' ' . ($item['unit'] ?? 'шт.'),(int)$item['unit_price'],$item['quantity']*$item['unit_price']);
     }
     foreach ($snapshot['operations'] as $work) {
-        $name=isset($work['order_number'])?'Заказ № ' . $work['order_number'] . ' · ' . $work['name']:$work['name'];
+        $name=isset($work['order_number'])?$orderLabel($work['order_number']) . ' · ' . $work['name']:$work['name'];
         $unit=$work['billing_unit']??'minute';
         $rows .= $row($name,operationQuantityLabel($work),(int)$work['rate'],$work['included']?null:operationAmount($work),
             $unit==='fixed'?'операцию':OPERATION_BILLING_UNITS[$unit]);
@@ -47,6 +50,7 @@ function documentPdf(array $document): never {
     if ($kind==='invoice' && !empty($document['pay_due_on'])) {
         $details .= ' · Оплатить до ' . $escape((new DateTimeImmutable($document['pay_due_on']))->format('d.m.Y'));
     }
+    if ($kind==='detail'&&!empty($snapshot['doctor'])) $details.='<br>Врач · '.$escape($snapshot['doctor']);
     if ((int)$document['revision']>1 || !empty($document['archived'])) $details.=' · Редакция ' . (int)$document['revision'];
     if (!empty($snapshot['conditions'])) $details.='<br><strong>Условия поставки</strong><br>' . nl2br($escape($snapshot['conditions']),false);
     $billing='';

@@ -15,6 +15,7 @@ require __DIR__ . '/procurement.php';
 require __DIR__ . '/production.php';
 require __DIR__ . '/billing.php';
 require __DIR__ . '/branches.php';
+require __DIR__ . '/doctors.php';
 require __DIR__ . '/pricing.php';
 require __DIR__ . '/warranty.php';
 require __DIR__ . '/courier.php';

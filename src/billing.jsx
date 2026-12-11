@@ -8,6 +8,8 @@ import { useMutation, useQuery } from './api'
 import { DocumentPaper } from './document-preview'
 import { Choice, Empty, Field, Heading, Problem, Result, docLabels, fields, rub } from './ui'
 
+const doctorKey = row => row.doctor_id ?? 'name:'+row.doctor
+
 export function ClinicBillingRule({ clinic, mutation, onSave }) {
   return <form className="space-y-4" onSubmit={event=>{
     event.preventDefault()
@@ -29,8 +31,13 @@ export function BillingPreparations({ csrf }) {
     <Result state={result}>{rows=>{
       const periods=[...new Set(rows.filter(row=>row.mode==='monthly').map(row=>row.period))]
       const byPeriod=rows.filter(row=>row.mode===mode&&(mode!=='monthly'||period==='all'||period===row.period))
-      const doctors=[...new Set(byPeriod.map(row=>row.doctor).filter(Boolean))].sort()
-      const visible=byPeriod.filter(row=>mode!=='monthly'||doctor==='all'||doctor===row.doctor)
+      const doctors=new Map()
+      for (const row of byPeriod) {
+        const key=doctorKey(row)
+        if (row.doctor&&!doctors.has(key)) doctors.set(key,row.doctor_id?row.doctor+' · '+row.clinic:row.doctor)
+      }
+      const doctorOptions=[...doctors].sort((a,b)=>a[1].localeCompare(b[1],'ru'))
+      const visible=byPeriod.filter(row=>mode!=='monthly'||doctor==='all'||doctor===doctorKey(row))
       const groups=new Map()
       for (const row of visible) {
         const key=row.clinic_id+'-'+row.period
@@ -44,7 +51,7 @@ export function BillingPreparations({ csrf }) {
           {mode==='monthly'&&<Choice label="Период" value={period} onValueChange={value=>{setPeriod(value);setDoctor('all')}}
             options={[[ 'all','Все месяцы' ],...periods.map(value=>[value,value])]} />}
           {mode==='monthly'&&<Choice label="Врач" value={doctor} onValueChange={setDoctor}
-            options={[[ 'all','Все врачи' ],...doctors.filter(name=>name!=='all').map(name=>[name,name])]} />}
+            options={[[ 'all','Все врачи' ],...doctorOptions]} />}
         </div>
         {!visible.length?<section className="panel"><Empty title="Комплектов для подготовки пока нет" /></section>:
           mode==='monthly'?[...groups].map(([key,orders])=><MonthlyGroup key={key+'|'+doctor} rows={orders} csrf={csrf} />):

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useMutation, useQuery } from './api'
+import { ClinicSections } from './clinic-sections'
 import { Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
 export function BranchChoice({ clinic, value, onChange }) {
@@ -29,6 +30,7 @@ export function ClinicBranches({ id, csrf }) {
       <Heading title="Филиалы" description={clinic.name} back="#/clinics">
         <Button onClick={()=>edit({})}><Plus />Добавить филиал</Button>
       </Heading>
+      <ClinicSections id={id} current="branches" />
       {!editing&&<Problem>{mutation.error}</Problem>}
       {editing&&<Card className="mb-4 shadow-none">
         <CardHeader><CardTitle>{editing.id?'Редактирование филиала':'Новый филиал'}</CardTitle></CardHeader>

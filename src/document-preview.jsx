@@ -18,10 +18,13 @@ export function documentScopeLabel(snapshot) {
 
 export function DocumentPaper({ snapshot, total, kind, title }) {
   const {seller,client,items,operations}=snapshot
+  const doctors=new Map(kind==='detail'?(snapshot.orders??[]).map(order=>[String(order.number),order.doctor]):[])
+  const orderLabel=number=>['Заказ № '+number,doctors.get(String(number))].filter(Boolean).join(' · ')
   return <Card className="print-document w-full shadow-none">
     <CardHeader className="border-b">
       <CardTitle className="text-xl">{title}</CardTitle>
       <p className="text-sm text-muted-foreground">{documentScopeLabel(snapshot)}</p>
+      {kind==='detail'&&snapshot.doctor&&<p className="text-sm text-muted-foreground">Врач · {snapshot.doctor}</p>}
     </CardHeader>
     <CardContent className="space-y-6">
       <div className="form-grid text-sm">
@@ -34,10 +37,10 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         <TableBody>
           {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}
             {(item.sku||item.order_number)&&<div className="text-xs text-muted-foreground">
-              {[item.order_number&&'Заказ № '+item.order_number,item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
+              {[item.order_number&&orderLabel(item.order_number),item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
             <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
           {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}
-            {work.order_number&&<div className="text-xs text-muted-foreground">Заказ № {work.order_number}</div>}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
+            {work.order_number&&<div className="text-xs text-muted-foreground">{orderLabel(work.order_number)}</div>}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
             <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
             <TableCell className="text-right">{work.included?'Включено':rub(operationAmount(work))}</TableCell></TableRow>)}
         </TableBody>

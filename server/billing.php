@@ -11,7 +11,7 @@ function prepareBilling(PDO $db,array $order): void {
 function billingPreparations(PDO $db,array $user): array {
     owner($user);
     return query($db,"SELECT p.order_id,p.mode,p.ready_on,to_char(p.ready_on,'YYYY-MM') AS period,
-        o.number,o.title,o.total,o.doctor,c.id AS clinic_id,c.name AS clinic,
+        o.number,o.title,o.total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic,
         (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id) AS issued_count
         FROM billing_preparations p JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
@@ -32,7 +32,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
     $ids=array_map('id',explode(',',text($params,'orders','Заказы',1850,true)));
     requireValue(count($ids)<=50&&count($ids)===count(array_unique($ids)),'Выберите до 50 разных заказов.');
     $in=implode(',',array_fill(0,count($ids),'?'));
-    $orders=query($db,"SELECT o.id,o.number,o.title,o.total,p.ready_on FROM orders o
+    $orders=query($db,"SELECT o.id,o.number,o.title,o.total,o.doctor,p.ready_on FROM orders o
         JOIN billing_preparations p ON p.lab_id=o.lab_id AND p.order_id=o.id
         WHERE o.lab_id=? AND o.clinic_id=? AND p.mode='monthly' AND p.ready_on>=?::date
         AND p.ready_on<?::date+interval '1 month' AND o.status IN ('ready','transferred','delivered','closed')

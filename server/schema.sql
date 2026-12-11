@@ -526,6 +526,24 @@ CREATE TABLE IF NOT EXISTS clinic_branches (
         (opens_at IS NOT NULL AND closes_at IS NOT NULL AND opens_at<closes_at))
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+CREATE TABLE IF NOT EXISTS clinic_doctors (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    name text NOT NULL,
+    specialty text NOT NULL DEFAULT '',
+    active boolean NOT NULL DEFAULT true,
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    UNIQUE (lab_id,clinic_id,id)
+);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='orders_clinic_doctor') THEN
+        ALTER TABLE orders ADD CONSTRAINT orders_clinic_doctor FOREIGN KEY (lab_id,clinic_id,doctor_id)
+            REFERENCES clinic_doctors(lab_id,clinic_id,id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS orders_doctor ON orders(lab_id,doctor_id) WHERE doctor_id IS NOT NULL;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS catalog_discount integer NOT NULL DEFAULT 0 CHECK (catalog_discount BETWEEN 0 AND 10000);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS pricing_source text NOT NULL DEFAULT 'legacy'
