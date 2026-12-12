@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+$startedAt=hrtime(true);
 ini_set('display_errors','0');
 require __DIR__ . '/core.php';
 require __DIR__ . '/clinic-memberships.php';
@@ -183,7 +184,9 @@ try {
             $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
         }
     }
-    echo json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    $encoded=json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    header('Server-Timing: app;dur='.number_format((hrtime(true)-$startedAt)/1000000,2,'.',''));
+    echo $encoded;
 } catch (RequestError $e) {
     http_response_code($e->getCode());
     echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);

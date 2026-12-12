@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
@@ -10,34 +10,53 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { api, setActiveWorkspace, useMutation, useQuery } from './api'
 import { Dashboard, NewOrder, Orders } from './orders'
-import { Order } from './order'
-import { Clinics, Document, Settings } from './records'
-import { ClinicWorkspaceJoin } from './clinic-memberships'
-import { Documents } from './document-register'
-import { NewDocument } from './document-preview'
-import { DocumentEditor } from './document-editor'
-import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
-import { ProductionQueue, Technicians } from './production'
-import { BillingPreparations } from './billing'
-import { Reconciliation } from './reconciliation'
-import { ClinicAdvances } from './clinic-advances'
-import { Profitability } from './profitability'
-import { Support } from './support'
-import { SupportOperations } from './support-operations'
 import { Subscription, SubscriptionNotice } from './subscription'
-import { Staff } from './staff'
-import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
 import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-offline'
 import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
-import { ClinicWorkspace } from './clinic-workspace'
-import { Logistics, LogisticsItem, NewLogistics } from './logistics'
-import { Material, Purchases, Stock } from './stock'
-import { MessagesWorkspace } from './inbox'
 import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields, managesClinics } from './ui'
+
+function lazyPage(load, name) {
+  return lazy(async () => ({ default: (await load())[name] }))
+}
+
+const Order = lazyPage(() => import('./order'), 'Order')
+const records = () => import('./records')
+const Clinics = lazyPage(records, 'Clinics')
+const Document = lazyPage(records, 'Document')
+const Settings = lazyPage(records, 'Settings')
+const ClinicWorkspaceJoin = lazyPage(() => import('./clinic-memberships'), 'ClinicWorkspaceJoin')
+const ClinicWorkspace = lazyPage(() => import('./clinic-workspace'), 'ClinicWorkspace')
+const Documents = lazyPage(() => import('./document-register'), 'Documents')
+const NewDocument = lazyPage(() => import('./document-preview'), 'NewDocument')
+const DocumentEditor = lazyPage(() => import('./document-editor'), 'DocumentEditor')
+const procurement = () => import('./procurement')
+const PurchaseBatch = lazyPage(procurement, 'PurchaseBatch')
+const Supplier = lazyPage(procurement, 'Supplier')
+const SupplierRegister = lazyPage(procurement, 'SupplierRegister')
+const production = () => import('./production')
+const ProductionQueue = lazyPage(production, 'ProductionQueue')
+const Technicians = lazyPage(production, 'Technicians')
+const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
+const Reconciliation = lazyPage(() => import('./reconciliation'), 'Reconciliation')
+const ClinicAdvances = lazyPage(() => import('./clinic-advances'), 'ClinicAdvances')
+const Profitability = lazyPage(() => import('./profitability'), 'Profitability')
+const Support = lazyPage(() => import('./support'), 'Support')
+const SupportOperations = lazyPage(() => import('./support-operations'), 'SupportOperations')
+const Staff = lazyPage(() => import('./staff'), 'Staff')
+const CadFiles = lazyPage(() => import('./cad'), 'CadFiles')
+const logistics = () => import('./logistics')
+const Logistics = lazyPage(logistics, 'Logistics')
+const LogisticsItem = lazyPage(logistics, 'LogisticsItem')
+const NewLogistics = lazyPage(logistics, 'NewLogistics')
+const stock = () => import('./stock')
+const Material = lazyPage(stock, 'Material')
+const Purchases = lazyPage(stock, 'Purchases')
+const Stock = lazyPage(stock, 'Stock')
+const MessagesWorkspace = lazyPage(() => import('./inbox'), 'MessagesWorkspace')
 
 const navigation = [
   ['','Главная',House],
@@ -260,7 +279,7 @@ function Workspace({ session, route, refresh }) {
       <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         {section!=='subscription'&&<SubscriptionNotice state={session.subscription_state} owner={owner} />}
-        {page}
+        <Suspense fallback={<Loading />}>{page}</Suspense>
       </div>
     </SidebarInset>
   </SidebarProvider>
@@ -297,7 +316,9 @@ function App() {
   if (offlineRoute) return <OfflineCourierWorkspace entry={offlineRoute} reconnect={refresh} />
   if (!session) return <Loading />
   if (!session.user) return <Access session={session} route={route} refresh={refresh} />
-  if (route.section==='join-clinic'&&route.id) return <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
+  if (route.section==='join-clinic'&&route.id) return <Suspense fallback={<Loading />}>
+    <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
+  </Suspense>
   return <Workspace key={session.user.id} session={session} route={route} refresh={refresh} />
 }
 
