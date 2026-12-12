@@ -79,6 +79,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' ORDER BY name,id",[$lab])->fetchAll();
     }
     if ($action==='courier-route') return courierRoute($db,$user,$params);
+    if ($action==='courier-receipt') return courierReceipt($db,$user,$params);
+    if ($action==='courier-reviews') return courierReviews($db,$user,$params);
     if ($action==='routing-inputs') return routingInputSnapshot($db,$user,$params);
     if ($action==='routing-calculation') return readRouteCalculation($db,$user,$params);
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
@@ -549,7 +551,9 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action, ['logistics-new','logistics-status','logistics-shipment-accept','logistics-shipment-return','logistics-shipment-dispatch'], true))
         return logisticsWrite($db,$user,$action,$data);
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
-    if ($action==='courier-action') return courierAction($db,$user,$data);
+    if ($action==='courier-action') return isset($data['offline'])?
+        recordedCourierAction($db,$user,$data):courierAction($db,$user,$data);
+    if ($action==='courier-review-close') return closeCourierReview($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);

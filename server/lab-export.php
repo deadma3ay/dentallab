@@ -14,7 +14,7 @@ const LAB_EXPORT_TABLES = [
     'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_waybills','purchase_short_settlements',
     'logistics_requests','logistics_events','logistics_shipments','logistics_shipment_events','delivery_items',
     'sample_assignments','sample_items','sample_reviews',
-    'courier_route_versions','lab_routing_inputs','courier_shift_inputs','warranty_claims','warranty_handoff_items',
+    'courier_route_versions','courier_marks','lab_routing_inputs','courier_shift_inputs','warranty_claims','warranty_handoff_items',
     'messages','clinic_messages','cad_series','cad_item_sources',
 ];
 const LAB_EXPORT_ATTACHMENTS = [

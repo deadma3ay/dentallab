@@ -146,7 +146,7 @@ try {
             officeRoute($user,$method,$action);
             if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
                 'Раздел недоступен технику.',403);
-            if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
+            if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
                 'reconciliation','reconciliation-pdf','reconciliation-csv','correction-pdf','payment-transfer-targets',
                 'clinic-advances','advance-moves','advance-options','receipt-targets','notifications'],true),

@@ -7,6 +7,7 @@ import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 
 const descriptions={
+  courier_review:'Нужно сверить отметку курьера',
   fitting_planned:'Назначена примерка',fitting_moved:'Примерка перенесена',fitting_canceled:'Примерка отменена',
   fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
   fitting_feedback:'Получен результат примерки',fitting_received:'Примерка завершена',
@@ -39,6 +40,7 @@ const descriptions={
 }
 
 function target(row) {
+  if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
   if (row.target==='order') {
     const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':

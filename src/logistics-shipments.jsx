@@ -22,7 +22,7 @@ export function ShipmentChoices({ items }) {
   return <fieldset className="space-y-2 rounded-lg border p-3">
     <legend className="px-1 text-sm font-medium">Фактически переданные отправления</legend>
     {items.map(item=><Label key={item.id} className="flex items-start gap-2 whitespace-normal">
-      <Checkbox name="shipment_id" value={item.id} /><span>{shipmentRef(item)} · {item.contents}</span>
+      <Checkbox name="shipment_id" value={item.id} /><span>{shipmentRef(item)}{item.contents&&' · '+item.contents}</span>
     </Label>)}
   </fieldset>
 }
@@ -33,8 +33,9 @@ export function ShipmentList({ items,kind }) {
   const destination=kind==='pickup'?'Лаборатория':'Клиника'
   return <ul className="divide-y rounded-lg border px-3 text-sm" aria-label="Отправления">
     {items.map(item=><li key={item.id} className="py-2">
-      <span className="font-medium" title={item.id}>{shipmentRef(item)}</span> · {item.contents}
-      <small className="block text-muted-foreground">{{
+      <span className="font-medium" title={item.id}>{shipmentRef(item)}</span>{item.contents&&' · '+item.contents}
+      {item.waiting&&<span className="ml-1 text-amber-800">· Ожидает отправки</span>}
+      <small className="block text-muted-foreground">{item.waiting?'На сервере · ':''}{{
         origin:atOrigin,courier:item.holder_name?'У курьера · '+item.holder_name:'У курьера',
         received:'Принято · '+destination,unknown:'Местонахождение не было зафиксировано',
       }[item.state]}</small>

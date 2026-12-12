@@ -50,7 +50,13 @@ def browser_sign_in(context):
         assert session["user"]["id"] == driver["id"]
 
 
-action_key = "dental-courier:" + driver["id"] + ":action"
+action_key = "dental-courier:" + driver["id"] + ":pending:"
+def pending_rows(page):
+    return page.evaluate("""key => Object.keys(localStorage).filter(k=>k.startsWith(key))
+        .map(k=>JSON.parse(localStorage.getItem(k))).sort((a,b)=>a.sequence-b.sequence)""",action_key)
+
+def wait_empty(page):
+    page.wait_for_function("key=>!Object.keys(localStorage).some(k=>k.startsWith(key))",arg=action_key,timeout=20000)
 
 
 def pickup_notices():
@@ -58,7 +64,7 @@ def pickup_notices():
             if row["type"] == "logistics_picked_up" and row["reference_id"] == visit]
 
 
-with tempfile.TemporaryDirectory(prefix="dental-courier-") as profile, sync_playwright() as playwright:
+with tempfile.TemporaryDirectory(prefix="dental-courier-",ignore_cleanup_errors=True) as profile, sync_playwright() as playwright:
     context = playwright.chromium.launch_persistent_context(profile, **options)
     browser_sign_in(context)
     page = context.pages[0]
@@ -69,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="dental-courier-") as profile, sync_play
     sent = []
 
     def drop_committed_response(intercepted):
-        stored = page.evaluate("key => JSON.parse(localStorage.getItem(key))?.data", action_key)
+        stored = pending_rows(page)[0]
         response = intercepted.fetch()
         sent.append((response.status, intercepted.request.headers["x-request-id"], intercepted.request.post_data_json, stored))
         intercepted.abort("connectionreset")
@@ -77,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="dental-courier-") as profile, sync_play
     page.route("**/api.php?action=courier-action", drop_committed_response)
     page.get_by_role("button", name="Забрал", exact=True).click()
     expect(page.get_by_role("button", name="Повторить отправку отметки")).to_be_visible()
-    pending = page.evaluate("key => JSON.parse(localStorage.getItem(key))?.data", action_key)
+    pending = pending_rows(page)[0]
     assert pending and pending["data"]["id"] == visit
     first = owner.request("logistics-item", id=visit)
     assert first["status"] == "picked_up"
@@ -91,18 +97,19 @@ with tempfile.TemporaryDirectory(prefix="dental-courier-") as profile, sync_play
     page.goto(route, wait_until="domcontentloaded")
     expect(page.get_by_text("Сохранённый маршрут на", exact=False)).to_be_visible(timeout=15000)
     expect(page.get_by_text("QA отметка без ответа " + suffix, exact=False)).to_be_visible()
-    context.set_offline(False)
+    assert pending_rows(page)==[pending]
+    expect(page.get_by_text("Ожидает отправки",exact=False).first).to_be_visible()
+    expect(page.get_by_role("button",name="Забрал",exact=True)).to_have_count(0)
     browser_sign_in(context)
-    page.get_by_role("button", name="Подключиться").click()
-    retry = page.get_by_role("button", name="Повторить отправку отметки")
-    expect(retry).to_be_visible(timeout=12000)
-    with page.expect_response(lambda response: "action=courier-action" in response.url) as received:
-        retry.click()
-    response = received.value
-    assert response.ok and response.request.headers["x-request-id"] == pending["requestId"]
-    assert response.request.post_data_json == pending["data"]
-    expect(retry).to_have_count(0)
-    assert page.evaluate("key => localStorage.getItem(key)", action_key) is None
+    resent=[]
+    page.on("request",lambda req: resent.append(req.url) if "action=courier-action" in req.url else None)
+    with page.expect_response(lambda r:"action=courier-receipt" in r.url) as received:
+        context.set_offline(False)
+    response=received.value
+    assert response.ok and pending["requestId"] in response.url and response.json()["state"]=="received"
+    wait_empty(page)
+    assert not resent
+    expect(page.get_by_text("Подтверждено сервером · 1")).to_be_visible()
     context.close()
 
 replayed = owner.request("logistics-item", id=visit)
@@ -110,4 +117,4 @@ assert replayed["status"] == "picked_up" and replayed["events"] == first["events
 assert replayed["shipment_events"] == first["shipment_events"]
 assert [row["action"] for row in replayed["shipment_events"]] == ["collect"]
 assert pickup_notices() == notices
-print("OK: offline reopen, same handoff request after a lost response, one transfer and one notification")
+print("OK: offline reopen, original receipt found without another POST after a lost response, one transfer and one notification")

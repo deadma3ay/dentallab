@@ -272,6 +272,24 @@ export function LogisticsItem({ id, csrf, user }) {
       </CardContent>
     </Card>
     <ShipmentHistory rows={row.shipment_events} />
+    {row.courier_handoffs?.length>0&&<section className="panel" aria-label="Сверка передач курьера">
+      <h2 className="px-5 py-4 font-semibold">Сверка передач курьера</h2>
+      <Table>
+        <TableHeader><TableRow><TableHead>Отметка</TableHead><TableHead>Курьер</TableHead>
+          <TableHead>На устройстве</TableHead><TableHead>Получено сервером</TableHead><TableHead>Результат</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{row.courier_handoffs.map((mark,index)=><TableRow key={index}>
+          <TableCell className="max-w-72 whitespace-normal break-words">{mark.step==='collect'?'Забор':'Вручение'}
+            {mark.recipient&&' · '+mark.recipient}
+            <div className="text-xs text-muted-foreground">{mark.packages.map(pid=>pid.slice(0,8).toUpperCase()).join(', ')}</div>
+          </TableCell>
+          <TableCell>{mark.courier}<div className="text-xs text-muted-foreground">Версия рейса {mark.revision}</div></TableCell>
+          <TableCell>{date(mark.marked_at,true)}</TableCell><TableCell>{date(mark.received_at,true)}</TableCell>
+          <TableCell>{!mark.disputed?'Подтверждено':mark.closed_at?'Разбор закрыт':user.role==='owner'?
+            <a className="table-link" href="#/logistics/routes">На разборе</a>:'На разборе'}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </section>}
     <section className="panel" aria-label="История заявки"><Table>
       <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
       <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>

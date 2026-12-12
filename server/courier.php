@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/courier-marks.php';
 
 function courierAccount(PDO $db,string $lab,mixed $courier,bool $active=false): array {
     $account=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='courier'".
@@ -73,6 +74,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         if ($driver) unset($point['branch_id'],$point['clinic_id'],$point['point'],$point['service_minutes']);
     }
     $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
+    if ($driver) $result['synced_at']=(int)floor(microtime(true)*1000);
     if (!$driver) {
         $result['versions']=query($db,'SELECT revision,created_at FROM courier_route_versions
             WHERE lab_id=? AND courier_id=? AND visit_date=? ORDER BY revision DESC',$key)->fetchAll();

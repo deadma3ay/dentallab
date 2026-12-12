@@ -128,6 +128,17 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
         $record['shipments']=logisticsShipments($db,$lab,$record['id']);
+        if (canManageClinic($user)) {
+            $record['courier_handoffs']=query($db,"SELECT m.step,m.marked_at,m.received_at,m.revision,u.name AS courier,
+                m.details->>'recipient' AS recipient,m.details->'shipment_ids' AS packages,
+                m.conflict IS NOT NULL AS disputed,m.closed_at
+                FROM courier_marks m JOIN users u ON u.lab_id=m.lab_id AND u.id=m.courier_id
+                WHERE m.lab_id=? AND m.visit_id=? AND m.step IN ('collect','deliver') ORDER BY m.received_at DESC",
+                [$lab,$record['id']])->fetchAll();
+            foreach ($record['courier_handoffs'] as &$mark)
+                $mark['packages']=json_decode($mark['packages']??'[]',true,4,JSON_THROW_ON_ERROR);
+            unset($mark);
+        }
         if ($record['kind']==='pickup'&&!canManageClinic($user)) {
             $record['already_linked']=(bool)query($db,'SELECT 1 FROM sample_assignments WHERE lab_id=? AND request_id=? LIMIT 1',
                 [$lab,$record['id']])->fetchColumn();

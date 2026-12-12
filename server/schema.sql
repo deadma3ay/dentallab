@@ -1401,6 +1401,31 @@ CREATE TABLE IF NOT EXISTS courier_route_versions (
 );
 ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS courier_name text NOT NULL DEFAULT '';
 ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS forecast jsonb;
+CREATE TABLE IF NOT EXISTS courier_marks (
+    lab_id uuid NOT NULL,
+    courier_id uuid NOT NULL,
+    request_key uuid NOT NULL,
+    visit_id uuid NOT NULL,
+    visit_date date NOT NULL,
+    revision integer NOT NULL,
+    step text NOT NULL CHECK (step IN ('depart','arrive','deliver','collect','problem','delay')),
+    marked_at timestamptz NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    details jsonb NOT NULL,
+    conflict text,
+    closed_by uuid REFERENCES users(id),
+    closed_at timestamptz,
+    resolution text,
+    PRIMARY KEY (courier_id,request_key),
+    FOREIGN KEY (lab_id,visit_id) REFERENCES logistics_requests(lab_id,id),
+    FOREIGN KEY (lab_id,courier_id,visit_date,revision)
+        REFERENCES courier_route_versions(lab_id,courier_id,visit_date,revision),
+    CHECK ((closed_at IS NULL AND closed_by IS NULL AND resolution IS NULL)
+        OR (conflict IS NOT NULL AND closed_at IS NOT NULL AND closed_by IS NOT NULL AND resolution IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS courier_marks_review ON courier_marks(lab_id,received_at)
+    WHERE conflict IS NOT NULL AND closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS courier_marks_visit ON courier_marks(lab_id,visit_id,received_at);
 CREATE INDEX IF NOT EXISTS logistics_events_request_sequence ON logistics_events(lab_id,request_id,id);
 CREATE TABLE IF NOT EXISTS cad_series (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1,5 +1,6 @@
+import { lifetime } from './courier-queue'
+
 const routeKey = 'dental-courier-offline-route'
-const routeLifetime = 12 * 60 * 60 * 1000
 
 export function clearOfflineCourierRoute() {
   try { localStorage.removeItem(routeKey) } catch { /* Storage can be disabled. */ }
@@ -33,11 +34,21 @@ export async function saveOfflineCourierRoute(user, plan, signal) {
     changed()
   })
   signal.throwIfAborted()
-  const points = plan.points.map(({ id, route_position, route_stop_id, route_stop_from, route_stop_to, order_number,
-    kind, clinic, window_from, window_to, status, arrived_at, address, contact, comment, shipments, eta_seconds }) =>
-    ({ id, route_position, route_stop_id, route_stop_from, route_stop_to, order_number, kind, clinic, window_from, window_to,
-      status, arrived_at, address, contact, comment, shipments, eta_seconds }))
-  const entry = { userId: user.id, plan: { date: plan.date, points }, expiresAt: Date.now() + routeLifetime }
-  localStorage.setItem(routeKey, JSON.stringify(entry))
+  return refreshOfflineRoute(user,plan)
+}
+
+// Keep the day's address book and package codes, never a free-form order
+// comment, case information, shipment contents or recipient names.
+export function refreshOfflineRoute(user,plan,until=Date.now()+lifetime) {
+  const points=plan.points.map(({id,route_position,route_stop_id,route_stop_from,route_stop_to,order_number,
+    kind,clinic,window_from,window_to,status,arrived_at,address,contact,shipments,eta_seconds,
+    actions,fitting_id,strict_handoff,receipt_required})=>({
+    id,route_position,route_stop_id,route_stop_from,route_stop_to,order_number,kind,clinic,window_from,window_to,
+    status,arrived_at,address,contact,eta_seconds,actions,fitting_id,strict_handoff,receipt_required,
+    shipments:shipments.map(({id,number,state})=>({id,number,state})),
+  }))
+  const entry={userId:user.id,plan:{date:plan.date,points,published:plan.published,synced_at:plan.synced_at},
+    expiresAt:Math.min(until,plan.synced_at+lifetime)}
+  localStorage.setItem(routeKey,JSON.stringify(entry))
   return entry
 }

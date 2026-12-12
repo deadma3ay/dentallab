@@ -3,7 +3,9 @@ import { ArrowDown, ArrowUp, Download, ExternalLink, Phone, RefreshCw } from 'lu
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, useMutation, useQuery } from './api'
-import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute } from './courier-offline'
+import { enqueueMark, localPoints, observeMarks, pendingMarks, removeMark, sendPending, writeMark } from './courier-queue'
+import { CourierReviews } from './courier-reviews'
+import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute, refreshOfflineRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 import { routeEta, RoutingInputs } from './routing-inputs'
@@ -57,6 +59,7 @@ export function CourierPlanner({ csrf }) {
     <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
     <Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>
   </Heading>
+    <CourierReviews csrf={csrf} />
     <Result state={people}>{staff=>staff.length?<>
       <div className="mb-4 grid max-w-xl gap-3 sm:grid-cols-2 no-print">
         <Choice label="Курьер" value={courier||'all'} onValueChange={value=>setCourier(value==='all'?'':value)}
@@ -156,86 +159,148 @@ function PlannerRows({ plan,csrf,refresh }) {
 }
 
 const storagePrefix=user=>'dental-courier:'+user.id+':'
-function readLocal(key, storage='sessionStorage') {
+function migratePreviousMark(id) {
+  const key=storagePrefix({id})+'action'
   try {
-    const saved=JSON.parse(window[storage].getItem(key))
-    if (saved&&Date.now()-saved.savedAt<12*60*60*1000) return saved.data
-    if (saved) window[storage].removeItem(key)
-  } catch { /* The route still works when storage is disabled. */ }
-  return null
+    for (const storage of [localStorage,sessionStorage]) {
+      const row=JSON.parse(storage.getItem(key))
+      if (row?.data?.requestId&&row.data.data?.id) {
+        writeMark(id,{...row.data,sequence:row.savedAt})
+        storage.removeItem(key)
+      }
+    }
+  } catch { /* Leave an unreadable or unsaved entry intact. */ }
 }
-function writeLocal(key,data,storage='sessionStorage') {
-  try {
-    if (data) window[storage].setItem(key,JSON.stringify({data,savedAt:Date.now()}))
-    else window[storage].removeItem(key)
-  } catch { /* The route still works when storage is disabled. */ }
-}
-function storeCourierAction(scope,request) {
-  const key=scope+'action'
-  writeLocal(key,request)
-  writeLocal(key,['collect','deliver'].includes(request?.data.step)?request:null,'localStorage')
-}
+
 export function clearCourierStorage(user) {
-  const prefix=storagePrefix(user)
-  writeLocal(prefix+'route',null)
-  storeCourierAction(prefix,null)
+  // Clear the visible plan. Unconfirmed records remain isolated by courier
+  // account and cannot be submitted from the next login's workspace.
+  migratePreviousMark(user.id)
+  try { sessionStorage.removeItem(storagePrefix(user)+'route') } catch { /* storage disabled */ }
   clearOfflineCourierRoute()
+}
+
+function useCourierQueue(id,csrf,refresh) {
+  const [rows,setRows]=useState(()=>pendingMarks(id))
+  const [busy,setBusy]=useState(false)
+  const [message,setMessage]=useState('')
+  const [problem,setProblem]=useState('')
+  const lock=useRef(false)
+  const refreshRef=useRef(refresh)
+  refreshRef.current=refresh
+  async function send(freshKey) {
+    if (lock.current||!csrf||!navigator.onLine||!pendingMarks(id).some(r=>!r.blocked)) return
+    lock.current=true
+    setBusy(true);setProblem('')
+    try {
+      const {received,reviews,problem}=await sendPending(id,csrf,api,freshKey)
+      if (received||reviews) {
+        setMessage([received?'Подтверждено сервером · '+received:'',reviews?'Передано владельцу на разбор · '+reviews:''].filter(Boolean).join('. '))
+        refreshRef.current()
+      }
+      setProblem(problem)
+    } catch (e) {setProblem(e.message)}
+    finally {lock.current=false;setBusy(false)}
+  }
+  useEffect(()=>{
+    migratePreviousMark(id)
+    const stop=observeMarks(id,setRows)
+    const online=()=>{if (csrf) send();refreshRef.current()}
+    window.addEventListener('online',online)
+    if (csrf) send()
+    return ()=>{stop();window.removeEventListener('online',online)}
+  },[id,csrf])
+  function submit(plan,data) {
+    if (lock.current) return
+    setMessage('');setProblem('')
+    try {
+      const row=enqueueMark(id,plan,data)
+      send(row.requestId)
+    } catch(e) {setProblem(e.message)}
+  }
+  const blocked=rows.filter(r=>r.blocked)
+  const banner=<div className="mb-3 space-y-2 text-sm" aria-live="polite">
+    {message&&<p role="status">{message}</p>}
+    <Problem>{problem}</Problem>
+    {rows.length>blocked.length&&<div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+      <span>{busy?'Сверка с сервером':'Ожидает отправки'} · {rows.length-blocked.length}</span>
+      {csrf&&!busy&&<Button variant="outline" size="sm" onClick={()=>send()}>Повторить отправку отметки</Button>}
+    </div>}
+    {blocked.map(row=><div key={row.requestId} className="space-y-2 rounded-lg border p-3">
+      <strong>Нужна сверка · {steps[row.data.step]} · {row.data.id.slice(0,8)}</strong>
+      <p>{row.blocked}</p>
+      {csrf&&<Button variant="outline" size="sm" onClick={()=>{
+        if (window.confirm('Фактическая передача уже сверена с лабораторией? Удалится только местная запись.'))
+          removeMark(id,row.requestId)
+      }}>Сверено с лабораторией</Button>}
+    </div>)}
+  </div>
+  return {rows,busy,banner,submit}
+}
+
+function SavedAt({entry}) {
+  return <p className="mb-3 text-sm text-muted-foreground">Сохранённый маршрут на {date(entry.plan.date)}
+    {entry.plan.published&&<> · версия {entry.plan.published.revision} · обновлён {date(new Date(entry.plan.synced_at).toISOString(),true)}</>}</p>
 }
 
 export function OfflineCourierWorkspace({ entry, reconnect }) {
   const [expired,setExpired]=useState(false)
+  const queue=useCourierQueue(entry.userId,null,reconnect)
   useEffect(()=>{
     const timer=setTimeout(()=>{clearOfflineCourierRoute();setExpired(true)},Math.max(0,entry.expiresAt-Date.now()))
     return ()=>clearTimeout(timer)
   },[entry.expiresAt])
   return <main className="workspace-content mx-auto">
     <Heading title="Мой маршрут"><Button variant="outline" onClick={reconnect}><RefreshCw />Подключиться</Button></Heading>
+    {queue.banner}
     {expired?<p role="status">Срок хранения маршрута истёк. Подключитесь к сети.</p>:<>
-      <p role="status" className="mb-4 text-sm text-muted-foreground">
-        Сохранённый маршрут на {date(entry.plan.date)}. Для отметок по визитам подключитесь к сети.
-      </p>
-      <CourierStopList points={entry.plan.points} readOnly />
+      <SavedAt entry={entry} />
+      <p className="mb-4 text-sm">Без сети. Очередь останется на устройстве до сверки с лабораторией.</p>
+      <CourierStopList points={localPoints(entry.plan,queue.rows)} readOnly={!entry.plan.synced_at}
+        submit={data=>queue.submit(entry.plan,data)} />
     </>}
   </main>
 }
 
 export function CourierWorkspace({ user,csrf,initialDay }) {
-  const [day,setDay]=useState(()=>initialDay||today())
-  const scope=storagePrefix(user)
-  const [cached,setCached]=useState(()=>readLocal(scope+'route'))
-  const [retry,setRetry]=useState(()=>readLocal(scope+'action','localStorage')??readLocal(scope+'action'))
-  const [busy,setBusy]=useState(false)
-  const [problem,setProblem]=useState('')
   const [offlineEntry,setOfflineEntry]=useState(readOfflineCourierRoute)
+  const [day,setDay]=useState(()=>initialDay||offlineEntry?.plan.date||today())
+  const [cached,setCached]=useState(()=>offlineEntry?.plan)
   const [savingOffline,setSavingOffline]=useState(false)
   const [offlineMessage,setOfflineMessage]=useState('')
   const offlineSave=useRef(null)
-  useEffect(()=>()=>offlineSave.current?.abort(),[])
   const result=useQuery('courier-route',{date:day||today()})
+  const queue=useCourierQueue(user.id,csrf,result.refresh)
+  useEffect(()=>()=>offlineSave.current?.abort(),[])
   useEffect(()=>{
     if (result.expired||result.status===403) {
       offlineSave.current?.abort()
-      writeLocal(scope+'route',null)
       clearOfflineCourierRoute()
-      if (result.status===403) {
-        storeCourierAction(scope,null)
-        setRetry(null)
-      }
       setCached(null);setOfflineEntry(null)
     } else if (result.data) {
-      writeLocal(scope+'route',result.data)
-      setCached(result.data)
+      const plan=result.data
+      setCached(plan)
+      const saved=readOfflineCourierRoute()
+      if (saved?.userId===user.id&&plan.date===saved.plan.date) {
+        if (!plan.published||!plan.points.length) {
+          clearOfflineCourierRoute();setOfflineEntry(null);setOfflineMessage('')
+        } else {
+          try {setOfflineEntry(refreshOfflineRoute(user,plan,saved.expiresAt))}
+          catch {setOfflineMessage('Не удалось обновить сохранённую копию маршрута.')}
+        }
+      }
     }
-  },[result.data,result.expired,result.status,scope])
+  },[result.data,result.expired,result.status,user.id])
   useEffect(()=>{
-    if (result.data?.date===offlineEntry?.plan.date && result.data &&
-      (!result.data.published || result.data.points.length===0)) {
-      clearOfflineCourierRoute()
-      setOfflineEntry(null)
-      setOfflineMessage('')
-    }
-  },[result.data,offlineEntry])
-  const plan=!(result.expired||result.status===403)&&[result.data,cached].find(item=>item?.date===day)
+    if (!offlineEntry) return
+    const timeout=setTimeout(()=>{
+      if (!readOfflineCourierRoute()) {
+        setOfflineEntry(null);setOfflineMessage('Срок хранения копии истёк. Сохраните маршрут заново.')
+      }
+    },Math.max(0,offlineEntry.expiresAt-Date.now()))
+    return ()=>clearTimeout(timeout)
+  },[offlineEntry])
+  const plan=!(result.expired||result.status===403)&&[result.data,cached,offlineEntry?.plan].find(item=>item?.date===day)
   async function saveOffline() {
     const controller=new AbortController()
     offlineSave.current=controller
@@ -246,42 +311,22 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     } catch (failure) { if (!controller.signal.aborted) setOfflineMessage(failure.message) }
     finally { setSavingOffline(false) }
   }
-  async function submit(data,requestId=crypto.randomUUID()) {
-    const request={data,requestId}
-    storeCourierAction(scope,request)
-    setRetry(request)
-    setBusy(true);setProblem('')
-    try {
-      await api('courier-action',{}, {data,csrf,requestId})
-      storeCourierAction(scope,null);setRetry(null);result.refresh()
-    } catch (failure) {
-      if (!failure.status||failure.status===401||failure.status===429||failure.status>=500) {
-        setProblem('Отметка не подтверждена сервером. Повторите отправку после восстановления связи.')
-      } else {
-        storeCourierAction(scope,null);setRetry(null);setProblem(failure.message)
-      }
-    } finally { setBusy(false) }
-  }
+  const available=result.data?.date===day&&result.data.published&&result.data.points.length>0
   return <><Heading title="Мой маршрут">
     <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
-    {result.data?.date===day&&result.data.published&&result.data.points.length>0&&<Button asChild variant="outline">
-      <a href={routeSheet(result.data)}><Download />PDF маршрута</a></Button>}
-    {result.data?.date===day&&result.data.published&&result.data.points.length>0&&
-      <Button variant="outline" disabled={savingOffline} onClick={saveOffline}>Сохранить для работы без сети</Button>}
+    {available&&<Button asChild variant="outline"><a href={routeSheet(result.data)}><Download />PDF маршрута</a></Button>}
+    {available&&<Button variant="outline" disabled={savingOffline} onClick={saveOffline}>Сохранить для работы без сети</Button>}
     {offlineEntry&&<Button variant="ghost" disabled={savingOffline} onClick={()=>{
       clearOfflineCourierRoute();setOfflineEntry(null);setOfflineMessage('Сохранённый маршрут удалён.')
     }}>Удалить сохранённый маршрут</Button>}
   </Heading>
     {offlineMessage&&<p role="status" className="mb-3 text-sm text-muted-foreground">{offlineMessage}</p>}
     <div className="mb-4 max-w-xs no-print"><Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} /></div>
+    {offlineEntry?.plan.date===day&&<SavedAt entry={offlineEntry}/>}
     {result.error&&plan&&<p role="status" className="mb-3 text-sm text-muted-foreground">Показан последний сохранённый маршрут.</p>}
-    <Problem>{problem}</Problem>
-    {retry&&!busy&&<div className="mb-3 space-y-2">
-      {!problem&&<p role="status" className="text-sm text-muted-foreground">Осталась неподтверждённая отметка по визиту.</p>}
-      <Button onClick={()=>submit(retry.data,retry.requestId)}>Повторить отправку отметки</Button>
-    </div>}
-    {plan?<CourierStopList points={plan.points} disabled={busy||Boolean(retry)} submit={submit} />:
-      <Result state={result}>{()=>null}</Result>}
+    {queue.banner}
+    {plan?<CourierStopList points={localPoints(plan,queue.rows)} disabled={queue.busy||result.loading}
+      submit={data=>queue.submit(plan,data)} />:<Result state={result}>{()=>null}</Result>}
   </>
 }
 
@@ -300,7 +345,7 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
     <CardHeader><CardTitle>{index+1}. {visitTitle(first)} · {first.clinic}</CardTitle></CardHeader>
     <CardContent><CourierPoint point={first} disabled={disabled} submit={submit} readOnly={readOnly} /></CardContent>
   </Card>
-  const mark=!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions.includes(step))]).find(([,point])=>point)
+  const mark=!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions?.includes(step))]).find(([,point])=>point)
   return <Card className="shadow-none">
     <CardHeader>
       <CardTitle>{index+1}. Совмещённый визит · {first.clinic}</CardTitle>
@@ -332,16 +377,18 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
   const actions=(point.actions??[]).filter(step=>!grouped||!['depart','arrive'].includes(step))
   const payload={id:point.id,route_stop_id:point.route_stop_id??null}
-  const candidates=(point.shipments??[]).filter(item=>point.kind==='pickup'
-    ?['origin','unknown'].includes(item.state):item.state==='courier')
+  const candidates=(point.shipments??[]).filter(item=>!item.waiting&&(point.kind==='pickup'
+    ?['origin','unknown'].includes(item.state):item.state==='courier'||item.localDispatch))
   function perform(step) {
     if (step==='problem') setExplaining(true)
     else if (step==='delay') setDelaying(true)
     else if (['collect','deliver'].includes(step)&&(point.receipt_required||(point.shipments?.length??0)>1)) setHandoff(step)
+    else if (['collect','deliver'].includes(step)) submit({...payload,step,shipment_ids:candidates.map(item=>item.id)})
     else submit({...payload,step})
   }
   return <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">{visitTime(point)} · {pointStatus(point)}</p>
+      <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.pending?.length?'На сервере · ':''}{pointStatus(point)}</p>
+      {point.pending?.length>0&&<p className="text-sm font-medium text-amber-800">Ожидает отправки · {point.pending.map(step=>steps[step]).join(' → ')}</p>}
       {!grouped&&point.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(point.eta_seconds)}</p>}
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
       <ShipmentList items={point.shipments} kind={point.kind} />
@@ -366,7 +413,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       }}>
         <ShipmentChoices items={candidates} />
         {point.receipt_required&&<Field name="recipient" label="Получатель" maxLength={140} required />}
-        <Button size="sm" type="submit" disabled={disabled}>Подтвердить передачу</Button>
+        <Button size="sm" type="submit" disabled={disabled||candidates.length===0}>Подтвердить передачу</Button>
       </form>}
       {explaining&&actions.includes('problem')&&<form className="space-y-2" onSubmit={event=>{
         event.preventDefault()
