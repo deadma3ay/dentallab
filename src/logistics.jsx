@@ -72,8 +72,8 @@ export function Logistics({ user, params, csrf, inline=false }) {
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
       {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
-      {user.role==='clinic'&&<PickupBots csrf={csrf} />}
-      <Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>
+      {user.role==='clinic'&&!user.clinic_doctor_id&&<PickupBots csrf={csrf} />}
+      {(!user.clinic_doctor_id||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
     <section className={inline?'':'panel'} aria-label="Логистические заявки">

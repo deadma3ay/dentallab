@@ -67,6 +67,10 @@ function streamChatPhoto(PDO $db,array $user,array $params): never {
         $filter=' AND COALESCE(o.clinic_id,c.clinic_id)=?';
         $scope[]=$user['clinic_id'];
     }
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        $filter.=' AND o.doctor_id=?';
+        $scope[]=$doctor;
+    }
     $photo=query($db,"SELECT p.jpeg_base64 FROM chat_photos p
         LEFT JOIN messages m ON m.lab_id=p.lab_id AND m.id=p.order_message_id
         LEFT JOIN orders o ON o.lab_id=m.lab_id AND o.id=m.order_id

@@ -141,6 +141,14 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['invoice_id']=$invoice['id'];
             $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
         }
+        if ($order['invoice_id']??false) {
+            $doctor=$user['clinic_doctor_id']??null;
+            if ($doctor&&!query($db,'SELECT 1 FROM documents d WHERE d.lab_id=? AND d.id=? AND '.doctorDocumentVisibility(),
+                [$lab,$order['invoice_id'],$doctor])->fetchColumn()) {
+                unset($order['invoice_id'],$order['invoice_breakdown'],$order['invoice_adjustment']);
+                $order['invoice_total']=false;
+            }
+        }
         if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
         $positions=$order['items'];
         if ($order['planned_production']) {
@@ -193,7 +201,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return $order;
     }
     if ($action === 'document') {
-        $doc = query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,id($params['id'] ?? null)])->fetch();
+        $scope=[$lab,id($params['id']??null)];
+        $doctor=$user['clinic_doctor_id']??null;
+        if ($doctor) $scope[]=$doctor;
+        $doc = query($db,'SELECT d.* FROM documents d WHERE d.lab_id=? AND d.id=?'.
+            ($doctor?' AND '.doctorDocumentVisibility():''),$scope)->fetch();
         $accountant=$user['role']==='accountant';
         requireValue((bool)$doc&&(!$accountant||$doc['kind']==='invoice'),'Документ не найден.',404);
         $order=visibleOrder($db,$user,$doc['order_id']);
@@ -218,7 +230,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $doc['refundable']=max(0,min($netReceived,$appliedCash));
             $doc['transferable']=max(0,min($appliedCash,$doc['applied_paid']-($doc['effective_total']??$doc['total'])));
         }
-        $doc['related'] = $accountant?[]:relatedDocuments($db,$doc);
+        if ($doctor) unset($doc['payment_transfers']);
+        $doc['related'] = $accountant?[]:relatedDocuments($db,$doc,$doctor);
         if ($accountant) {
             unset($doc['snapshot']['doctor']);
             foreach (array_keys($doc['snapshot']['orders']??[]) as $index) {
@@ -256,15 +269,22 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'order-documents') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
-        return query($db,"SELECT id,kind,number FROM documents WHERE lab_id=? AND
+        $scope=[$lab,$order['id'],documentBillingAnchor($db,$lab,$order['id'])];
+        $doctor=$user['clinic_doctor_id']??null;
+        if ($doctor) $scope[]=$doctor;
+        return query($db,"SELECT id,kind,number FROM documents d WHERE lab_id=? AND
             ((kind='work_order' AND order_id=?) OR (kind<>'work_order' AND order_id=?))
-            ORDER BY created_at DESC",[$lab,$order['id'],documentBillingAnchor($db,$lab,$order['id'])])->fetchAll();
+            ".($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY created_at DESC',$scope)->fetchAll();
     }
     $scope = $clinic ? [$lab,$clinic] : [$lab];
     $filter = $clinic ? ' AND o.clinic_id=?' : '';
     if (in_array($action,['orders','documents','inbox'],true)&&($params['clinic']??'')!=='') {
         $scope=clinicScope($db,$user,$params['clinic']);
         $filter=' AND o.clinic_id=?';
+    }
+    if ($assigned=$user['clinic_doctor_id']??null) {
+        $filter.=' AND '.($action==='documents'?doctorDocumentVisibility():'o.doctor_id=?');
+        $scope[]=$assigned;
     }
     if ($action === 'inbox') {
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic,CASE WHEN m.body='' THEN 'Фото' ELSE m.body END AS body,
@@ -283,6 +303,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
         $doctorId=id($params['doctor_id']);
+        requireValue(!$assigned||$assigned===$doctorId,'Врач не найден.',404);
         $doctor=query($db,'SELECT name FROM clinic_doctors WHERE lab_id=? AND id=?'
             .($clinic?' AND clinic_id=?':''),$clinic?[$lab,$doctorId,$clinic]:[$lab,$doctorId])->fetchColumn();
         requireValue(is_string($doctor),'Врач не найден.',404);
@@ -504,7 +525,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
         'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
-    if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke'],true))
+    if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke','clinic-workspace-profile'],true))
         return writeClinicMembership($db,$user,$action,$data);
     if ($action === 'clinic') {
         return saveParty($db,$user,'clinic',$data);
@@ -514,7 +535,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $clinic = id($data['id'] ?? null);
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
             'Клиника не найдена.',404);
-        return ['token'=>newToken($db,$lab,$clinic)];
+        $doctor=clinicDoctorAccess($db,[$lab,$clinic],$data['clinic_doctor_id']??null);
+        return ['token'=>newToken($db,$lab,$clinic,null,$doctor)];
     }
     if ($action === 'settings') {
         saveParty($db,$user,'lab',$data);
@@ -675,6 +697,10 @@ function createOrder(PDO $db, array $user, array $data): array {
     $source = text($data,'source','Источник',20,true);
     requireValue(!$pickup||$source==='physical','Создайте физический заказ из заявки на забор.',409);
     $branch=$pickup?$pickup['branch']:selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
+    if ($assigned=$user['clinic_doctor_id']??null) {
+        requireValue(($data['doctor_id']??'')===''||$data['doctor_id']===$assigned,'Заказ можно создать только для себя.',403);
+        $data['doctor_id']=$assigned;
+    }
     [$doctorId,$doctor]=orderDoctor($db,$lab,$clinic,$data);
     $priority = text($data,'priority','Приоритет',20,true);
     requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),

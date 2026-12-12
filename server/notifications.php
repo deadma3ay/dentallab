@@ -38,24 +38,37 @@ function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
         WHERE o.lab_id=? AND o.id=? ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$lab,$order]);
 }
 
-function notificationsFilter(): string {
-    return "WHERE lab_id=? AND user_id=? AND deliver_at<=now() AND (
+function notificationsFilter(array $user): array {
+    $where="WHERE lab_id=? AND user_id=? AND deliver_at<=now() AND (
         type NOT IN ('due','overdue') OR EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
             AND o.id=notifications.reference_id AND o.status IN ('new','waiting','accepted','modeling','production','quality'))
             AND (type<>'due' OR NOT EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
                 AND o.id=notifications.reference_id AND o.due_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)))";
+    $scope=[$user['lab_id'],$user['id']];
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        $where.=" AND (
+            target='support'
+            OR (target='order' AND EXISTS (SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
+                AND o.id=notifications.reference_id AND o.doctor_id=?))
+            OR (target='document' AND EXISTS (SELECT 1 FROM documents d WHERE d.lab_id=notifications.lab_id
+                AND d.id=notifications.reference_id AND ".doctorDocumentVisibility()."))
+            OR (target='logistics' AND EXISTS (SELECT 1 FROM logistics_requests r
+                JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=notifications.lab_id
+                AND r.id=notifications.reference_id AND o.doctor_id=?)))";
+        array_push($scope,$doctor,$doctor,$doctor);
+    }
+    return [$where,$scope];
 }
 
 function readNotifications(PDO $db,array $user,array $params): array {
-    $scope=[$user['lab_id'],$user['id']];
-    $where=notificationsFilter();
+    [$where,$scope]=notificationsFilter($user);
     $unread=(int)query($db,"SELECT count(*) FROM notifications $where AND read_at IS NULL",$scope)->fetchColumn();
     if (($params['summary']??'')==='1') return ['unread'=>$unread];
     if (($params['unread']??'')==='1') $where.=' AND read_at IS NULL';
     $page=min(10000,max(1,(int)($params['page']??1)));
     $offset=($page-1)*25;
     return ['unread'=>$unread,'total'=>(int)query($db,"SELECT count(*) FROM notifications $where",$scope)->fetchColumn(),
-        'messages'=>query($db,'SELECT notify_messages FROM users WHERE lab_id=? AND id=?',$scope)->fetchColumn(),
+        'messages'=>query($db,'SELECT notify_messages FROM users WHERE lab_id=? AND id=?',[$user['lab_id'],$user['id']])->fetchColumn(),
         'rows'=>query($db,"SELECT id,type,target,reference_id,route_date,read_at,deliver_at,
             CASE target
                 WHEN 'order' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
@@ -72,16 +85,17 @@ function readNotifications(PDO $db,array $user,array $params): array {
 }
 
 function writeNotifications(PDO $db,array $user,string $action,array $data): array {
-    $scope=[$user['lab_id'],$user['id']];
+    [$where,$scope]=notificationsFilter($user);
     if ($action==='notification-settings') {
         requireValue(is_bool($data['messages']??null),'Укажите, нужны ли уведомления о сообщениях.');
-        query($db,'UPDATE users SET notify_messages=? WHERE lab_id=? AND id=?',[$data['messages']?'true':'false',...$scope]);
+        query($db,'UPDATE users SET notify_messages=? WHERE lab_id=? AND id=?',
+            [$data['messages']?'true':'false',$user['lab_id'],$user['id']]);
     } elseif ($action==='notification-read') {
-        $changed=query($db,'UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE lab_id=? AND user_id=? AND id=?
-            AND deliver_at<=now() RETURNING id',[...$scope,id($data['id']??null)])->fetchColumn();
+        $changed=query($db,'UPDATE notifications SET read_at=COALESCE(read_at,now()) '.$where.' AND id=? RETURNING id',
+            [...$scope,id($data['id']??null)])->fetchColumn();
         requireValue((bool)$changed,'Уведомление не найдено.',404);
     } else {
-        query($db,'UPDATE notifications SET read_at=now() '.notificationsFilter().' AND read_at IS NULL',$scope);
+        query($db,'UPDATE notifications SET read_at=now() '.$where.' AND read_at IS NULL',$scope);
     }
     return ['ok'=>true];
 }

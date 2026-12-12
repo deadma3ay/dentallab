@@ -12,6 +12,7 @@ def main():
         fixture = json.load(file)
     buyer = sign_in(fixture["clinic_email"], fixture["password"])
     primary = buyer.session()
+    existing_workspaces = {row["id"] for row in buyer.request("session")["workspaces"]}
     primary_order = fixture["order_id"]
     buyer.request("order", id=primary_order)
     other_owner = Client()
@@ -43,7 +44,7 @@ def main():
     member = buyer.session()
     assert member["lab_id"] == peer_lab["lab_id"] and member["clinic_id"] == allowed and member["email"] == primary["email"]
     assert member["id"] != primary["id"]
-    assert {row["id"] for row in buyer.request("session")["workspaces"]} == {primary["id"], member["id"]}
+    assert {row["id"] for row in buyer.request("session")["workspaces"]} == existing_workspaces | {member["id"]}
     buyer.request("workspace-accept", dict(token=invited), expect=404)
     buyer.request("order", id=second_order)
     buyer.request("order", id=neighboring_order, expect=404)

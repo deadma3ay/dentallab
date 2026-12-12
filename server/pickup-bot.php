@@ -49,7 +49,8 @@ function pickupBotWorkspaces(PDO $db,string $root): array {
         FROM users member JOIN users account ON account.id=COALESCE(member.login_user_id,member.id)
         JOIN labs l ON l.id=member.lab_id JOIN clinics c ON c.lab_id=member.lab_id AND c.id=member.clinic_id
         WHERE account.id=? AND account.role='clinic' AND account.disabled_at IS NULL
-            AND member.role='clinic' AND member.disabled_at IS NULL ORDER BY l.name,c.name,member.id",[$root])->fetchAll();
+            AND member.role='clinic' AND member.disabled_at IS NULL AND member.clinic_doctor_id IS NULL
+        ORDER BY l.name,c.name,member.id",[$root])->fetchAll();
 }
 
 function pickupBotLink(PDO $db,string $channel,string $external,string $code): string {

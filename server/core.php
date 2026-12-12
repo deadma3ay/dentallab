@@ -91,13 +91,13 @@ function optionalDigits(array $data,string $key,string $label,array $lengths): s
 function account(PDO $db,bool $refresh=false): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
-    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name,
+    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,l.name AS lab_name,
         EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
         FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL AND u.disabled_at IS NULL AND u.auth_revision=?',
         [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);
     if (isset($_SESSION['workspace'])&&$_SESSION['workspace']!==$user['id']) {
-        $member=query($db,"SELECT u.id,u.lab_id,u.clinic_id,l.name AS lab_name FROM users u
+        $member=query($db,"SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,l.name AS lab_name FROM users u
             JOIN labs l ON l.id=u.lab_id WHERE u.id=? AND u.login_user_id=? AND u.role='clinic' AND u.disabled_at IS NULL",
             [$_SESSION['workspace'],$userId])->fetch();
         if ($member&&$user['role']==='clinic') {
@@ -152,7 +152,7 @@ function access(PDO $db, string $action, array $data): array {
     try {
         $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
             AND expires_at>now() AND (COALESCE(staff_email,accountant_email) IS NULL OR COALESCE(staff_email,accountant_email)=?)
-            RETURNING lab_id,clinic_id,technician,courier,accountant_email,staff_role', [hash('sha256',$token),$email])->fetch();
+            RETURNING lab_id,clinic_id,clinic_doctor_id,technician,courier,accountant_email,staff_role', [hash('sha256',$token),$email])->fetch();
         requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
         $lab = $invite['lab_id'];
         if ($lab === null) {
@@ -166,9 +166,9 @@ function access(PDO $db, string $action, array $data): array {
             $invite['clinic_id']!==null=>'clinic',
             default=>'owner',
         };
-        $user = query($db, 'INSERT INTO users(lab_id,clinic_id,role,name,email,password_hash)
-            VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',
-            [$lab,$invite['clinic_id'],$role,$name,$email,$hash])->fetchColumn();
+        $user = query($db, 'INSERT INTO users(lab_id,clinic_id,role,name,email,password_hash,clinic_doctor_id)
+            VALUES (?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',
+            [$lab,$invite['clinic_id'],$role,$name,$email,$hash,$invite['clinic_doctor_id']])->fetchColumn();
         requireValue(is_string($user), 'Этот адрес уже используется.', 409);
         $db->commit();
     } catch (Throwable $e) {
@@ -215,14 +215,18 @@ function visibleOrder(PDO $db, array $user, mixed $orderId): array {
         $sql .= ' AND o.clinic_id=?';
         $params[] = $user['clinic_id'];
     }
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        $sql .= ' AND o.doctor_id=?';
+        $params[]=$doctor;
+    }
     $order = query($db,$sql,$params)->fetch();
     requireValue((bool)$order, 'Заказ не найден.', 404);
     return $order;
 }
 
-function newToken(PDO $db, ?string $lab = null, ?string $clinic = null, ?string $staff = null): string {
+function newToken(PDO $db, ?string $lab = null, ?string $clinic = null, ?string $staff = null, ?string $doctor = null): string {
     $token = bin2hex(random_bytes(24));
-    query($db, 'INSERT INTO invitations(token_hash,lab_id,clinic_id,technician,courier) VALUES (?,?,?,?,?)',
-        [hash('sha256',$token),$lab,$clinic,$staff==='technician'?'true':'false',$staff==='courier'?'true':'false']);
+    query($db, 'INSERT INTO invitations(token_hash,lab_id,clinic_id,technician,courier,clinic_doctor_id) VALUES (?,?,?,?,?,?)',
+        [hash('sha256',$token),$lab,$clinic,$staff==='technician'?'true':'false',$staff==='courier'?'true':'false',$doctor]);
     return $token;
 }

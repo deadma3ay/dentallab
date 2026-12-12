@@ -45,7 +45,7 @@ function documentBillingAnchor(PDO $db,string $lab,string $order): string {
     return query($db,'SELECT anchor_order_id FROM period_invoice_orders WHERE lab_id=? AND order_id=?',[$lab,$order])->fetchColumn()?:$order;
 }
 
-function relatedDocuments(PDO $db,array $doc): array {
+function relatedDocuments(PDO $db,array $doc,?string $doctor=null): array {
     $lab=$doc['lab_id'];
     $anchor=documentBillingAnchor($db,$lab,$doc['order_id']);
     $scope=[$lab,$doc['id'],$anchor];
@@ -55,6 +55,8 @@ function relatedDocuments(PDO $db,array $doc): array {
             WHERE p.lab_id=d.lab_id AND p.order_id=d.order_id AND p.anchor_order_id=?)))";
         array_push($scope,$anchor,$anchor);
     }
+    if ($doctor) $scope[]=$doctor;
     return query($db,"SELECT d.id,d.kind,d.number,d.created_at,d.issued_on,d.total FROM documents d
-        WHERE d.lab_id=? AND d.id<>? AND ((d.kind<>'work_order' AND d.order_id=?) $extra) ORDER BY d.kind DESC,d.number",$scope)->fetchAll();
+        WHERE d.lab_id=? AND d.id<>? AND ((d.kind<>'work_order' AND d.order_id=?) $extra)".
+        ($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY d.kind DESC,d.number',$scope)->fetchAll();
 }

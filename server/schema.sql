@@ -839,6 +839,20 @@ DO $$ BEGIN
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS orders_doctor ON orders(lab_id,doctor_id) WHERE doctor_id IS NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS clinic_doctor_id uuid;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS clinic_doctor_id uuid;
+ALTER TABLE clinic_workspace_invitations ADD COLUMN IF NOT EXISTS clinic_doctor_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='users'::regclass AND conname='users_clinic_doctor') THEN
+        ALTER TABLE users ADD CONSTRAINT users_clinic_doctor FOREIGN KEY (lab_id,clinic_id,clinic_doctor_id)
+            REFERENCES clinic_doctors(lab_id,clinic_id,id);
+        ALTER TABLE users ADD CONSTRAINT users_doctor_has_clinic CHECK (clinic_doctor_id IS NULL OR role='clinic');
+        ALTER TABLE invitations ADD CONSTRAINT invitations_clinic_doctor FOREIGN KEY (lab_id,clinic_id,clinic_doctor_id)
+            REFERENCES clinic_doctors(lab_id,clinic_id,id);
+        ALTER TABLE clinic_workspace_invitations ADD CONSTRAINT workspace_invitations_clinic_doctor
+            FOREIGN KEY (lab_id,clinic_id,clinic_doctor_id) REFERENCES clinic_doctors(lab_id,clinic_id,id);
+    END IF;
+END $$;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS catalog_discount integer NOT NULL DEFAULT 0 CHECK (catalog_discount BETWEEN 0 AND 10000);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS pricing_source text NOT NULL DEFAULT 'legacy'

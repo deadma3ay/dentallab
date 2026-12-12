@@ -1,10 +1,8 @@
 import { useState } from 'react'
-import { Building2, ClipboardCopy, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
+import { Building2, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
@@ -14,7 +12,7 @@ import { PaymentTransfer } from './payment-transfer'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { InvoiceAdvances } from './clinic-advances'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
-import { ClinicMemberships } from './clinic-memberships'
+import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
 
@@ -24,15 +22,8 @@ export function Clinics({ csrf,owner=true }) {
   const [dialog, openDialog] = useState(null)
   const [billing,setBilling] = useState(null)
   const [invite, setInvite] = useState(null)
-  const [copied, setCopied] = useState(false)
   const [membershipClinic,setMembershipClinic]=useState(null)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
-  function issue(clinic) {
-    setCopied(false)
-    mutation.send('invite',{id:clinic.id},response=>{
-      setInvite({name:clinic.name,url:window.location.origin + '/#/activate/' + response.token})
-    })
-  }
   return <>
     <Heading title="Клиники" description="Контрагенты лаборатории, адреса и контакты"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
     {!dialog && <Problem>{mutation.error}</Problem>}
@@ -46,7 +37,7 @@ export function Clinics({ csrf,owner=true }) {
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
             {text:'Врачи',href:clinicPath(clinic.id,'doctors')},
-            ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+            ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>setInvite(clinic)},
               {text:'Подключённые кабинеты',icon:Link2,onSelect:()=>setMembershipClinic(clinic)},
               {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
               {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}}]:[]),
@@ -73,14 +64,7 @@ export function Clinics({ csrf,owner=true }) {
       </DialogContent>}
     </Dialog>
     <Dialog open={invite!==null} onOpenChange={open=>{if(!open)setInvite(null)}}>
-      {invite && <DialogContent>
-        <DialogHeader><DialogTitle>Приглашение для «{invite.name}»</DialogTitle><DialogDescription>Одноразовая ссылка действует 24 часа и открывает доступ к заказам этой клиники. Передайте её уполномоченному сотруднику.</DialogDescription></DialogHeader>
-        <Label htmlFor="clinic-invitation">Ссылка приглашения</Label>
-        <Input id="clinic-invitation" readOnly value={invite.url} onFocus={event=>event.target.select()} />
-        <DialogFooter><Button onClick={async()=>{
-          try { await navigator.clipboard.writeText(invite.url); setCopied(true) } catch { document.querySelector('#clinic-invitation')?.select() }
-        }}><ClipboardCopy />{copied ? 'Скопировано' : 'Копировать ссылку'}</Button></DialogFooter>
-      </DialogContent>}
+      {invite&&<ClinicNewInvite clinic={invite} csrf={csrf} />}
     </Dialog>
   </>
 }

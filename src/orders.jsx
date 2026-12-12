@@ -206,7 +206,7 @@ export function NewOrder({ user, csrf, params }) {
             {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
               <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
-            <DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic} />
+            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic} />}
             <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
           </CardContent>
         </Card>

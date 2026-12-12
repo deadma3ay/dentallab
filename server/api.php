@@ -126,6 +126,7 @@ try {
         if (in_array($action,SUPPORT_READ_ACTIONS,true)) {
             $result=readSupport($db,$user,$action,$_GET);
         } else {
+            doctorRoute($user,$method,$action);
             officeRoute($user,$method,$action);
             if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
                 'Раздел недоступен технику.',403);
@@ -164,6 +165,7 @@ try {
             $user = account($db);
             session_write_close();
             if (!in_array($action,SUPPORT_WRITE_ACTIONS,true)) {
+                doctorRoute($user,$method,$action);
                 officeRoute($user,$method,$action);
                 $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
                 if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish','production-reserve-request'],true),

@@ -22,6 +22,10 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $filter = ' AND r.clinic_id=?';
         $params[] = $user['clinic_id'];
     }
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        $filter.=' AND o.doctor_id=?';
+        $params[]=$doctor;
+    }
     if ($user['role']==='courier') {
         $filter .= ' AND r.courier_id=?';
         $params[]=$user['id'];
@@ -117,6 +121,10 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $filter = ' AND r.clinic_id=?';
         $values[] = $user['clinic_id'];
     }
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        $filter.=' AND o.doctor_id=?';
+        $values[]=$doctor;
+    }
     if (isset($params['order'])) {
         $order = visibleOrder($db,$user,$params['order']);
         $filter .= ' AND r.order_id=?';
@@ -134,6 +142,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     $note = '';
     if ($action === 'logistics-new') {
         $orderId = ($data['order_id'] ?? '') === '' ? null : id($data['order_id']);
+        requireValue(empty($user['clinic_doctor_id'])||$orderId!==null,'Для забора выберите свой заказ.',403);
         $order = $orderId ? visibleOrder($db,$user,$orderId) : null;
         $clinic = $user['clinic_id'] ?? ($order['clinic_id'] ?? id($data['clinic'] ?? null));
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);

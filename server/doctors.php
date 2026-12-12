@@ -4,6 +4,10 @@ declare(strict_types=1);
 function clinicDoctors(PDO $db,array $user,array $params): array {
     $scope=clinicScope($db,$user,$params['clinic']??null);
     $all=canManageClinic($user)&&($params['all']??'')==='1';
+    if ($doctor=$user['clinic_doctor_id']??null) {
+        return query($db,'SELECT id,name,specialty,active FROM clinic_doctors WHERE lab_id=? AND clinic_id=? AND id=?',
+            [...$scope,$doctor])->fetchAll();
+    }
     return query($db,'SELECT id,name,specialty,active FROM clinic_doctors WHERE lab_id=? AND clinic_id=?'
         .($all?'':' AND active').' ORDER BY active DESC,name,specialty,id',$scope)->fetchAll();
 }
@@ -33,4 +37,30 @@ function orderDoctor(PDO $db,string $lab,string $clinic,array $data): array {
         [$lab,$clinic,id($data['doctor_id'])])->fetch();
     requireValue((bool)$doctor,'Врач недоступен для этой клиники.',404);
     return [$doctor['id'],$doctor['name']];
+}
+
+function clinicDoctorAccess(PDO $db,array $scope,mixed $value): ?string {
+    if ($value===null||$value===''||$value==='clinic') return null;
+    return orderDoctor($db,$scope[0],$scope[1],['doctor_id'=>$value])[0];
+}
+
+function doctorDocumentVisibility(string $doc='d'): string {
+    return "EXISTS (SELECT 1 FROM orders assigned
+        WHERE assigned.lab_id=$doc.lab_id AND assigned.id=$doc.order_id AND assigned.doctor_id=?
+        AND ($doc.kind='work_order' OR NOT EXISTS (
+            SELECT 1 FROM period_invoice_orders billed
+            JOIN orders member ON member.lab_id=billed.lab_id AND member.id=billed.order_id
+            WHERE billed.lab_id=$doc.lab_id AND billed.anchor_order_id=$doc.order_id
+            AND member.doctor_id IS DISTINCT FROM assigned.doctor_id)))";
+}
+
+function doctorRoute(array $user,string $method,string $action): void {
+    if (empty($user['clinic_doctor_id'])) return;
+    $allowed=$method==='GET'?
+        ['dashboard','orders','order','clinic-branches','clinic-doctors','catalog','documents','document','pdf','order-documents',
+            'correction-pdf','warranty-claims','warranty-photo','inbox','chat-photo','notifications','logistics','logistics-item',
+            'cad-files','cad-download']:
+        ['new-order','order-catalog','message','warranty-report','warranty-photo-add','logistics-new',
+            'notification-read','notification-read-all','notification-settings','cad-upload'];
+    requireValue(in_array($action,$allowed,true),'В кабинете врача доступны только его заказы и связанные данные.',403);
 }

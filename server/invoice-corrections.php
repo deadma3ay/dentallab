@@ -43,9 +43,12 @@ function invoiceCorrections(PDO $db,array $user,array $invoice): array {
 }
 
 function invoiceCorrectionPdf(PDO $db,array $user,array $params): never {
+    $doctor=$user['clinic_doctor_id']??null;
+    $scope=[$user['lab_id'],id($params['id']??null),$user['clinic_id'],$user['clinic_id']];
+    if ($doctor) $scope[]=$doctor;
     $entry=query($db,'SELECT x.* FROM invoice_corrections x JOIN documents d ON d.lab_id=x.lab_id AND d.id=x.invoice_id
         JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id WHERE x.lab_id=? AND x.id=?
-        AND (?::uuid IS NULL OR o.clinic_id=?)',[$user['lab_id'],id($params['id']??null),$user['clinic_id'],$user['clinic_id']])->fetch();
+        AND (?::uuid IS NULL OR o.clinic_id=?)'.($doctor?' AND '.doctorDocumentVisibility():''),$scope)->fetch();
     requireValue((bool)$entry,'Корректировка не найдена.',404);
     $snapshot=json_decode($entry['snapshot'],true,16,JSON_THROW_ON_ERROR);
     $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

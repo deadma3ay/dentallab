@@ -7,6 +7,7 @@ import { ClinicChatPage, ClinicChatThreads } from './clinic-chat'
 import { Actions, Empty, Heading, Result, date } from './ui'
 
 export function MessagesWorkspace({ id,user,csrf,params,refreshCount }) {
+  if (user.clinic_doctor_id) return <Inbox />
   const general=params.get('view')==='clinic'
   const clinic=params.get('clinic')||user.clinic_id
   if (id==='clinic'&&clinic) return <ClinicChatPage clinic={clinic} user={user} csrf={csrf} refreshCount={refreshCount} />
