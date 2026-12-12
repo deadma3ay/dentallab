@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
-import { StockLotFields, WaybillFields } from './stock-lot-fields'
+import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
@@ -167,45 +167,50 @@ export function ProcurementOverview({ role='owner' }) {
 
 function ReceiptForm({batch,mutation,role,refresh}) {
   const pending=batch.items.filter(row=>Number(row.quantity)>Number(row.received))
-  const [values,setValues]=useState({})
+  const [lotsById,setLots]=useState({})
   const [reviewed,setReviewed]=useState(false)
+  const [checked,setChecked]=useState(false)
+  function invalidate() {
+    setChecked(false)
+    setReviewed(false)
+    mutation.setError('')
+  }
   const price=row=>Number(row.invoice_unit_cost??row.item.unit_price)
-  const diffs=pending.flatMap(row=>{
-    const actual=Number((values['actual-'+row.id]||'0').replace(',','.'))
-    const raw=values['unit_cost-'+row.id]?.trim()
+  const entries=pending.map(row=>[row,receiptLine(lotsById[row.id]??[blankLot(price(row))],row.quantity-row.received)])
+  const invalid=entries.some(([,line])=>line.error)
+  const diffs=entries.flatMap(([row,line])=>line.parts.flatMap((part,index)=>{
+    const actual=Number(part.quantity.replace(',','.'))
+    const raw=part.unit_cost.trim()
     if (!(actual>0)||!raw||!/^\d{1,8}([.,]\d{1,2})?$/.test(raw)) return []
     const cost=Math.round(Number(raw.replace(',','.'))*100)
-    return cost===price(row)?[]:[{...row,cost}]
-  })
+    return cost===price(row)?[]:[{...row,cost,index,lot:part.lot.trim()||String(index+1)}]
+  }))
   const review=batch.review_invoice||diffs.length>0
   function submit(event) {
     event.preventDefault()
-    const {waybill_number,waybill_date,checked,cost_review,note,...form}=fields(event.currentTarget)
-    const quantities=Object.fromEntries(pending.map(row=>[row.id,form['actual-'+row.id]]))
-    const lots=Object.fromEntries(pending.map(row=>[row.id,{
-      lot:form['lot-'+row.id],expires_on:form['expires_on-'+row.id],unit_cost:form['unit_cost-'+row.id],
-    }]))
-    mutation.send('purchase-check',{id:batch.id,checked:checked==='on',quantities,lots,note,
+    if (invalid||!checked||(review&&!reviewed)) return
+    const {waybill_number,waybill_date,cost_review,note}=fields(event.currentTarget)
+    const byId=prop=>Object.fromEntries(entries.map(([row,line])=>[row.id,line[prop]]))
+    mutation.send('purchase-check',{id:batch.id,checked,quantities:byId('quantity'),lots:byId('details'),expected:byId('expected'),note,
       waybill_number,waybill_date,reviewed:review&&reviewed,cost_review},refresh)
   }
   return <form className="space-y-4" onSubmit={submit} onChange={event=>{
-    if (/^(actual-|unit_cost-|waybill_|lot-|expires_on-)/.test(event.target.name)) {
-      setValues(fields(event.currentTarget))
-      setReviewed(false)
-    }
+    if (event.target.name.startsWith('waybill_')) invalidate()
+    if (event.target.name==='cost_review') setReviewed(false)
   }}>
     <WaybillFields />
-    <div className="form-grid">{pending.map(row=><div key={row.id} className="space-y-2 rounded-lg border p-3">
+    <div className="form-grid items-start">{entries.map(([row,line])=><div key={row.id}
+      className={'min-w-0 space-y-2 rounded-lg border p-3'+(entries.length===1||line.parts.length>1?' col-span-full':'')}>
       <h3 className="font-medium">{row.item.name}</h3>
       <p className="text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit} ·
         {row.invoice_unit_cost==null?' По листу ':' По счёту '}{rub(price(row))} за {row.item.unit}</p>
-      <Field label={'Проверено по факту, '+row.item.unit} name={'actual-'+row.id} inputMode="decimal" required />
-      <StockLotFields suffix={'-'+row.id} unit={row.item.unit} unitCost={(price(row)/100).toFixed(2)} />
+      <ReceiptLots line={line} unit={row.item.unit} id={row.id} price={price(row)}
+        onChange={parts=>{setLots({...lotsById,[row.id]:parts});invalidate()}} />
     </div>)}</div>
     {review&&<section className="space-y-3 rounded-lg border border-amber-300 p-4 text-sm" role="status">
       <h3 className="font-semibold">Расхождение стоимости</h3>
       {batch.review_invoice&&<p>Итог счёта отличается от закупочного листа. Цены позиций счёта не указаны.</p>}
-      {diffs.map(row=><p key={row.id}>{row.item.name} · {row.invoice_unit_cost==null?'по листу':'по счёту'} {rub(price(row))}
+      {diffs.map(row=><p key={row.id+'-'+row.index} className="break-words">{row.item.name} · Партия {row.lot} · {row.invoice_unit_cost==null?'по листу':'по счёту'} {rub(price(row))}
         {' · по факту '}{rub(row.cost)} · Разница {rub(row.cost-price(row))} за {row.item.unit}</p>)}
       {role==='owner'?<>
         <Field label="Основание принятой цены" name="cost_review" maxLength={500} required />
@@ -214,9 +219,9 @@ function ReceiptForm({batch,mutation,role,refresh}) {
       </>:<p>Передайте накладную владельцу для сверки. До подтверждения цены приход не проведён.</p>}
     </section>}
     <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
-    <Label className="gap-2"><Checkbox name="checked" required />Фактические количества проверены</Label>
+    <Label className="gap-2"><Checkbox checked={checked} onCheckedChange={v=>setChecked(v===true)} name="checked" required />Фактические количества проверены</Label>
     <Problem>{mutation.error}</Problem>
-    <Button type="submit" disabled={mutation.pending||(review&&!reviewed)}>Подтвердить приёмку</Button>
+    <Button type="submit" disabled={mutation.pending||invalid||!checked||(review&&!reviewed)}>Подтвердить приёмку</Button>
   </form>
 }
 
@@ -433,7 +438,14 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
               {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
               {line.unit_cost!=null&&' · '+rub(line.unit_cost)+' за '+line.unit}
             </p>
-            {line.agreed_cost!=null&&line.agreed_cost!==line.unit_cost&&<p className="font-medium">
+            {line.parts&&<div className="my-2 space-y-1 border-l-2 pl-3">
+              {line.parts.map(part=><p key={part.lot} className="break-words">
+                Партия {part.lot} · {qty(part.quantity)} {line.unit}{part.expires_on&&' · Годен до '+date(part.expires_on)}
+                {' · '+rub(part.unit_cost)+' за '+line.unit+' · '+rub(part.cost)}
+              </p>)}
+              <p className="font-medium">Стоимость партий {rub(line.cost)} · {line.cost_source==='invoice'?'По счёту':'По листу'} {rub(line.agreed_cost)} за {line.unit}</p>
+            </div>}
+            {line.agreed_cost!=null&&line.unit_cost!=null&&line.agreed_cost!==line.unit_cost&&<p className="font-medium">
               {line.cost_source==='invoice'?'По счёту':'По листу'} {rub(line.agreed_cost)} · Фактически {rub(line.unit_cost)}</p>}
             {line.allocations?.length>0&&<ul className="ml-4 list-disc text-muted-foreground">
               {line.allocations.map(allocation=><li key={allocation.number}>

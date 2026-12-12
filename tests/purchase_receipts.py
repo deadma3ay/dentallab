@@ -1,7 +1,6 @@
 """ST16 and ST18. All supplier steps are local records, no outgoing mail or payment."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import uuid
-from zoneinfo import ZoneInfo
 from journal_shift import setup, toggle
 from supply_roles import sign_in, invite
 
@@ -31,20 +30,31 @@ def check_split(owner,day):
     first=dict(id=batch,checked=True,quantities={a["id"]:"2",b["id"]:"2.5"},waybill_number="A-"+tag,waybill_date=day)
     owner.request("purchase-check",first,expect=409)
     first["quantities"][b["id"]]="1"
-    owner.request("purchase-check",first)
+    parts=[dict(quantity="0.5",lot="К-1",unit_cost="20"),dict(quantity="0.5",lot="К-2",unit_cost="20")]
+    first.update(expected={a["id"]:2000,b["id"]:2000},lots={b["id"]:dict(parts=parts)})
+    owner.request("purchase-check",dict(first,lots={b["id"]:dict(parts=parts+[parts[0]])}),expect=422)
+    assert not read()["receipts"] and all(item["received"]==0 for item in read()["items"])
+    key=str(uuid.uuid4())
+    ok=owner.request("purchase-check",first,key=key)
+    assert ok==owner.request("purchase-check",first,key=key)
+    owner.request("purchase-check",first,expect=409)
     second=dict(first,waybill_number="B-"+tag)
     owner.request("purchase-check",second,expect=409)
     partial=read()
     assert len(partial["receipts"])==1 and partial["items"][1]["received"]==1000
     body=partial["discrepancy"]["body"]
     assert "оплачено 60,00 ₽" in body and "разница 1 шт. на сумму 20,00 ₽" in body and a["item"]["name"] not in body
-    owner.request("purchase-check",dict(second,quantities={b["id"]:"1"}))
+    line=partial["receipts"][0]["lines"][1]
+    assert line["cost"]==2000 and [p["lot"] for p in line["parts"]]==["К-1","К-2"]
+    remaining=dict(second,quantities={b["id"]:"1"},expected={b["id"]:1000})
+    owner.request("purchase-check",dict(remaining,expected={b["id"]:2000}),expect=409)
+    owner.request("purchase-check",remaining)
     assert read()["status"]=="received"
     print("OK stale item set, corrected waybill after rollback, paid amount and missing value at invoice cost")
 
 
 def exercise(f):
-    day=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    day=datetime.now(timezone(timedelta(hours=5))).date().isoformat()
     owner=sign_in(f["email"],f["password"])
     tag=uuid.uuid4().hex[:8]
     receiver,_=invite(owner,"storekeeper",f["password"],tag)
@@ -92,6 +102,13 @@ def exercise(f):
     receiver.request("purchase-receive",data)
     owner.request("purchase-receive",data,expect=409)
     assert owner.request("material",id=legacy)["stock"]==1000
+    tiny=dict(data,waybill_number="0002",expected=3000,parts=[
+        dict(lot="А",quantity="0,5",unit_cost="0.01"),dict(lot="Б",quantity="0.5",unit_cost="0.01")])
+    receiver.request("purchase-receive",dict(tiny,lot="mixed"),expect=422)
+    receiver.request("purchase-receive",tiny)
+    inventory=owner.request("material",id=legacy)
+    assert inventory["stock"]==2000 and len(inventory["lots"])==3
+    assert sorted(x["cost"] for x in inventory["movements"][0]["lots"])==[0,1]
     print("OK ST16/18 · same or different request keys, supplier number, legacy purchase, price check, rollback, roles, 3 lots and 5 g")
     check_split(owner,day)
 

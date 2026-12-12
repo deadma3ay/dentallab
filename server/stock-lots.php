@@ -15,6 +15,40 @@ function stockLotValue(int $quantity,int $unitCost): int {
     return intdiv($quantity,1000)*$unitCost+intdiv(($quantity%1000)*$unitCost+500,1000);
 }
 
+// A waybill line is posted once. Each physical lot keeps its own expiry, price
+// and share of the line value, including any fractional kopeck carried forward.
+function purchaseLotDetails(array $data,int $actual,?int $price,?string $batch,bool $numbered): array {
+    if (!array_key_exists('parts',$data)) return stockLotDetails($data,$price,$batch);
+    $parts=$data['parts'];
+    requireValue($numbered,'Укажите накладную по поставке.');
+    requireValue(is_array($parts)&&array_is_list($parts)&&count($parts)>=2&&count($parts)<=100
+        &&!array_intersect(['lot','expires_on','unit_cost'],array_keys($data)),
+        'Укажите данные каждой партии отдельно.');
+    $seen=[];
+    $lots=[];
+    $total=0;
+    $carry=500;
+    foreach ($parts as $part) {
+        requireValue(is_array($part)&&!array_diff(array_keys($part),['lot','expires_on','unit_cost','quantity']),
+            'Проверьте состав партии.');
+        $lot=stockLotDetails($part,$price,$batch);
+        $key=mb_strtolower(preg_replace('/\s+/u','',$lot['label']));
+        requireValue($key!==''&&!preg_match('/\p{C}/u',$lot['label']),'Укажите номер каждой партии.');
+        requireValue(!isset($seen[$key]),'Одна партия указана дважды. Объедините её количество в одной строке.');
+        $seen[$key]=true;
+        $quantity=milliQuantity($part['quantity']??null);
+        $total+=$quantity;
+        $unit=$lot['unit_cost'];
+        requireValue($unit!==null,'Укажите цену каждой партии.');
+        $fraction=($quantity%1000)*$unit+$carry;
+        $cost=intdiv($quantity,1000)*$unit+intdiv($fraction,1000);
+        $carry=$fraction%1000;
+        $lots[]=['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'unit_cost'=>$unit,'quantity'=>$quantity,'cost'=>$cost];
+    }
+    requireValue($total===$actual,'Сумма количеств по партиям должна совпадать с фактически принятым количеством.');
+    return ['batch_id'=>$batch,'parts'=>$lots];
+}
+
 // Keep the exact kopecks originally charged, even when later jobs took a
 // fraction of the same lot. Use decimal arithmetic for large products.
 function stockCostShare(PDO $db,?int $value,int $total,int $part): ?int {
@@ -31,12 +65,19 @@ function stockLotOutflow(PDO $db,array $lot,int $take): ?int {
 
 function stockLotLinks(PDO $db,array $scope,int $movement,string $kind,int $quantity,array $row,array $details): void {
     if ($kind!=='consume') {
-        $lot=query($db,'INSERT INTO stock_lots(lab_id,material_id,batch_id,label,expires_on,unit_cost,quantity,remaining)
-            VALUES (?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$details['batch_id'],$details['label'],$details['expires_on'],
-                $details['unit_cost'],$quantity,$quantity])->fetchColumn();
-        $cost=$details['unit_cost']===null?null:stockLotValue($quantity,$details['unit_cost']);
-        query($db,'INSERT INTO stock_movement_lots(lab_id,material_id,movement_id,lot_id,quantity,cost)
-            VALUES (?,?,?,?,?,?)',[...$scope,$movement,$lot,$quantity,$cost]);
+        $split=isset($details['parts']);
+        requireValue(!$split||($kind==='purchase'&&array_sum(array_column($details['parts'],'quantity'))===$quantity),
+            'Проверьте количество по партиям.');
+        $parts=$details['parts']??[['lot'=>$details['label'],'expires_on'=>$details['expires_on'],
+            'unit_cost'=>$details['unit_cost'],'quantity'=>$quantity,
+            'cost'=>$details['unit_cost']===null?null:stockLotValue($quantity,$details['unit_cost'])]];
+        foreach ($parts as $part) {
+            $lot=query($db,'INSERT INTO stock_lots(lab_id,material_id,batch_id,label,expires_on,unit_cost,quantity,remaining,remaining_cost)
+                VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$details['batch_id'],$part['lot'],$part['expires_on'],
+                    $part['unit_cost'],$part['quantity'],$part['quantity'],$split?$part['cost']:null])->fetchColumn();
+            query($db,'INSERT INTO stock_movement_lots(lab_id,material_id,movement_id,lot_id,quantity,cost)
+                VALUES (?,?,?,?,?,?)',[...$scope,$movement,$lot,$part['quantity'],$part['cost']]);
+        }
         return;
     }
 

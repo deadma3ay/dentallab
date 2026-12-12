@@ -235,13 +235,16 @@ function stockWrite(PDO $db, array $user, string $action, array $data): array {
             refreshPurchaseDraft($db,$lab,$material);
         } else {
             requireValue($purchase['status']==='ordered','Приход доступен для подтверждённой закупки.',409);
-            [, $suffix]=registerWaybill($db,$user,$data,$purchase,false);
+            [$waybill,$suffix]=registerWaybill($db,$user,$data,$purchase,false);
+            if (isset($data['expected'])) requireValue($data['expected']===(int)$purchase['quantity']-(int)$purchase['received'],
+                'После открытия формы была другая приёмка. Обновите закупку и сверьте остаток.',409);
             $quantity=milliQuantity($data['quantity']??null);
             $received=(int)$purchase['received']+$quantity;
             requireValue($received<=(int)$purchase['quantity'],'Количество превышает остаток закупки.',409);
+            $details=purchaseLotDetails($data,$quantity,null,null,$waybill!==null);
             query($db,'UPDATE purchase_orders SET received=?,status=? WHERE lab_id=? AND id=?',
                 [$received,$received===(int)$purchase['quantity']?'received':'ordered',$lab,$id]);
-            stockMovement($db,$user,$material,null,'purchase',$quantity,'Поставка от ' . $purchase['supplier'] . $suffix,stockLotDetails($data));
+            stockMovement($db,$user,$material,null,'purchase',$quantity,'Поставка от ' . $purchase['supplier'] . $suffix,$details);
         }
         return ['ok'=>true];
     }

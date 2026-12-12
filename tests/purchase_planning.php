@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','operation-billing','workspace','journal','fittings','samples','logistics','stock','stock-lots',
+foreach (['core','operation-billing','workspace','journal','fittings','samples','logistics','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import'] as $name) require_once 'server/'.$name.'.php';
 
@@ -99,6 +99,49 @@ try {
     blocked(fn()=>$arrival($owner,3,$today),409);
     $arrival($owner,4,$today);
     checked($alerts()['confirmed']===2500&&$alerts()['shortage']===4000&&$draft()===7000,'Only outstanding supply counted');
+    // One paid line, two physical lots. Only the usable part may reopen work.
+    query($db,'UPDATE materials SET block_expired=true WHERE lab_id=? AND id=?',[$lab,$id]);
+    $keeper=['role'=>'storekeeper','id'=>$newUser('storekeeper')]+$owner;
+    $parts=[['quantity'=>'1.5','lot'=>'С-1','expires_on'=>$soon,'unit_cost'=>'100'],
+        ['quantity'=>'0,5','lot'=>'С-2','expires_on'=>'2020-01-01','unit_cost'=>'101']];
+    $split=fn($p)=>['lots'=>[$itemId=>['parts'=>$p]],'expected'=>[$itemId=>2500],'quantities'=>[$itemId=>'2'],
+        'waybill_number'=>'QA-3']+$receipt;
+    $post=fn($who,$data)=>procurementWrite($db,$who,'purchase-check',$data);
+    $approved=['reviewed'=>true,'cost_review'=>'Сверка с поставщиком']+$split($parts);
+    $reject=function($who,$data,$code) use($db,$post,$lab,$first) {
+        $db->exec('SAVEPOINT before_check');
+        blocked(fn()=>$post($who,$data),$code);
+        $db->exec('ROLLBACK TO before_check');
+        checked(purchaseLines($db,$lab,$first)[0]['received']===1500,'Rejected receipt');
+    };
+    $reject($keeper,$approved,409);
+    $reject($owner,$split($parts),409);
+    $reject($owner,['expected'=>[$itemId=>4000]]+$approved,409);
+    $reject($owner,['quantities'=>[$itemId=>'1.999']]+$approved,422);
+    $reject($owner,['quantities'=>[$itemId=>'0']]+$approved,422);
+    foreach ([['lot'=>' с- 1 '],['lot'=>''],['quantity'=>'0'],['expires_on'=>'2030-02-29'],['parts'=>[]]] as $bad)
+        $reject($owner,$split([$parts[0],$bad+$parts[1]]),422);
+    $post($owner,$approved);
+    blocked(fn()=>$post($owner,$approved),409);
+    $summary=procurementRead($db,$owner,'purchase-batch',['id'=>$first]);
+    $entry=array_column($summary['receipts'],null,'waybill_number')['QA-3']['lines'][0];
+    checked($entry['actual']===2000&&$entry['missing']===500&&$entry['cost']===20050
+        &&array_column($entry['parts'],'cost')===[15000,5050],'Line quantity and value');
+    checked(count($entry['allocations'])===1&&$entry['allocations'][0]['id']===$o['id']
+        &&$entry['allocations'][0]['quantity']===1500,'One allocation for unexpired quantity');
+    $hidden=array_column(procurementRead($db,$keeper,'purchase-batch',['id'=>$first])['receipts'],null,'waybill_number')['QA-3'];
+    checked(!isset($hidden['cost_review'])&&!isset($hidden['lines'][0]['allocations'][0]['id']),'Role projection');
+    $stock=stockRead($db,$owner,'material',['id'=>$id]);
+    $moves=array_values(array_filter($stock['movements'],fn($m)=>$m['kind']==='purchase'&&str_contains($m['note'],'QA-3')));
+    checked(count($moves)===1&&count($moves[0]['lots'])===2&&$stock['stock']===3500&&$stock['reserved']===3000
+        &&(int)$stock['blocked_quantity']===500&&$alerts()['production_deficit']===3000,'One movement, one hold and expired blocked');
+    checked(str_contains($summary['discrepancy']['body'],'0,5 г на сумму 50,00'),'Discrepancy at agreed price');
+    $post($keeper,['waybill_number'=>'QA-4','quantities'=>[$itemId=>'0.5'],'expected'=>[$itemId=>500]]+$receipt);
+    $done=procurementRead($db,$owner,'purchase-batch',['id'=>$first]);
+    checked($done['status']==='received'&&$done['discrepancy']===null&&count($done['receipts'])===3,'Remainder delivered');
+    $tiny=purchaseLotDetails(['parts'=>[['quantity'=>'0.5','lot'=>'a'],['quantity'=>'0.5','lot'=>'b']]],1000,1,$first,true);
+    checked(array_column($tiny['parts'],'cost')===[1,0],'One kopeck across two half units');
+    echo "Lots OK. Split, price review, stale data, expiry, order reserve, short delivery, completion, rounding.\n";
     echo "Supply OK. On-time, late, unknown, withdrawn, two deadlines, partial units, role, stale edit, immutable letter, no duplicate and new pack.\n";
 } finally {
     $db->rollBack();

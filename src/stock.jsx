@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview } from './procurement'
-import { StockLotFields, WaybillFields } from './stock-lot-fields'
+import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
@@ -289,6 +289,8 @@ export function Purchases({ csrf,role='owner' }) {
   const result=useQuery('purchases')
   const mutation=useMutation(csrf)
   const [selected,select]=useState(null)
+  const [parts,setParts]=useState(()=>[blankLot()])
+  const line=selected?.status==='ordered'?receiptLine(parts,selected.quantity-selected.received):null
   const receiving=role==='storekeeper'
   return <>
     <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Пополнение по минимальному остатку и приёмка поставок'} />
@@ -308,23 +310,26 @@ export function Purchases({ csrf,role='owner' }) {
           <TableCell className="text-right">{row.status==='draft'&&(row.supplier_id?
             <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}>Сформировать лист</Button>
             : <Button size="sm" variant="outline" asChild><a href={'#/stock/'+row.material_id}>Назначить поставщика</a></Button>)}
-            {role!=='purchaser'&&row.status==='ordered'&&<Button size="sm" variant="outline" onClick={()=>{mutation.setError('');select(row)}}>Принять поставку</Button>}</TableCell>
+            {role!=='purchaser'&&row.status==='ordered'&&<Button size="sm" variant="outline" onClick={()=>{mutation.setError('');setParts([blankLot()]);select(row)}}>Принять поставку</Button>}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ShoppingCart} title={receiving?'Подтверждённых поставок пока нет':'Закупок пока нет'} />}</Result>
     </section>
     {selected===null&&<Problem>{mutation.error}</Problem>}
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>
-      {selected&&<DialogContent>
+      {selected&&<DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader><DialogTitle>{selected.status==='draft'?'Подтвердить закупку':'Приёмка поставки'}</DialogTitle>
           <DialogDescription>{selected.material} · Осталось {quantity(selected.quantity-selected.received)} {selected.unit}</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
-          mutation.send(selected.status==='draft'?'purchase-order':'purchase-receive',{id:selected.id,...fields(event.currentTarget)},()=>{select(null);result.refresh()})
+          if (line?.error) return
+          const {supplier,waybill_number,waybill_date}=fields(event.currentTarget)
+          const data=line?{waybill_number,waybill_date,quantity:line.quantity,expected:line.expected,...line.details}:{supplier}
+          mutation.send(line?'purchase-receive':'purchase-order',{id:selected.id,...data},()=>{select(null);result.refresh()})
         }}>
           {selected.status==='draft'?<Field label="Поставщик" name="supplier" required maxLength={160} />
-            :<><WaybillFields /><Field label={'Получено, '+selected.unit} name="quantity" required inputMode="decimal" /><StockLotFields unit={selected.unit} /></>}
+            :<><WaybillFields /><ReceiptLots line={line} unit={selected.unit} onChange={values=>{setParts(values);mutation.setError('')}} /></>}
           <Problem>{mutation.error}</Problem>
-          <DialogFooter><Button type="submit" disabled={mutation.pending}>{selected.status==='draft'?'Подтвердить':'Зарегистрировать приход'}</Button></DialogFooter>
+          <DialogFooter><Button type="submit" disabled={mutation.pending||!!line?.error}>{selected.status==='draft'?'Подтвердить':'Зарегистрировать приход'}</Button></DialogFooter>
         </form>
       </DialogContent>}
     </Dialog>

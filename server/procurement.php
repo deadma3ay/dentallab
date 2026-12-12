@@ -566,6 +566,8 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     requireValue(is_array($counts),'Укажите фактически принятые количества.');
     $lots=$data['lots']??[];
     requireValue(is_array($lots),'Проверьте данные партий.');
+    $expected=$data['expected']??null;
+    requireValue($expected===null||is_array($expected),'Проверьте остаток поставки.');
     $lab=$user['lab_id'];
     $items=purchaseLines($db,$lab,$batch['id']);
     [$waybill,$suffix]=registerWaybill($db,$user,$data,$batch,true);
@@ -582,25 +584,30 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     foreach($items as $line) {
         $remaining=(int)$line['quantity']-(int)$line['received'];
         if ($remaining===0) continue;
+        if ($expected!==null) requireValue(($expected[$line['id']]??null)===$remaining,
+            'После открытия формы была другая приёмка. Обновите лист и сверьте остаток.',409);
         $actual=milliQuantity($counts[$line['id']]??null,true);
         requireValue($actual<=$remaining,'Фактическое количество превышает незакрытый остаток позиции.',409);
         $missing=$remaining-$actual;
         $complete=$complete&&$missing===0;
         $check=['id'=>$line['id'],'material_id'=>$line['material_id'],'name'=>$line['item']['name'],
             'unit'=>$line['item']['unit'],'expected'=>$remaining,'actual'=>$actual,'missing'=>$missing];
+        $details=$lots[$line['id']]??[];
+        requireValue(is_array($details),'Проверьте данные партии.');
         if ($actual===0) {
+            requireValue(!array_key_exists('parts',$details),'Для разбивки на партии нужно указать принятое количество.');
             $verified[]=$check;
             continue;
         }
-        $details=$lots[$line['id']]??[];
-        requireValue(is_array($details),'Проверьте данные партии.');
         $agreed=(int)($line['invoice_unit_cost']??$line['item']['unit_price']);
-        $lot=stockLotDetails($details,$agreed,$batch['id']);
-        $different=$lot['unit_cost']!==$agreed;
-        if ($different&&$waybill!==null) $needReview=true;
+        $lot=purchaseLotDetails($details,$actual,$agreed,$batch['id'],$waybill!==null);
+        foreach ($lot['parts']??[$lot] as $part) {
+            if ($waybill!==null&&$part['unit_cost']!==$agreed) $needReview=true;
+        }
         $accepted[count($verified)]=$lot;
-        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'agreed_cost'=>$agreed,
-            'cost_source'=>$line['invoice_unit_cost']===null?'sheet':'invoice','unit_cost'=>$lot['unit_cost']];
+        $check+=['agreed_cost'=>$agreed,'cost_source'=>$line['invoice_unit_cost']===null?'sheet':'invoice'];
+        $verified[]=$check+(isset($lot['parts'])?['parts'=>$lot['parts'],'cost'=>array_sum(array_column($lot['parts'],'cost'))]:
+            ['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'unit_cost'=>$lot['unit_cost']]);
     }
     requireValue($verified!==[],'Все позиции уже приняты.',409);
     $reason='';
