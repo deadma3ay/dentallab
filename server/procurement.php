@@ -4,6 +4,78 @@ declare(strict_types=1);
 const SUPPLIER_INVOICE_MAX_BYTES = 4194304;
 const SUPPLIER_INVOICE_REQUEST_BYTES = 5630000;
 
+// Compare cumulative demand and supply at every deadline. A later delivery
+// cannot cover an earlier task. A receipt consumes only the remainder of its line.
+function purchaseCoverage(array $row,array $deadlines,array $lines,string $today): array {
+    $free=(int)$row['available'];
+    $minimum=(int)$row['minimum'];
+    $pack=$row['pack_quantity']??null;
+    $incoming=[];
+    $unknown=0;
+    $requested=0;
+    $waiting=0;
+    foreach ($lines as $line) {
+        $qty=(int)$line['remaining'];
+        $requested+=$qty;
+        if (!$line['expected_on']||$line['expected_on']<$today||!in_array($line['status'],['sent','invoiced','paid','partial'],true)) {
+            $unknown+=$qty;
+        } else {
+            $incoming[$line['expected_on']]=($incoming[$line['expected_on']]??0)+$qty;
+        }
+    }
+    ksort($incoming);
+    ksort($deadlines);
+    if (!$deadlines) $deadlines=[$today=>0];
+    $peak=-1;
+    $confirmed=0;
+    foreach ($deadlines as $day=>$quantity) {
+        $waiting+=(int)$quantity;
+        $cutoff=max($today,$day);
+        while (($next=key($incoming))!==null&&$next<=$cutoff) {
+            $confirmed+=(int)current($incoming);
+            next($incoming);
+        }
+        $gap=max(0,$waiting+$minimum-$free-$confirmed);
+        if ($gap>$peak) {
+            $peak=$gap;
+            $at=['need_by'=>$cutoff,'demand'=>$waiting,'confirmed'=>$confirmed,'shortage'=>$gap,
+                'late'=>$requested-$unknown-$confirmed,'required'=>roundSupplyQuantity($gap,$pack)];
+        }
+    }
+    $additional=additionalPurchase($free-$waiting,$minimum,(int)$row['target'],$requested,$pack);
+    return $at+['production_deficit'=>$waiting,'unconfirmed'=>$unknown,'additional'=>$additional,
+        'review'=>max(0,$peak-$additional),'requests'=>$lines];
+}
+
+function purchaseAlerts(PDO $db,string $lab): array {
+    $rows=query($db,"SELECT m.id,m.name,m.unit,m.minimum,m.target,m.stock-m.reserved
+        - ".STOCK_UNAVAILABLE_QUANTITY." AS available,a.opened_at,sm.pack_quantity,
+        (now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS today,
+        (SELECT jsonb_object_agg(d.day,d.amount) FROM (
+            SELECT least(o.due_on,t.agreed_due_on,ft.finish_by::date) AS day,
+                sum(t.required_quantity-t.reserved_quantity) AS amount
+            FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+            LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
+            WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND t.finished_at IS NULL
+                AND t.required_quantity>t.reserved_quantity AND o.status IN ('accepted','modeling','production','quality')
+            GROUP BY 1
+        ) d) AS deadlines,
+        (SELECT jsonb_agg(jsonb_build_object('id',b.id,'number',b.number,'reference',p.legacy_reference,
+            'status',b.status,'expected_on',b.expected_on,'remaining',p.quantity-p.received) ORDER BY b.expected_on,b.number)
+            FROM purchase_orders p LEFT JOIN purchase_batches b ON b.lab_id=p.lab_id AND b.id=p.batch_id
+            WHERE p.lab_id=m.lab_id AND p.material_id=m.id AND p.status='ordered' AND p.quantity>p.received) AS requests
+        FROM stock_alerts a JOIN materials m ON m.lab_id=a.lab_id AND m.id=a.material_id
+        LEFT JOIN supplier_materials sm ON sm.lab_id=m.lab_id AND sm.material_id=m.id AND sm.preferred
+        WHERE a.lab_id=? AND a.resolved_at IS NULL ORDER BY a.opened_at DESC LIMIT 100",[$lab])->fetchAll();
+    foreach ($rows as &$row) {
+        $plan=purchaseCoverage($row,json_decode($row['deadlines']??'{}',true,8,JSON_THROW_ON_ERROR),
+            json_decode($row['requests']??'[]',true,8,JSON_THROW_ON_ERROR),$row['today']);
+        unset($row['deadlines'],$row['requests']);
+        $row+=$plan;
+    }
+    return $rows;
+}
+
 function procurementRead(PDO $db,array $user,string $action,array $params): array {
     supplyAccess($user,'purchaser','storekeeper');
     $lab=$user['lab_id'];
@@ -25,14 +97,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
-            'alerts'=>$receiving?[]:query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
-                - '.STOCK_UNAVAILABLE_QUANTITY.' AS available,a.opened_at,
-                COALESCE((SELECT sum(t.required_quantity-t.reserved_quantity) FROM production_tasks t
-                    JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
-                    WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND t.finished_at IS NULL
-                    AND o.status IN (\'accepted\',\'modeling\',\'production\',\'quality\')),0) AS production_deficit
-                FROM stock_alerts a JOIN materials m ON m.lab_id=a.lab_id AND m.id=a.material_id
-                WHERE a.lab_id=? AND a.resolved_at IS NULL ORDER BY a.opened_at DESC LIMIT 100',[$lab])->fetchAll(),
+            'alerts'=>$receiving?[]:purchaseAlerts($db,$lab),
             'batches'=>$batches,
             'mail_issues'=>$receiving?[]:query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at
                 FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
@@ -78,7 +143,10 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             unset($batch['waiting_orders'][$index]['id'],$batch['waiting_orders'][$index]['title']);
         }
     }
-    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice']));
+    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice','expected_on']));
+    $batch['arrival_history']=query($db,'SELECT h.revision,h.expected_on,h.note,u.name AS author,h.created_at
+        FROM purchase_arrival_history h JOIN users u ON u.lab_id=h.lab_id AND u.id=h.author_id
+        WHERE h.lab_id=? AND h.batch_id=? ORDER BY h.revision DESC LIMIT 50',[$lab,$batch['id']])->fetchAll();
     if ($batch['status']==='sent') $batch['invoice_inbox']=query($db,'SELECT id,sender,original_name,received_at
         FROM purchase_invoice_inbox WHERE lab_id=? AND batch_id=? ORDER BY received_at DESC,id',[$lab,$batch['id']])->fetchAll();
     $batch['invoice_file']=query($db,'SELECT original_name,created_at FROM supplier_invoice_files
@@ -174,12 +242,21 @@ function purchaseCost(int $quantity,int $unitPrice): int {
     return intdiv($quantity,1000)*$unitPrice + intdiv(($quantity%1000)*$unitPrice+500,1000);
 }
 
+function purchaseDescription(array $line): string {
+    $unit=$line['item']['unit'];
+    $qty=(int)$line['quantity'];
+    $pack=(int)($line['item']['pack_quantity']??0);
+    $description=purchaseQuantity($qty).' '.$unit;
+    if ($pack>0) $description.=' ('.intdiv($qty,$pack).' уп. по '.purchaseQuantity($pack).' '.$unit.')';
+    return $description;
+}
+
 function purchaseLetter(array $batch,array $lines): array {
     $subject='Запрос счёта по закупочному листу № ' . $batch['number'] . ' [DL-' . $batch['id'] . ']';
     $body="Здравствуйте!\n\nПросим выставить счёт и указать срок поставки:\n";
     foreach($lines as $line) {
         $item=$line['item'];
-        $body.='• ' . $item['name'] . ' (' . $item['supplier_sku'] . ') — ' . purchaseQuantity((int)$line['quantity']) . ' ' . $item['unit'] . "\n";
+        $body.='• ' . $item['name'] . ' (' . $item['supplier_sku'] . ') — ' . purchaseDescription($line) . "\n";
     }
     return [$subject,$body . "\nПриложите счёт в PDF к ответу на это письмо."];
 }
@@ -237,7 +314,7 @@ function finishPurchaseMail(PDO $db,array $message,bool $accepted): bool {
 
 function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=false): ?string {
     $supplier=procurementSupplier($db,$lab,$supplierId);
-    $lines=query($db,"SELECT p.id,p.quantity,sm.unit_price,sm.supplier_sku,sm.auto_limit,m.name,m.unit
+    $lines=query($db,"SELECT p.id,p.quantity,sm.unit_price,sm.supplier_sku,sm.auto_limit,sm.pack_quantity,m.name,m.unit
         FROM purchase_orders p JOIN materials m ON m.lab_id=p.lab_id AND m.id=p.material_id
         JOIN supplier_materials sm ON sm.lab_id=p.lab_id AND sm.material_id=p.material_id AND sm.preferred
         WHERE p.lab_id=? AND sm.supplier_id=? AND p.status='draft' AND p.batch_id IS NULL ORDER BY p.created_at,p.id",
@@ -251,6 +328,8 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
         [$lab,$supplierId])->fetchColumn():0;
     $max=(int)$supplier['auto_budget']-$committed;
     foreach($lines as $line) {
+        requireValue(!$line['pack_quantity']||$line['quantity']%$line['pack_quantity']===0,
+            'Фасовка изменилась. Обновите привязку поставщика и проверьте количество.',409);
         $amount=purchaseCost((int)$line['quantity'],(int)$line['unit_price']);
         if ($automatic && (
             !$supplier['auto_email'] || $amount===0 || (int)$line['quantity']>(int)$line['auto_limit'] || $amount+$total>$max
@@ -278,6 +357,17 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
     return $batch['id'];
 }
 
+function registerArrivalDate(PDO $db,array $user,array $batch,?string $date,string $note): void {
+    $lab=$user['lab_id'];
+    $id=$batch['id'];
+    $revision=query($db,'UPDATE purchase_batches SET expected_on=?,arrival_revision=arrival_revision+1
+        WHERE lab_id=? AND id=? AND arrival_revision=? AND status=? RETURNING arrival_revision',
+        [$date,$lab,$id,$batch['arrival_revision'],$batch['status']])->fetchColumn();
+    requireValue((bool)$revision,'Условия поставки изменились. Обновите карточку закупки.',409);
+    query($db,'INSERT INTO purchase_arrival_history(lab_id,batch_id,revision,expected_on,note,author_id)
+        VALUES (?,?,?,?,?,?)',[$lab,$id,$revision,$date,$note,$user['id']]);
+}
+
 function procurementWrite(PDO $db,array $user,string $action,array $data): array {
     $roles=match($action) {
         'purchase-paid','supplier-auto','purchase-short-close'=>[],
@@ -302,17 +392,23 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         $preferred=($data['preferred']??false)===true;
         $isOwner=$user['role']==='owner';
         $limit=$isOwner?milliQuantity($data['auto_limit']??'0',true):0;
+        $pack=isset($data['pack_quantity'])&&$data['pack_quantity']!==''?milliQuantity($data['pack_quantity']):null;
+        if (!array_key_exists('pack_quantity',$data)) {
+            $pack=query($db,'SELECT pack_quantity FROM supplier_materials WHERE lab_id=? AND material_id=? AND supplier_id=?',
+                [$lab,$material['id'],$supplier['id']])->fetchColumn()?:null;
+        }
         if ($preferred) query($db,'UPDATE supplier_materials SET preferred=false
             WHERE lab_id=? AND material_id=? AND supplier_id<>? AND preferred',[$lab,$material['id'],$supplier['id']]);
-        query($db,'INSERT INTO supplier_materials(lab_id,material_id,supplier_id,supplier_sku,unit_price,preferred,auto_limit)
-            VALUES (?,?,?,?,?,?,?) ON CONFLICT(lab_id,material_id,supplier_id) DO UPDATE SET
-            supplier_sku=excluded.supplier_sku,unit_price=excluded.unit_price,preferred=excluded.preferred,
+        query($db,'INSERT INTO supplier_materials(lab_id,material_id,supplier_id,supplier_sku,unit_price,preferred,auto_limit,pack_quantity)
+            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(lab_id,material_id,supplier_id) DO UPDATE SET
+            supplier_sku=excluded.supplier_sku,unit_price=excluded.unit_price,preferred=excluded.preferred,pack_quantity=excluded.pack_quantity,
             auto_limit=CASE WHEN ?::boolean THEN excluded.auto_limit
-                WHEN (supplier_materials.supplier_sku,supplier_materials.unit_price,supplier_materials.preferred)
-                    IS NOT DISTINCT FROM (excluded.supplier_sku,excluded.unit_price,excluded.preferred) THEN supplier_materials.auto_limit
+                WHEN (supplier_materials.supplier_sku,supplier_materials.unit_price,supplier_materials.preferred,supplier_materials.pack_quantity)
+                    IS NOT DISTINCT FROM (excluded.supplier_sku,excluded.unit_price,excluded.preferred,excluded.pack_quantity) THEN supplier_materials.auto_limit
                 ELSE 0 END',
             [$lab,$material['id'],$supplier['id'],text($data,'supplier_sku','Артикул поставщика',64,true),
-                money($data['unit_price']??null),$preferred?'true':'false',$limit,$isOwner?'true':'false']);
+                money($data['unit_price']??null),$preferred?'true':'false',$limit,$pack,$isOwner?'true':'false']);
+        refreshPurchaseDraft($db,$lab,$material['id']);
         return ['ok'=>true];
     }
     if ($action==='purchase-prepare') {
@@ -322,7 +418,16 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
     }
     $batch=procurementBatch($db,$lab,id($data['id']??null));
     $id=$batch['id'];
-    if ($action==='purchase-mail-queue') {
+    if ($action==='purchase-arrival') {
+        requireValue(in_array($batch['status'],['sent','invoiced','paid','partial'],true),'Срок можно подтвердить по открытой отправленной закупке.',409);
+        $date=optionalDate($data,'expected_on','Дата поставки');
+        $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+        requireValue($date===null||$date>=$today,'Подтвердите текущую или будущую дату поставки.');
+        $note=text($data,'note','Основание',240,true);
+        requireValue(($data['revision']??null)===(int)$batch['arrival_revision'],'Срок уже менялся. Обновите карточку закупки.',409);
+        requireValue($date!==$batch['expected_on'],'Укажите новый срок или снимите подтверждение.');
+        registerArrivalDate($db,$user,$batch,$date,$note);
+    } elseif ($action==='purchase-mail-queue') {
         requireValue($batch['mail_state']!=='sending','Проверьте результат предыдущей отправки перед повтором.',409);
         queuePurchaseMail($db,$batch);
     } elseif ($action==='purchase-mail-reconcile') {
@@ -511,6 +616,8 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
         $verified[$index]['allocations']=stockMovement($db,$user,$line['material_id'],null,'purchase',$line['actual'],
             'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name'] . $suffix,$lot);
     }
+    if (!$complete&&$batch['expected_on']!==null)
+        registerArrivalDate($db,$user,$batch,null,'Частичная приёмка. Уточните срок поставки остатка.');
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);
     $receipt=query($db,'INSERT INTO purchase_receipts(lab_id,batch_id,author_id,lines,note,waybill_id,cost_review)
         VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$batch['id'],$user['id'],json_encode($verified,JSON_THROW_ON_ERROR),

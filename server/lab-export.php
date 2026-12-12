@@ -15,7 +15,7 @@ const LAB_EXPORT_TABLES = [
     'clinic_openings','clinic_opening_lines','clinic_opening_allocations',
     'lab_subscriptions','subscription_events',
     'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits','stock_lot_reviews',
-    'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_waybills','purchase_short_settlements',
+    'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_arrival_history','purchase_receipts','purchase_waybills','purchase_short_settlements',
     'logistics_requests','logistics_events','logistics_shipments','logistics_shipment_events','delivery_items',
     'sample_assignments','sample_items','sample_reviews',
     'courier_route_versions','courier_marks','lab_routing_inputs','courier_shift_inputs','warranty_claims','warranty_handoff_items',

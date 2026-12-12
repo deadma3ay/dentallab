@@ -494,6 +494,7 @@ CREATE TABLE IF NOT EXISTS supplier_materials (
     FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS preferred_supplier ON supplier_materials(lab_id,material_id) WHERE preferred;
+ALTER TABLE supplier_materials ADD COLUMN IF NOT EXISTS pack_quantity bigint CHECK (pack_quantity > 0);
 CREATE TABLE IF NOT EXISTS stock_alerts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
@@ -527,6 +528,20 @@ CREATE TABLE IF NOT EXISTS purchase_batches (
     FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
 );
 ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS party_snapshot jsonb;
+ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS expected_on date;
+ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS arrival_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS purchase_arrival_history (
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision > 0),
+    expected_on date,
+    note text NOT NULL,
+    author_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,batch_id,revision),
+    FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id),
+    FOREIGN KEY (author_id) REFERENCES users(id)
+);
 ALTER TABLE purchase_batches DROP CONSTRAINT IF EXISTS purchase_batches_status_check;
 ALTER TABLE purchase_batches ADD CONSTRAINT purchase_batches_status_check
     CHECK (status IN ('prepared','sent','invoiced','paid','partial','received','canceled','short_closed'));

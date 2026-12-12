@@ -65,6 +65,7 @@ def run():
         def production():
             mixed_shift.exercise(f)
             php("task_clock")
+            php("purchase_planning")
 
         verify("Б", production)
 

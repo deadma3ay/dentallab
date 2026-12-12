@@ -44,6 +44,18 @@ function usableStock(array $row): int {
     return (int)$row['stock']-(int)$row['blocked_quantity'];
 }
 
+function roundSupplyQuantity(int $need,?int $pack): int {
+    if ($need<=0) return 0;
+    return $pack===null?$need:intdiv($need-1,$pack)*$pack+$pack;
+}
+
+// An existing request prevents a second request for the same units. It is not
+// evidence of supply by a deadline. See purchaseCoverage for that calculation.
+function additionalPurchase(int $available,int $minimum,int $target,int $requested,?int $pack): int {
+    if ($available>=$minimum) return 0;
+    return roundSupplyQuantity(($pack===null?$target:$minimum)-$available-$requested,$pack);
+}
+
 function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     $row = stockMaterial($db,$lab,$material);
     $available = usableStock($row)-(int)$row['reserved'];
@@ -61,9 +73,10 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     } else {
         query($db,'UPDATE stock_alerts SET resolved_at=now() WHERE lab_id=? AND material_id=? AND resolved_at IS NULL',[$lab,$material]);
     }
-    $ordered = query($db,"SELECT COALESCE(sum(quantity-received),0) FROM purchase_orders
-        WHERE lab_id=? AND material_id=? AND status='ordered'",[$lab,$material])->fetchColumn();
-    $need = $available < (int)$row['minimum'] ? (int)$row['target']-$available-(int)$ordered : 0;
+    $pending = query($db,"SELECT COALESCE(sum(quantity-received),0) AS requested,
+        (SELECT pack_quantity FROM supplier_materials WHERE lab_id=? AND material_id=? AND preferred) AS pack
+        FROM purchase_orders WHERE lab_id=? AND material_id=? AND status='ordered'",[$lab,$material,$lab,$material])->fetch();
+    $need=additionalPurchase($available,(int)$row['minimum'],(int)$row['target'],(int)$pending['requested'],$pending['pack']);
     if ($need>0) {
         query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity) VALUES (?,?,?)
             ON CONFLICT(lab_id,material_id) WHERE status='draft' DO UPDATE SET quantity=excluded.quantity",[$lab,$material,$need]);
@@ -132,14 +145,14 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     }
     if ($action==='purchases') {
         $filter=$user['role']==='storekeeper'?" AND p.status='ordered'":'';
-        return query($db,"SELECT p.*,m.name AS material,m.sku,m.unit,s.id AS supplier_id,s.name AS preferred_supplier
+        return query($db,"SELECT p.*,m.name AS material,m.sku,m.unit,s.id AS supplier_id,s.name AS preferred_supplier,sm.pack_quantity
             FROM purchase_orders p JOIN materials m ON p.lab_id=m.lab_id AND p.material_id=m.id
             LEFT JOIN supplier_materials sm ON sm.lab_id=m.lab_id AND sm.material_id=m.id AND sm.preferred
             LEFT JOIN suppliers s ON s.id=sm.supplier_id AND s.lab_id=sm.lab_id
-            WHERE p.lab_id=? AND p.batch_id IS NULL $filter ORDER BY p.created_at DESC,p.id DESC LIMIT 100",[$lab])->fetchAll();
+            WHERE p.lab_id=? AND p.batch_id IS NULL $filter ORDER BY (p.status='draft') DESC,p.created_at DESC,p.id DESC LIMIT 100",[$lab])->fetchAll();
     }
     $material = stockMaterial($db,$lab,id($params['id']??null));
-    $material['suppliers']=query($db,'SELECT sm.supplier_id,s.name,sm.supplier_sku,sm.unit_price,sm.preferred,sm.auto_limit
+    $material['suppliers']=query($db,'SELECT sm.supplier_id,s.name,sm.supplier_sku,sm.unit_price,sm.preferred,sm.auto_limit,sm.pack_quantity
         FROM supplier_materials sm JOIN suppliers s ON s.lab_id=sm.lab_id AND s.id=sm.supplier_id
         WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
     if ($user['role']==='purchaser') return $material;

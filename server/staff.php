@@ -95,7 +95,7 @@ function officeRoute(array $user,string $method,string $action): void {
         ['storekeeper','GET']=>[...$shared,'stock-units'],
         ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf','supplier-invoice-pdf','supplier-invoice-inbox-pdf'],
-        ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-mail-queue',
+        ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
             'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-cancel'],
         ['administrator','GET']=>['dashboard','orders','order','clinics','clinic-info','clinic-overview','clinic-branches','clinic-doctors',
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','chat-photo','notifications','logistics','logistics-item',

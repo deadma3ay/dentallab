@@ -83,7 +83,8 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
       {material.suppliers.length>0&&<ul className="divide-y rounded-lg border">
         {material.suppliers.map(row=><li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm" key={row.supplier_id}>
           <div><a className="table-link" href={'#/suppliers/'+row.supplier_id}>{row.name}</a>
-            <p className="mt-1 text-xs text-muted-foreground">{row.supplier_sku} · {rub(row.unit_price)} / {material.unit}</p></div>
+            <p className="mt-1 text-xs text-muted-foreground">{row.supplier_sku} · {rub(row.unit_price)} / {material.unit}
+              {row.pack_quantity&&' · упаковка '+qty(row.pack_quantity)+' '+material.unit}</p></div>
           {row.preferred&&<Badge variant="outline">Основной</Badge>}
         </li>)}
       </ul>}
@@ -96,9 +97,12 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
         <div className="form-grid">
           <Field label="Артикул поставщика" name="supplier_sku" maxLength={64} required defaultValue={linked?.supplier_sku} />
           <Field label={'Цена за '+material.unit+', ₽'} name="unit_price" defaultValue={linked?(linked.unit_price/100).toFixed(2):''} inputMode="decimal" required />
+          <Field label={'В упаковке, '+material.unit} name="pack_quantity" placeholder="Без округления"
+            defaultValue={linked?.pack_quantity?String(linked.pack_quantity/1000):''} inputMode="decimal" />
           {role==='owner'&&<Field label={'Лимит одной автозакупки, '+material.unit} name="auto_limit"
             defaultValue={linked?String(linked.auto_limit/1000):'0'} inputMode="decimal" required />}
         </div>
+        <p className="text-sm text-muted-foreground">При заданной фасовке пополняем до минимального остатка целыми упаковками. Без фасовки пополняем до целевого остатка.</p>
         <Label className="gap-2"><Checkbox defaultChecked={linked?.preferred??material.suppliers.length===0} name="preferred" />Основной поставщик материала</Label>
         <Problem>{mutation.error}</Problem><Button type="submit" disabled={mutation.pending}>Сохранить привязку</Button>
       </form>:<Button asChild variant="outline"><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>}</Result>
@@ -125,12 +129,21 @@ export function ProcurementOverview({ role='owner' }) {
     {data.alerts.length>0&&<Card className="gap-3 shadow-none">
       <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки и дефицит</CardTitle></CardHeader>
       <CardContent><ul className="grid gap-2 text-sm sm:grid-cols-2">
-        {data.alerts.map(item=><li className="flex justify-between gap-2 rounded-lg border px-3 py-2" key={item.id}>
-          <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
-          <div className="text-right text-muted-foreground">
-            <div>Доступно {qty(item.available)} {item.unit} · минимум {qty(item.minimum)} {item.unit}</div>
-            {Number(item.production_deficit)>0&&<div>Не хватает заданиям {qty(item.production_deficit)} {item.unit}</div>}
+        {data.alerts.map(item=><li className="min-w-0 space-y-2 rounded-lg border p-3" key={item.id}>
+          <div className="flex flex-wrap justify-between gap-2">
+            <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
+            <span className="text-muted-foreground">К {date(item.need_by)}</span>
           </div>
+          <p>Задания {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
+          <p>Подтверждено в срок {qty(item.confirmed)} {item.unit} · не хватает {qty(item.shortage)} {item.unit}</p>
+          {item.required>0&&item.pack_quantity&&<p>С учётом фасовки {item.required/item.pack_quantity} уп. по {qty(item.pack_quantity)} {item.unit}</p>}
+          {item.additional>0&&<p className="font-medium">К новому заказу {qty(item.additional)} {item.unit}</p>}
+          {item.review>0&&<p className="text-amber-800">Уточните поставку {qty(item.review)} {item.unit}. Повторный заказ на это количество не создан.</p>}
+          {item.requests.map((line,i)=><div className="text-muted-foreground" key={line.id||i}>
+            {line.id?<a className="table-link" href={'#/purchases/'+line.id}>Лист № {line.number}</a>:'Закупка '+(line.reference||'')}
+            {' · '}{qty(line.remaining)} {item.unit} · {!line.expected_on?'срок не подтверждён':
+              (line.expected_on<item.today?'срок прошёл ':line.expected_on>item.need_by?'после срока ':'к ')+date(line.expected_on)}
+          </div>)}
         </li>)}
       </ul></CardContent>
     </Card>}
@@ -271,7 +284,9 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
           <TableBody>{batch.items.map(row=><TableRow key={row.id}>
             <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
-            <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}</TableCell>
+            <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}
+              {row.item.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.item.pack_quantity} уп. по {qty(row.item.pack_quantity)} {row.item.unit}</small>}
+            </TableCell>
             <TableCell>{qty(row.received)} {row.item.unit}</TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
             <TableCell>{rub(row.item.unit_price)}
               {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
@@ -285,6 +300,25 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <span>Заказ № {row.number}</span>}
           <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
         </li>)}</ul></CardContent></Card>}
+      {['sent','invoiced','paid','partial'].includes(batch.status)&&<Card className="gap-3 shadow-none">
+        <CardHeader><CardTitle>Срок поставки</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm">{batch.expected_on?'Поставщик подтвердил поставку к '+date(batch.expected_on):'Поставщик пока не подтвердил срок.'}</p>
+          {!receiving&&<form key={batch.arrival_revision} className="flex flex-wrap items-end gap-3"
+            onSubmit={event=>submit('purchase-arrival',event,{revision:Number(batch.arrival_revision)})}>
+            <Field label="Ожидаемая дата" type="date" name="expected_on" defaultValue={batch.expected_on||''} required={!batch.expected_on} />
+            <div className="min-w-0 grow"><Field label="Основание" name="note" maxLength={240} placeholder="Ответ поставщика" required /></div>
+            <Button disabled={mutation.pending} variant="outline">Сохранить срок</Button>
+          </form>}
+          {!receiving&&batch.expected_on&&<p className="text-xs text-muted-foreground">Чтобы снять подтверждение, очистите дату, укажите причину и сохраните срок.</p>}
+          {batch.arrival_history?.length>0&&<details className="text-sm"><summary className="cursor-pointer">История сроков</summary>
+            <ul className="mt-2 space-y-2">{batch.arrival_history.map(row=><li key={row.revision}>
+              {row.expected_on?date(row.expected_on):'Подтверждение снято'} · {row.note}
+              <span className="block text-xs text-muted-foreground">{row.author} · {date(row.created_at,true)}</span>
+            </li>)}</ul>
+          </details>}
+        </CardContent>
+      </Card>}
       {(role==='purchaser'||!['paid','partial'].includes(batch.status))&&<Problem>{mutation.error}</Problem>}
       {batch.status==='prepared'&&<Card className="shadow-none">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>

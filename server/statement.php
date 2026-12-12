@@ -226,7 +226,7 @@ function purchasePdf(array $batch,array $lines): never {
     $rows='';
     foreach ($lines as $index=>$line) {
         $item=$line['item'];
-        $values=[$index+1,$item['name'],$item['supplier_sku'],purchaseQuantity((int)$line['quantity']).' '.$item['unit'],
+        $values=[$index+1,$item['name'],$item['supplier_sku'],purchaseDescription($line),
             $money((int)$item['unit_price']),$money(purchaseCost((int)$line['quantity'],(int)$item['unit_price']))];
         $rows.='<tr><td>' . implode('</td><td>',array_map($escape,$values)) . '</td></tr>';
     }

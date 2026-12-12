@@ -299,7 +299,9 @@ export function Purchases({ csrf,role='owner' }) {
         <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className="font-medium">{row.material}<div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
-          <TableCell>{quantity(row.quantity)} {row.unit}</TableCell><TableCell>{quantity(row.received)} {row.unit}</TableCell>
+          <TableCell>{quantity(row.quantity)} {row.unit}
+            {row.status==='draft'&&row.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.pack_quantity} уп. по {quantity(row.pack_quantity)} {row.unit}</small>}
+          </TableCell><TableCell>{quantity(row.received)} {row.unit}</TableCell>
           <TableCell>{row.supplier || row.preferred_supplier || '—'}
             {row.legacy_reference&&<small className="block text-muted-foreground">До переноса · № {row.legacy_reference}</small>}
           </TableCell><TableCell><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
