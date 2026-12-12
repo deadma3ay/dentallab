@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/usage-corrections.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -25,6 +26,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='usage-options') return usageOptions($db,$user,$params);
     if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));
     if ($action==='trial-import') return trialInfo($db,$user,$params);
     if ($action==='trial-stock') return openingInfo($db,$user,$params);
@@ -210,6 +212,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             array_column(warrantyEligibleLines($order,$positions),'id'));
         if ($user['role']==='owner') {
             $order['operation_time_history']=readOperationTimeCorrections($db,$scope);
+            $order['usage_history']=usageHistory($db,$scope);
             $order['material_change_history']=readProductionMaterialChanges($db,$scope);
             $order['reserve_request_history']=productionReserveHistory($db,$scope);
             $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
@@ -568,6 +571,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
     if ($action==='stock-lot-quarantine') return stockLotQuarantine($db,$user,$data);
     if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);
+    if ($action==='usage-correct') return correctUsage($db,$user,$data);
     if (in_array($action,['order-cost-add','order-cost-void'],true)) return writeOrderCost($db,$user,$action,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);

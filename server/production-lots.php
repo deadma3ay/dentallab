@@ -37,13 +37,11 @@ function productionLotHistory(PDO $db,array $scope,bool $costs,string $group): a
     $cost=$costs?',a.cost':'';
     $rows=query($db,"SELECT t.item_id::text AS item_id,t.id AS task_id,t.name AS operation,t.rework_of IS NOT NULL AS rework,
             l.id::text AS id,l.label,l.opening_balance,l.expires_on,m.name AS material,m.unit,a.quantity $cost
-        FROM stock_movements s JOIN production_tasks t
-            ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.production_task_id
-        JOIN stock_movement_lots a ON a.lab_id=s.lab_id AND a.material_id=s.material_id AND a.movement_id=s.id
+        FROM dental_task_lots a JOIN production_tasks t
+            ON t.lab_id=a.lab_id AND t.order_id=a.order_id AND t.id=a.task_id
         JOIN stock_lots l ON l.lab_id=a.lab_id AND l.material_id=a.material_id AND l.id=a.lot_id
-        JOIN materials m ON m.lab_id=s.lab_id AND m.id=s.material_id
-        WHERE s.lab_id=? AND s.order_id=? AND s.kind='consume' AND s.production_task_id IS NOT NULL
-        ORDER BY s.id,l.id",$scope);
+        JOIN materials m ON m.lab_id=a.lab_id AND m.id=a.material_id
+        WHERE a.lab_id=? AND a.order_id=? ORDER BY t.finished_at,t.id,l.id",$scope);
     $history=[];
     foreach ($rows as $row) $history[$row[$group]][]=$row;
     return $history;

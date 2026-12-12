@@ -14,11 +14,11 @@ import { PrintLabels, lotTag } from './labels'
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
 const movementNames={opening:'Начальный остаток',receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки',
-  count_in:'Инвентаризация · излишек',count_out:'Инвентаризация · недостача',waste:'Брак',
+  usage_return:'Возврат из расхода',count_in:'Инвентаризация · излишек',count_out:'Инвентаризация · недостача',waste:'Брак',
   supplier_return:'Возврат поставщику',reversal_in:'Отмена выбытия',reversal_out:'Отмена прихода'}
 const movementDestinations={opening:'На склад',receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',
   purchase:'На склад',count_in:'На склад',count_out:'Недостача',waste:'Брак',supplier_return:'Поставщику',
-  reversal_in:'На склад',reversal_out:'Со склада'}
+  usage_return:'В исходную партию',reversal_in:'На склад',reversal_out:'Со склада'}
 const auditNames={count:'Инвентаризация',waste:'Списать брак',supplier_return:'Возврат поставщику',reverse:'Исправить обратным движением'}
 const auditHistoryNames={...auditNames,waste:'Списание брака',reverse:'Обратное движение'}
 const purchaseStates={draft:'Черновик',ordered:'Подтверждена',received:'Получена',canceled:'Отменена'}
@@ -143,12 +143,12 @@ export function Material({ id, csrf,role='owner' }) {
           <TableHead>Заказ</TableHead><TableHead>Основание и партии</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
           <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
-          <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
+          <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume','usage_return'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
             {item.item_name&&<div className="max-w-52 whitespace-normal text-sm">{[item.item_name,item.item_teeth,item.task_name].filter(Boolean).join(' · ')}</div>}</TableCell>
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
-          <TableCell className="whitespace-normal">{item.note || '—'}
+          <TableCell className="whitespace-normal">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
             </small>)}

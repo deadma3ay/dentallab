@@ -13,7 +13,10 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM trial_document_files WHERE encode(sha256(contents),'hex')=sha256)<>2
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
-        OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050
+        OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 24550
+        OR (SELECT count(*) FROM production_usage_corrections)<>2
+        OR (SELECT sum(cost) FROM dental_task_lots) IS DISTINCT FROM 7500
+        OR (SELECT sum(remaining_cost) FROM stock_lots) IS DISTINCT FROM 22500
         OR EXISTS(SELECT 1 FROM materials m WHERE m.stock<>(SELECT COALESCE(sum(l.remaining),0)
             FROM stock_lots l WHERE l.lab_id=m.lab_id AND l.material_id=m.id))
         OR EXISTS(SELECT 1 FROM materials m WHERE m.reserved<>(SELECT COALESCE(sum(r.quantity),0)
@@ -62,6 +65,7 @@ SELECT jsonb_build_object(
     'materials',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM materials t),
     'reservations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY material_id,order_id) FROM stock_reservations t),
     'lots',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lots t),
+    'usage',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,revision) FROM production_usage_corrections t),
     'movements',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_movements t),
     'links',(SELECT jsonb_agg(to_jsonb(t) ORDER BY movement_id,lot_id) FROM stock_movement_lots t),
     'audits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lot_audits t),

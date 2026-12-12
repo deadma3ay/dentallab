@@ -141,3 +141,28 @@ WITH lot AS (
 INSERT INTO stock_lot_audits (lab_id,material_id,lot_id,movement_id,author_id,kind,before_quantity,after_quantity,reason)
     SELECT lot.lab_id,lot.material_id,lot.id,movement.id,'30000000-0000-4000-8000-000000000001',
         'count',1000,750,'Synthetic inventory' FROM lot,movement;
+
+-- A correction in each laboratory with identical lot labels and revision,
+-- but different costs. Only the chosen lab's balance may survive a scoped restore.
+INSERT INTO materials(lab_id,sku,name,unit,minimum,target,stock,reserved)
+    SELECT id,'CORR','Corrected material','г',0,0,750,0 FROM labs;
+INSERT INTO stock_lots(lab_id,material_id,label,unit_cost,quantity,remaining,remaining_cost)
+    SELECT lab_id,id,'QA-LOT',CASE WHEN lab_id::text LIKE '%001' THEN 10000 ELSE 20000 END,
+        1000,750,CASE WHEN lab_id::text LIKE '%001' THEN 7500 ELSE 15000 END
+    FROM materials WHERE sku='CORR';
+UPDATE production_tasks t SET material_id=m.id,required_quantity=500,actual_quantity=250
+    FROM materials m WHERE m.lab_id=t.lab_id AND m.sku='CORR';
+INSERT INTO stock_movements(lab_id,material_id,order_id,production_task_id,author_id,kind,quantity,note)
+    SELECT t.lab_id,t.material_id,t.order_id,t.id,r.author_id,m.kind,m.amount,'Label check'
+    FROM production_tasks t JOIN piecework_rates r ON r.lab_id=t.lab_id
+    CROSS JOIN (VALUES('consume',500),('usage_return',250)) m(kind,amount);
+INSERT INTO stock_movement_lots(lab_id,material_id,lot_id,movement_id,quantity,cost)
+    SELECT s.lab_id,s.material_id,l.id,s.id,s.quantity,l.unit_cost*s.quantity/1000
+    FROM stock_movements s JOIN stock_lots l USING(lab_id,material_id)
+    WHERE s.production_task_id IS NOT NULL;
+INSERT INTO production_usage_corrections(lab_id,order_id,task_id,material_id,revision,before_usage,after_usage,returned,author_id,reason)
+    SELECT s.lab_id,s.order_id,s.production_task_id,s.material_id,1,
+        jsonb_build_array(jsonb_build_object('id',l.id::text,'label',l.label,'quantity',500,'cost',l.unit_cost/2)),
+        jsonb_build_array(jsonb_build_object('id',l.id::text,'label',l.label,'quantity',250,'cost',l.unit_cost/4)),
+        s.id,s.author_id,s.note FROM stock_movements s JOIN stock_lots l USING(lab_id,material_id)
+    WHERE s.kind='usage_return';

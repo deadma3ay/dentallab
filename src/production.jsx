@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { useConsumption, UsedLots } from './production-lots'
+import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { ReviewDetails, reviewProof } from './quality-review'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -441,6 +442,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
               onClick={()=>onCorrectTime({task_id:task.id,minutes:task.actual_minutes,
                 name:[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')})}>
               Исправить время</Button>}
+            {task.finished_at&&task.material_id&&order.usage_history&&
+              <UsageCorrection task={task} order={order} csrf={csrf} refresh={refresh} />}
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
@@ -461,6 +464,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
+        {task.finished_at&&order.usage_history&&<UsageHistory task={task} history={order.usage_history} />}
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
           run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
         {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>

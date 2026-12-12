@@ -7,7 +7,7 @@ import { Choice, Field, date, rub } from './ui'
 const qty=n=>String(Number(n)/1000).replace('.',',')
 const milli=s=>/^\d{1,7}([.,]\d{1,3})?$/.test(s.trim())?Math.round(Number(s.replace(',','.'))*1000):null
 const title=lot=>[lot.label||(lot.opening_balance?'Начальный остаток':'Партия'),lotTag(lot.id)].join(' · ')
-const option=(lot,unit)=>[title(lot),qty(lot.remaining)+' '+unit,lot.expires_on&&'до '+date(lot.expires_on)].filter(Boolean).join(' · ')
+const option=(lot,unit)=>[title(lot),(lot.maximum!=null?'до ':'')+qty(lot.remaining)+' '+unit,lot.quarantined?'карантин':lot.expires_on&&'до '+date(lot.expires_on)].filter(Boolean).join(' · ')
 
 export function UsedLots({lots=[]}) {
   if (!lots.length) return null
@@ -19,17 +19,21 @@ export function UsedLots({lots=[]}) {
   </ul>
 }
 
-export function useConsumption(task) {
+export function useConsumption(task,correction=false) {
   const lots=task.available_lots||[]
   const single=lots.length===1
-  const [lines,setLines]=useState(()=>[{lot_id:single?lots[0].id:'',quantity:qty(task.reserved_quantity)}])
+  const [lines,setLines]=useState(()=>correction&&task.before.length
+    ?task.before.map(row=>({lot_id:row.id,quantity:qty(row.quantity)}))
+    :[{lot_id:single?lots[0].id:'',quantity:qty(correction?0:task.reserved_quantity)}])
   const [error,setError]=useState('')
   const [code,setCode]=useState('')
   if (!task.material_id) return {ready:true,data:{}}
   const unit=task.unit
   const selected=new Set(lines.map(row=>row.lot_id))
   const total=lines.reduce((n,row)=>n+(milli(row.quantity)||0),0)
-  const left=Number(task.reserved_quantity)-total
+  const left=correction?Number(task.available)+lots.reduce((sum,lot)=>sum+(lot.blocked?0:lot.retained),0)
+    -lines.reduce((sum,row)=>sum+(lots.find(l=>l.id===row.lot_id)?.blocked?0:milli(row.quantity)||0),0)
+    :Number(task.reserved_quantity)-total
   const valid=lines.every(row=>{
     const amount=milli(row.quantity)
     const lot=lots.find(l=>l.id===row.lot_id)
@@ -56,7 +60,7 @@ export function useConsumption(task) {
     setCode('')
   }
   const input=<div className="w-full min-w-0 space-y-2 whitespace-normal rounded-lg border p-3 text-sm sm:max-w-md">
-    <p className="font-medium">{task.material} · резерв {qty(task.reserved_quantity)} {unit}</p>
+    <p className="font-medium">{task.material} · {correction?'свободно '+qty(task.available):'резерв '+qty(task.reserved_quantity)} {unit}</p>
     {!lots.length&&<p className="text-amber-800">Нет доступных партий. Обновите задание или укажите нулевой расход, если материал не использовался.</p>}
     {lines.map((row,index)=>{
       const lot=lots.find(l=>l.id===row.lot_id)
@@ -67,6 +71,7 @@ export function useConsumption(task) {
           <Choice label={'Партия '+(index+1)} value={row.lot_id} onValueChange={v=>update(index,{lot_id:v})}
             options={choices.map(l=>[l.id,option(l,unit)])} />}
         {lot?.expired&&<p className="text-amber-800">Срок годности партии истёк.</p>}
+        {lot?.blocked&&<p className="text-amber-800">Расход из этой партии можно только уменьшить.</p>}
         <div className="flex items-end gap-2">
           <Field className="min-w-0 flex-1" label={'Фактический расход, '+unit} required inputMode="decimal" value={row.quantity}
             onChange={event=>update(index,{quantity:event.target.value})} />
@@ -96,9 +101,11 @@ export function useConsumption(task) {
       </details>
     </>}
     {error&&<p role="alert" className="text-destructive">{error}</p>}
-    {left<0?<p className="text-destructive">Сверх резерва {qty(-left)} {unit}. Сначала согласуйте дополнительный расход.</p>:
+    {correction?<p className={left<0?'text-destructive':'text-muted-foreground'}>
+      {left<0?'Недостаточно свободного материала. Проверьте резервы.':'Было '+qty(task.actual_quantity)+' '+unit+' · станет '+qty(total)+' '+unit}
+    </p>:left<0?<p className="text-destructive">Сверх резерва {qty(-left)} {unit}. Сначала согласуйте дополнительный расход.</p>:
       <p className="text-muted-foreground">К списанию {qty(total)} {unit}{left>0?' · Снять резерв '+qty(left)+' '+unit:''}</p>}
   </div>
-  return {input,ready:valid&&left>=0&&selected.size===lines.length&&!error,
+  return {input,total,ready:valid&&left>=0&&selected.size===lines.length&&!error,
     data:{quantity:qty(total),lot_usage:total===0?[]:lines}}
 }

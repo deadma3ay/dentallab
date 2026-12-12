@@ -157,10 +157,13 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
     if ($user['role']==='purchaser') return $material;
     $material['movements'] = query($db,'SELECT s.id,s.kind,s.quantity,s.note,s.created_at,s.order_id,s.production_task_id,
+        uc.revision AS correction_revision,
         t.item_id::text AS item_id,i.name AS item_name,i.teeth AS item_teeth,t.name AS task_name,
         o.number AS order_number,o.title AS order_title,c.name AS clinic,u.name AS author,
         COALESCE(a.lots,\'[]\'::jsonb) AS lots
         FROM stock_movements s LEFT JOIN orders o ON s.lab_id=o.lab_id AND s.order_id=o.id
+        LEFT JOIN production_usage_corrections uc ON uc.lab_id=s.lab_id AND uc.order_id=s.order_id AND uc.task_id=s.production_task_id
+            AND s.id IN (uc.returned,uc.consumed)
         LEFT JOIN production_tasks t ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.production_task_id
         LEFT JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
         LEFT JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id

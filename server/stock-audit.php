@@ -135,11 +135,11 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
     if ($delta!==0) {
         $unitCost=$lot['unit_cost'];
         if ($kind!=='reverse'&&$unitCost!==null) {
-            $basis=$delta>0?(int)$lot['quantity']:(int)$lot['quantity']-$before;
-            $cost=stockLotValue($basis+abs($delta),(int)$unitCost)-stockLotValue($basis,(int)$unitCost);
+            $cost=$delta<0?stockLotOutflow($db,$lot,-$delta):
+                stockLotValue((int)$lot['quantity']+$delta,(int)$unitCost)-stockLotValue((int)$lot['quantity'],(int)$unitCost);
         }
-        query($db,'UPDATE stock_lots SET quantity=quantity+?,remaining=? WHERE lab_id=? AND material_id=? AND id=?',
-            [$changeToTotal,$after,...$scope]);
+        query($db,'UPDATE stock_lots SET quantity=quantity+?,remaining=?,remaining_cost=remaining_cost+?
+            WHERE lab_id=? AND material_id=? AND id=?',[$changeToTotal,$after,$delta>0?$cost:-$cost,...$scope]);
         query($db,'UPDATE materials SET stock=? WHERE lab_id=? AND id=?',[$stock,$lab,$material]);
         $movement=query($db,'INSERT INTO stock_movements(lab_id,material_id,author_id,kind,quantity,note)
             VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$material,$user['id'],$movementKind,abs($delta),$reason])->fetchColumn();

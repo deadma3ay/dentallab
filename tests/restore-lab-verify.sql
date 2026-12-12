@@ -9,6 +9,15 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM clinic_opening_allocations)<>1 OR (SELECT count(*) FROM clinic_advances)<>1
         OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
+        OR (SELECT count(*) FROM production_usage_corrections)<>1
+        OR (SELECT count(*) FROM dental_task_lots)<>1
+        OR NOT EXISTS (SELECT 1 FROM production_usage_corrections c
+            JOIN dental_task_lots a USING(lab_id,order_id,task_id,material_id)
+            JOIN stock_lots l ON l.lab_id=c.lab_id AND l.material_id=c.material_id AND l.id=a.lot_id
+            JOIN stock_movements s ON s.lab_id=c.lab_id AND s.id=c.returned AND s.production_task_id=c.task_id
+            WHERE a.quantity=250 AND a.cost=2500 AND l.remaining=750 AND l.remaining_cost=7500
+                AND s.quantity=250 AND s.kind='usage_return' AND c.reason='Label check'
+                AND c.before_usage->0->>'cost'='5000' AND c.after_usage->0->>'cost'='2500')
         OR NOT EXISTS (SELECT 1 FROM piecework_credits p
             JOIN piecework_rates r ON r.lab_id=p.lab_id AND r.technician_id=p.technician_id AND r.id=p.rate_id
             JOIN piecework_codes c ON c.lab_id=r.lab_id AND c.id=r.work_code_id
@@ -33,7 +42,11 @@ DO $$ BEGIN
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT count(*) FROM cad_versions)<>1 OR (SELECT count(*) FROM warranty_photos)<>1
-        OR (SELECT count(*) FROM chat_photos)<>1 OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050
+        OR (SELECT count(*) FROM chat_photos)<>1
+        OR (SELECT sum(cost) FROM stock_movement_lots l JOIN materials m
+            ON m.lab_id=l.lab_id AND m.id=l.material_id WHERE m.sku='RESTORE-QA') IS DISTINCT FROM 2050
+        OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 9550
+        OR (SELECT sum(cost) FROM dental_task_lots) IS DISTINCT FROM 2500
         OR (SELECT count(*) FROM support_tickets)<>1 OR (SELECT count(*) FROM support_photos)<>1
         OR (SELECT count(*) FROM support_messages)<>1 OR (SELECT count(*) FROM support_audit)<>1
         OR EXISTS(SELECT 1 FROM users WHERE email='external@example.test' OR login_user_id IS NOT NULL

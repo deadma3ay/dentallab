@@ -53,9 +53,10 @@ function profitability(PDO $db,array $user,array $params): array {
                 WHERE lab_id=c.lab_id AND order_id=c.order_id) AS missing_manual
         FROM cost_orders c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
         CROSS JOIN LATERAL (SELECT $taskCosts FROM $taskSource WHERE lab_id=c.lab_id AND order_id=c.order_id) t
-        CROSS JOIN LATERAL (SELECT sum(a.cost) AS material,bool_or(s.quantity>COALESCE(a.valued_quantity,0)) AS unpriced
-            FROM stock_movements s $stockCostJoin
-            WHERE s.lab_id=c.lab_id AND s.order_id=c.order_id AND s.kind='consume') stock
+        CROSS JOIN LATERAL (SELECT CASE WHEN sum(s.quantity*s.direction)>0 THEN sum(a.cost*s.direction) END AS material,
+            sum((s.quantity-COALESCE(a.valued_quantity,0))*s.direction)>0 AS unpriced
+            FROM dental_stock_usage s $stockCostJoin
+            WHERE s.lab_id=c.lab_id AND s.order_id=c.order_id) stock
         CROSS JOIN LATERAL (SELECT bool_or(actual IS NULL) AS planned_only,
             sum(actual) FILTER (WHERE category='labor') AS labor,
             sum(actual) FILTER (WHERE category='equipment') AS equipment,

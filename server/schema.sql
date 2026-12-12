@@ -576,6 +576,8 @@ CREATE TABLE IF NOT EXISTS stock_lots (
 CREATE INDEX IF NOT EXISTS stock_lots_available ON stock_lots(lab_id,material_id,expires_on,received_at,id) WHERE remaining>0;
 ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS quarantined boolean NOT NULL DEFAULT false;
 ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS review_revision integer NOT NULL DEFAULT 0;
+-- Set on the first return from production. Old lots keep the cumulative pricing rule.
+ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS remaining_cost bigint CHECK (remaining_cost>=0);
 CREATE TABLE IF NOT EXISTS stock_lot_reviews (
     lab_id uuid NOT NULL,
     material_id uuid NOT NULL,
@@ -604,13 +606,13 @@ DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_movement_types') THEN
         ALTER TABLE stock_movements DROP CONSTRAINT IF EXISTS stock_movements_kind_check;
         ALTER TABLE stock_movements ADD CONSTRAINT stock_movement_types
-            CHECK (kind IN ('opening','receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
+            CHECK (kind IN ('opening','receipt','reserve','consume','usage_return','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
     END IF;
     IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass
-            AND conname='stock_movement_types' AND pg_get_constraintdef(oid) NOT LIKE '%opening%') THEN
+            AND conname='stock_movement_types' AND pg_get_constraintdef(oid) NOT LIKE '%usage_return%') THEN
         ALTER TABLE stock_movements DROP CONSTRAINT stock_movement_types;
         ALTER TABLE stock_movements ADD CONSTRAINT stock_movement_types
-            CHECK (kind IN ('opening','receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
+            CHECK (kind IN ('opening','receipt','reserve','consume','usage_return','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
     END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS stock_lot_audits (
@@ -1008,6 +1010,40 @@ DO $$ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS production_stock_order ON stock_movements(lab_id,order_id,production_task_id)
     WHERE production_task_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS production_usage_corrections (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    before_usage jsonb NOT NULL,
+    after_usage jsonb NOT NULL,
+    returned bigint,
+    consumed bigint,
+    author_id uuid NOT NULL REFERENCES users(id),
+    reason text NOT NULL CHECK (btrim(reason)<>''),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,order_id,task_id,revision),
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,material_id,returned) REFERENCES stock_movements(lab_id,material_id,id),
+    FOREIGN KEY (lab_id,material_id,consumed) REFERENCES stock_movements(lab_id,material_id,id),
+    UNIQUE (lab_id,returned),
+    UNIQUE (lab_id,consumed),
+    CHECK (returned IS NOT NULL OR consumed IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS stock_usage_return_order ON stock_movements(lab_id,order_id) WHERE kind='usage_return';
+CREATE OR REPLACE VIEW dental_stock_usage AS
+    SELECT id,lab_id,order_id,production_task_id,material_id,quantity,
+        CASE WHEN kind='consume' THEN 1 ELSE -1 END AS direction
+    FROM stock_movements WHERE kind IN ('consume','usage_return');
+CREATE OR REPLACE VIEW dental_task_lots AS
+    SELECT s.lab_id,s.order_id,s.production_task_id AS task_id,s.material_id,a.lot_id,
+        sum(a.quantity*s.direction)::bigint AS quantity,sum(a.cost*s.direction)::bigint AS cost
+    FROM dental_stock_usage s JOIN stock_movement_lots a
+        ON a.lab_id=s.lab_id AND a.material_id=s.material_id AND a.movement_id=s.id
+    WHERE s.production_task_id IS NOT NULL
+    GROUP BY s.lab_id,s.order_id,s.production_task_id,s.material_id,a.lot_id
+    HAVING sum(a.quantity*s.direction)>0;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS production_reserve_allowance smallint NOT NULL DEFAULT 0
     CHECK (production_reserve_allowance BETWEEN 0 AND 100);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS base_material_quantity bigint CHECK (base_material_quantity>=0);
