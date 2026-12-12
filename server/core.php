@@ -228,6 +228,10 @@ function closedFinancePeriod(PDO $db,array $scope): ?array {
 // All other ledger events take their posting time from the server. These
 // three backdatable paths are checked under the same lab lock as closing.
 function requireOpenPostingDay(PDO $db,array $scope,string $day): void {
+    $start=query($db,'SELECT as_of FROM clinic_openings WHERE lab_id=? AND clinic_id=?',$scope)->fetchColumn();
+    if ($start&&$day<=$start) {
+        throw new RequestError('Дата уже входит в начальный остаток на конец '.(new DateTimeImmutable($start))->format('d.m.Y').'.',409);
+    }
     $cutoff=closedFinancePeriod($db,$scope)['through_on']??null;
     if ($cutoff&&$day<=$cutoff) {
         $fmt=static fn($value)=>(new DateTimeImmutable($value))->format('d.m.Y');

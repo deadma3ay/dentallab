@@ -9,7 +9,7 @@ import { Choice, Field, Problem, Result, SearchBox, date, fields, rub } from './
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const amountText=cents=>(Number(cents)/100).toFixed(2)
-const workTitle=r=>['№ '+r.number,r.clinic_reference,r.name,r.teeth,
+const workTitle=r=>[r.number&&'№ '+r.number,r.clinic_reference,r.name,r.teeth,
   Number(r.adjustment)!==0&&'с учётом корректировки наряда'].filter(Boolean).join(' · ')
 
 export function ReceiptDialog({ clinic,credit,csrf,onSave }) {
@@ -34,7 +34,8 @@ function WorkPicker({ clinic,order,lines,choose }) {
         {data.rows.map(r=><Label key={r.item_id} className="flex items-start gap-3 py-3 leading-normal">
           <Checkbox className="mt-1" checked={Boolean(lines[r.item_id])} onCheckedChange={v=>choose(r,v===true)} />
           <span className="min-w-0 flex-1 break-words">{workTitle(r)}
-            <span className="block text-xs text-muted-foreground">{r.invoice_number?'Счёт № '+r.invoice_number:'Без счёта'} · {r.due_on===r.handed_on?'сдача ':'срок оплаты '}{date(r.due_on)}</span>
+            <span className="block text-xs text-muted-foreground">{r.opening?'Начальный долг на ':
+              (r.invoice_number?'Счёт № '+r.invoice_number:'Без счёта')+' · '+(r.due_on===r.handed_on?'сдача ':'срок оплаты ')}{date(r.due_on)}</span>
           </span>
           <span className="whitespace-nowrap">{rub(r.outstanding)}</span>
         </Label>)}

@@ -52,7 +52,7 @@ function AdvanceRegister({ clinic,page,csrf,owner }) {
           </TableRow></TableHeader>
           <TableBody>{data.rows.map(row=><TableRow key={row.id}>
             <TableCell><Button variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button>
-              <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'}</p>
+              <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':row.opening?'Начальный остаток':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'}</p>
             </TableCell>
             <TableCell>{date(row.received_on||row.created_at)}</TableCell>
             <TableCell className="text-right">{rub(row.amount)}</TableCell>
@@ -85,7 +85,7 @@ function ReverseReceipt({ clinic,row,move,csrf,onSave }) {
   return <DialogContent>
     <DialogHeader><DialogTitle>{move?'Отмена зачёта':'Сторно ошибочного поступления'}</DialogTitle>
       <DialogDescription>{row.reference} от {date(row.received_on||row.created_at)}. {move?
-        rub(move.amount)+' по наряду № '+move.order_number+' вернутся на баланс клиники.':
+        rub(move.amount)+(move.kind==='opening'?' из начального долга':' по наряду № '+move.order_number)+' вернутся на баланс клиники.':
         'Сумма поступлений уменьшится на '+rub(row.amount)+'. Фактический возврат денег оформляется отдельно.'}</DialogDescription>
     </DialogHeader>
     <form className="space-y-4" onSubmit={event=>{
@@ -104,22 +104,22 @@ function AdvanceHistory({ clinic,row,owner,setDialog }) {
   const result=useQuery('advance-moves',{clinic,id:row.id})
   return <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-lg">
     <DialogHeader><DialogTitle>Платёж {row.reference}</DialogTitle>
-      <DialogDescription>{date(row.received_on||row.created_at)} · {row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
+      <DialogDescription>{date(row.received_on||row.created_at)} · {row.opening?'Начальный остаток':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
     {row.origin_invoice&&<a className="table-link text-sm" href={'#/documents/'+row.origin_invoice}>Открыть отменённый счёт</a>}
     {row.note&&<p className="text-sm">{row.note}</p>}
     {row.voided_at&&<p className="text-sm">Сторнировано {date(row.voided_at)} · {row.void_reason}</p>}
     <Result state={result}>{moves=>moves.length?<ul className="divide-y text-sm">
       {moves.map(move=><li key={move.id} className="flex justify-between gap-3 py-2">
-        <div><p>{move.kind==='order'?'Наряд № '+move.order_number+' · '+move.item:names[move.kind]} {move.invoice_id?
+        <div><p>{move.kind==='order'?'Наряд № '+move.order_number+' · '+move.item:move.kind==='opening'?move.item:names[move.kind]} {move.invoice_id?
           <a className="table-link" href={'#/documents/'+move.invoice_id}>Счёт № {move.invoice_number}</a>:move.reference}</p>
           <p className="text-muted-foreground">{date(move.created_at)}{move.reversed_at&&' · отменён '+date(move.reversed_at)}{move.reason&&' · '+move.reason}</p>
-          {owner&&move.kind==='order'&&!move.reversed_at&&<Button className="px-0" variant="link" size="sm"
+          {owner&&['order','opening'].includes(move.kind)&&!move.reversed_at&&<Button className="px-0" variant="link" size="sm"
             onClick={()=>setDialog({kind:'reverse',row,move})}>Отменить зачёт</Button>}</div>
         <strong>{rub(move.amount)}</strong>
       </li>)}
     </ul>:<p className="text-sm text-muted-foreground">Распределений нет.</p>}</Result>
     {row.available>0&&<DialogFooter>
-      {owner&&!row.origin_invoice&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
+      {owner&&!row.opening&&!row.origin_invoice&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
       <Button variant="outline" onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>
     </DialogFooter>}
   </DialogContent>

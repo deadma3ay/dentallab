@@ -31,8 +31,7 @@ function resumeCard(PDO $db,array $user,array $params): array {
     $card=trialOrderCard($db,$user,$params);
     requireValue(!$card['live'],'Наряд уже перенесён. Откройте его по ссылке из архива.',409);
     requireValue(!$card['blocked'],$card['blocked']??'',409);
-    $linked=query($db,'SELECT clinic_id FROM trial_work_transfers WHERE lab_id=? AND source=? AND organization=?
-        AND payer_key=? LIMIT 1',[$user['lab_id'],$card['source'],$card['organization'],$card['order']['payer']])->fetchColumn();
+    $linked=committedPayers($db,$user['lab_id'],$card['source'],$card['organization'])[$card['order']['payer']]??null;
     requireValue(!$linked||!$card['clinic_id']||$linked===$card['clinic_id'],'Этот код плательщика уже привязан к другой клинике.',409);
     if ($linked) $card['clinic_id']=$linked;
     return $card;
@@ -148,6 +147,7 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
     [$lab,$clinic]=clinicScope($db,$user,$data['clinic']??null);
     requireValue(!$card['clinic_id']||$clinic===$card['clinic_id'],'У этого плательщика уже есть связь с другой клиникой.',409);
     $ref=journalReference($db,$user,['clinic'=>$clinic,'reference'=>$old['number']]);
+    requireNewClinicWork($db,[$lab,$clinic],$ref['reference'],$old['case']);
     requireValue(!$ref['matches']&&!query($db,"SELECT 1 FROM orders o LEFT JOIN trial_work_transfers t
         ON t.lab_id=o.lab_id AND t.order_id=o.id WHERE o.lab_id=? AND o.clinic_id=?
         AND (lower(t.prior_case)=lower(?) OR lower(o.case_code)=lower(?)) LIMIT 1",[$lab,$clinic,$old['case'],$old['case']])->fetchColumn(),

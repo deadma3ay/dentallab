@@ -1724,6 +1724,63 @@ CREATE TABLE IF NOT EXISTS trial_import_batches (
     CHECK ((reverted_by IS NULL)=(reverted_at IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS trial_import_active ON trial_import_batches(lab_id) WHERE reverted_at IS NULL;
+
+-- One immutable cutover per payer. Do not mix the pre-cutover turnover with
+-- opening debt or treat a carried credit as a new cash receipt.
+CREATE TABLE IF NOT EXISTS clinic_openings (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    source text NOT NULL,
+    organization text NOT NULL,
+    payer_key text NOT NULL,
+    as_of date NOT NULL,
+    balance bigint NOT NULL,
+    version text NOT NULL,
+    snapshot jsonb NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    reason text NOT NULL CHECK (btrim(reason)<>''),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id),
+    UNIQUE (lab_id,source,organization,payer_key),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,batch_number) REFERENCES trial_import_batches(lab_id,number)
+);
+CREATE TABLE IF NOT EXISTS clinic_opening_lines (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    external_key text NOT NULL,
+    legacy_number text,
+    title text NOT NULL,
+    balance bigint NOT NULL CHECK (balance<>0),
+    advance_id uuid,
+    CHECK ((balance<0)=(advance_id IS NOT NULL)),
+    UNIQUE (lab_id,clinic_id,id),
+    UNIQUE (lab_id,clinic_id,external_key),
+    UNIQUE (lab_id,clinic_id,advance_id),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinic_openings(lab_id,clinic_id),
+    FOREIGN KEY (lab_id,clinic_id,advance_id) REFERENCES clinic_advances(lab_id,clinic_id,id)
+);
+CREATE TABLE IF NOT EXISTS clinic_opening_allocations (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    line_id bigint NOT NULL,
+    advance_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount>0),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    reversed_at timestamptz,
+    reversed_by uuid REFERENCES users(id),
+    reason text,
+    CHECK ((reversed_at IS NULL)=(reversed_by IS NULL) AND (reason IS NULL)=(reversed_at IS NULL)),
+    FOREIGN KEY (lab_id,clinic_id,line_id) REFERENCES clinic_opening_lines(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id,advance_id) REFERENCES clinic_advances(lab_id,clinic_id,id)
+);
+CREATE INDEX IF NOT EXISTS opening_line_paid ON clinic_opening_allocations(lab_id,clinic_id,line_id);
+CREATE INDEX IF NOT EXISTS opening_advance_used ON clinic_opening_allocations(lab_id,clinic_id,advance_id);
+
 CREATE TABLE IF NOT EXISTS trial_stock_imports (
     lab_id uuid NOT NULL,
     batch_number integer NOT NULL,

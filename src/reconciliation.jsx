@@ -57,6 +57,21 @@ function ReconciliationReport({ selected,from,to,page,csrf }) {
         <dd className="fin-value font-semibold">{rub(amount)}</dd>
       </div>)}
     </dl>
+    {report.seed&&<section aria-label="Начальные расчёты" className="space-y-2 border-t px-5 py-4 text-sm">
+      <p className="font-medium">Остаток на конец {date(report.cutover)} · {rub(report.seed.balance)}</p>
+      <p className="text-muted-foreground">{report.cutover>=report.from?
+        'Входит в сальдо на конец периода отдельно от оборотов. Более ранние операции хранятся в архиве.':
+        'Уже учтён в начальном сальдо вместе с последующими движениями.'} Пакет № {report.seed.batch_number} · {report.seed.author}</p>
+      {report.seed.lines.length>0&&<details>
+        <summary className="cursor-pointer font-medium text-primary">Долги и авансы при переносе</summary>
+        <ul className="mt-2 divide-y">{report.seed.lines.map((l,i)=><li className="flex flex-wrap justify-between gap-2 py-2" key={i}>
+          <span>{l.legacy_number&&'Наряд № '+l.legacy_number+' · '}{l.title}</span>
+          <span>{l.balance>0?'Долг '+rub(l.balance)+' · осталось на '+date(report.to)+' '+rub(l.outstanding):'Аванс '+rub(-l.balance)}</span>
+        </li>)}</ul>
+      </details>}
+      <a className="table-link inline-block" href={'#/finance/advances?clinic='+selected}>Платежи и авансы клиники</a>
+    </section>}
+    {report.cutover&&!report.seed&&<p className="border-t px-5 py-4 text-sm">Период до переноса. Операции до конца {date(report.cutover)} хранятся в архиве.</p>}
     {report.period&&<FinancePeriod key={report.period.version} csrf={csrf} clinic={selected} report={report} refresh={result.refresh} />}
     {report.rows.length?<Table aria-label="Операции за период" className="min-w-[590px]">
       <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Операция</TableHead>
@@ -77,6 +92,8 @@ function ReconciliationReport({ selected,from,to,page,csrf }) {
           {entry.kind==='advance_receive'&&('Аванс '+entry.reference)}
           {entry.kind==='receipt'&&('Поступление '+entry.reference)}
           {entry.kind==='receipt_void'&&('Сторно поступления '+entry.reference)}
+          {['opening_allocate','opening_reverse'].includes(entry.kind)&&
+            <>{entry.kind==='opening_allocate'?'Зачёт':'Сторно зачёта'} в начальный долг · {rub(entry.transferred)} · {entry.reference}</>}
           {['order_allocate','order_reverse'].includes(entry.kind)&&
             <>{entry.kind==='order_allocate'?'Зачёт ':'Сторно зачёта '}{rub(entry.transferred)} по наряду <OrderNumber entry={entry} report={report} /> · {entry.reference}</>}
           {entry.kind==='advance_allocate'&&('Зачёт аванса '+entry.reference+' · '+rub(entry.transferred)+' по счёту ')}

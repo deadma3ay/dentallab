@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function reconciliation(PDO $db,array $user,array $params,bool $full=false): array {
+function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool $preflight=false): array {
     financeAccess($user);
     $scope=clinicScope($db,$user,$params['clinic']??null);
     $from=optionalDate($params,'from','Начало периода');
@@ -71,6 +71,18 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false): arr
             CASE WHEN a.received_on IS NULL THEN 'advance_receive' ELSE 'receipt' END,a.reference,0,a.amount,0,0,a.created_at,a.author_id,NULL
         FROM clinic_advances a JOIN scope s ON s.lab_id=a.lab_id AND s.clinic_id=a.clinic_id
         WHERE a.origin_invoice IS NULL
+          AND NOT EXISTS (SELECT 1 FROM clinic_opening_lines l
+              WHERE l.lab_id=a.lab_id AND l.clinic_id=a.clinic_id AND l.advance_id=a.id)
+        UNION ALL
+        SELECT NULL,NULL,m.created_at,row_number() OVER (ORDER BY x.id,m.kind),m.kind,
+            concat_ws(' · ',a.reference,'Наряд № '||l.legacy_number,l.title),0,0,0,x.amount,
+            m.created_at,m.actor,NULL
+        FROM clinic_opening_allocations x JOIN scope s USING(lab_id,clinic_id)
+        JOIN clinic_opening_lines l ON l.lab_id=x.lab_id AND l.clinic_id=x.clinic_id AND l.id=x.line_id
+        JOIN clinic_advances a ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
+        CROSS JOIN LATERAL (VALUES ('opening_allocate',x.created_at,x.author_id),
+            ('opening_reverse',x.reversed_at,x.reversed_by)) m(kind,created_at,actor)
+        WHERE m.created_at IS NOT NULL
         UNION ALL
         SELECT NULL,NULL,v.created_at,0,'receipt_void',a.reference,0,-a.amount,0,0,v.created_at,v.author_id,NULL
         FROM clinic_receipt_voids v JOIN scope s USING(lab_id,clinic_id)
@@ -113,6 +125,24 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false): arr
             ORDER BY p.recorded_at,p.number,p.kind,p.sequence,p.reference)
             FROM period p LEFT JOIN users u ON u.id=p.author_id),'[]') AS rows
     FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from,$from])->fetch();
+    if ($preflight) return array_intersect_key($result,array_flip(['through_count','closing']));
+    $seed=query($db,'SELECT o.batch_number,o.payer_key,o.balance,o.as_of,o.version,o.created_at,u.name AS author
+        FROM clinic_openings o JOIN users u ON u.id=o.author_id WHERE o.lab_id=? AND o.clinic_id=?',$scope)->fetch();
+    if ($seed) {
+        $result['cutover']=$seed['as_of'];
+        if ($seed['as_of']<=$to) {
+            if ($seed['as_of']<$from) $result['opening']+=(int)$seed['balance'];
+            $result['closing']+=(int)$seed['balance'];
+            $seed['lines']=query($db,"SELECT l.legacy_number,l.title,l.balance,
+                CASE WHEN l.balance>0 THEN l.balance-COALESCE(sum(x.amount),0) END AS outstanding
+                FROM clinic_opening_lines l LEFT JOIN clinic_opening_allocations x ON x.lab_id=l.lab_id
+                    AND x.clinic_id=l.clinic_id AND x.line_id=l.id
+                    AND (x.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date<=?::date
+                    AND (x.reversed_at IS NULL OR (x.reversed_at AT TIME ZONE 'Asia/Yekaterinburg')::date>?::date)
+                WHERE l.lab_id=? AND l.clinic_id=? GROUP BY l.id ORDER BY l.id",[$to,$to,...$scope])->fetchAll();
+            $result['seed']=$seed;
+        }
+    }
     $result['page']=$page;
     $result['page_size']=$size;
     $result['rows']=json_decode($result['rows'],true,16,JSON_THROW_ON_ERROR);
@@ -127,7 +157,9 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false): arr
 }
 
 function periodTotals(array $report): array {
-    return array_intersect_key($report,array_flip(['from','to','opening','charged','paid','refunded','closing','count']));
+    $totals=array_intersect_key($report,array_flip(['from','to','opening','charged','paid','refunded','closing','count','cutover']));
+    if (isset($report['seed'])) $totals['opening_version']=$report['seed']['version'];
+    return $totals;
 }
 
 function financePeriodStatus(PDO $db,array $scope,array $report,string $today,bool $owner): array {
@@ -149,7 +181,7 @@ function financePeriodStatus(PDO $db,array $scope,array $report,string $today,bo
         periodTotals($report)],JSON_THROW_ON_ERROR));
     return ['through'=>$through,'previous'=>$previous?:null,'next'=>$next<=$last?$next:null,'history'=>$history,
         'version'=>$version,'can_open_order'=>$owner&&$report['lab']['journal_enabled'],
-        'can_close'=>$owner&&$month&&(!$through||$report['to']===$next),
+        'can_close'=>$owner&&$month&&(!$through||$report['to']===$next)&&$report['to']>($report['cutover']??''),
         'can_reopen'=>$owner&&$month&&$report['to']===$through];
 }
 
@@ -186,6 +218,8 @@ function reconciliationDescription(array $entry): string {
         'advance_receive'=>'Аванс '.$entry['reference'],
         'receipt'=>'Поступление '.$entry['reference'],
         'receipt_void'=>'Сторно поступления '.$entry['reference'],
+        'opening_allocate','opening_reverse'=>($entry['kind']==='opening_allocate'?'Зачёт в начальный долг ':'Сторно зачёта в начальный долг ').
+            $money($entry['transferred']).' руб. · '.$entry['reference'],
         'order_allocate','order_reverse'=>($entry['kind']==='order_allocate'?'Зачёт ':'Сторно зачёта ').
             $money($entry['transferred']).' руб. по наряду № '.$entry['number'].' · '.$entry['reference'],
         'advance_allocate'=>'Зачёт аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) по счёту № '.$entry['number'],
@@ -205,6 +239,12 @@ function reconciliationCsv(array $report): never {
     $write(['Дата','Операция','Начислено, ₽','Поступило, ₽','Возвращено, ₽','Перенос или зачёт, ₽','Сальдо, ₽']);
     $balance=(int)$report['opening'];
     $write([$report['from'],'Сальдо на начало','','','','',$money($balance)]);
+    if (isset($report['seed'])&&$report['cutover']>=$report['from']) {
+        $balance+=(int)$report['seed']['balance'];
+        $write([$report['cutover'],'Входящий остаток на конец дня, без оборотов','','','','',$money($balance)]);
+    } elseif (isset($report['cutover'])&&!isset($report['seed'])) {
+        $write([$report['to'],'Период до переноса. История только в архиве.']);
+    }
     foreach ($report['rows'] as $entry) {
         $balance+=$entry['charged']-$entry['paid']+$entry['refunded'];
         // The description starts with a fixed label, never a user-controlled spreadsheet formula.
@@ -227,6 +267,12 @@ function reconciliationPdf(array $report): never {
             ($party['kpp']!==''?'<br>КПП '.$escape($party['kpp']):'');
     };
     $rows='';
+    if (isset($report['seed'])&&$report['cutover']>=$report['from']) {
+        $rows='<tr><td>'.$date($report['cutover']).'</td><td>Входящий остаток на конец дня, без оборотов '.
+            $money($report['seed']['balance']).' руб.</td><td></td><td></td></tr>';
+    } elseif (isset($report['cutover'])&&!isset($report['seed'])) {
+        $rows='<tr><td colspan="4">Период до переноса. История только в архиве.</td></tr>';
+    }
     foreach ($report['rows'] as $entry) {
         $description=reconciliationDescription($entry);
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.

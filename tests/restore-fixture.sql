@@ -38,6 +38,18 @@ INSERT INTO trial_work_transfers(lab_id,batch_number,source,organization,externa
     SELECT b.lab_id,b.number,b.source,b.organization,'O-02','K-01',o.clinic_id,'DL-018',o.id,
         b.author_id,b.file_sha256,jsonb_build_object('history',jsonb_build_array(o.title))
     FROM trial_import_batches b JOIN orders o ON o.lab_id=b.lab_id AND o.status IN ('new','production');
+INSERT INTO clinic_openings(lab_id,clinic_id,batch_number,source,organization,payer_key,as_of,balance,version,snapshot,author_id,reason)
+    SELECT t.lab_id,t.clinic_id,t.batch_number,t.source,t.organization,t.payer_key,b.as_of,550000,t.version,
+        jsonb_build_object('fixture',b.report->>'fixture'),t.approved_by,'QA'
+    FROM trial_work_transfers t JOIN trial_import_batches b ON b.lab_id=t.lab_id AND b.number=t.batch_number;
+INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id,request_hash)
+    SELECT lab_id,clinic_id,50000,'Opening QA',author_id,version FROM clinic_openings;
+INSERT INTO clinic_opening_lines(lab_id,clinic_id,external_key,legacy_number,title,balance,advance_id)
+    SELECT lab_id,clinic_id,'O-01','0017','Test charge',600000,NULL::uuid FROM clinic_openings
+    UNION ALL SELECT lab_id,clinic_id,'',NULL,'Credit',-amount,id FROM clinic_advances;
+INSERT INTO clinic_opening_allocations(lab_id,clinic_id,line_id,advance_id,amount,author_id)
+    SELECT l.lab_id,l.clinic_id,l.id,a.id,24005,a.author_id FROM clinic_opening_lines l
+    JOIN clinic_advances a USING (lab_id,clinic_id) WHERE l.balance>0;
 INSERT INTO documents (id,lab_id,order_id,kind,number,snapshot,total) VALUES
     ('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000001','invoice',1,'{"title":"Synthetic snapshot"}',25000);

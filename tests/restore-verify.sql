@@ -6,6 +6,8 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT count(*) FROM trial_work_transfers)<>2
         OR (SELECT count(*) FROM trial_stock_imports)<>2
+        OR (SELECT count(*) FROM clinic_openings)<>2 OR (SELECT count(*) FROM clinic_opening_lines)<>4
+        OR (SELECT count(*) FROM clinic_opening_allocations)<>2
         OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM trial_document_files WHERE encode(sha256(contents),'hex')=sha256)<>2
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
@@ -35,6 +37,10 @@ SELECT jsonb_build_object(
     'trial_archive_orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,batch_number,external_key) FROM trial_archive_orders t),
     'trial_document_files',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM trial_document_files t),
     'trial_work_transfers',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,order_id) FROM trial_work_transfers t),
+    'clinic_openings',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,clinic_id) FROM clinic_openings t),
+    'clinic_advances',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_advances t),
+    'clinic_opening_lines',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_opening_lines t),
+    'clinic_opening_allocations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_opening_allocations t),
     'trial_stock_imports',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,batch_number,revision) FROM trial_stock_imports t),
     'stock_opening_materials',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,material_id) FROM stock_opening_materials t),
     'documents',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM documents t),

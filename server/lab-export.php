@@ -11,6 +11,7 @@ const LAB_EXPORT_TABLES = [
     'clinic_advances','clinic_advance_moves','order_payment_allocations','order_allocation_reversals','clinic_receipt_voids',
     'finance_period_events',
     'trial_import_batches','trial_archive_orders','trial_work_transfers','trial_stock_imports','stock_opening_materials',
+    'clinic_openings','clinic_opening_lines','clinic_opening_allocations',
     'lab_subscriptions','subscription_events',
     'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits','stock_lot_reviews',
     'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_waybills','purchase_short_settlements',

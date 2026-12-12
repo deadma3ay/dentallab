@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Choice, Field, Heading, Problem, Result, date, rub } from './ui'
 import { api, useMutation, useQuery } from './api'
 import { StockOpening } from './stock-opening'
+import { BalanceOpening } from './opening-balances'
 
 const sources={ztl12:'ЗТЛ 12',expert:'Expert Lab',manual:'Ручная ведомость'}
 const decisions={create:'Создать',link:'Связать',skip:'Пропустить',review:'Разобрать'}
@@ -295,6 +296,7 @@ export function TrialImport({ csrf }) {
       </div>}
       <TrialEditor csrf={csrf} meta={meta} onSave={refresh}/>
       {meta.report&&<StockOpening key={meta.number} batch={meta.number} csrf={csrf} />}
+      {meta.report&&<BalanceOpening key={'balances'+meta.number} batch={meta.number} csrf={csrf} clinics={meta.clinics} />}
       {meta.report&&<Card className="shadow-none"><CardHeader><CardTitle>История проверки</CardTitle>
         <CardDescription>В истории доступны последние 50 пакетов. Откат сохраняет отчёт и строки для просмотра.</CardDescription></CardHeader>
         <CardContent className="space-y-4">

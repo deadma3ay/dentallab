@@ -5,6 +5,12 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_import_batches)<>1 OR (SELECT count(*) FROM trial_archive_orders)<>2
         OR (SELECT count(*) FROM trial_document_files)<>1 OR (SELECT count(*) FROM trial_work_transfers)<>1
         OR (SELECT count(*) FROM trial_stock_imports)<>1 OR (SELECT count(*) FROM stock_opening_materials)<>1
+        OR (SELECT count(*) FROM clinic_openings)<>1 OR (SELECT count(*) FROM clinic_opening_lines)<>2
+        OR (SELECT count(*) FROM clinic_opening_allocations)<>1 OR (SELECT count(*) FROM clinic_advances)<>1
+        OR NOT EXISTS (SELECT 1 FROM clinic_opening_allocations x JOIN clinic_opening_lines l
+            ON l.lab_id=x.lab_id AND l.clinic_id=x.clinic_id AND l.id=x.line_id
+            JOIN clinic_advances a ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
+            WHERE l.legacy_number='0017' AND l.balance-x.amount=575995 AND a.amount-x.amount=25995)
         OR NOT EXISTS (SELECT 1 FROM stock_opening_materials sm JOIN trial_stock_imports s
             USING(lab_id,batch_number,revision) JOIN materials m ON sm.lab_id=m.lab_id AND sm.material_id=m.id
             WHERE sm.external_key='M-01' AND m.sku='RESTORE-QA' AND m.stock=750 AND m.reserved=250

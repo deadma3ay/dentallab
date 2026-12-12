@@ -64,7 +64,7 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
     $filter=$order?' AND o.id=?':'';
     $args=[...$scope,...$scope];
     if ($order) $args[]=$order;
-    return query($db,"WITH invoices AS ($bills), charges AS (
+    $rows=query($db,"WITH invoices AS ($bills), charges AS (
         SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
             c.amount-COALESCE(tagged.amount,0) AS unassigned,h.handed_on,
             COALESCE(d.amount-o.total,adj.delta,0) AS adjustment,
@@ -92,6 +92,19 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         LEAST(remaining,balance-later)::bigint AS outstanding
     FROM balances b WHERE remaining>0 AND balance>later ORDER BY due_on,number,b.item_id",
         [...$args,$scope[0]])->fetchAll();
+    if ($order) return $rows;
+    $prior=query($db,"SELECT NULL AS order_id,l.legacy_number AS number,l.external_key AS clinic_reference,
+        'b'||l.id AS item_id,l.title AS name,'' AS teeth,o.as_of AS handed_on,o.as_of AS due_on,
+        NULL AS invoice_number,0 AS adjustment,true AS opening,(l.balance-COALESCE(sum(x.amount),0))::bigint AS outstanding
+        FROM clinic_opening_lines l JOIN clinic_openings o USING(lab_id,clinic_id)
+        LEFT JOIN clinic_opening_allocations x ON x.lab_id=l.lab_id AND x.clinic_id=l.clinic_id
+            AND x.line_id=l.id AND x.reversed_at IS NULL
+        WHERE l.lab_id=? AND l.clinic_id=? AND l.balance>0
+        GROUP BY l.id,o.as_of HAVING l.balance>COALESCE(sum(x.amount),0) ORDER BY l.id",$scope)->fetchAll();
+    if (!$prior) return $rows;
+    $rows=array_merge($prior,$rows);
+    usort($rows,static fn($a,$b)=>strcmp($a['due_on'],$b['due_on']));
+    return $rows;
 }
 
 function receiptTargets(PDO $db,array $user,array $params): array {
@@ -115,8 +128,8 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     $explicit=[];
     foreach ($lines as $line) {
         requireValue(is_array($line),'Проверьте работу.');
-        $item=text($line,'item_id','Работа',19,true);
-        requireValue(ctype_digit($item)&&!isset($explicit[$item]),'Укажите каждую работу один раз.');
+        $item=text($line,'item_id','Работа',20,true);
+        requireValue(preg_match('/^b?[1-9][0-9]{0,18}$/D',$item)&&!isset($explicit[$item]),'Укажите каждую работу один раз.');
         $value=money($line['amount']??null);
         requireValue($value>0,'Сумма по работе должна быть положительной.');
         $explicit[$item]=$value;
@@ -179,6 +192,11 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
             VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$amount,$reference,$user['id'],$date,$method,$note,$fingerprint])->fetchColumn();
     }
     foreach ($rows as $row) {
+        if (!empty($row['opening'])) {
+            query($db,'INSERT INTO clinic_opening_allocations(lab_id,clinic_id,advance_id,line_id,amount,author_id)
+                VALUES (?,?,?,?,?,?)',[...$scope,$advance,substr($row['item_id'],1),$row['amount'],$user['id']]);
+            continue;
+        }
         query($db,'INSERT INTO order_payment_allocations(lab_id,clinic_id,advance_id,order_id,item_id,amount,author_id)
             VALUES (?,?,?,?,?,?,?)',[...$scope,$advance,$row['order_id'],$row['item_id'],$row['amount'],$user['id']]);
     }
@@ -194,6 +212,8 @@ function reverseReceipt(PDO $db,array $user,array $data,string $action): array {
     $receipt=query($db,"SELECT moves.used,v.reason,a.origin_invoice $base",[...$scope,$advance])->fetch();
     requireValue((bool)$receipt,'Поступление не найдено.',404);
     if ($action==='receipt-void') {
+        requireValue(!query($db,'SELECT 1 FROM clinic_opening_lines WHERE lab_id=? AND clinic_id=? AND advance_id=?',
+            [...$scope,$advance])->fetchColumn(),'Начальный аванс входит в подтверждённое сальдо. Для возврата оформите отдельное движение.',409);
         requireValue(!$receipt['origin_invoice'],'Оплата перенесена с отменённого счёта. Для возврата оформите отдельное движение.',409);
         if ($receipt['reason']!==null) {
             requireValue($receipt['reason']===$reason,'Поступление уже сторнировано.',409);
@@ -205,6 +225,14 @@ function reverseReceipt(PDO $db,array $user,array $data,string $action): array {
         return ['id'=>$advance];
     }
     $allocation=id($data['allocation']??null);
+    $args=[...$scope,$advance,$allocation];
+    $prior=query($db,'SELECT reason FROM clinic_opening_allocations WHERE lab_id=? AND clinic_id=? AND advance_id=? AND id=? FOR UPDATE',$args)->fetch();
+    if ($prior) {
+        requireValue($prior['reason']===null||$prior['reason']===$reason,'Зачёт уже отменён.',409);
+        if ($prior['reason']===null) query($db,'UPDATE clinic_opening_allocations SET reason=?,reversed_by=?,reversed_at=now()
+            WHERE lab_id=? AND clinic_id=? AND advance_id=? AND id=?',[$reason,$user['id'],...$args]);
+        return ['id'=>$allocation];
+    }
     $row=query($db,'SELECT x.id,r.reason FROM order_payment_allocations x
         LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
         WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=? AND x.id=?',[...$scope,$advance,$allocation])->fetch();

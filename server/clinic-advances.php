@@ -11,6 +11,9 @@ function clinicAdvanceScope(string $filter=''): string {
             UNION ALL
             SELECT x.amount FROM dental_open_allocations x
             WHERE x.lab_id=a.lab_id AND x.clinic_id=a.clinic_id AND x.advance_id=a.id
+            UNION ALL
+            SELECT x.amount FROM clinic_opening_allocations x
+            WHERE x.lab_id=a.lab_id AND x.clinic_id=a.clinic_id AND x.advance_id=a.id AND x.reversed_at IS NULL
             ) applied
         ) moves ON true
         WHERE a.lab_id=? AND a.clinic_id=? $filter";
@@ -24,6 +27,7 @@ function clinicAdvances(PDO $db,array $user,array $params): array {
     $totals=query($db,"SELECT count(*) AS count,COALESCE(sum(a.amount-moves.used),0) AS available $base",$scope)->fetch();
     $offset=($page-1)*25;
     $rows=query($db,"SELECT a.id,a.amount,a.reference,a.created_at,a.received_on,a.method,a.note,a.origin_invoice,
+        EXISTS(SELECT 1 FROM clinic_opening_lines l WHERE l.lab_id=a.lab_id AND l.clinic_id=a.clinic_id AND l.advance_id=a.id) AS opening,
         v.created_at AS voided_at,v.reason AS void_reason,a.amount-moves.used AS available
         $base ORDER BY a.created_at DESC,a.id LIMIT 25 OFFSET $offset",$scope)->fetchAll();
     return $totals+['rows'=>$rows];
@@ -47,8 +51,13 @@ function advanceMoves(PDO $db,array $user,array $params): array {
         LEFT JOIN dental_current_coverage b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
         LEFT JOIN dental_current_documents d ON d.lab_id=x.lab_id AND d.order_id=COALESCE(b.anchor_order_id,x.order_id) AND d.kind='invoice'
         LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
+        WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=?
+        UNION ALL
+        SELECT x.id::text,'opening',x.amount,NULL,x.reason,x.created_at,NULL,NULL,NULL,
+            concat_ws(' · ','Начальный долг','Наряд № '||l.legacy_number,l.title),x.reversed_at
+        FROM clinic_opening_allocations x JOIN clinic_opening_lines l ON l.lab_id=x.lab_id AND l.clinic_id=x.clinic_id AND l.id=x.line_id
         WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=? ORDER BY created_at DESC,id DESC",
-        [...$scope,$id,...$scope,$id])->fetchAll();
+        [...$scope,$id,...$scope,$id,...$scope,$id])->fetchAll();
 }
 
 function advanceOptions(PDO $db,array $user,array $params): array {

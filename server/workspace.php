@@ -28,6 +28,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));
     if ($action==='trial-import') return trialInfo($db,$user,$params);
     if ($action==='trial-stock') return openingInfo($db,$user,$params);
+    if ($action==='trial-balance') return balanceInfo($db,$user,$params);
     if ($action==='trial-resume-options') return resumeOptions($db,$user,$params);
     if (str_starts_with($action,'journal')) return journalRead($db,$user,$action,$params);
     if ($action==='subscription') return readSubscription($db,$user);
@@ -505,7 +506,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['trial-columns','trial-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+            if (!in_array($action,['trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }

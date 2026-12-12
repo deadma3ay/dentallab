@@ -235,6 +235,16 @@ function clinicReferenceKey(string $value): string {
     return trim(preg_replace('/^№ *| +/u',' ',preg_replace('/\s+/u',' ',$value)));
 }
 
+function requireNewClinicWork(PDO $db,array $scope,string $reference,string $case=''): void {
+    if ($reference===''&&$case==='') return;
+    $prior=query($db,"SELECT 1 FROM clinic_openings c
+        CROSS JOIN LATERAL jsonb_array_elements(c.snapshot->'payer'->'billed') b
+        WHERE c.lab_id=? AND c.clinic_id=? AND
+          (lower(b->>'number')=lower(NULLIF(?,'')) OR lower(b->>'case')=lower(NULLIF(?,''))) LIMIT 1",
+        [...$scope,$reference,$case])->fetchColumn();
+    requireValue(!$prior,'Этот наряд уже учтён при переносе расчётов. Проверьте прежний номер в архиве.',409);
+}
+
 function journalReference(PDO $db,array $user,array $params): array {
     [$lab,$clinic]=clinicScope($db,$user,$params['clinic']??null);
     $raw=text($params,'reference','Номер клиники',80);
@@ -256,6 +266,7 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
     // writeWorkspace holds the lab row lock. Recheck even if the form reported no matches.
     $ref=journalReference($db,$user,$data);
+    requireNewClinicWork($db,[$user['lab_id'],$first['clinic']],$ref['reference']);
     if ($ref['matches']) requireValue(($data['reference_confirmation']??null)===$ref['confirmation'],
         'Номер клиники уже есть в журнале. Проверьте совпадения и подтвердите отдельный случай.',409);
     $source=array_diff($inputs,['physical'])?'digital':'physical';
