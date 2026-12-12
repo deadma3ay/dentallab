@@ -13,6 +13,7 @@ const descriptions={
   fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
   fitting_feedback:'Получен результат примерки',fitting_received:'Примерка завершена',
   order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
+  clarification_question:'Лаборатория просит уточнить данные',clarification_answer:'Врач ответил на запрос',
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
@@ -45,6 +46,7 @@ const descriptions={
 function target(row) {
   if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
+  if (row.type==='clarification_answer') return '#/journal/'+ref
   if (row.target==='order') {
     const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':
       row.type==='task_reserve_requested'?'work':''

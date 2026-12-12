@@ -16,7 +16,8 @@ require __DIR__ . '/support-operations.php';
 // Load manufacturing, files and document writers only for other endpoints,
 // including full journal cards (which can include reviews, lots and receipts).
 $initialRead=($_SERVER['REQUEST_METHOD']??'')==='GET'&&(
-    ($_GET['action']??'session')==='session'||(($_GET['action']??null)==='journal'&&!isset($_GET['id']))
+    in_array($_GET['action']??'session',['session','journal-question-state'],true)
+    ||(($_GET['action']??null)==='journal'&&!isset($_GET['id']))
 );
 if (!$initialRead) {
     require __DIR__ . '/backup.php';

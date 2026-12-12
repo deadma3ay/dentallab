@@ -22,6 +22,7 @@ import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
 import { ReviewDetails, reviewProof } from './quality-review'
 import { ReceiptForm } from './receipt-allocation'
+import { IntakeQuestion, LatestAnswer, elapsed } from './clarifications'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
@@ -174,6 +175,9 @@ function ControlDate({row}) {
 }
 
 function Stage({row}) {
+  if(row.waiting_since) return <>Ждём ответ врача<span className={muted}>{elapsed(row.waiting_since)}</span></>
+  if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
+  if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
   const label=row.command==='plan'?'Нужен план работ':
     row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
     row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
@@ -243,6 +247,8 @@ function JournalList({rows,view,focus}) {
 
 function CardBody({id,csrf,owner,onUpdate,cursor}) {
   const card=useQuery('journal',{id})
+  const [preview,setPreview]=useState(null)
+  useEffect(()=>{ if (!card.loading) setPreview(null) },[card.loading])
   const row=card.data
   return <>
     <SheetHeader className="border-b bg-card p-5">
@@ -250,6 +256,10 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       <SheetDescription>{row?[row.clinic,row.branch,row.doctor].filter(Boolean).join(' · '):'Сведения о работе'}</SheetDescription>
       {row&&<AdjacentOrders row={cursor} />}
     </SheetHeader>
+    {card.loading&&preview&&<div className="space-y-3 px-5 pt-4">
+      <LatestAnswer question={preview}/>
+      <p className={muted}>Обновляем позиции и доступные действия…</p>
+    </div>}
     <Result state={card}>{order=><div className="space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap justify-between gap-3">
         <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
@@ -281,7 +291,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':item.no_charge?'· Без оплаты':
-          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)}
+          order.unpriced&&!item.no_charge&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)}
             {!!item.price_adjustment&&<> {item.price_adjustment<0?'−':'+'} {rub(Math.abs(item.price_adjustment))}</>}
             {' = '}{rub(workTotal(item))} · {order.transfer&&item.price_source==='legacy'?'Цена до переноса':priceSources[item.price_source]||'Цена наряда'}</>}</span>
         {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
@@ -313,6 +323,9 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         </section>
       })}
       {order.handover_mode&&order.planned_production&&<Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/>}
+      {order.intake&&<IntakeQuestion key={order.intake.version} order={order} csrf={csrf}
+        onAnswer={answer=>{setPreview(answer);card.refresh();onUpdate()}}
+        refresh={()=>{card.refresh();onUpdate()}}/>}
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
@@ -383,6 +396,7 @@ function NextAction({row,csrf,refresh}) {
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (['clarify','await-answer'].includes(row.command)) return null
   if (row.command==='accept') return <div className="space-y-3">
     {row.intake?.requires_handover&&(row.intake.accrual_basis==='review'?<Problem>Владелец должен сверить договор в разделе «Клиники».</Problem>:
       <><p className="text-sm">{row.total>0?'Начисление '+(row.intake.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'):'Наряд без оплаты'}

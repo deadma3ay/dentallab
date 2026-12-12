@@ -4,7 +4,7 @@ declare(strict_types=1);
 const LAB_EXPORT_TABLES = [
     'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','catalog_items',
     'piecework_codes','piecework_rates','piecework_sheets','piecework_decisions','piecework_credits',
-    'orders','order_items','order_events','order_pause_events','order_price_events','operations',
+    'orders','order_items','order_events','order_clarifications','order_pause_events','order_price_events','operations',
     'doctor_rates','clinic_accrual_rules','journal_receipt_access','journal_discount_access','order_handoffs','ready_handoff_items','free_handoff_items','order_charges',
     'order_fittings','fitting_items','fitting_events',
     'operation_timers','operation_time_corrections','production_tasks','production_task_supplies','production_quality_events','production_task_pauses','production_material_changes','production_reserve_requests','order_cost_entries',

@@ -53,6 +53,11 @@ INSERT INTO users(lab_id,name,email,password_hash,role)
 UPDATE labs SET journal_enabled=true;
 INSERT INTO users(lab_id,name,email,password_hash,role)
     SELECT id,'Synthetic administrator','admin-'||id::text||'@example.test','invalid','administrator' FROM labs;
+INSERT INTO order_clarifications(lab_id,order_id,requested_by,recipient_id,recipient_name,
+        question,required_fields,state,resolved_by,resolved_at,comment)
+    SELECT t.lab_id,t.order_id,a.id,c.id,c.name,'Confirm shade','[]','answered',c.id,now(),'QA reply '||t.lab_id
+    FROM trial_work_transfers t JOIN users a ON a.lab_id=t.lab_id AND a.role='administrator'
+    JOIN users c ON c.lab_id=t.lab_id AND c.role='clinic';
 INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,login_revision,enabled,author_id)
     SELECT u.lab_id,u.id,1,0,0,true,t.approved_by FROM users u JOIN trial_work_transfers t ON t.lab_id=u.lab_id
     WHERE u.role='administrator';

@@ -116,9 +116,9 @@ function orderLine(PDO $db, array $user, string $clinic, array $item): array {
     ];
 }
 
-function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null): string {
+function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null,string $implant=''): string {
     return (string)query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,
         price_snapshot,technical_note,implant_system,price_adjustment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
         [$lab,$order,...$line,$accepted?json_encode($accepted['rate'],JSON_THROW_ON_ERROR):null,
-            $accepted['note']??'',$accepted['implant_system']??'',$accepted['rate']['adjustment']??0])->fetchColumn();
+            $accepted['note']??'',$accepted['implant_system']??$implant,$accepted['rate']['adjustment']??0])->fetchColumn();
 }

@@ -125,7 +125,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -237,9 +237,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         $order['intake']=portalIntake($db,$user,$order);
+        $order['clarifications']=($clinic||canManageClinic($user))?clarificationHistory($db,$scope,$clinic?$user['id']:null):[];
+        $order['clarification_pending']=$order['status']==='waiting'&&(bool)openClarification($db,$scope);
+        if ($order['intake']) $order['next']=array_values(array_diff($order['next'],['waiting']));
         $order['unpriced']=!$order['warranty']&&in_array($order['status'],['new','waiting'],true)&&
             (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
-        if ($order['intake']&&!$order['intake']['priced'])
+        if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']))
             $order['next']=array_values(array_diff($order['next'],['accepted']));
         return $order;
     }
@@ -660,7 +663,10 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
     $order = visibleOrder($db,$user,$data['id'] ?? null);
+    if (in_array($action,['order-clarify','order-clarification-record','order-clarification-answer','order-clarification-withdraw'],true))
+        return writeClarification($db,$user,$order,$action,$data);
     if ($action==='order-catalog') {
+        requireValue(!openClarification($db,[$lab,$order['id']]),'Дождитесь ответа на запрос перед изменением состава.',409);
         requireValue(!$order['warranty'],'Позиции переделки берутся из рекламации.',409);
         requireValue(in_array($order['status'],['new','waiting'],true),'Позиции фиксируются при приёмке.',409);
         $items = $data['items'] ?? null;
@@ -672,7 +678,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
             $line = orderLine($db,$user,$order['clinic_id'],$item);
             $total += $line[4]*$line[5];
-            insertOrderLine($db,$lab,$order['id'],$line);
+            insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100));
         }
         requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
@@ -690,6 +696,14 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     else owner($user);
     if ($action === 'status') {
         $next = text($data,'status','Статус',20,true);
+        if ($next==='waiting') requireValue(!portalIntake($db,$user,$order),'Укажите получателя и вопрос в журнале.',409);
+        if ($order['status']==='waiting'&&in_array($next,['accepted','canceled'],true)) {
+            $open=openClarification($db,[$lab,$order['id']]);
+            if ($open) {
+                requireValue($next==='canceled','Дождитесь ответа на запрос или отзовите его.',409);
+                withdrawClarification($db,$user,$order,$open['id'],'Заказ отменён');
+            }
+        }
         if ($user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
             'Этот переход доступен ответственному за этап.',403);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
@@ -862,7 +876,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     foreach ($lines as $index=>$line) {
         $accepted=$acceptance['units'][$index]??null;
-        $itemId=insertOrderLine($db,$lab,$order,$line,$accepted);
+        $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100));
         if (isset($accepted['no_charge_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
     }

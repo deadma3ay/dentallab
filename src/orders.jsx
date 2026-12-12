@@ -179,7 +179,7 @@ export function NewOrder({ user, csrf, params }) {
     event.preventDefault()
     const form = fields(event.currentTarget)
     const items = rows.map(({catalog}, index) => ({
-      ...Object.fromEntries(['name','teeth','material','shade','quantity','price']
+      ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
@@ -232,6 +232,11 @@ export function NewOrder({ user, csrf, params }) {
             {(isLabStaff || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
             <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
             </div>
+            {catalog?.implant_required&&<Field className="mt-3 max-w-md" label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
+            {(catalog?.implant_required||['single','bridge'].includes(catalog?.journal_kind))&&
+              <p className="mt-2 text-sm text-muted-foreground">Для приёмки нужны {[
+                ...(['single','bridge'].includes(catalog.journal_kind)?['зубы FDI','оттенок']:[]),
+                ...(catalog.implant_required?['система импланта']:[])].join(', ')}.</p>}
           </div>)}
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={()=>setRows([...rows,{key:crypto.randomUUID()}])}><Plus />Добавить вручную</Button></CardContent>
         </Card>

@@ -1882,6 +1882,32 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(lab_id,user_id,deliver_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,deliver_at) WHERE read_at IS NULL;
+
+-- A question belongs to one order and one authorised clinic profile. General
+-- chat messages and file uploads are never treated as a response to it.
+CREATE TABLE IF NOT EXISTS order_clarifications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    requested_by uuid NOT NULL REFERENCES users(id),
+    recipient_id uuid REFERENCES users(id),
+    recipient_name text NOT NULL,
+    question text NOT NULL CHECK (length(question) BETWEEN 1 AND 1000),
+    required_fields jsonb NOT NULL CHECK (jsonb_typeof(required_fields)='array'),
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','answered','recorded','withdrawn')),
+    resolved_by uuid REFERENCES users(id),
+    resolved_at timestamptz,
+    comment text NOT NULL DEFAULT '' CHECK (length(comment)<=1000),
+    answers jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(answers)='array'),
+    FOREIGN KEY(lab_id,order_id) REFERENCES orders(lab_id,id),
+    CHECK ((state='waiting' AND resolved_at IS NULL AND resolved_by IS NULL)
+        OR (state<>'waiting' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)),
+    CHECK (state='recorded' OR recipient_id IS NOT NULL),
+    CHECK (state<>'answered' OR recipient_id=resolved_by)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS order_clarifications_pending ON order_clarifications(lab_id,order_id) WHERE state='waiting';
+CREATE INDEX IF NOT EXISTS order_clarifications_history ON order_clarifications(lab_id,order_id,requested_at DESC,id DESC);
 CREATE TABLE IF NOT EXISTS support_operators (
     user_id uuid PRIMARY KEY REFERENCES users(id),
     granted_at timestamptz NOT NULL DEFAULT now(),

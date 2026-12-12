@@ -1,5 +1,9 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
+        OR (SELECT count(*) FROM order_clarifications)<>1
+        OR NOT EXISTS(SELECT 1 FROM order_clarifications q JOIN orders o ON o.id=q.order_id AND o.lab_id=q.lab_id
+            JOIN users r ON r.lab_id=q.lab_id AND r.id=q.recipient_id AND r.clinic_id=o.clinic_id
+            WHERE q.state='answered' AND q.resolved_by=r.id AND q.comment='QA reply '||q.lab_id)
         OR (SELECT id FROM labs) IS DISTINCT FROM '10000000-0000-4000-8000-000000000001'::uuid
         OR (SELECT count(*) FROM orders)<>3 OR (SELECT count(*) FROM clinics)<>1
         OR (SELECT count(*) FROM clinic_accrual_rules)<>1

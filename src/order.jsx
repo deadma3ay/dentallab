@@ -1,4 +1,5 @@
 import { workTotal } from './journal-amounts'
+import { OrderQuestions } from './clarifications'
 import { useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, MessageSquare, Pause, Play, Plus, RefreshCw, Timer } from 'lucide-react'
@@ -95,6 +96,7 @@ export function Order({ id, params, user, csrf }) {
         {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
+        <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage}/>
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
           {!order.intake.priced&&<p>В разделе «Скорректировать цены» владелец назначает цену или согласует бесплатную работу.</p>}
           {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. После приёмки владелец задаёт операции во вкладке «Работы».</p>}
@@ -111,7 +113,7 @@ export function Order({ id, params, user, csrf }) {
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20}
+            <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
               onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
@@ -120,7 +122,8 @@ export function Order({ id, params, user, csrf }) {
           <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
-            <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
+            <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+              {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}

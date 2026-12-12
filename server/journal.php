@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/journal-queue.php';
+require_once __DIR__.'/clarifications.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
@@ -44,9 +45,10 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
         if ((int)$item['unit_price']<=0&&!$item['no_charge']) $priced=false;
         $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],$item['no_charge'],$template];
     }
-    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule],JSON_THROW_ON_ERROR)),
+    $check=intakeCheck($db,$order,$scope);
+    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check],JSON_THROW_ON_ERROR)),
         'requires_handover'=>$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
-        'priced'=>$priced,'missing_plans'=>$missing,'extra_operations'=>$extra]+$rule;
+        'priced'=>$priced,'missing_plans'=>$missing,'extra_operations'=>$extra]+$rule+$check;
 }
 
 function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $accept): bool {
@@ -55,6 +57,10 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
     requireValue(($data['intake_version']??null)===$intake['version'],
         'Изменились цены, состав или план работ. Обновите заявку и проверьте изменения.',409);
     if ($accept) requireValue($intake['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
+    if ($accept) {
+        requireValue(!$intake['pending'],'Дождитесь ответа на запрос или отзовите его.',409);
+        requireValue(!$intake['missing'],'Сначала уточните обязательные параметры изделий.',409);
+    }
     if ($accept && $intake['requires_handover']) {
         requireValue($intake['accrual_basis']!=='review','Владелец должен сверить договор и выбрать основание начисления.',409);
         requireValue(!$intake['extra_operations'],'Для согласованного договора нужны операции, включённые в цену изделий.',409);
@@ -80,6 +86,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-question-state'=>clarificationState($db,$user['lab_id'],$params),
         'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
             countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),
@@ -553,6 +560,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
+    attachIntakeFlags($db,$lab,$rows);
     foreach ($rows as &$row) {
         if (!$finance) unset($row['balance'],$row['charged']);
         [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$owner);
@@ -615,6 +623,8 @@ function journalAction(array $row,bool $owner): array {
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
         !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата',$owner?'Владелец':'Администратор']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
+        !empty($row['waiting_since'])=>['await-answer','Открыть запрос','Врач'],
+        !empty($row['missing_fields'])=>['clarify','Уточнить','Администратор'],
         !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
             $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],
         $row['needs_plan']=>['plan','Задать операции','Владелец'],
