@@ -11,6 +11,10 @@ def main():
         fixture=json.load(file)
     owner=sign_in(fixture["email"],fixture["password"])
     buyer=sign_in(fixture["clinic_email"],fixture["password"])
+    exercise(owner,buyer)
+
+
+def exercise(owner,buyer):
     today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
     dates={"from":str(today),"to":str(today)}
     suffix=uuid.uuid4().hex[:8]
@@ -58,6 +62,7 @@ def main():
     warranty=owner.request("warranty-decision",dict(id=claim,decision="approved",responsibility="lab",
         due_on="2031-02-03",source="digital"))["order_id"]
     cost(warranty,"other","80.00")
+    assert owner.request("order",id=warranty)["costs"]["profit"] is None
 
     owner.request("clinic-billing",dict(id=clinic,mode="manual"))
     material=owner.request("material",dict(name="QA материал",sku="PROFIT-"+suffix,unit="г"))["id"]
@@ -78,8 +83,9 @@ def main():
     total=data["totals"]
     assert len(data["rows"])==1 and data["rows"][0]["id"]==clinic
     expected=dict(revenue=175000,material=1400,labor=31000,equipment=500,contractor=20000,other=8000,
-                  actual=60900,profit=114100,margin=65.2,invoices=2,orders=3,warranties=1,incomplete=1)
+                  actual=60900,profit=None,margin=None,invoices=2,orders=3,warranties=1,incomplete=2)
     assert total==expected,total
+    assert data["rows"][0]["missing_entries"] and data["rows"][0]["open_warranty"]
     owner.request("payment",dict(id=monthly,amount="100.00",reference="QA-"+suffix))
     assert owner.request("profitability",**dates,clinic=clinic)==data
     all_data=owner.request("profitability",**dates)
@@ -90,13 +96,21 @@ def main():
     overall=all_data["totals"]
     assert overall["revenue"]==sum(int(row["revenue"]) for row in all_data["rows"])
     assert overall["actual"]==sum(row["actual"] or 0 for row in all_data["rows"])
-    assert overall["margin"]==round(100*(overall["revenue"]-overall["actual"])/overall["revenue"],2)
+    assert overall["margin"] is None and overall["profit"] is None
+    complete=owner.request("clinic",dict(name="QA полные данные "+suffix))["id"]
+    for revenue,expense in [("300","120"),("100","10")]:
+        job=ready_order(complete,revenue)
+        cost(job,"contractor",expense)
+        issue(job)
+    verified=owner.request("profitability",**dates,clinic=complete)["totals"]
+    assert verified["incomplete"]==0 and verified["profit"]==27000 and verified["margin"]==67.5
+    assert owner.request("profitability",**dates)["totals"]["profit"] is None
     yesterday=str(today-timedelta(days=1))
     history=owner.request("profitability",**{"from":yesterday,"to":yesterday},clinic=clinic)
     assert history["rows"]==[] and history["totals"]["invoices"]==0 and history["totals"]["actual"] is None
     owner.request("profitability",**dates,clinic=str(uuid.uuid4()),expect=404)
     buyer.request("profitability",**dates,expect=403)
-    print("OK: cohort boundaries, single and monthly invoices, corrections, warranty costs, void entries, weighted margin and financial isolation")
+    print("OK FN20 · incomplete costs hide profit and margin; complete revenue 400 cost 130 profit 270 margin 67.5%; payments leave margin unchanged")
 
 
 if __name__=="__main__":

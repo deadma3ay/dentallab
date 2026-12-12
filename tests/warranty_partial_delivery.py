@@ -17,6 +17,10 @@ def main():
     clinic = owner.request("clinic", dict(name="QA рекламация " + suffix))["id"]
     buyer = Client()
     buyer.register("QA клиника", owner.request("invite", dict(id=clinic))["token"], fixture["password"])
+    exercise(owner, buyer, outsider, clinic, suffix)
+
+
+def exercise(owner, buyer, outsider, clinic, suffix):
     branch = owner.request("clinic-branch", dict(clinic=clinic, name="QA филиал",
         address="Проверочная улица, 73", contact="QA контакт"))["id"]
     material = owner.request("material", dict(name="QA материал", sku="WARR-" + suffix, unit="г"))["id"]
@@ -40,8 +44,13 @@ def main():
 
     def delivery(order_id, item, complete=True):
         id_ = owner.request("logistics-new", dict(visit, order_id=order_id, kind="delivery", item_ids=[str(item)]))["id"]
-        for status in ("scheduled", "on_way"):
-            owner.request("logistics-status", dict(id=id_, status=status, courier="QA курьер"))
+        owner.request("logistics-status", dict(id=id_, status="scheduled", courier="QA курьер"))
+        dispatch = owner.request("logistics-item", id=id_)
+        if dispatch.get("strict_handoff"):
+            owner.request("logistics-status", dict(id=id_, status="on_way"), expect=409)
+            owner.request("logistics-shipment-dispatch", dict(id=id_, courier=dispatch["courier"],
+                shipment_ids=[s["id"] for s in dispatch["shipments"]]))
+        owner.request("logistics-status", dict(id=id_, status="on_way"))
         if complete:
             owner.request("logistics-status", dict(id=id_, status="completed"))
         return id_

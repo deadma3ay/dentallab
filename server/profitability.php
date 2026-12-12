@@ -42,16 +42,19 @@ function profitability(PDO $db,array $user,array $params): array {
             CASE WHEN t.equipment_actual IS NOT NULL OR m.equipment IS NOT NULL
                 THEN COALESCE(t.equipment_actual,0)+COALESCE(m.equipment,0) END AS equipment,
             m.contractor,m.other,
-            (COALESCE(stock.unpriced,false) OR t.labor_actual_unpriced>0 OR t.equipment_actual_unpriced>0
-                OR (c.warranty AND o.status NOT IN ('ready','transferred','delivered','closed','canceled'))
-                OR (NOT o.planned_production AND EXISTS(SELECT 1 FROM operations
-                    WHERE lab_id=c.lab_id AND order_id=c.order_id))) AS incomplete
+            COALESCE(stock.unpriced,false) AS missing_material,
+            t.labor_actual_unpriced>0 AS missing_labor,t.equipment_actual_unpriced>0 AS missing_equipment,
+            COALESCE(m.planned_only,false) AS missing_entries,
+            c.warranty AND o.status NOT IN ('ready','transferred','delivered','closed','canceled') AS open_warranty,
+            NOT o.planned_production AND (m.labor IS NULL OR m.equipment IS NULL) AND EXISTS(SELECT 1 FROM operations
+                WHERE lab_id=c.lab_id AND order_id=c.order_id) AS missing_manual
         FROM cost_orders c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
         CROSS JOIN LATERAL (SELECT $taskCosts FROM production_tasks WHERE lab_id=c.lab_id AND order_id=c.order_id) t
         CROSS JOIN LATERAL (SELECT sum(a.cost) AS material,bool_or(s.quantity>COALESCE(a.valued_quantity,0)) AS unpriced
             FROM stock_movements s $stockCostJoin
             WHERE s.lab_id=c.lab_id AND s.order_id=c.order_id AND s.kind='consume') stock
-        CROSS JOIN LATERAL (SELECT sum(actual) FILTER (WHERE category='labor') AS labor,
+        CROSS JOIN LATERAL (SELECT bool_or(actual IS NULL) AS planned_only,
+            sum(actual) FILTER (WHERE category='labor') AS labor,
             sum(actual) FILTER (WHERE category='equipment') AS equipment,
             sum(actual) FILTER (WHERE category='contractor') AS contractor,
             sum(actual) FILTER (WHERE category='other') AS other
@@ -59,12 +62,18 @@ function profitability(PDO $db,array $user,array $params): array {
     ), clinic_costs AS (
         SELECT clinic_id,count(*) FILTER (WHERE NOT warranty) AS orders,count(*) FILTER (WHERE warranty) AS warranties,
             sum(material) AS material,sum(labor) AS labor,sum(equipment) AS equipment,sum(contractor) AS contractor,sum(other) AS other,
-            count(*) FILTER (WHERE incomplete OR num_nonnulls(material,labor,equipment,contractor,other)=0) AS incomplete
+            bool_or(missing_material) AS missing_material,bool_or(missing_labor) AS missing_labor,
+            bool_or(missing_equipment) AS missing_equipment,bool_or(missing_entries) AS missing_entries,
+            bool_or(open_warranty) AS open_warranty,bool_or(missing_manual) AS missing_manual,
+            bool_or(num_nonnulls(material,labor,equipment,contractor,other)=0) AS missing_all,
+            count(*) FILTER (WHERE missing_material OR missing_labor OR missing_equipment OR missing_entries
+                OR open_warranty OR missing_manual OR num_nonnulls(material,labor,equipment,contractor,other)=0) AS incomplete
         FROM order_actual GROUP BY clinic_id
     ), clinic_sales AS (
         SELECT clinic_id,count(*) AS invoices,sum(revenue) AS revenue FROM invoices GROUP BY clinic_id
     )
-    SELECT c.id,c.name,s.invoices,s.revenue,x.orders,x.warranties,x.incomplete,x.material,x.labor,x.equipment,x.contractor,x.other
+    SELECT c.id,c.name,s.invoices,s.revenue,x.orders,x.warranties,x.incomplete,x.material,x.labor,x.equipment,x.contractor,x.other,
+        x.missing_material,x.missing_labor,x.missing_equipment,x.missing_entries,x.open_warranty,x.missing_manual,x.missing_all
     FROM clinic_sales s JOIN clinics c ON c.id=s.clinic_id JOIN clinic_costs x ON x.clinic_id=s.clinic_id
     ORDER BY s.revenue DESC,c.name,c.id",$scope)->fetchAll();
     $money=['material','labor','equipment','contractor','other'];
@@ -83,7 +92,7 @@ function profitabilityTotals(array $metrics,array $money): array {
     $costs=array_intersect_key($metrics,array_flip($money));
     $reported=array_filter($costs,static fn($amount)=>$amount!==null);
     $metrics['actual']=$reported?array_sum($reported):null;
-    $metrics['profit']=$metrics['actual']===null?null:$metrics['revenue']-$metrics['actual'];
+    $metrics['profit']=$metrics['actual']===null||$metrics['incomplete']>0?null:$metrics['revenue']-$metrics['actual'];
     $metrics['margin']=$metrics['profit']!==null&&$metrics['revenue']>0?
         round(100*$metrics['profit']/$metrics['revenue'],2):null;
     return $metrics;

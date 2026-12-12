@@ -42,9 +42,12 @@ function orderCosts(PDO $db,string $lab,array $order): array {
             'actual'=>$tasks[$category.'_actual']??null,
         ];
     }
-    if ($order['material_costs']!==[]) $totals['material']['actual']=array_sum(array_column($order['material_costs'],'known_cost'));
+    $valued=array_filter($order['material_costs'],static fn($r)=>(int)$r['quantity']>(int)$r['unknown_quantity']);
+    if ($valued) $totals['material']['actual']=array_sum(array_column($valued,'known_cost'));
+    $plannedOnly=[];
     foreach($manual as $entry) {
         if ($entry['voided_at']) continue;
+        if ($entry['actual']===null) $plannedOnly[$entry['category']]=true;
         foreach(['planned','actual'] as $stage) {
             if ($entry[$stage]!==null) $totals[$entry['category']][$stage]+=$entry[$stage];
         }
@@ -55,22 +58,30 @@ function orderCosts(PDO $db,string $lab,array $order): array {
     $actualTotal=$hasActual?array_sum($actual):null;
     $commercial=$order['invoice_total']!==false?(int)$order['invoice_total']:
         ($order['status']==='canceled'?0:(int)$order['total']);
-    $profit=$actualTotal===null?null:$commercial-$actualTotal;
+    $manualWork=!$order['planned_production']&&$order['operations']!==[];
+    $gaps=[
+        'material_actual'=>array_sum(array_column($order['material_costs'],'unknown_quantity'))>0,
+        'labor_actual'=>(int)$tasks['labor_actual_unpriced'],
+        'equipment_actual'=>(int)$tasks['equipment_actual_unpriced'],
+        'manual_operations'=>$manualWork&&($totals['labor']['actual']===null||$totals['equipment']['actual']===null),
+    ];
+    $unfinished=!in_array($order['status'],['canceled','delivered','closed'],true)
+        &&(($order['warranty']&&!in_array($order['status'],['ready','transferred'],true))||
+            ($order['planned_production']&&array_filter($order['tasks'],static fn($t)=>!$t['finished_at']&&!$t['item_canceled_at'])));
+    $incomplete=$actualTotal===null||array_filter($gaps)||$plannedOnly||$unfinished;
+    $profit=$incomplete?null:$commercial-$actualTotal;
     return [
         'categories'=>$totals,'entries'=>$manual,
         'material_extra_planned'=>$tasks['material_extra_planned'],
         'commercial'=>$commercial,'commercial_source'=>$order['invoice_total']!==false?'invoice':'order',
         'planned_total'=>array_filter($planned,static fn($value)=>$value!==null)?array_sum($planned):null,
-        'actual_total'=>$actualTotal,'profit'=>$profit,
+        'actual_total'=>$actualTotal,'profit'=>$profit,'incomplete'=>$incomplete,
+        'missing_actuals'=>array_keys($plannedOnly),'unfinished'=>$unfinished,
         'margin'=>$profit!==null&&$commercial>0?round(100*$profit/$commercial,2):null,
-        'gaps'=>[
+        'gaps'=>$gaps+[
             'material_planned'=>(int)$tasks['material_unpriced'],
             'labor_planned'=>(int)$tasks['labor_unpriced'],
             'equipment_planned'=>(int)$tasks['equipment_unpriced'],
-            'material_actual'=>array_sum(array_column($order['material_costs'],'unknown_quantity'))>0,
-            'labor_actual'=>(int)$tasks['labor_actual_unpriced'],
-            'equipment_actual'=>(int)$tasks['equipment_actual_unpriced'],
-            'manual_operations'=>!$order['planned_production']&&$order['operations']!==[],
         ],
     ];
 }

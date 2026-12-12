@@ -19,7 +19,8 @@ export function OrderCosts({ order, csrf, refresh }) {
   const planGaps=[gaps.material_planned&&'закупочная цена материала',gaps.labor_planned&&'тариф труда',
     gaps.equipment_planned&&'тариф оборудования'].filter(Boolean)
   const actualGaps=[gaps.material_actual&&'цена списанных партий',gaps.labor_actual&&'тариф труда',
-    gaps.equipment_actual&&'тариф оборудования'].filter(Boolean)
+    gaps.equipment_actual&&'тариф оборудования',gaps.manual_operations&&'труд и оборудование по ручным операциям',
+    ...(order.costs.missing_actuals||[]).map(key=>categories[key].toLowerCase()+' по плановым расходам')].filter(Boolean)
   function open(value) {
     mutation.setError('')
     setDialog(value)
@@ -33,10 +34,16 @@ export function OrderCosts({ order, csrf, refresh }) {
     })
   }
   return <section className="space-y-5 p-5">
+    {order.costs.incomplete&&<div className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm" role="status">
+      <p className="font-semibold">{actual_total==null?'Нет данных о фактических расходах':'Предварительно'}</p>
+      {order.costs.unfinished&&<p>Остались незавершённые задания.</p>}
+      {actualGaps.length>0&&<p>Не указаны {actualGaps.join(', ')}.</p>}
+      <p>Прибыль и рентабельность появятся после уточнения расходов.</p>
+    </div>}
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {[[commercial_source==='invoice'?'Коммерческая сумма по счёту':'Коммерческая сумма заказа',rub(commercial)],
-        ['Учтённые расходы',cost(actual_total)],['Прибыль по учтённым расходам',cost(profit)],
-        ['Рентабельность по учтённым расходам',margin==null?'—':percent.format(margin/100)]].map(([label,value])=>
+        ['Учтённые расходы',cost(actual_total)],['Прибыль',cost(profit)],
+        ['Рентабельность',margin==null?'—':percent.format(margin/100)]].map(([label,value])=>
         <div className="rounded-lg border p-3" key={label}>
           <dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
         </div>)}
@@ -56,9 +63,8 @@ export function OrderCosts({ order, csrf, refresh }) {
     {Number(material_extra_planned)>0&&<p className="text-sm text-muted-foreground">
       Оценка согласованного материала сверх нормы · {rub(material_extra_planned)}
     </p>}
-    {(planGaps.length>0||actualGaps.length>0||gaps.manual_operations)&&<div className="space-y-1 text-sm text-muted-foreground">
+    {(planGaps.length>0||gaps.manual_operations)&&<div className="space-y-1 text-sm text-muted-foreground">
       {planGaps.length>0&&<p>В плане не указаны {planGaps.join(', ')}.</p>}
-      {actualGaps.length>0&&<p>В фактическом расчёте не указаны {actualGaps.join(', ')}.</p>}
       {gaps.manual_operations&&<p>Труд и оборудование по ручным операциям учитываются через добавленные расходы.</p>}
     </div>}
     <section className="space-y-3">

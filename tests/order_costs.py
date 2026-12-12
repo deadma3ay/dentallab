@@ -17,6 +17,10 @@ def main():
     owner=sign_in(fixture["email"],fixture["password"])
     buyer=sign_in(fixture["clinic_email"],fixture["password"])
     legacy=owner.request("order",id=fixture["order_id"])
+    exercise(owner,buyer,legacy)
+
+
+def exercise(owner,buyer,legacy):
     suffix=uuid.uuid4().hex[:8]
     material=owner.request("material",dict(name="QA себестоимость",sku="COST-"+suffix,
         unit="г",minimum="0",target="0"))["id"]
@@ -29,7 +33,8 @@ def main():
     step=dict(name="Фрезеровка",assignee="QA техник",minutes=12,material_id=material,quantity="1.5",
         labor_cost_hour="600.00",equipment_cost_hour="300.00")
     owner.request("production-template",dict(id=catalog,steps=[step]))
-    base=dict(clinic=legacy["clinic_id"],source="digital",priority="normal",due_on="2031-02-01")
+    base=dict(clinic=legacy["clinic_id"],source="digital",priority="normal",due_on="2031-02-01",
+              branch=(legacy.get("branch") or {}).get("id"),doctor_id=legacy.get("doctor_id"))
     order=owner.request("new-order",dict(base,title="QA себестоимость "+suffix,
         items=[dict(catalog_id=catalog,quantity=2)]))["id"]
     owner.request("status",dict(id=order,status="accepted"))
@@ -88,6 +93,9 @@ def main():
     owner.request("production-finish",dict(order_id=incomplete,id=missing["tasks"][0]["id"],minutes=8,quantity="1"))
     incomplete_costs=owner.request("order",id=incomplete)["costs"]
     assert incomplete_costs["gaps"]["material_actual"] and incomplete_costs["gaps"]["equipment_actual"]==1
+    assert incomplete_costs["incomplete"] and incomplete_costs["categories"]["material"]["actual"] is None
+    assert incomplete_costs["profit"] is None and incomplete_costs["margin"] is None
+    assert not final["incomplete"] and final["margin"] is not None
     print("OK: snapshot estimates, purchased lot valuation, time rates and rounding, scoped costs, void history, invoice basis and cash independence")
 
 
