@@ -589,7 +589,13 @@ DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_movement_types') THEN
         ALTER TABLE stock_movements DROP CONSTRAINT IF EXISTS stock_movements_kind_check;
         ALTER TABLE stock_movements ADD CONSTRAINT stock_movement_types
-            CHECK (kind IN ('receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
+            CHECK (kind IN ('opening','receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass
+            AND conname='stock_movement_types' AND pg_get_constraintdef(oid) NOT LIKE '%opening%') THEN
+        ALTER TABLE stock_movements DROP CONSTRAINT stock_movement_types;
+        ALTER TABLE stock_movements ADD CONSTRAINT stock_movement_types
+            CHECK (kind IN ('opening','receipt','reserve','consume','release','purchase','count_in','count_out','waste','supplier_return','reversal_in','reversal_out'));
     END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS stock_lot_audits (
@@ -1718,6 +1724,40 @@ CREATE TABLE IF NOT EXISTS trial_import_batches (
     CHECK ((reverted_by IS NULL)=(reverted_at IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS trial_import_active ON trial_import_batches(lab_id) WHERE reverted_at IS NULL;
+CREATE TABLE IF NOT EXISTS trial_stock_imports (
+    lab_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    file_sha256 text NOT NULL,
+    snapshot jsonb NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    discarded_at timestamptz,
+    discarded_by uuid REFERENCES users(id),
+    applied_at timestamptz,
+    applied_by uuid REFERENCES users(id),
+    decision jsonb,
+    PRIMARY KEY (lab_id,batch_number,revision),
+    FOREIGN KEY (lab_id,batch_number) REFERENCES trial_import_batches(lab_id,number),
+    CHECK ((discarded_at IS NULL)=(discarded_by IS NULL)),
+    CHECK ((applied_at IS NULL)=(applied_by IS NULL) AND (applied_at IS NULL)=(decision IS NULL)),
+    CHECK (applied_at IS NULL OR discarded_at IS NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS trial_stock_current ON trial_stock_imports(lab_id,batch_number) WHERE discarded_at IS NULL;
+CREATE TABLE IF NOT EXISTS stock_opening_materials (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    revision integer NOT NULL,
+    source text NOT NULL,
+    organization text NOT NULL,
+    external_key text NOT NULL,
+    PRIMARY KEY (lab_id,material_id),
+    UNIQUE (lab_id,source,organization,external_key),
+    FOREIGN KEY (lab_id,material_id) REFERENCES materials(lab_id,id),
+    FOREIGN KEY (lab_id,batch_number,revision) REFERENCES trial_stock_imports(lab_id,batch_number,revision)
+);
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS legacy_reference text;
 CREATE TABLE IF NOT EXISTS trial_archive_orders (
     lab_id uuid NOT NULL,
     batch_number integer NOT NULL,

@@ -196,6 +196,7 @@ function Review({plan,options,verified,verify}) {
     </section>}
     <section className={block}>
       <h3 className="font-semibold">Запуск производства</h3>
+      {plan.opening?.map(r=><p key={r.operation} className="rounded-lg border p-3">{r.sku} · резерв {amount(r.qty)} {r.unit} на {r.operation} ожидает переноса. После создания наряда вернитесь к складской ведомости и подтвердите остатки.</p>)}
       {Object.values(plan.stock).map(m=><p key={m.sku}>{m.name} · нужно {amount(m.required)} {m.unit} · свободно {amount(m.free)} {m.unit}
         {m.free<m.required&&<strong className="block text-destructive">Не хватает {amount(m.required-m.free)} {m.unit}</strong>}</p>)}
       {plan.visits.map(v=><p key={v.key}>Примерка после {v.operation} · {date(v.visit_date)} · {v.window_from}–{v.window_to} · {v.mode==='digital'?'цифровая':v.address} · {v.contact}</p>)}
@@ -203,7 +204,7 @@ function Review({plan,options,verified,verify}) {
       <p className="break-words">{request.reason}</p>
       <label className="flex items-start gap-2 leading-5">
         <Checkbox className="mt-0.5" checked={verified} onCheckedChange={v=>verify(v===true)} />
-        Сверены клиника, цена, места и этапы. Прежних начислений, оплат и действующих резервов по наряду нет. Продолжаем работу в Dental.
+        Сверены клиника, цена, места и этапы. Прежних начислений и оплат нет. {plan.opening?.length?'Все прежние резервы указаны в складской ведомости.':'Действующих резервов нет.'} Продолжаем работу в Dental.
       </label>
     </section>
   </>

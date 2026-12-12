@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/trial-sheet.php';
 require_once __DIR__.'/trial-details.php';
 require_once __DIR__.'/trial-archive.php';
+require_once __DIR__.'/stock-opening.php';
 
 function trialAccess(PDO $db,array $user): void {
     owner($user);
@@ -192,6 +193,7 @@ function trialAction(PDO $db,array $user,string $action,array $input): array {
     trialAccess($db,$user);
     $lab=$user['lab_id'];
     if ($action==='trial-attach') return attachTrialFile($db,$user,$input);
+    if (str_starts_with($action,'trial-stock-')) return openingAction($db,$user,$action,$input);
     if (in_array($action,['trial-resume-preview','trial-resume-confirm'],true))
         return resumeWork($db,$user,$input,$action==='trial-resume-confirm');
     if ($action==='trial-columns') {

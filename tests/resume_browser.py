@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
     number=fixture.get("legacy","0018")
     target="Рабочий наряд № "+str(fixture.get("number",1))
     p.on("pageerror",lambda e: errors.append(str(e)))
+    if fixture.get("opening"):
+        from opening_browser import stage_stock, confirm_stock
+        stage_stock(p,fixture,folder)
     p.goto(ORIGIN+"/#/journal")
     p.get_by_label("Найти наряд",exact=True).fill(number)
     p.get_by_role("button",name="№ "+number,exact=False).click()
@@ -45,7 +48,8 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
     def fits():
         assert sheet.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
     def save(name):
-        sheet.screenshot(path=str(folder/("Dental-transfer-"+name+".png")))
+        prefix="Dental-reserved-" if fixture.get("opening") else "Dental-transfer-"
+        sheet.screenshot(path=str(folder/(prefix+name+".png")))
     expect(sheet).to_contain_text("Участок CAD")
     if button(sheet,target).is_visible():
         button(sheet,target).click()
@@ -76,6 +80,8 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
         button(sheet,"Проверить перенос").click()
         expect(sheet).to_contain_text("Сохраняем цену наряда")
         expect(sheet).to_contain_text("нужно 1,5 г")
+        if fixture.get("opening"):
+            expect(sheet).to_contain_text("резерв 1,5 г на T-04 ожидает переноса")
         expect(sheet).to_contain_text("состоялась 10.04.2025")
         expect(sheet).to_contain_text("останутся в истории",ignore_case=True)
         expect(button(sheet,"Перенести в журнал")).to_be_disabled()
@@ -106,6 +112,10 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
     p.get_by_role("button",name="№ "+number,exact=False).click()
     expect(button(sheet,target)).to_be_visible()
     expect(button(sheet,"Подготовить перенос")).not_to_be_visible()
+    if fixture.get("opening"):
+        p.keyboard.press("Escape")
+        expect(sheet).not_to_be_visible()
+        confirm_stock(p,fixture,folder)
     assert not errors,errors
     browser.close()
     print("Transfer UI OK. Live lookup by legacy number, role, FDI, fitting, 1.5 g, review, edit and replay guard.")

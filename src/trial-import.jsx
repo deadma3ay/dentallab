@@ -8,6 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Choice, Field, Heading, Problem, Result, date, rub } from './ui'
 import { api, useMutation, useQuery } from './api'
+import { StockOpening } from './stock-opening'
 
 const sources={ztl12:'ЗТЛ 12',expert:'Expert Lab',manual:'Ручная ведомость'}
 const decisions={create:'Создать',link:'Связать',skip:'Пропустить',review:'Разобрать'}
@@ -57,7 +58,7 @@ function RevertCopy({ number,action,onSave }) {
     <DialogTrigger asChild><Button variant="outline"><RotateCcw />Откатить копию</Button></DialogTrigger>
     <DialogContent><DialogHeader>
       <DialogTitle>Откатить пакет № {number}</DialogTitle>
-      <DialogDescription>Копия исчезнет из поиска. Отчёт и решения останутся в истории. Уже перенесённые в производство наряды, резервы и расчёты сохранятся.</DialogDescription>
+      <DialogDescription>Копия исчезнет из поиска. Отчёт и решения останутся в истории. Уже перенесённые наряды, партии, резервы, закупки и расчёты сохранятся.</DialogDescription>
     </DialogHeader>
     <Problem>{action.error}</Problem>
     <DialogFooter>
@@ -293,6 +294,7 @@ export function TrialImport({ csrf }) {
         <RevertCopy number={meta.history[0].number} action={action} onSave={refresh} />
       </div>}
       <TrialEditor csrf={csrf} meta={meta} onSave={refresh}/>
+      {meta.report&&<StockOpening key={meta.number} batch={meta.number} csrf={csrf} />}
       {meta.report&&<Card className="shadow-none"><CardHeader><CardTitle>История проверки</CardTitle>
         <CardDescription>В истории доступны последние 50 пакетов. Откат сохраняет отчёт и строки для просмотра.</CardDescription></CardHeader>
         <CardContent className="space-y-4">

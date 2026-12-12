@@ -4,6 +4,11 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM orders)<>2 OR (SELECT count(*) FROM clinics)<>1
         OR (SELECT count(*) FROM trial_import_batches)<>1 OR (SELECT count(*) FROM trial_archive_orders)<>2
         OR (SELECT count(*) FROM trial_document_files)<>1 OR (SELECT count(*) FROM trial_work_transfers)<>1
+        OR (SELECT count(*) FROM trial_stock_imports)<>1 OR (SELECT count(*) FROM stock_opening_materials)<>1
+        OR NOT EXISTS (SELECT 1 FROM stock_opening_materials sm JOIN trial_stock_imports s
+            USING(lab_id,batch_number,revision) JOIN materials m ON sm.lab_id=m.lab_id AND sm.material_id=m.id
+            WHERE sm.external_key='M-01' AND m.sku='RESTORE-QA' AND m.stock=750 AND m.reserved=250
+                AND s.decision->>'reason'='Synthetic owner' AND s.applied_at IS NOT NULL)
         OR NOT EXISTS (SELECT 1 FROM trial_import_batches b JOIN trial_work_transfers tr
             ON tr.lab_id=b.lab_id AND tr.batch_number=b.number
             JOIN orders o ON o.lab_id=tr.lab_id AND o.id=tr.order_id AND o.clinic_id=tr.clinic_id

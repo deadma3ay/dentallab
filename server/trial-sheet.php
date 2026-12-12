@@ -36,6 +36,10 @@ function trialTemplate(string $format,bool $detail=false): string {
     if ($detail) foreach (trialSampleDetails() as $record) {
         $rows[]=array_map(static fn($field)=>$record[$field]??'',array_keys($columns));
     }
+    return trialTableFile($format,$rows);
+}
+
+function trialTableFile(string $format,array $rows): string {
     if ($format==='csv') {
         $csv=fopen('php://temp','w+');
         foreach ($rows as $fields) fputcsv($csv,$fields,';','"','');

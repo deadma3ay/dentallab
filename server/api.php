@@ -79,7 +79,7 @@ try {
     } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
         $limit=match($action) {
-            'trial-columns','trial-preview','trial-confirm'=>1500000,
+            'trial-columns','trial-preview','trial-confirm','trial-stock-preview','trial-stock-save'=>1500000,
             'message','clinic-chat-send','support-create','support-reply'=>3020000,
             'warranty-photo-add'=>1010000,
             'supplier-invoice','supplier-invoice-attachment','trial-attach'=>SUPPLIER_INVOICE_REQUEST_BYTES,

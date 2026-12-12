@@ -101,6 +101,7 @@ function resumeRoutes(PDO $db,string $lab,array $lines,array $works,array $items
             $step['technician_id']=$person['id'];
             $step['due_on']=$day;
             $step['origin']=$key;
+            $step['line_qty']=$line['quantity'];
             $checkpoints[$key]=[$i,count($steps),$day];
             $steps[]=$step;
             if ($m=$step['material_id']) {
@@ -200,16 +201,17 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
     $operations=array_column($byType['operation'],null,'key');
     [$routes,$stock,$checkpoints]=resumeRoutes($db,$lab,$lines,$works,$items,$operations,$due);
     $visits=resumeVisits($byType['fitting']??[],$data['visits']??[],$checkpoints,$operations,$due);
+    $opening=openingForOrder($db,$lab,$card,$routes);
     $reason=text($data,'reason','Основание переноса',300,true);
     $clinicName=query($db,'SELECT name,inn FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetch();
     $orderData=$scope+['title'=>mb_substr($old['name'],0,160),'source'=>array_diff($inputs,['physical'])?'digital':'physical',
         'branch'=>$branch['id']??null,'priority'=>'normal','items'=>$lines,'due_on'=>$due];
     $acceptance=['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']];
-    $plan=compact('old','branch','doctorName','clinicName','reason','orderData','acceptance','inputs','routes','stock','visits','history','works')
+    $plan=compact('old','branch','doctorName','clinicName','reason','orderData','acceptance','inputs','routes','stock','visits','history','works','opening')
         +['batch'=>$card['number'],'source'=>$card['source'],'organization'=>$card['organization'],'rows'=>$card['rows']];
     $version=documentVersion($plan,$total);
-    if (!$confirm) return compact('version','summary','current','total','stock','history','visits','routes','doctorName','clinicName');
-    requireValue(($data['verified']??null)===true,'Подтвердите проверку переноса и отсутствие старых начислений и резервов.');
+    if (!$confirm) return compact('version','summary','current','total','stock','history','visits','routes','doctorName','clinicName','opening');
+    requireValue(($data['verified']??null)===true,'Подтвердите сверку переноса, резервов и отсутствие старых начислений.');
     requireValue(hash_equals($version,text($data,'version','Версия сверки',64,true)),
         'Изменились условия переноса. Проверьте состав, сроки, тариф и доступный остаток заново.',409);
 

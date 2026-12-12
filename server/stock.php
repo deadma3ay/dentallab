@@ -73,12 +73,12 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
 }
 
 function stockMovement(PDO $db, array $user, string $material, ?string $order, string $kind, int $quantity, string $note,
-    ?array $lot=null,?string $taskId=null): array {
+    ?array $lot=null,?string $taskId=null,bool $openingReserve=false): array {
     $lab = $user['lab_id'];
     $row = stockMaterial($db,$lab,$material);
     $stock = (int)$row['stock'];
     $reserved = (int)$row['reserved'];
-    $receipt=in_array($kind,['receipt','purchase'],true);
+    $receipt=in_array($kind,['receipt','purchase','opening'],true);
     if ($receipt) {
         $stock += $quantity;
     } else {
@@ -103,6 +103,8 @@ function stockMovement(PDO $db, array $user, string $material, ?string $order, s
     $movement=(int)query($db,'INSERT INTO stock_movements(lab_id,material_id,order_id,author_id,kind,quantity,note,production_task_id)
         VALUES (?,?,?,?,?,?,?,?) RETURNING id',[$lab,$material,$order,$user['id'],$kind,$quantity,$note,$taskId])->fetchColumn();
     if ($receipt||$kind==='consume') stockLotLinks($db,[$lab,$material],$movement,$kind,$quantity,$row,$lot??stockLotDetails([]));
+    // Opening stock must restore every named hold before giving the remainder to the queue.
+    if ($kind==='opening'||($kind==='reserve'&&$openingReserve)) return ['movement'=>$movement];
     if ($receipt) return allocateProductionMaterial($db,$user,$material);
     refreshPurchaseDraft($db,$lab,$material);
     return [];

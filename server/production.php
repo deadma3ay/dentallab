@@ -114,15 +114,20 @@ function unplannedProductionOrders(PDO $db,array $user): array {
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
-function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true,?string $silentTask=null): array {
-    $lab=$user['lab_id'];
-    $row=stockMaterial($db,$lab,$material);
-    $available=max(0,usableStock($row)-(int)$row['reserved']);
-    $tasks=query($db,"SELECT t.id,t.order_id,t.technician_id,t.material_revision,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
+function productionMaterialQueue(PDO $db,string $lab,string $material): array {
+    return query($db,"SELECT t.id,t.order_id,t.technician_id,t.material_revision,t.name,t.started_at,t.reserved_quantity,
+        o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','modeling','production','quality')
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position",[$lab,$material])->fetchAll();
+}
+
+function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true,?string $silentTask=null): array {
+    $lab=$user['lab_id'];
+    $row=stockMaterial($db,$lab,$material);
+    $available=max(0,usableStock($row)-(int)$row['reserved']);
+    $tasks=productionMaterialQueue($db,$lab,$material);
     $allocated=[];
     foreach($tasks as $task) {
         $amount=min($available,(int)$task['missing']);

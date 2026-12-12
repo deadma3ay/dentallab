@@ -13,10 +13,10 @@ import { PrintLabels, lotTag } from './labels'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
-const movementNames={receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки',
+const movementNames={opening:'Начальный остаток',receipt:'Приход',reserve:'Резерв',release:'Снятие резерва',consume:'Списание',purchase:'Приёмка закупки',
   count_in:'Инвентаризация · излишек',count_out:'Инвентаризация · недостача',waste:'Брак',
   supplier_return:'Возврат поставщику',reversal_in:'Отмена выбытия',reversal_out:'Отмена прихода'}
-const movementDestinations={receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',
+const movementDestinations={opening:'На склад',receipt:'На склад',reserve:'В резерв заказа',release:'На склад',consume:'В производство',
   purchase:'На склад',count_in:'На склад',count_out:'Недостача',waste:'Брак',supplier_return:'Поставщику',
   reversal_in:'На склад',reversal_out:'Со склада'}
 const auditNames={count:'Инвентаризация',waste:'Списать брак',supplier_return:'Возврат поставщику',reverse:'Исправить обратным движением'}
@@ -300,7 +300,9 @@ export function Purchases({ csrf,role='owner' }) {
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className="font-medium">{row.material}<div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
           <TableCell>{quantity(row.quantity)} {row.unit}</TableCell><TableCell>{quantity(row.received)} {row.unit}</TableCell>
-          <TableCell>{row.supplier || row.preferred_supplier || '—'}</TableCell><TableCell><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
+          <TableCell>{row.supplier || row.preferred_supplier || '—'}
+            {row.legacy_reference&&<small className="block text-muted-foreground">До переноса · № {row.legacy_reference}</small>}
+          </TableCell><TableCell><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
           <TableCell className="text-right">{row.status==='draft'&&(row.supplier_id?
             <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}>Сформировать лист</Button>
             : <Button size="sm" variant="outline" asChild><a href={'#/stock/'+row.material_id}>Назначить поставщика</a></Button>)}

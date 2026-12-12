@@ -83,6 +83,12 @@ INSERT INTO chat_photos(lab_id,clinic_message_id,position,jpeg_base64)
 INSERT INTO materials (id,lab_id,sku,name,unit,minimum,target,stock,reserved) VALUES
     ('60000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      'RESTORE-QA','Synthetic material','g',0,0,750,250);
+INSERT INTO trial_stock_imports(lab_id,batch_number,revision,file_sha256,snapshot,author_id,applied_at,applied_by,decision)
+    SELECT lab_id,number,1,file_sha256,report,author_id,now(),author_id,jsonb_build_object('reason',report->>'fixture')
+        FROM trial_import_batches;
+INSERT INTO stock_opening_materials(lab_id,material_id,batch_number,revision,source,organization,external_key)
+    SELECT m.lab_id,m.id,b.number,1,b.source,b.organization,'M-01'
+        FROM materials m JOIN trial_import_batches b ON b.lab_id=m.lab_id WHERE m.sku='RESTORE-QA';
 INSERT INTO stock_reservations (lab_id,material_id,order_id,quantity) VALUES
     ('10000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000003',250);

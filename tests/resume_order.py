@@ -54,11 +54,12 @@ def load_batch(owner, cmd):
     return owner.request("trial-confirm", dict(cmd, version=plan["version"]))["number"]
 
 
-def prepare(f):
+def prepare(f, opening=False):
     owner = sign_in(f["email"], f["password"])
     assert owner.session()["lab_id"] == f["lab"] and not owner.request("journal", filter="all")["count"]
     supply = owner.request("material", dict(name="Цирконий (тест)", sku="QA-ZR", unit="г", minimum="0", target="0"))["id"]
-    owner.request("stock-receipt", dict(material=supply, quantity="3", unit_cost="100", note="Пробная смена"))
+    if not opening:
+        owner.request("stock-receipt", dict(material=supply, quantity="3", unit_cost="100", note="Пробная смена"))
     cat = owner.request("catalog-item", dict(name="Мост целиком", sku="BR", unit="шт.", price="9999"))["id"]
     owner.request("production-template", dict(id=cat, steps=[
         dict(name="Подготовить каркас", minutes=10, material_id=supply, quantity="2"),
@@ -66,7 +67,7 @@ def prepare(f):
     batch = load_batch(owner, sample(owner, f["clinic"]))
     today = datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
     day = lambda n: (today+timedelta(days=n)).isoformat()
-    f.update(batch=batch, bridge=cat, supply=supply, due=day(4), step=day(1), fitting=day(2))
+    f.update(batch=batch, bridge=cat, supply=supply, due=day(4), step=day(1), fitting=day(2), opening=opening)
     return owner
 
 
