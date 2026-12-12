@@ -7,6 +7,14 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM charge_followups)<>1
         OR NOT EXISTS(SELECT 1 FROM charge_followups WHERE disputed AND expected_amount=250000 AND outstanding=450000)
         OR (SELECT count(*) FROM ready_handoff_items)<>1
+        OR (SELECT count(*) FROM free_handoff_items)<>1 OR (SELECT count(*) FROM order_price_events)<>1
+        OR NOT EXISTS(SELECT 1 FROM free_handoff_items f
+            JOIN order_price_events p USING(lab_id,order_id,item_id)
+            JOIN order_items i ON i.lab_id=f.lab_id AND i.order_id=f.order_id AND i.id=f.item_id
+            JOIN order_handoffs h ON h.lab_id=f.lab_id AND h.order_id=f.order_id AND h.id=f.handoff_id
+            WHERE i.no_charge AND i.unit_price=0 AND p.no_charge AND p.new_price=0 AND p.previous_price=450000
+                AND p.reason='QA sample 10000000-0000-4000-8000-000000000001' AND p.author_id=h.author_id
+                AND NOT EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=f.lab_id AND c.item_id=f.item_id))
         OR NOT EXISTS(SELECT 1 FROM dental_charge_events c JOIN order_handoff_items i USING(lab_id,order_id,item_id)
             JOIN order_handoffs h ON h.lab_id=i.lab_id AND h.order_id=i.order_id AND h.id=i.handoff_id
             WHERE c.kind='readiness' AND c.charged_on='2025-01-31' AND h.handed_on='2025-02-01'

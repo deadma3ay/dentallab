@@ -218,6 +218,13 @@ INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id)
     SELECT lab_id,id,'QA','2025-02-01',quality_checked_by FROM orders WHERE number=7;
 INSERT INTO ready_handoff_items(lab_id,order_id,item_id,handoff_id,amount)
     SELECT c.lab_id,c.order_id,c.item_id,h.id,c.amount FROM order_charges c JOIN order_handoffs h USING(lab_id,order_id);
+-- The same receipt includes a free item, with a different private reason in each lab.
+INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,quality_checked_at,quality_checked_by,no_charge,pricing_source)
+    SELECT lab_id,id,'Sample','22','Zr','A2',1,0,quality_checked_at,quality_checked_by,true,'override' FROM orders WHERE number=7;
+INSERT INTO order_price_events(lab_id,order_id,item_id,author_id,previous_price,new_price,reason,no_charge)
+    SELECT lab_id,order_id,id,quality_checked_by,450000,0,'QA sample '||lab_id,true FROM order_items WHERE no_charge;
+INSERT INTO free_handoff_items(lab_id,order_id,item_id,handoff_id)
+    SELECT i.lab_id,i.order_id,i.id,h.id FROM order_items i JOIN order_handoffs h USING(lab_id,order_id) WHERE i.no_charge;
 INSERT INTO charge_followups(lab_id,clinic_id,order_id,item_id,revision,disputed,expectation,
     expected_on,expected_amount,outstanding,effective,note,author_id)
     SELECT c.lab_id,o.clinic_id,c.order_id,c.item_id,1,true,'promised','2025-02-15',250000,
