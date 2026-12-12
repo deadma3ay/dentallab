@@ -2,7 +2,7 @@
   "name": "dental-workspace",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node scripts/prepare-ocr.mjs && vite build" },
+  "scripts": { "build": "node scripts/prepare-ocr.mjs && vite build && node scripts/build-courier-offline.mjs" },
   "dependencies": {
     "@fontsource-variable/onest": "5.2.9",
     "class-variance-authority": "0.7.1",

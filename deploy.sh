@@ -3,6 +3,7 @@ set -eu
 site="$HOME/dental.perminov.digital"
 cd "$site/app"
 test -s dist/index.html
+test -s dist/courier-offline.js
 test -s vendor/autoload.php
 test -s dist/ocr/lang/rus.traineddata.gz
 test -d "$site/www"
@@ -27,3 +28,5 @@ if [ ! -e "$site/www/.user.ini" ]; then
 fi
 mv "$site/www/.dental-api.next" "$site/www/api.php"
 mv "$site/www/.dental-index.next" "$site/www/index.php"
+install -m 0644 dist/courier-offline.js "$site/www/.courier-offline.next"
+mv "$site/www/.courier-offline.next" "$site/www/courier-offline.js"

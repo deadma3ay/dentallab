@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, ExternalLink, Phone, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, useMutation, useQuery } from './api'
+import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
@@ -122,6 +123,25 @@ export function clearCourierStorage(user) {
   const prefix=storagePrefix(user)
   writeLocal(prefix+'route',null)
   writeLocal(prefix+'action',null)
+  clearOfflineCourierRoute()
+}
+
+export function OfflineCourierWorkspace({ entry, reconnect }) {
+  const [expired,setExpired]=useState(false)
+  useEffect(()=>{
+    const timer=setTimeout(()=>{clearOfflineCourierRoute();setExpired(true)},Math.max(0,entry.expiresAt-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[entry.expiresAt])
+  return <main className="workspace-content mx-auto">
+    <Heading title="Мой маршрут"><Button variant="outline" onClick={reconnect}><RefreshCw />Подключиться</Button></Heading>
+    {expired?<p role="status">Срок хранения маршрута истёк. Подключитесь к сети.</p>:<>
+      <p role="status" className="mb-4 text-sm text-muted-foreground">
+        Сохранённый маршрут на {date(entry.plan.date)}. Для отметок по визитам подключитесь к сети.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">{entry.plan.points.map((point,index)=>
+        <CourierPoint key={point.id} point={point} index={index} readOnly />)}</div>
+    </>}
+  </main>
 }
 
 export function CourierWorkspace({ user,csrf,initialDay }) {
@@ -131,17 +151,41 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   const [retry,setRetry]=useState(()=>readLocal(scope+'action'))
   const [busy,setBusy]=useState(false)
   const [problem,setProblem]=useState('')
+  const [offlineEntry,setOfflineEntry]=useState(readOfflineCourierRoute)
+  const [savingOffline,setSavingOffline]=useState(false)
+  const [offlineMessage,setOfflineMessage]=useState('')
+  const offlineSave=useRef(null)
+  useEffect(()=>()=>offlineSave.current?.abort(),[])
   const result=useQuery('courier-route',{date:day||today()})
   useEffect(()=>{
     if (result.expired||result.status===403) {
+      offlineSave.current?.abort()
       clearCourierStorage(user)
-      setCached(null);setRetry(null)
+      setCached(null);setRetry(null);setOfflineEntry(null)
     } else if (result.data) {
       writeLocal(scope+'route',result.data)
       setCached(result.data)
     }
   },[result.data,result.expired,result.status,scope,user])
+  useEffect(()=>{
+    if (result.data?.date===offlineEntry?.plan.date && result.data &&
+      (!result.data.published || result.data.points.length===0)) {
+      clearOfflineCourierRoute()
+      setOfflineEntry(null)
+      setOfflineMessage('')
+    }
+  },[result.data,offlineEntry])
   const plan=!(result.expired||result.status===403)&&[result.data,cached].find(item=>item?.date===day)
+  async function saveOffline() {
+    const controller=new AbortController()
+    offlineSave.current=controller
+    setSavingOffline(true);setOfflineMessage('')
+    try {
+      setOfflineEntry(await saveOfflineCourierRoute(user,result.data,controller.signal))
+      setOfflineMessage('Маршрут сохранён на этом устройстве на 12 часов.')
+    } catch (failure) { if (!controller.signal.aborted) setOfflineMessage(failure.message) }
+    finally { setSavingOffline(false) }
+  }
   async function submit(data,requestId=crypto.randomUUID()) {
     setBusy(true);setProblem('')
     try {
@@ -161,7 +205,13 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
     {result.data?.date===day&&result.data.published&&result.data.points.length>0&&<Button asChild variant="outline">
       <a href={routeSheet(result.data)}><Download />PDF маршрута</a></Button>}
+    {result.data?.date===day&&result.data.published&&result.data.points.length>0&&
+      <Button variant="outline" disabled={savingOffline} onClick={saveOffline}>Сохранить для работы без сети</Button>}
+    {offlineEntry&&<Button variant="ghost" disabled={savingOffline} onClick={()=>{
+      clearOfflineCourierRoute();setOfflineEntry(null);setOfflineMessage('Сохранённый маршрут удалён.')
+    }}>Удалить сохранённый маршрут</Button>}
   </Heading>
+    {offlineMessage&&<p role="status" className="mb-3 text-sm text-muted-foreground">{offlineMessage}</p>}
     <div className="mb-4 max-w-xs no-print"><Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} /></div>
     {result.error&&plan&&<p role="status" className="mb-3 text-sm text-muted-foreground">Показан последний сохранённый маршрут.</p>}
     <Problem>{problem}</Problem>
@@ -174,7 +224,7 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   </>
 }
 
-function CourierPoint({ point,index,disabled,submit }) {
+function CourierPoint({ point,index,disabled,submit,readOnly=false }) {
   const [explaining,setExplaining]=useState(false)
   const phone=point.contact.match(/\+?\d[\d ()-]{7,}\d/)?.[0].replace(/[^+\d]/g,'')
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
@@ -188,10 +238,10 @@ function CourierPoint({ point,index,disabled,submit }) {
         <Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>
         {phone&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
       </div>
-      <div className="flex flex-wrap gap-2">
+      {!readOnly&&<div className="flex flex-wrap gap-2">
         {point.actions.map(step=><Button size="sm" key={step} disabled={disabled} variant={step==='problem'?'outline':'default'}
           onClick={()=>step==='problem'?setExplaining(true):submit({id:point.id,step})}>{steps[step]}</Button>)}
-      </div>
+      </div>}
       {explaining&&point.actions.includes('problem')&&<form className="space-y-2" onSubmit={event=>{
         event.preventDefault()
         submit({id:point.id,step:'problem',...fields(event.currentTarget)})

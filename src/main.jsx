@@ -23,7 +23,8 @@ import { Profitability } from './profitability'
 import { Support } from './support'
 import { Staff } from './staff'
 import { CadFiles } from './cad'
-import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
+import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
+import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-offline'
 import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
 import { ClinicWorkspace } from './clinic-workspace'
@@ -242,11 +243,22 @@ function Workspace({ session, route, refresh }) {
 function App() {
   const [session,setSession] = useState(null)
   const [error,setError] = useState('')
+  const [offlineRoute,setOfflineRoute] = useState(null)
   const [route,setRoute] = useState(locationState)
   async function refresh() {
     setError('')
-    try { setSession(await api()); setRoute(locationState()) }
-    catch (failure) { setError(failure.message) }
+    try {
+      const current=await api()
+      const saved=readOfflineCourierRoute()
+      if (saved && (current.user?.role!=='courier' || current.user.id!==saved.userId)) clearOfflineCourierRoute()
+      setOfflineRoute(null)
+      setSession(current)
+      setRoute(locationState())
+    } catch (failure) {
+      const saved=failure instanceof TypeError ? readOfflineCourierRoute() : null
+      setOfflineRoute(saved)
+      if (!saved) setError(failure.message)
+    }
   }
   useEffect(()=>{
     refresh()
@@ -255,6 +267,7 @@ function App() {
     return ()=>window.removeEventListener('hashchange',changed)
   },[])
   if (error) return <main className="mx-auto max-w-lg space-y-3 p-6"><Problem>{error}</Problem><Button variant="outline" onClick={refresh}>Повторить</Button></main>
+  if (offlineRoute) return <OfflineCourierWorkspace entry={offlineRoute} reconnect={refresh} />
   if (!session) return <Loading />
   return session.user ? <Workspace session={session} route={route} refresh={refresh} /> : <Access session={session} route={route} refresh={refresh} />
 }
