@@ -25,6 +25,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='trial-import') return trialInfo($db,$user,$params);
     if (str_starts_with($action,'journal')) return journalRead($db,$user,$action,$params);
     if ($action==='subscription') return readSubscription($db,$user);
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -494,7 +495,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+            if (!in_array($action,['trial-columns','trial-preview','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -529,6 +530,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (str_starts_with($action,'trial-')) return trialAction($db,$user,$action,$data);
     if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);

@@ -70,7 +70,7 @@ export function Clinics({ csrf,owner=true }) {
   </>
 }
 
-export function Settings({ csrf, refreshSession }) {
+export function Settings({ csrf, refreshSession, journal }) {
   const result = useQuery('settings')
   const mutation = useMutation(csrf)
   const [saved, setSaved] = useState(false)
@@ -86,6 +86,11 @@ export function Settings({ csrf, refreshSession }) {
         {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
       </CardContent>
     </Card><ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} /></>}</Result>
+    {journal&&<Card className="mt-4 max-w-3xl shadow-none">
+      <CardHeader><CardTitle>Пробный импорт</CardTitle>
+        <CardDescription>Загрузите обезличенные наряды и сверьте остатки клиник в отдельной копии.</CardDescription></CardHeader>
+      <CardContent><Button variant="outline" asChild><a href="#/settings/import">Проверить выгрузку</a></Button></CardContent>
+    </Card>}
     <Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Выгрузка данных</CardTitle>
         <CardDescription>Заказы, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>

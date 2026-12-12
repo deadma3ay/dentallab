@@ -1659,6 +1659,23 @@ CREATE TABLE IF NOT EXISTS document_pdf_files (
     UNIQUE (lab_id,document_id,revision)
 );
 CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
+-- Exactly one full trial snapshot per lab. No rows from here feed live balances or production.
+CREATE TABLE IF NOT EXISTS trial_import_batches (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    number integer NOT NULL CHECK (number>0),
+    source text NOT NULL CHECK (source IN ('ztl12','expert','manual')),
+    organization text NOT NULL,
+    as_of date NOT NULL,
+    file_sha256 text NOT NULL,
+    report jsonb NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    reverted_by uuid REFERENCES users(id),
+    reverted_at timestamptz,
+    PRIMARY KEY (lab_id,number),
+    CHECK ((reverted_by IS NULL)=(reverted_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS trial_import_active ON trial_import_batches(lab_id) WHERE reverted_at IS NULL;
 CREATE OR REPLACE VIEW dental_released_adjustments AS
     SELECT c.lab_id,c.order_id,sum(c.delta)::bigint AS delta FROM invoice_corrections c
     JOIN invoice_cancellations v ON v.lab_id=c.lab_id AND v.invoice_id=c.invoice_id

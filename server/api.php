@@ -48,6 +48,7 @@ require __DIR__ . '/cad.php';
 require __DIR__ . '/notifications.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
+require_once __DIR__.'/trial-import.php';
 require __DIR__ . '/reconciliation.php';
 require __DIR__ . '/invoice-corrections.php';
 require __DIR__ . '/payment-transfers.php';
@@ -77,6 +78,7 @@ try {
     } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
         $limit=match($action) {
+            'trial-columns','trial-preview','trial-confirm'=>1500000,
             'message','clinic-chat-send','support-create','support-reply'=>3020000,
             'warranty-photo-add'=>1010000,
             'supplier-invoice','supplier-invoice-attachment'=>SUPPLIER_INVOICE_REQUEST_BYTES,
