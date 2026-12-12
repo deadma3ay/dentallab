@@ -96,6 +96,23 @@ function documentPdf(array $document): never {
 
 function workOrderPdf(array $document): never {
     $snapshot=$document['snapshot'];
+    $qr='';
+    if (isset($snapshot['tag'])&&preg_match('/^DL-[A-F0-9]{12}$/D',$snapshot['tag'])) {
+        require_once dirname(__DIR__).'/vendor/autoload.php';
+        $options=new chillerlan\QRCode\QROptions(['outputType'=>'png','scale'=>6,'imageTransparent'=>false]);
+        $src=(new chillerlan\QRCode\QRCode($options))->render($snapshot['tag']);
+        $qr='<img src="'.$src.'" style="float:right;width:68pt;height:68pt" alt="QR">';
+    }
+    $arches='';
+    foreach ($snapshot['arches']??[] as $arch) {
+        $arches.='<tr>';
+        foreach ($arch as $cell) {
+            $style=$cell['selected']?'background:#182234;color:white;font-weight:bold;':'';
+            $arches.='<td style="'.$style.'border:1px solid #ccd3de;text-align:center;padding:3pt">'.(int)$cell['tooth'].'</td>';
+        }
+        $arches.='</tr>';
+    }
+    if ($arches!=='') $arches='<h2>Схема FDI</h2><table>'.$arches.'</table>';
     $zone=new DateTimeZone('Asia/Yekaterinburg');
     $when=$document['issued_on']?new DateTimeImmutable($document['issued_on'],$zone):
         (new DateTimeImmutable($document['created_at']))->setTimezone($zone);
@@ -107,7 +124,7 @@ function workOrderPdf(array $document): never {
         'Клиника'=>$snapshot['client']['legal_name']?:$snapshot['client']['name'],
         'Филиал'=>$snapshot['branch'],'Врач'=>$snapshot['doctor'],'Код случая'=>$snapshot['case_code'],
         'Срок'=>(new DateTimeImmutable($snapshot['due_on']))->format('d.m.Y'),
-        'Источник'=>$snapshot['source']==='digital'?'Цифровой':'Физический',
+        'Источник'=>match($snapshot['source']) {'mixed'=>'Скан и слепок','digital'=>'Цифровой',default=>'Физический'},
         'Приоритет'=>$snapshot['priority']==='urgent'?'Срочный':'Обычный',
     ];
     $details='';
@@ -120,12 +137,15 @@ function workOrderPdf(array $document): never {
     $items='';
     foreach($snapshot['items'] as $item) {
         $name=$item['name'].($item['sku']?' · '.$item['sku']:'');
+        if (!empty($item['input_kind'])) $name.=' · '.match($item['input_kind']) {
+            'physical'=>'Слепок','both'=>'Скан и слепок',default=>'Скан'};
         if (!empty($item['technical_note'])) $name.=' · '.$item['technical_note'];
         $items.=$lines([$name,$item['teeth']?:'—',$item['material']?:'—',$item['shade']?:'—',$item['quantity'].' '.$item['unit']]);
     }
     $operations='';
     foreach($snapshot['operations'] as $task) {
         $name=$task['name'].(isset($task['item_name'])?' · '.$task['item_name'].($task['teeth']?' · '.$task['teeth']:''):'');
+        if (!empty($task['assignee'])) $name.=' · '.$task['assignee'];
         $operations.=$lines([$name,isset($task['planned_minutes'])?$task['planned_minutes'].' мин.':'—',
             isset($task['actual_minutes'])?$task['actual_minutes'].' мин.':'—']);
     }
@@ -141,8 +161,8 @@ function workOrderPdf(array $document): never {
         th, td { padding: 6pt; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4f0; }
         th { background: #f2f5fa; color: #42516b; }
         .metadata th { width: 25%; }
-        </style><body><h1>'.$escape($title).'</h1><p>'.$escape('Заказ № '.$snapshot['order_number'].' · '.$snapshot['title'].$revision).'</p>
-        <table class="metadata">'.$details.'</table>'.$instructions.'
+        </style><body>'.$qr.'<h1>'.$escape($title).'</h1><p>'.$escape('Заказ № '.$snapshot['order_number'].' · '.$snapshot['title'].$revision).'</p>
+        <table class="metadata" style="clear:both">'.$details.'</table>'.$instructions.$arches.'
         <h2>Конструкции</h2><table><thead><tr><th style="width:35%">Наименование</th><th style="width:12%">Зубы FDI</th>
         <th style="width:21%">Материал</th><th style="width:15%">Оттенок</th><th style="width:17%">Количество</th>
         </tr></thead><tbody>'.$items.'</tbody></table>';

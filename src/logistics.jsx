@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { LinkPickup } from './samples'
+import { PrintLabels, placeTag } from './labels'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
@@ -193,6 +194,10 @@ export function LogisticsItem({ id, csrf, user }) {
     return <>
     <Heading title={row.local_intake?'Приём в лаборатории':kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
       <Badge variant="outline">{states[row.status]}</Badge>
+      {row.status!=='canceled'&&(user.journal||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({
+        code:placeTag(s.id), title:kinds[row.kind]+' · место '+s.number,
+        subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
+      }))} />}
       {available&&user.journal&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
       {available&&<Button asChild>
         {user.journal?<a href={'#/journal/new?'+new URLSearchParams({pickup:row.id,clinic:row.clinic_id,

@@ -8,7 +8,7 @@ function workOrderPreview(PDO $db,array $order): array {
     $scope=[$order['lab_id'],$order['id']];
     $branch=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):[];
     $operations=$order['planned_production']
-        ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,t.planned_minutes,t.actual_minutes
+        ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,t.planned_minutes,t.actual_minutes,t.assignee
             FROM production_tasks t JOIN order_items i ON i.id=t.item_id
             WHERE t.lab_id=? AND t.order_id=? AND i.canceled_at IS NULL ORDER BY t.item_id,t.position',$scope)->fetchAll()
         : query($db,'SELECT name,minutes AS actual_minutes FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -17,10 +17,19 @@ function workOrderPreview(PDO $db,array $order): array {
         'case_code'=>$order['case_code'],'due_on'=>$order['due_on'],'source'=>$order['source'],'priority'=>$order['priority'],
         'seller'=>query($db,'SELECT name,legal_name,inn FROM labs WHERE id=?',[$scope[0]])->fetch(),
         'client'=>query($db,'SELECT name,legal_name,inn FROM clinics WHERE lab_id=? AND id=?',[$scope[0],$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note FROM order_items
+        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note,input_kind FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll(),
         'operations'=>$operations,
     ];
+    if ($order['handover_mode']&&preg_match('/^DL-[A-F0-9]{12}$/D',$order['case_code'])) {
+        $kinds=array_unique(array_filter(array_column($snapshot['items'],'input_kind')));
+        if ($kinds) $snapshot['source']=count($kinds)>1||in_array('both',$kinds,true)?'mixed':reset($kinds);
+        $snapshot['tag']=$order['case_code'];
+        $teeth=array_unique(preg_split('/[^0-9]+/',implode(' ',array_column($snapshot['items'],'teeth')),-1,PREG_SPLIT_NO_EMPTY));
+        if ($teeth) $snapshot['arches']=array_map(static fn(array $arch): array=>array_map(
+            static fn(int $tooth): array=>['tooth'=>$tooth,'selected'=>in_array((string)$tooth,$teeth,true)],$arch),
+            [[...range(18,11),...range(21,28)],[...range(48,41),...range(31,38)]]);
+    }
     return ['snapshot'=>$snapshot,'total'=>0,'preview_hash'=>documentVersion($snapshot,0)];
 }
 

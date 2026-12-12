@@ -2,12 +2,16 @@
   "name": "dental-workspace",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node scripts/prepare-ocr.mjs && vite build && node scripts/build-courier-offline.mjs" },
+  "scripts": {
+    "build": "node scripts/prepare-ocr.mjs && vite build && node scripts/build-courier-offline.mjs"
+  },
   "dependencies": {
     "@fontsource-variable/onest": "5.2.9",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "jsqr": "1.4.0",
     "lucide-react": "0.511.0",
+    "qrcode.react": "4.2.0",
     "radix-ui": "1.4.3",
     "react": "19.1.1",
     "react-dom": "19.1.1",

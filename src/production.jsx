@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { ScanTag, isTag } from './labels'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -116,11 +117,20 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
 }
 
 export function ProductionQueue({ technician=false, csrf, orderId }) {
-  const result=useQuery('production-queue',orderId?{order:orderId}:{})
   const mutation=useMutation(csrf)
   const [assignee,setAssignee]=useState('')
   const [tag,setTag]=useState('')
   const [state,setState]=useState('all')
+  const code=tag.trim().replace(/^№\s*/,'').toUpperCase()
+  const [lookup,setLookup]=useState('')
+  const valid=isTag(code)||/^[1-9][0-9]{0,18}$/.test(code)
+  useEffect(()=>{
+    const timer=setTimeout(()=>setLookup(valid?code:''),160)
+    return ()=>clearTimeout(timer)
+  },[code,valid])
+  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:lookup}:{})}
+  const result=useQuery('production-queue',params)
+  const changeTag=value=>{setTag(value);setState('all')}
   function run(action,task,data={}) {
     return mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
   }
@@ -129,22 +139,27 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
     <Button variant="outline" aria-label="Обновить задания" onClick={result.refresh}><RefreshCw /></Button>
   </Heading>
     <Problem>{mutation.error}</Problem>
+    {technician&&<div className="mb-4 flex flex-wrap items-end gap-3">
+      <Field label="Код бирки или номер наряда" type="search" maxLength={48} autoComplete="off" value={tag}
+        onChange={event=>changeTag(event.target.value)} />
+      <ScanTag onRead={changeTag} />
+      {tag&&<Button variant="ghost" onClick={()=>changeTag('')}>Все задания</Button>}
+    </div>}
     <Result state={result}>{tasks=>{
+      if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
       const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
-      const code=tag.trim().replace(/^№\s*/,'').toLowerCase()
-      const visible=tasks.filter(task=>(!code||task.case_code?.toLowerCase()===code||String(task.number)===code)&&
+      const visible=tasks.filter(task=>lookup===code&&
         (assignee==='all'||!assignee||task.assignee===assignee)&&
         (state==='all'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
         <div className="flex flex-wrap gap-3 p-4">
-          {technician&&<Field label="Код бирки или номер наряда" type="search" value={tag} onChange={event=>setTag(event.target.value)} />}
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
           <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
           ]} />
         </div>
-        {visible.length?<Table aria-label="Производственные задания">
+        {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=><TableRow key={task.id}>

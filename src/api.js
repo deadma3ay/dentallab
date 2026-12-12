@@ -50,7 +50,7 @@ export function useQuery(action, params = {}, pollMs = 0) {
     async function load() {
       try {
         const data=await api(action, JSON.parse(key), { signal: controller.signal })
-        if (!controller.signal.aborted) setResult({ data })
+        if (!controller.signal.aborted) setResult({ data, dataKey: key })
       } catch (error) {
         if (controller.signal.aborted) return
         setResult({ error: error.message, expired: error.status === 401, status: error.status })

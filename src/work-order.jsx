@@ -8,15 +8,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { Field, Heading, Problem, Result, date, sourceLabels } from './ui'
+import { LabelCode } from './labels'
+import { inputLabels } from './samples'
 
 export function WorkOrderPaper({ snapshot, title }) {
   const { seller,client,items,operations }=snapshot
   const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
     ['Филиал',snapshot.branch],['Врач',snapshot.doctor],['Код случая',snapshot.case_code],
-    ['Срок',date(snapshot.due_on)],['Источник',sourceLabels[snapshot.source]],
+    ['Срок',date(snapshot.due_on)],['Источник',snapshot.source==='mixed'?'Скан и слепок':sourceLabels[snapshot.source]],
     ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
   return <Card className="print-document w-full shadow-none">
-    <CardHeader className="border-b"><CardTitle className="text-xl">{title}</CardTitle>
+    <CardHeader className="border-b"><CardTitle className="flex items-center justify-between gap-2 text-xl">{title}
+      {snapshot.tag&&<LabelCode value={snapshot.tag} />}</CardTitle>
       <p className="text-sm text-muted-foreground">Заказ № {snapshot.order_number} · {snapshot.title}</p>
     </CardHeader>
     <CardContent className="space-y-5">
@@ -24,12 +27,19 @@ export function WorkOrderPaper({ snapshot, title }) {
         <dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd>
       </div>)}</dl>
       {snapshot.instructions&&<div className="whitespace-pre-wrap break-words text-sm"><strong>Примечание</strong><p>{snapshot.instructions}</p></div>}
+      {snapshot.arches&&<div className="overflow-x-auto text-sm"><strong>Схема FDI</strong>
+        <table className="mt-2 w-full table-fixed text-center text-xs">
+          <tbody>{snapshot.arches.map((arch,i)=><tr key={i}>{arch.map(cell=><td key={cell.tooth}
+            className={'border py-1 '+(cell.selected?'bg-foreground font-bold text-white [print-color-adjust:exact]':'')}>{cell.tooth}</td>)}</tr>)}</tbody>
+        </table>
+      </div>}
       <Table aria-label="Конструкции">
         <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead>
           <TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead className="text-right">Количество</TableHead>
         </TableRow></TableHeader>
         <TableBody>{items.map((item,index)=><TableRow key={index}>
           <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}
+            {item.input_kind&&<small className="block text-muted-foreground">{inputLabels[item.input_kind]}</small>}
             {item.technical_note&&<small className="block break-words">{item.technical_note}</small>}</TableCell>
           <TableCell>{item.teeth||'—'}</TableCell><TableCell className="whitespace-normal">{item.material||'—'}</TableCell>
           <TableCell>{item.shade||'—'}</TableCell><TableCell className="text-right">{item.quantity} {item.unit}</TableCell>
@@ -40,7 +50,7 @@ export function WorkOrderPaper({ snapshot, title }) {
           <TableHead className="text-right">Факт</TableHead></TableRow></TableHeader>
         <TableBody>{operations.map((task,index)=><TableRow key={index}>
           <TableCell className="whitespace-normal">{task.name}{task.item_name&&<small className="block text-muted-foreground">
-            {[task.item_name,task.teeth].filter(Boolean).join(' · ')}</small>}</TableCell>
+            {[task.item_name,task.teeth,task.assignee].filter(Boolean).join(' · ')}</small>}</TableCell>
           <TableCell className="text-right">{task.planned_minutes==null?'—':task.planned_minutes+' мин.'}</TableCell>
           <TableCell className="text-right">{task.actual_minutes==null?'—':task.actual_minutes+' мин.'}</TableCell>
         </TableRow>)}</TableBody>

@@ -149,6 +149,17 @@
   .registry-toolbar { padding-inline: 12px; }
   .registry-tools { width: 100%; margin-top: 0; }
   .registry-tools [data-slot="input-group"] { width: auto; }
+  .tech-queue, .tech-queue tbody, .tech-queue tr, .tech-queue td {
+    display: block; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+  }
+  .tech-queue thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .tech-queue tr { padding: 12px 16px; }
+  .tech-queue td[data-slot="table-cell"] { padding: 4px 0; }
+  .tech-queue td:first-child { font-weight: 600; }
+  .tech-queue small { font-size: 13px; font-weight: 400; }
+  .tech-queue td:nth-child(3)::before { content: 'Срок · '; }
+  .tech-queue td:nth-child(4) { display: none; }
+  .tech-queue form > * { width: 100%; min-width: 0; }
 }
 @media (max-width: 480px) {
   .form-grid { grid-template-columns: 1fr; }
@@ -157,10 +168,18 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+.tag-page { display: none; }
+.tag-sheet { white-space: normal; overflow-wrap: anywhere; }
+.tag-sheet > svg { flex: none; }
 @media print {
   body { background: #fff; }
   .no-print, [data-slot="sidebar-wrapper"] > [data-slot="sidebar"] { display: none !important; }
   .workspace-content { padding: 0; }
   .print-document { border: 0 !important; box-shadow: none !important; }
   .print-document tr { break-inside: avoid; }
+  body:has(> .tag-page) > :not(.tag-page) { display: none !important; }
+  body:has(> .tag-page) { overflow: visible !important; margin: 0 !important; padding: 0 !important; }
+  .tag-page { display: flex; flex-wrap: wrap; gap: 2mm; }
+  .tag-sheet { width: 85mm; min-height: 34mm; margin: 0 !important; break-inside: avoid; padding: 2mm; }
+  .tag-sheet svg { width: 27mm; height: 27mm; flex: none; }
 }

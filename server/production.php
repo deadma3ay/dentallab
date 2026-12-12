@@ -139,7 +139,7 @@ function allocateProductionMaterial(PDO $db,array $user,string $material,bool $n
     return array_values($allocated);
 }
 
-function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false): array {
+function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag=''): array {
     requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
     $where=$order?'AND o.id=?':'';
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
@@ -147,6 +147,27 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     if ($user['role']==='technician') {
         $where.=' AND t.technician_id=?';
         $scope[]=$user['id'];
+    }
+    if ($tag!=='') {
+        $tag=strtoupper($tag);
+        if (preg_match('/^(DL-[0-9A-F]{12})(?:-I([1-9][0-9]{0,18}))?$/D',$tag,$match)) {
+            $where.=' AND o.handover_mode IS NOT NULL AND o.case_code=?';
+            $scope[]=$match[1];
+            if (isset($match[2])) {
+                $where.=' AND t.item_id::text=?';
+                $scope[]=$match[2];
+            }
+        } elseif (preg_match('/^DLP-([0-9A-F]{32})$/D',$tag,$match)) {
+            $where.=" AND (EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
+                WHERE b.lab_id=t.lab_id AND b.order_id=t.order_id AND b.item_id=t.item_id
+                AND b.shipment_id=?::uuid AND b.replaced_at IS NULL AND a.withdrawn_at IS NULL)
+                OR EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
+                    AND d.item_id=t.item_id AND d.shipment_id=?::uuid AND d.released_at IS NULL))";
+            array_push($scope,$match[1],$match[1]);
+        } elseif (preg_match('/^[1-9][0-9]{0,18}$/D',$tag)) {
+            $where.=' AND o.number::text=?';
+            $scope[]=$tag;
+        } else return [];
     }
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;

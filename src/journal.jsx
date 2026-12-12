@@ -12,6 +12,7 @@ import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { NewJournalOrder, priceSources } from './journal-form'
 import { inputLabels, OrderSamples } from './samples'
+import { OrderLabels } from './labels'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
@@ -191,6 +192,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         <NextAction key={order.balance} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </details>}
       <div className="flex flex-wrap gap-2">
+        <OrderLabels order={order} />
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
