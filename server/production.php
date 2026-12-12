@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/production-shifts.php';
+require_once __DIR__.'/production-equipment.php';
 require_once __DIR__.'/task-supplies.php';
 require_once __DIR__.'/production-review.php';
 require_once __DIR__.'/piecework.php';
@@ -293,6 +294,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     unset($task);
     attachWorkCrew($db,$user,$tasks);
     attachTaskShifts($db,$user,$tasks);
+    attachEquipment($db,$user,$tasks);
     attachTaskSupplies($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
     return $tasks;
@@ -480,6 +482,9 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
     if (!empty($task['shift_id'])&&in_array($action,TECH_TASK_COMMANDS,true))
         requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
+    if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish'],true))
+        requireValue(($data['equipment_version']??null)===$task['equipment']['version'],'Состояние оборудования изменилось. Обновите задание.',409);
+    if ($action==='production-equipment') return equipmentChange($db,$user,$order,$task,$data);
     if (in_array($action,['production-task-pause','production-task-resume'],true))
         return writeTaskPause($db,$user,$order,$task,$action,$data);
     if ($action==='production-material-change') return changeProductionMaterial($db,$user,$order,$task,$data);
@@ -535,15 +540,19 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);
         pinTaskDigitalSource($db,$order,$task);
-        query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),order_pause_offset=o.production_pause_total,
+        $station=$task['equipment']['name']??null;
+        $started=query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),equipment_name=?,order_pause_offset=o.production_pause_total,
             base_material_quantity=t.required_quantity
-            FROM orders o WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.lab_id=? AND t.id=?',[$lab,$taskId]);
+            FROM orders o WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.lab_id=? AND t.id=? RETURNING t.started_at',
+            [$station,$lab,$taskId])->fetchColumn();
+        if ($station!==null) takeEquipment($db,$user,[$lab,$id,$taskId],$station,'start',$started);
         query($db,'UPDATE production_task_supplies SET base_material_quantity=required_quantity
             WHERE lab_id=? AND task_id=?',[$lab,$taskId]);
         if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
         return ['id'=>$taskId];
     }
     requireValue($action==='production-finish','Действие недоступно.',404);
+    requireValue(!isset($task['equipment'])||$task['started_at'],'Сначала начните работу на оборудовании.',409);
     requireValue(empty($task['shift_pending']),'Передача смены ожидает ответа. Сначала отзовите запрос.',409);
     $work=$task['work_code_id']?pieceworkShares($db,$user,$order,$task,$data):null;
     $minutes=$data['minutes']??'';
@@ -571,6 +580,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     pinTaskDigitalSource($db,$order,$task);
     query($db,'UPDATE production_tasks SET finished_at=statement_timestamp(),actual_minutes=?,actual_quantity=?,timer_seconds=?,
         reserved_quantity=0 WHERE lab_id=? AND id=?',[$minutes,$actual,$task['elapsed_seconds'],$lab,$taskId]);
+    if ($task['equipment_name']!==null) finishEquipment($db,$user,$id,$taskId);
     cancelPendingProductionReserve($db,$user,$id,$taskId,'Операция завершена.');
     $credit=$work?savePiecework($db,$user,$task,$work):null;
     query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount,production_task_id)

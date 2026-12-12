@@ -784,6 +784,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
                 if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);
                 endProductionPause($db,$user,$order,'canceled');
                 closeTaskPauses($db,$user,$order['id']);
+                finishEquipment($db,$user,$order['id'],null);
                 query($db,"UPDATE production_shift_requests SET outcome='withdrawn',resolved_by=?,resolved_at=statement_timestamp(),
                     response='Заказ отменён' WHERE lab_id=? AND order_id=? AND outcome='pending'",[$user['id'],$lab,$order['id']]);
                 cancelPendingOrderVisits($db,$user,$order['id']);

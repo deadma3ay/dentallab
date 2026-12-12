@@ -144,6 +144,7 @@ function productionShift(PDO $db,array $user,array $order,string $id,array $data
         WHERE s.lab_id=? AND s.id=? AND s.task_id=t.id AND s.lab_id=t.lab_id AND s.outcome='pending'
         RETURNING s.resolved_at",[$actor,$lab,$offer])->fetchColumn();
     requireValue((bool)$accepted,'Передача уже закрыта.',409);
+    resumeEquipment($db,$user,$scope,'shift',$accepted);
     // If the previous worker paused while waiting, resume at the same instant.
     query($db,"UPDATE production_task_pauses a SET ended_at=?::timestamptz,ended_by=?,outcome='resumed',
         excluded=greatest(interval '0 seconds',?::timestamptz-a.paused_at-(o.production_pause_total-a.order_pause_offset))

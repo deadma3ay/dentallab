@@ -1962,6 +1962,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS production_shift_once ON production_shift_requ
 CREATE INDEX IF NOT EXISTS production_shift_inbox ON production_shift_requests(lab_id,to_id) WHERE outcome='pending';
 CREATE INDEX IF NOT EXISTS production_shift_history ON production_shift_requests(lab_id,task_id,requested_at);
 
+-- A machine can keep working while its technician is waiting. The name
+-- and the cost basis are pinned at start, independently of later rule edits.
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS equipment_name text;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS equipment_seconds bigint CHECK (equipment_seconds>=0);
+CREATE TABLE IF NOT EXISTS equipment_intervals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    station_key text NOT NULL CHECK(length(station_key)>0),
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    started_by uuid NOT NULL,
+    start_kind text NOT NULL CHECK(start_kind IN ('start','resume','shift','manual')),
+    ended_at timestamptz,
+    ended_by uuid,
+    end_kind text CHECK(end_kind IN ('finish','release','pause','cancel')),
+    CHECK (ended_at IS NULL OR ended_at>=started_at),
+    CHECK ((ended_at IS NULL)=(ended_by IS NULL) AND (ended_at IS NULL)=(end_kind IS NULL)),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,started_by) REFERENCES users(lab_id,id),
+    FOREIGN KEY(lab_id,ended_by) REFERENCES users(lab_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS equipment_station_busy ON equipment_intervals(lab_id,station_key) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS equipment_task_busy ON equipment_intervals(lab_id,task_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS equipment_history ON equipment_intervals(lab_id,task_id,started_at DESC);
+
 -- A packing list does not transfer custody or create a receivable.
 CREATE TABLE IF NOT EXISTS packing_lists (
     lab_id uuid NOT NULL REFERENCES labs(id),

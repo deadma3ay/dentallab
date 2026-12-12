@@ -32,4 +32,15 @@ $equipment->place('a','mill',45,$now);
 $other=$equipment->place('b','trim',30,$now);
 slotCheck($other[0]===$at('2027-01-04 09:45')&&$other[4]);
 slotCheck($equipment->place('b',null,20,$now)[0]===$at('2027-01-04 09:00'));
+// Renaming the calendar entry affects the next start. The running task
+// still occupies its original machine. A manual release stops occupying it.
+$calendar['rules'][0]['station']='Стол 2';
+$pinned=new ReadinessTimeline($now,$calendar,['a','b'],[
+    $permit('a','2027-01-04',true),$permit('b','2027-01-04',true),
+    array_replace($permit('b','2027-01-04',true),['work_code_id'=>'trim'])]);
+$manual=clone $pinned;
+$pinned->place('a','mill',45,$now,true,'Стол 1');
+slotCheck($pinned->place('b','trim',30,$now)[0]===$at('2027-01-04 09:45'));
+$manual->place('a','mill',45,$now,true,'');
+slotCheck($manual->place('b','mill',30,$now)[0]===$at('2027-01-04 09:00'));
 echo "OK intersections, lunch, free gaps, parallel staff, weekend, closures, eligibility by date, arrival, no continuous slot, shared station\n";

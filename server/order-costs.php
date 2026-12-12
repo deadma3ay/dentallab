@@ -10,7 +10,7 @@ const ORDER_TASK_COST_SOURCE = "production_tasks LEFT JOIN LATERAL (
 ) pay ON production_tasks.work_code_id IS NOT NULL";
 const ORDER_TASK_ACTUAL_COSTS = "sum(CASE WHEN work_code_id IS NOT NULL THEN pay.confirmed_fee
         ELSE round(actual_minutes::numeric*labor_cost_hour/60) END) AS labor_actual,
-    sum(round(actual_minutes::numeric*equipment_cost_hour/60)) AS equipment_actual,
+    sum(round(COALESCE(equipment_seconds::numeric,actual_minutes::numeric*60)*equipment_cost_hour/3600)) AS equipment_actual,
     count(*) FILTER (WHERE finished_at IS NOT NULL AND CASE WHEN work_code_id IS NOT NULL
         THEN pay.confirmed_fee IS NULL ELSE labor_cost_hour IS NULL END) AS labor_actual_unpriced,
     count(*) FILTER (WHERE finished_at IS NOT NULL AND equipment_cost_hour IS NULL) AS equipment_actual_unpriced";

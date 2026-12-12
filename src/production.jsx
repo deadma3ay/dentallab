@@ -3,6 +3,7 @@ import { ScanTag, isTag } from './labels'
 import { Coordination } from './order-leads'
 import { guided, TechnicianDecision } from './dispatch'
 import { ShiftControl, ShiftInbox } from './shift-handover'
+import { StationControl } from './equipment'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { ReviewDetails, reviewProof } from './quality-review'
@@ -27,6 +28,7 @@ function taskBlocker(task) {
   if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
   if (task.order_paused) return 'Заказ на паузе'
   if (task.task_paused_at) return 'Задание на паузе'
+  if (!task.started_at&&task.equipment?.busy) return 'Ожидает оборудование'
   const missing=shortages(task)
   if (missing.length) return 'Дефицит '+missing.map(s=>(task.extra_materials?.length?s.material+' · ':'')+qty(deficit(s))+' '+s.unit).join(', ')
   if (task.expired_short&&!task.started_at) return 'Недостаточно доступных партий'
@@ -194,7 +196,8 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
   function run(action,task,data={}) {
     setNotice(null)
     const scan=lookup&&action==='production-start'?{tag:effectiveTag}:{}
-    return mutation.send(action,{id:task.id,order_id:task.order_id,shift_id:task.shift_id,...scan,...data},saved=>{
+    return mutation.send(action,{id:task.id,order_id:task.order_id,shift_id:task.shift_id,
+      equipment_version:task.equipment?.version,...scan,...data},saved=>{
       if (saved.work) setNotice({...saved.work,name:task.name,number:task.number})
       reload()
     },reload)
@@ -256,6 +259,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
               {!technician&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task)}
+              <StationControl task={task} csrf={csrf} refresh={reload}/>
               <ShiftControl task={task} csrf={csrf} refresh={reload}/>
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
@@ -364,10 +368,11 @@ function ReserveLine({ task,pending,error,run,reviewer }) {
 }
 
 function TaskPause({task,pending,run}) {
+  const [release,setRelease]=useState(false)
   const [open,setOpen]=useState(false)
   const [reason,setReason]=useState('')
   const [error,setError]=useState('')
-  return <Dialog open={open} onOpenChange={v=>{setOpen(v);setError('')}}>
+  return <Dialog open={open} onOpenChange={v=>{setOpen(v);setRelease(false);setError('')}}>
     <DialogTrigger asChild><Button type="button" variant="outline" disabled={pending}><Pause />Пауза</Button></DialogTrigger>
     <DialogContent>
       <DialogHeader><DialogTitle>Приостановить задание</DialogTitle>
@@ -377,12 +382,20 @@ function TaskPause({task,pending,run}) {
       <form className="space-y-4" onSubmit={async event=>{
         event.preventDefault()
         event.stopPropagation()
-        const result=await run('production-task-pause',task,{reason:reason.trim(),last_pause_id:task.pauses?.[0]?.id})
+        const result=await run('production-task-pause',task,{reason:reason.trim(),last_pause_id:task.pauses?.[0]?.id,
+          release_equipment:!!task.equipment?.held&&release})
         if (result) {setOpen(false);setReason('')}
         else setError('Не удалось подтвердить паузу. Обновите задание и проверьте его состояние.')
       }}>
         <Field label="Причина паузы" value={reason} onChange={event=>setReason(event.target.value)} required maxLength={300}
           placeholder="Например, ждём согласования врача" />
+        {task.equipment?.held&&<div className="space-y-2 rounded-lg border p-3">
+          <Label className="min-h-10 leading-5"><Checkbox checked={release} onCheckedChange={v=>setRelease(v===true)}/>
+            Освободить станок до возобновления</Label>
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{task.equipment.name} · {release?
+            'Если станок займут, продолжить можно будет после его освобождения.':
+            'Станок остаётся занят. Время оборудования продолжит учитываться.'}</p>
+        </div>}
         <Problem>{error}</Problem>
         <DialogFooter><Button type="button" variant="outline" onClick={()=>setOpen(false)}>Отмена</Button>
           <Button type="submit" disabled={!reason.trim()||pending}>Приостановить</Button></DialogFooter>
@@ -394,10 +407,11 @@ function TaskPause({task,pending,run}) {
 function TaskWork({ task,pending,run,technician=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
-  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={!!(task.order_paused||task.task_paused_at)} />
+  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} planned={task.planned_minutes}
+    paused={!!(task.order_paused||task.task_paused_at)} />
   if (task.order_paused) return timer
   if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
-    {timer}<Button type="button" variant="outline" disabled={pending}
+    {timer}<Button type="button" variant="outline" disabled={pending||(task.equipment?.retry&&task.equipment?.busy)}
       onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
   </div>
   const claim=technician&&!task.assignee&&task.work_dispatch==='scan'
@@ -411,9 +425,9 @@ function TaskWork({ task,pending,run,technician=false }) {
   }}>
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
-    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
+    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short||task.equipment?.busy}
       onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
-    {!claim&&!task.shift_pending&&(!quick||task.started_at)&&<>
+    {!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&<>
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {usage.input}
     <Button type="submit" disabled={pending||!usage.ready}>{quick?'Готово':'Завершить операцию'}</Button>
@@ -541,6 +555,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
+        <StationControl task={task} csrf={csrf} refresh={refresh}/>
         <ShiftControl task={task} csrf={csrf} refresh={refresh}/>
         {task.finished_at&&order.usage_history&&<UsageHistory task={task} history={order.usage_history} />}
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
@@ -552,7 +567,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
             <Field label="Исполнитель" name="assignee" defaultValue={task.assignee} required maxLength={100} />}</Result>
           <Button type="submit" variant="outline" disabled={mutation.pending}>Назначить</Button>
         </form>}
-        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id,shift_id:selected.shift_id})} />}
+        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,
+          {...data,id:selected.id,shift_id:selected.shift_id,equipment_version:selected.equipment?.version})} />}
       </article>
     })}
     {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">

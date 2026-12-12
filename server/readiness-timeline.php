@@ -82,9 +82,9 @@ final class ReadinessTimeline {
 
     // Only the projection consumes these slots. No technicians or machines are
     // booked by an estimate. Different codes can share the same physical station.
-    public function options(?string $tech,?string $code,int $minutes,int $after): array {
+    public function options(?string $tech,?string $code,int $minutes,int $after,?string $pinned=null): array {
         $candidates=$tech!==null?[$tech]:($code?$this->eligible($code):[]);
-        $station=$code!==null?($this->equipment[$code]??null):null;
+        $station=$pinned!==null?($pinned===''?null:'station:'.mb_strtolower(trim($pinned))):($this->equipment[$code??'']??null);
         if ($station) $this->free[$station]??=$this->slots($station);
         $options=[];
         foreach ($candidates as $who) {
@@ -130,9 +130,9 @@ final class ReadinessTimeline {
         array_splice($this->free[$resource],$idx,1,$remaining);
     }
 
-    public function place(?string $tech,?string $code,int $minutes,int $after,bool $existing=false): array {
+    public function place(?string $tech,?string $code,int $minutes,int $after,bool $existing=false,?string $pinned=null): array {
         if ($minutes<1) throw new ReadinessPending('Не указан норматив операции.');
-        $best=$this->options($tech,$code,$minutes,$after)[0]??null;
+        $best=$this->options($tech,$code,$minutes,$after,$pinned)[0]??null;
         if (!$best) {
             $prefix=$existing?'В очереди есть операция. ':'';
             $permitted=$tech==='qc'||($tech!==null&&isset($this->crew[$tech]))||($code&&$this->eligible($code));

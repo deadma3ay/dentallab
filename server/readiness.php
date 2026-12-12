@@ -83,6 +83,10 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
 function readinessWorkload(PDO $db,string $lab): array {
     $elapsed=ACTIVE_TASK_SECONDS;
     $tasks=query($db,"SELECT t.id,t.item_id,t.batch_task_id,t.technician_id,t.work_code_id,t.started_at,
+        CASE WHEN t.started_at IS NOT NULL THEN CASE WHEN t.equipment_name IS NOT NULL AND
+            (SELECT e.end_kind FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id
+                ORDER BY e.started_at DESC,e.id LIMIT 1)='release' THEN '' ELSE COALESCE(t.equipment_name,'') END END AS pinned,
+        EXISTS(SELECT 1 FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id AND e.ended_at IS NULL) AS occupied,
         t.planned_minutes-CASE WHEN t.started_at IS NOT NULL THEN floor(($elapsed)/60)::int ELSE 0 END AS minutes,
         i.quality_checked_at,t.order_id,t.agreed_due_on,t.assignment_revision,t.position,t.name,i.teeth,
         o.due_on,o.number,o.handover_mode,o.branch_snapshot->>'id' AS branch,w.dispatch,f.finish_by,f.blocked AS fitting_blocked,
@@ -98,7 +102,7 @@ function readinessWorkload(PDO $db,string $lab): array {
             FROM production_task_pauses a WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id) p ON true
         WHERE t.lab_id=? AND t.finished_at IS NULL AND i.canceled_at IS NULL
             AND o.status IN ('accepted','modeling','production','quality')
-        ORDER BY running DESC,(o.priority='urgent') DESC,deadline,o.number,t.item_id,t.position LIMIT 1501",[$lab])->fetchAll();
+        ORDER BY occupied DESC,running DESC,(o.priority='urgent') DESC,deadline,o.number,t.item_id,t.position LIMIT 1501",[$lab])->fetchAll();
     $waiting=(int)query($db,"SELECT count(*) FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
         WHERE i.lab_id=? AND i.quality_checked_at IS NULL AND i.canceled_at IS NULL
         AND o.status IN ('accepted','modeling','production','quality') AND o.planned_production
@@ -121,7 +125,7 @@ function projectWorkload(ReadinessTimeline $line,int $now,int $qc,array $tasks,i
         $item=$task['item_id'];
         $after=max($now,$items[$item]??0,$finish[$task['batch_task_id']??'']??0);
         if ($task['id']===$inspect) $options=$line->options(null,$task['work_code_id'],$task['minutes'],$after);
-        $slot=$line->place($task['technician_id'],$task['work_code_id'],$task['minutes'],$after,true);
+        $slot=$line->place($task['technician_id'],$task['work_code_id'],$task['minutes'],$after,true,$task['pinned']??null);
         $placements[$task['id']]=$slot;
         $end=$slot[1];
         $items[$item]=$finish[$task['id']]=$end;
