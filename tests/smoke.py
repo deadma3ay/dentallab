@@ -139,6 +139,9 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     owner.request("production-template",dict(id=items[0]["catalog_id"],steps=[operation]))
     order=clinic_user.request("new-order",dict(title="QA позиции "+suffix,source="digital",due_on=due_on,
         priority="urgent",items=items))["id"]
+    visit=dict(order_id=order,kind="delivery",visit_date=due_on,window_from="10:00",window_to="11:00",
+               address="Проверочная улица, 73",contact="QA получатель")
+    legacy_visit=owner.request("logistics-new",visit)["id"]
     owner.request("status",dict(id=order,status="accepted"))
     unplanned=next(row for row in owner.request("production-unplanned") if row["id"]==order)
     assert int(unplanned["missing_templates"])==1
@@ -158,7 +161,30 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     progress=clinic_user.request("order",id=order)
     assert progress["status"]=="production"
     assert [item["production_state"] for item in progress["items"]]==["ready","blocked"]
-    assert not owner.request("order",id=order)["delivery_draft"]
+    first_id,second_id=str(first["item_id"]),str(second["item_id"])
+    snapshot=owner.request("order",id=order)
+    assert snapshot["delivery_draft"] and [item["id"] for item in snapshot["delivery_positions"]]==[first_id]
+    owner.request("logistics-new",visit,expect=409)
+    owner.request("logistics-new",dict(visit,item_ids=[second_id]),expect=409)
+    owner.request("logistics-new",dict(visit,item_ids=[first_id,first_id]),expect=409)
+    clinic_user.request("logistics-new",dict(visit,item_ids=[first_id]),expect=403)
+    delivery=owner.request("logistics-new",dict(visit,item_ids=[first_id]))["id"]
+    assert [item["teeth"] for item in owner.request("logistics-item",id=delivery)["positions"]]==[snapshot["items"][0]["teeth"]]
+    queued=clinic_user.request("order",id=order)
+    assert queued["items"][0]["production_state"]=="delivery_scheduled" and "delivery_positions" not in queued
+    owner.request("logistics-new",dict(visit,item_ids=[first_id]),expect=409)
+    owner.request("logistics-status",dict(id=delivery,status="canceled"))
+    assert owner.request("order",id=order)["delivery_draft"]["address"]==visit["address"]
+    delivery=owner.request("logistics-new",dict(visit,item_ids=[first_id]))["id"]
+    owner.request("logistics-status",dict(id=delivery,status="scheduled",courier="QA курьер"))
+    owner.request("logistics-status",dict(id=delivery,status="on_way"))
+    in_way=clinic_user.request("order",id=order)
+    assert in_way["status"]=="production" and in_way["items"][0]["production_state"]=="transferred"
+    owner.request("status",dict(id=order,status="canceled"),expect=409)
+    owner.request("logistics-status",dict(id=delivery,status="completed"))
+    received=clinic_user.request("order",id=order)
+    assert received["status"]=="production" and received["items"][0]["production_state"]=="delivered"
+    owner.request("document-preview",id=order,expect=409)
     batch=owner.request("purchase-prepare",dict(supplier_id=supplier))["id"]
     purchase=owner.request("purchase-batch",id=batch)
     assert {row["id"]:int(row["missing"]) for row in purchase["waiting_orders"]}=={order:2000}
@@ -179,8 +205,20 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     owner.request("production-quality",second_quality)
     ready=owner.request("order",id=order)
     assert ready["status"]=="ready" and all(item["quality_checked_at"] for item in ready["items"])
-    assert ready["delivery_draft"] is not None
-    print("OK: incomplete templates, per-position quality and production release after checked partial receipts")
+    assert ready["delivery_draft"] and [item["id"] for item in ready["delivery_positions"]]==[second_id]
+    assert [item["production_state"] for item in ready["items"]]==["delivered","ready"]
+    owner.request("logistics-status",dict(id=legacy_visit,status="scheduled",courier="QA курьер"))
+    owner.request("logistics-status",dict(id=legacy_visit,status="on_way"),expect=409)
+    owner.request("logistics-status",dict(id=legacy_visit,status="canceled"))
+    owner.request("logistics-new",dict(visit,item_ids=[first_id]),expect=409)
+    final=owner.request("logistics-new",visit)["id"]
+    owner.request("logistics-status",dict(id=final,status="scheduled",courier="QA курьер"))
+    owner.request("logistics-status",dict(id=final,status="on_way"))
+    assert owner.request("order",id=order)["status"]=="transferred"
+    owner.request("logistics-status",dict(id=final,status="completed"))
+    delivered=clinic_user.request("order",id=order)
+    assert delivered["status"]=="delivered" and all(item["production_state"]=="delivered" for item in delivered["items"])
+    print("OK: production templates, per-position QA, checked partial receipts, separate shipments and final delivery")
 
 
 def verify_accountant(owner,clinic_user,other,invoice,password):

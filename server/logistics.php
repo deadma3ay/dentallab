@@ -40,7 +40,10 @@ function cancelPendingOrderVisits(PDO $db,array $user,string $order): void {
     $lab=$user['lab_id'];
     $canceled=query($db,"UPDATE logistics_requests SET status='canceled' WHERE lab_id=? AND order_id=? AND kind<>'return'
         AND status IN ('new','scheduled','failed') RETURNING id",[$lab,$order])->fetchAll(PDO::FETCH_COLUMN);
-    foreach($canceled as $request) recordLogisticsEvent($db,$user,$request,'canceled','Отменён связанный заказ');
+    foreach($canceled as $request) {
+        releaseDeliveryPositions($db,$lab,$request);
+        recordLogisticsEvent($db,$user,$request,'canceled','Отменён связанный заказ');
+    }
 }
 
 function recordLogisticsEvent(PDO $db,array $user,string $request,string $status,string $note): void {
@@ -88,6 +91,9 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $record['next'] = $user['role']==='owner' ? logisticsNext($record) : [];
         $record['events'] = query($db,'SELECT e.status,e.note,e.created_at,u.name AS author FROM logistics_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',[$lab,$record['id']])->fetchAll();
+        if ($record['position_delivery']) $record['positions']=query($db,'SELECT i.name,i.quantity,i.unit,i.teeth
+            FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
+            WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
         return $record;
     }
     $filter = '';
@@ -133,7 +139,9 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='return'
                 AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Возврат уже оформлен.',409);
         }
-        if ($kind==='delivery'&&(($order['planned_production']??false)||($order['warranty']??false))) {
+        $positionDelivery=$kind==='delivery'&&($order['planned_production']??false);
+        $items=$positionDelivery?deliverySelection($db,$order,$data):[];
+        if (!$positionDelivery&&$kind==='delivery'&&($order['warranty']??false)) {
             requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
                 AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Доставка уже создана.',409);
@@ -145,13 +153,19 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         requireValue($contact!=='','Укажите контакт на точке.');
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
-        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
-                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot])->fetchColumn();
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
+                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false'])->fetchColumn();
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
-        if ($orderId&&$kind==='delivery'&&($order['planned_production']||$order['warranty']))
+        if ($positionDelivery) {
+            foreach($items as $item) query($db,'INSERT INTO delivery_items(lab_id,request_id,order_id,item_id) VALUES (?,?,?,?)',
+                [$lab,$request,$orderId,$item]);
+            $order['branch_snapshot']=$snapshot;
+            syncPositionDeliveryDraft($db,$order);
+        } elseif ($orderId&&$kind==='delivery'&&$order['warranty']) {
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
+        }
         recordLogisticsEvent($db,$user,$request,$status,$note);
         return ['id'=>$request];
     }
@@ -176,13 +190,15 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
     query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
     if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
         $order=visibleOrder($db,$user,$current['order_id']);
-        if ($order['planned_production']||$order['warranty']) {
+        if ($current['position_delivery']) {
+            advancePositionDelivery($db,$user,$order,$current,$status);
+        } elseif ($order['planned_production']) {
+            requireValue($status==='canceled','Отмените эту заявку и создайте доставку по проверенным позициям.',409);
+            syncPositionDeliveryDraft($db,$order,$current);
+        } elseif ($order['warranty']) {
             if ($status==='canceled') {
                 if (in_array($order['status'],['ready','transferred'],true)) {
-                    $draft=['address'=>$current['address'],'contact'=>$current['contact']];
-                    if ($current['branch']) $draft['branch']=$current['branch']['name'];
-                    query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',
-                        [json_encode($draft,JSON_THROW_ON_ERROR),$lab,$order['id']]);
+                    restoreDeliveryDraft($db,$order,$current);
                 }
             } else {
                 $next=$status==='on_way'?'transferred':'delivered';

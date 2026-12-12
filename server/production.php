@@ -175,10 +175,10 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
     if (!$remaining) {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
         query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',[$user['id'],...$scope]);
-        prepareDeliveryDraft($db,$order);
         productionStatus($db,$user,$order,'ready');
         prepareBilling($db,$order);
     }
+    syncPositionDeliveryDraft($db,$order);
     return ['id'=>$order['id']];
 }
 

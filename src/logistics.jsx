@@ -2,6 +2,7 @@ import { Truck, Plus, Eye } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
@@ -53,31 +54,45 @@ export function NewLogistics({ user, csrf, params }) {
   const mutation = useMutation(csrf)
   const [clinic,setClinic]=useState(user.clinic_id??'')
   const [branch,setBranch]=useState(null)
+  const [kind,setKind]=useState(initialKind)
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
     <Result state={sourceOrder}>{source=>{
       const point=source.branch??branch
-      const prefilled=initialKind==='return'?source.return_draft:source.delivery_draft
+      const prefilled=kind==='return'?source.return_draft:kind==='delivery'?source.delivery_draft:null
+      const positionDelivery=kind==='delivery'&&source.planned_production
+      const positions=source.delivery_positions??[]
       return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
       <Card className="max-w-3xl shadow-none">
         <CardHeader><CardTitle>Параметры визита</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
-          mutation.send('logistics-new',{kind:'pickup',...fields(event.currentTarget),branch:point?.id,order_id:order??''},r=>{
+          const form=new FormData(event.currentTarget)
+          const values=Object.fromEntries(form.entries())
+          delete values.delivery_item
+          mutation.send('logistics-new',{kind,...values,branch:point?.id,order_id:order??'',
+            ...(positionDelivery&&{item_ids:form.getAll('delivery_item')})},r=>{
             window.location.hash='/logistics/'+r.id
           })
         }}>
           <div className="form-grid">
-            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} defaultValue={initialKind} />}
+            {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} value={kind} onValueChange={setKind} />}
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
               setClinic(value);setBranch(null)
             }} options={clinics.map(c=>[c.id,c.name])} />}
             {source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
               <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} />}
           </div>
-          <div className="space-y-4" key={point?.id??'manual'}>
+          {positionDelivery&&<fieldset className="space-y-2 rounded-lg border p-3">
+            <legend className="px-1 text-sm font-medium">Позиции к доставке</legend>
+            {positions.length?positions.map(item=><Label key={item.id} className="flex items-start gap-2 whitespace-normal">
+              <Checkbox name="delivery_item" value={String(item.id)} defaultChecked />
+              <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
+            </Label>):<p className="text-sm text-muted-foreground">Нет проверенных позиций без назначенной доставки.</p>}
+          </fieldset>}
+          <div className="space-y-4" key={kind+':'+(point?.id??'manual')}>
           <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
             defaultValue={point?.address??prefilled?.address} />
           <Field label="Контакт на точке" name="contact" required maxLength={200}
@@ -91,7 +106,7 @@ export function NewLogistics({ user, csrf, params }) {
             <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
           </div>
           <Problem>{mutation.error}</Problem>
-          <Button type="submit" disabled={mutation.pending}>Создать заявку</Button>
+          <Button type="submit" disabled={mutation.pending||(positionDelivery&&!positions.length)}>Создать заявку</Button>
         </form></CardContent>
       </Card>}
     </Result>}}</Result>
@@ -116,6 +131,12 @@ export function LogisticsItem({ id, csrf, user }) {
             <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1">{value}</dd></div>)}
           {row.order_id&&<div><dt className="text-xs text-muted-foreground">Заказ</dt><dd className="mt-1"><a className="text-primary underline" href={'#/orders/'+row.order_id}>Открыть заказ</a></dd></div>}
         </dl>
+        {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
+          <h2 className="text-sm font-semibold">Позиции в доставке</h2>
+          <ul className="space-y-1 text-sm">{row.positions.map((item,index)=><li key={index}>
+            {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
+          </li>)}</ul>
+        </div>}
         {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()
           const values=fields(event.currentTarget)

@@ -228,14 +228,14 @@ export function OrderProduction({ order, csrf, refresh }) {
         {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
       </article>
     })}
-    {active&&order.items.some(item=>['finished','ready'].includes(item.production_state))&&<section className="rounded-lg border p-4">
+    {active&&order.items.some(item=>item.production_state==='finished'||item.quality_checked_at)&&<section className="rounded-lg border p-4">
       <h2 className="mb-2 font-semibold">Контроль качества</h2>
       <ul className="divide-y">
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
           <span>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
           {item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending}
             onClick={()=>send('production-quality',{checked:true,item_id:String(item.id)})}>Подтвердить качество</Button>:
-            <span className="text-sm text-muted-foreground">{item.production_state==='ready'?'Проверена':'Операции не завершены'}</span>}
+            <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':'Операции не завершены'}</span>}
         </li>)}
       </ul>
     </section>}

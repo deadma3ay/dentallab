@@ -131,6 +131,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
+            $positions=orderPositionDelivery($db,$order);
+            $delivering=array_column($positions,'delivery_status','id');
+            if (!$clinic) $order['delivery_positions']=availableDeliveryPositions($positions);
+            if (array_intersect($delivering,['on_way','completed','failed']))
+                $order['next']=array_values(array_diff($order['next'],['canceled']));
             $states=query($db,"SELECT item_id,CASE
                 WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
                 WHEN bool_or(finished_at IS NULL AND (reserved_quantity<required_quantity
@@ -141,11 +146,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
                 $state=$states[$item['id']]??'queued';
-                $item['production_state']=match($order['status']) {
-                    'canceled'=>'canceled',
-                    'transferred'=>'transferred',
-                    'delivered','closed'=>'delivered',
-                    default=>$state==='finished'&&($item['quality_checked_at']||$order['quality_checked_at'])?'ready':$state,
+                $item['production_state']=$order['status']==='canceled'?'canceled':match($delivering[$item['id']]??null) {
+                    'new','scheduled'=>'delivery_scheduled','on_way'=>'transferred',
+                    'failed'=>'delivery_failed','completed'=>'delivered',
+                    default=>in_array($order['status'],['delivered','closed'],true)?'delivered':
+                        ($state==='finished'&&($item['quality_checked_at']||$order['quality_checked_at'])?'ready':$state),
                 };
             }
             unset($item);
@@ -511,6 +516,9 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         if ($user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
             'Этот переход доступен ответственному за этап.',403);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
+        if ($next==='canceled'&&$order['planned_production']) requireValue(!array_intersect(
+            array_column(orderPositionDelivery($db,$order),'delivery_status'),['on_way','completed','failed']),
+            'Часть заказа уже передана в доставку. Сначала разберите связанные визиты.',409);
         requireValue(!$order['planned_production'] || !in_array($next,['modeling','production','quality','ready','transferred','delivered'],true),
             'Статус определяется по заданиям, контролю и доставке.',409);
         if ($order['source']==='digital'&&in_array($next,['modeling','production','quality','ready'],true))
@@ -532,7 +540,10 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
             else finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
-            if ($next==='canceled') cancelPendingOrderVisits($db,$user,$order['id']);
+            if ($next==='canceled') {
+                cancelPendingOrderVisits($db,$user,$order['id']);
+                query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
+            }
             if ($next==='canceled'&&$order['planned_production']) {
                 $materials=query($db,'SELECT DISTINCT material_id FROM production_tasks WHERE lab_id=? AND order_id=? AND material_id IS NOT NULL',
                     [$lab,$order['id']])->fetchAll(PDO::FETCH_COLUMN);

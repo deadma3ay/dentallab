@@ -526,6 +526,33 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES u
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_draft jsonb;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS position_delivery boolean;
+ALTER TABLE logistics_requests ALTER COLUMN position_delivery SET DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_request_order_scope ON logistics_requests(lab_id,id,order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_item_order_scope ON order_items(lab_id,order_id,id);
+CREATE TABLE IF NOT EXISTS delivery_items (
+    lab_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    released_at timestamptz,
+    PRIMARY KEY (lab_id,request_id,item_id),
+    FOREIGN KEY (lab_id,request_id,order_id) REFERENCES logistics_requests(lab_id,id,order_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_item_active ON delivery_items(lab_id,item_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS delivery_items_order ON delivery_items(lab_id,order_id,item_id) WHERE released_at IS NULL;
+WITH legacy AS (
+    UPDATE logistics_requests r SET position_delivery=true
+    FROM orders o WHERE o.lab_id=r.lab_id AND o.id=r.order_id AND o.planned_production
+        AND r.kind='delivery' AND r.position_delivery IS NULL AND r.status<>'canceled'
+    RETURNING r.lab_id,r.id,r.order_id
+)
+INSERT INTO delivery_items(lab_id,request_id,order_id,item_id)
+SELECT l.lab_id,l.id,l.order_id,i.id FROM legacy l JOIN order_items i ON i.lab_id=l.lab_id AND i.order_id=l.order_id
+ON CONFLICT DO NOTHING;
+UPDATE logistics_requests SET position_delivery=false WHERE position_delivery IS NULL;
+ALTER TABLE logistics_requests ALTER COLUMN position_delivery SET NOT NULL;
 CREATE TABLE IF NOT EXISTS production_tasks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

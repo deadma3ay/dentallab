@@ -30,7 +30,8 @@ const transitionLabels = {
 const activeWork = ['accepted','modeling','production','quality']
 const canIssue = ['ready','transferred','delivered','closed']
 const positionState = {queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
-  ready:'Готова',transferred:'Передана в доставку',delivered:'Доставлена',canceled:'Отменена'}
+  ready:'Готова',delivery_scheduled:'Доставка назначена',transferred:'Передана в доставку',delivery_failed:'Проблема при доставке',
+  delivered:'Доставлена',canceled:'Отменена'}
 const priceLabels={contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
 
 export function Order({ id, params, user, csrf }) {
@@ -149,7 +150,7 @@ export function Order({ id, params, user, csrf }) {
         {canManage&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
           Оформить возврат забранных материалов</a></Button>}
         {canManage&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
-          Открыть черновик доставки</a></Button>}
+          {order.planned_production&&activeWork.includes(order.status)?'Отправить готовые позиции':'Открыть черновик доставки'}</a></Button>}
         <Logistics inline user={user} params={new URLSearchParams({order:id})} />
       </TabsContent>
       <TabsContent value="docs" className="p-5">
