@@ -48,7 +48,7 @@ function pickupBotWorkspaces(PDO $db,string $root): array {
     return query($db,"SELECT member.id,member.role,member.lab_id,member.clinic_id,l.name AS lab_name,c.name AS clinic_name
         FROM users member JOIN users account ON account.id=COALESCE(member.login_user_id,member.id)
         JOIN labs l ON l.id=member.lab_id JOIN clinics c ON c.lab_id=member.lab_id AND c.id=member.clinic_id
-        WHERE account.id=? AND account.role='clinic' AND account.disabled_at IS NULL
+        WHERE account.id=? AND account.role='clinic'
             AND member.role='clinic' AND member.disabled_at IS NULL AND member.clinic_doctor_id IS NULL
             AND dental_subscription_state(member.lab_id)<>'expired'
         ORDER BY l.name,c.name,member.id",[$root])->fetchAll();

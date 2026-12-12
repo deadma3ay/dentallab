@@ -61,7 +61,7 @@ def exercise(f):
     own_id=portal.session()["id"]
     pending=invite(clinic,"pending@example.test",first)
     guest=Client()
-    guest_email=guest.register("Гость",owner.request("invite",dict(id=peer_clinic))["token"],f["password"])
+    guest_email=guest.register("Гость",owner.request("invite",dict(id=peer_clinic,clinic_doctor_id="clinic"))["token"],f["password"])
     home=guest.session()["id"]
     guest.request("workspace-accept",dict(token=invite(clinic,guest_email,first)))
     personal=guest.session()["id"]
@@ -72,7 +72,7 @@ def exercise(f):
     separate=Client()
     separate_email=separate.register("Только врач",owner.request("invite",dict(id=clinic,clinic_doctor_id=first))["token"],f["password"])
     shared=Client()
-    shared.register("Общий доступ",owner.request("invite",dict(id=clinic))["token"],f["password"])
+    shared.register("Общий доступ",owner.request("invite",dict(id=clinic,clinic_doctor_id="clinic"))["token"],f["password"])
     current=review()
     assert current["account_count"]==3 and current["invitations"]==2
     assert pending not in str(current) and link not in str(current)

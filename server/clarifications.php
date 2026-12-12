@@ -61,8 +61,8 @@ function intakeRecipients(PDO $db,string $lab,array $order): array {
     // Prefer the assigned doctor's own portal. A shared account can be
     // selected only for an unassigned order or if it actually sent the order.
     return query($db,"SELECT u.id,u.name,u.clinic_doctor_id IS NOT NULL AS personal
-        FROM users u JOIN users login ON login.id=COALESCE(u.login_user_id,u.id)
-        WHERE u.lab_id=? AND u.clinic_id=? AND u.role='clinic' AND u.disabled_at IS NULL AND login.disabled_at IS NULL
+        FROM users u
+        WHERE u.lab_id=? AND u.clinic_id=? AND u.role='clinic' AND u.disabled_at IS NULL
           AND ".DOCTOR_WORKSPACE_ACTIVE."
           AND (u.clinic_doctor_id=? OR (u.clinic_doctor_id IS NULL AND (?::uuid IS NULL OR u.id=(
             SELECT e.author_id FROM order_events e WHERE e.lab_id=u.lab_id AND e.order_id=? AND e.status='new'

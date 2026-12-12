@@ -337,6 +337,40 @@ function App() {
     window.addEventListener('hashchange',changed)
     return ()=>window.removeEventListener('hashchange',changed)
   },[])
+  useEffect(()=>{
+    const user=session?.user
+    if (user?.role!=='clinic') return
+    const controller=new AbortController()
+    let checking=false
+    async function checkAccess() {
+      if (checking||document.visibilityState==='hidden') return
+      checking=true
+      try {
+        const next=await api('session',{},{signal:controller.signal})
+        if (controller.signal.aborted) return
+        if (next.user?.id!==user.id||next.user?.clinic_doctor_id!==user.clinic_doctor_id||next.csrf!==session.csrf) {
+          window.history.replaceState(null,'','/#/')
+          setActiveWorkspace(next.user?.id??null)
+          setSession(next)
+          setRoute(locationState())
+        } else if (JSON.stringify(next.workspaces)!==JSON.stringify(session.workspaces)) {
+          setSession(next)
+        }
+      } catch {
+        // A dropped connection does not change rights. Check again on reconnect.
+      } finally { checking=false }
+    }
+    const timer=setInterval(checkAccess,20000)
+    const events=['focus','pageshow','online','dental:check-access']
+    for (const event of events) window.addEventListener(event,checkAccess)
+    document.addEventListener('visibilitychange',checkAccess)
+    return ()=>{
+      controller.abort()
+      clearInterval(timer)
+      for (const event of events) window.removeEventListener(event,checkAccess)
+      document.removeEventListener('visibilitychange',checkAccess)
+    }
+  },[session])
   if (error) return <main className="mx-auto max-w-lg space-y-3 p-6"><Problem>{error}</Problem><Button variant="outline" onClick={refresh}>Повторить</Button></main>
   if (offlineRoute) return <OfflineCourierWorkspace entry={offlineRoute} reconnect={refresh} />
   if (!session) return <Loading />
@@ -344,7 +378,7 @@ function App() {
   if (route.section==='join-clinic'&&route.id) return <Suspense fallback={<Loading />}>
     <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
   </Suspense>
-  return <Workspace key={session.user.id} session={session} route={route} refresh={refresh} />
+  return <Workspace key={session.user.id+'/'+(session.user.clinic_doctor_id||'')} session={session} route={route} refresh={refresh} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

@@ -191,6 +191,8 @@ try {
         } elseif (in_array($action,['login','register'],true)) {
             requireValue(!isset($_SESSION['user']),'Вы уже вошли в кабинет.',409);
             $result = access($db,$action,$data);
+        } elseif ($action==='workspace-invite') {
+            $result=clinicWorkspaceInvitation($db,account($db),$data);
         } elseif ($action==='workspace-select'||$action==='workspace-accept') {
             $user=account($db);
             if ($action==='workspace-accept') $result=acceptClinicWorkspace($db,$user,$data);

@@ -43,7 +43,7 @@ def prepare(f):
 def exercise(f):
     owner,admin,doctor,tech=[sign_in(f[k],f["password"]) for k in ("email","administrator","doctor","technician")]
     oid=f["order"]
-    def invite(name,profile=None):
+    def invite(name,profile="clinic"):
         client=Client()
         client.register(name,owner.request("invite",dict(id=f["clinic"],clinic_doctor_id=profile))["token"],f["password"])
         return client

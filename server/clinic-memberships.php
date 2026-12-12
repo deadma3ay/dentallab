@@ -1,10 +1,11 @@
 <?php
 declare(strict_types=1);
 
-function clinicWorkspaces(PDO $db,array $user): array {
+function clinicWorkspaces(PDO $db,array $user,bool $withRevision=false): array {
     if ($user['role']!=='clinic') return [];
     $login=$_SESSION['user'];
-    return query($db,"SELECT u.id,u.clinic_doctor_id,l.name AS lab_name,c.name AS clinic_name FROM users u
+    $revision=$withRevision?',u.auth_revision':'';
+    return query($db,"SELECT u.id,u.clinic_doctor_id,l.name AS lab_name,c.name AS clinic_name$revision FROM users u
         JOIN labs l ON l.id=u.lab_id JOIN clinics c ON c.lab_id=u.lab_id AND c.id=u.clinic_id
         WHERE (u.id=? OR u.login_user_id=?) AND u.role='clinic' AND u.disabled_at IS NULL
         AND ".DOCTOR_WORKSPACE_ACTIVE." ORDER BY l.name,c.name,u.id",[$login,$login])->fetchAll();
@@ -13,55 +14,89 @@ function clinicWorkspaces(PDO $db,array $user): array {
 function selectClinicWorkspace(PDO $db,array $user,mixed $id): array {
     requireValue($user['role']==='clinic','Переключение доступно сотруднику клиники.',403);
     $member=id($id);
-    requireValue(in_array($member,array_column(clinicWorkspaces($db,$user),'id'),true),'Кабинет недоступен.',404);
+    $available=array_column(clinicWorkspaces($db,$user,true),'auth_revision','id');
+    requireValue(isset($available[$member]),'Кабинет недоступен.',404);
     $_SESSION['workspace']=$member;
+    $_SESSION['clinic_revision']=(int)$available[$member];
     $_SESSION['csrf']=bin2hex(random_bytes(24));
     return ['ok'=>true];
+}
+
+function assignedClinicAccess(PDO $db,array $scope,array $data,bool $legacyInvite=false): ?string {
+    // Older clients outside the journal pilot used a clinic-only invitation.
+    if ($legacyInvite&&!array_key_exists('clinic_doctor_id',$data)&&
+        !journalPilot($db,['lab_id'=>$scope[0]])) return null;
+    $value=$data['clinic_doctor_id']??null;
+    requireValue(is_string($value)&&trim($value)!=='','Выберите врача или явно назначьте администратора клиники.');
+    return clinicDoctorAccess($db,$scope,$value);
+}
+
+function clinicMemberRows(PDO $db,array $scope,?string $member=null): array {
+    $extra=$member?' AND u.id=?':'';
+    $rows=query($db,"SELECT u.id,root.email,root.name,u.disabled_at,u.clinic_doctor_id,u.login_user_id IS NOT NULL AS linked,
+            u.xmin::text AS version FROM users u JOIN users root ON root.id=COALESCE(u.login_user_id,u.id)
+            WHERE u.lab_id=? AND u.clinic_id=? AND u.role='clinic'$extra ORDER BY root.name,root.email,u.id",
+            $member?[...$scope,$member]:$scope)->fetchAll();
+    foreach ($rows as &$row) $row['version']=hash('sha256',json_encode([$scope,$row],JSON_THROW_ON_ERROR));
+    return $rows;
 }
 
 function readClinicMemberships(PDO $db,array $user,array $params): array {
     owner($user);
     $scope=clinicScope($db,$user,$params['id']??null);
     return [
-        'members'=>query($db,"SELECT u.id,root.email,root.name,u.disabled_at,u.clinic_doctor_id,u.login_user_id IS NOT NULL AS linked
-            FROM users u JOIN users root ON root.id=COALESCE(u.login_user_id,u.id)
-            WHERE u.lab_id=? AND u.clinic_id=? ORDER BY root.name,root.email",$scope)->fetchAll(),
-        'pending'=>query($db,'SELECT i.token_hash AS id,i.recipient_email AS email,i.expires_at,i.clinic_doctor_id FROM clinic_workspace_invitations i
+        'members'=>clinicMemberRows($db,$scope),
+        'pending'=>query($db,"SELECT i.token_hash AS id,i.recipient_email AS email,i.expires_at,i.clinic_doctor_id,'join' AS kind
+            FROM clinic_workspace_invitations i
             WHERE i.lab_id=? AND i.clinic_id=?
-            AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now() ORDER BY i.created_at DESC',$scope)->fetchAll(),
+            AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now()
+            UNION ALL SELECT token_hash,NULL,expires_at,clinic_doctor_id,'register' FROM invitations
+            WHERE lab_id=? AND clinic_id=? AND used_at IS NULL AND expires_at>now()
+            ORDER BY expires_at DESC,id",[...$scope,...$scope])->fetchAll(),
     ];
 }
 
 function writeClinicMembership(PDO $db,array $user,string $action,array $data): array {
     owner($user);
     $scope=clinicScope($db,$user,$data['clinic']??null);
-    if ($action==='clinic-workspace-profile') {
-        requireValue(array_key_exists('clinic_doctor_id',$data),'Выберите объём доступа.');
-        $doctor=clinicDoctorAccess($db,$scope,$data['clinic_doctor_id']);
-        $member=query($db,"UPDATE users SET clinic_doctor_id=? WHERE lab_id=? AND clinic_id=? AND id=?
-            AND role='clinic' AND disabled_at IS NULL RETURNING id",[$doctor,...$scope,id($data['id']??null)])->fetchColumn();
-        requireValue(is_string($member),'Действующий доступ не найден.',404);
-        return ['id'=>$member];
-    }
-    if ($action==='clinic-workspace-revoke') {
-        $member=query($db,"UPDATE users SET disabled_at=now() WHERE lab_id=? AND clinic_id=? AND id=?
-            AND login_user_id IS NOT NULL AND disabled_at IS NULL RETURNING login_user_id",
-            [...$scope,id($data['id']??null)])->fetchColumn();
-        requireValue(is_string($member),'Действующий доступ не найден.',404);
+    if (in_array($action,['clinic-workspace-profile','clinic-workspace-revoke','clinic-workspace-restore'],true)) {
+        $id=id($data['id']??null);
+        $member=clinicMemberRows($db,$scope,$id)[0]??null;
+        requireValue((bool)$member,'Сотрудник не найден.',404);
+        $restore=$action==='clinic-workspace-restore';
+        $revoke=$action==='clinic-workspace-revoke';
+        if ($restore||($revoke&&!$member['linked'])||array_key_exists('version',$data))
+            requireValue(($data['version']??null)===$member['version'],'Доступ изменился. Обновите список и проверьте назначение.',409);
+        requireValue(($member['disabled_at']!==null)===$restore,'Доступ уже изменён. Обновите список.',409);
+        if ($revoke) {
+            query($db,"UPDATE users SET disabled_at=now(),auth_revision=auth_revision+1
+                WHERE lab_id=? AND clinic_id=? AND id=? AND role='clinic'",[...$scope,$id]);
+        } else {
+            $doctor=assignedClinicAccess($db,$scope,$data);
+            query($db,"UPDATE users SET disabled_at=NULL,clinic_doctor_id=?
+                WHERE lab_id=? AND clinic_id=? AND id=? AND role='clinic'",[$doctor,...$scope,$id]);
+        }
         query($db,'UPDATE clinic_workspace_invitations SET revoked_at=now() WHERE lab_id=? AND clinic_id=?
-            AND recipient_email=(SELECT email FROM users WHERE id=?) AND used_at IS NULL AND revoked_at IS NULL',[...$scope,$member]);
-        return ['ok'=>true];
+            AND recipient_email=? AND used_at IS NULL AND revoked_at IS NULL',[...$scope,$member['email']]);
+        return ['id'=>$id,'ok'=>true];
     }
     if ($action==='clinic-workspace-invite-revoke') {
         $hash=text($data,'id','Приглашение',64,true);
-        $revoked=query($db,'UPDATE clinic_workspace_invitations SET revoked_at=now() WHERE lab_id=? AND clinic_id=?
-            AND token_hash=? AND used_at IS NULL AND revoked_at IS NULL RETURNING token_hash',[...$scope,$hash])->fetchColumn();
+        $sql=($data['kind']??'join')==='register'?
+            'UPDATE invitations SET expires_at=now() WHERE lab_id=? AND clinic_id=?
+                AND token_hash=? AND used_at IS NULL AND expires_at>now() RETURNING token_hash':
+            'UPDATE clinic_workspace_invitations SET revoked_at=now() WHERE lab_id=? AND clinic_id=?
+                AND token_hash=? AND used_at IS NULL AND expires_at>now() AND revoked_at IS NULL RETURNING token_hash';
+        $revoked=query($db,$sql,[...$scope,$hash])->fetchColumn();
         requireValue(is_string($revoked),'Приглашение уже недоступно.',404);
         return ['ok'=>true];
     }
     $email=strtolower(text($data,'email','Почта аккаунта клиники',254,true));
     requireValue(filter_var($email,FILTER_VALIDATE_EMAIL)!==false,'Проверьте адрес почты.');
-    $doctor=clinicDoctorAccess($db,$scope,$data['clinic_doctor_id']??null);
+    $doctor=assignedClinicAccess($db,$scope,$data,true);
+    requireValue(!query($db,"SELECT 1 FROM users WHERE lab_id=? AND clinic_id=? AND email=? AND role='clinic'
+        AND login_user_id IS NULL AND disabled_at IS NOT NULL",[...$scope,$email])->fetchColumn(),
+        'Найдите сотрудника в списке и восстановите доступ к его кабинету.',409);
     requireValue(!query($db, "SELECT 1 FROM users member JOIN users root ON root.id=COALESCE(member.login_user_id,member.id)
         WHERE member.lab_id=? AND member.clinic_id=? AND member.role='clinic' AND member.disabled_at IS NULL AND root.email=?",
         [...$scope,$email])->fetchColumn(),'Эта учётная запись уже подключена к кабинету.',409);

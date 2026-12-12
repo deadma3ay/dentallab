@@ -17,6 +17,7 @@ function notify(PDO $db,string $lab,string $type,string $key,string $target,stri
     };
     query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,route_date)
         SELECT u.lab_id,u.id,?::text,?::text,?::text,?::uuid,?::date FROM users u WHERE u.lab_id=? AND ($scope)
+        AND (u.role<>'clinic' OR (u.disabled_at IS NULL AND ".DOCTOR_WORKSPACE_ACTIVE."))
         AND u.id IS DISTINCT FROM ?::uuid AND (?::text NOT IN ('message','clinic_message') OR u.notify_messages)
         ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$type,$key,$target,$reference,$routeDate,$lab,...$accounts,$except,$type]);
 }
@@ -33,7 +34,7 @@ function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
         SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
             ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
         FROM orders o JOIN users u ON u.lab_id=o.lab_id AND u.disabled_at IS NULL
-            AND (u.role IN ('owner','administrator') OR u.clinic_id=o.clinic_id)
+            AND (u.role IN ('owner','administrator') OR (u.clinic_id=o.clinic_id AND ".DOCTOR_WORKSPACE_ACTIVE."))
         CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
         WHERE o.lab_id=? AND o.id=? ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$lab,$order]);
 }

@@ -184,8 +184,12 @@
   .doctor-directory td:nth-child(3) a { display: inline-flex; align-items: center; min-height: 44px; }
   .doctor-review [data-slot="dialog-footer"] button,
   .doctor-review [data-slot="label"] { min-height: 44px; }
+  .clinic-access :is(button,input) { min-height: 44px; }
+  .clinic-access [role="checkbox"] { min-height: 16px; }
+  .clinic-access [data-slot="select-trigger"] { min-width: 0; max-width: 100%; }
+  .clinic-access [data-slot="select-trigger"] [data-slot="select-value"] { overflow: hidden; }
   .doctor-review [data-slot="label"] { padding-block: 7px; cursor: pointer; }
-  .doctor-review > [data-slot="dialog-close"] {
+  .doctor-review > [data-slot="dialog-close"], .clinic-access > [data-slot="dialog-close"] {
     display: grid; place-items: center; top: 8px; right: 6px; width: 44px; height: 44px;
   }
 }

@@ -28,6 +28,7 @@ export async function api(action = 'session', params = {}, options = {}) {
     throw new Error('Сервер вернул неожиданный ответ.')
   }
   if (!response.ok) {
+    if (action!=='session'&&[401,403,409].includes(response.status)) window.dispatchEvent(new Event('dental:check-access'))
     throw Object.assign(new Error(result.error ?? 'Запрос не выполнен.'), {
       status: response.status, clinicMatches: result.clinic_matches,
     })

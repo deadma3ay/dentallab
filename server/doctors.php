@@ -21,7 +21,7 @@ function clinicDoctorReview(PDO $db,array $user,array $params): array {
         AND status NOT IN ('closed','delivered','canceled') ORDER BY due_on,number,id",$scope)->fetchAll();
     $profiles=query($db,"SELECT u.id,root.name,root.email FROM users u JOIN users root ON root.id=COALESCE(u.login_user_id,u.id)
         WHERE u.lab_id=? AND u.clinic_id=? AND u.clinic_doctor_id=? AND u.role='clinic'
-        AND u.disabled_at IS NULL AND root.disabled_at IS NULL ORDER BY u.id",$scope)->fetchAll();
+        AND u.disabled_at IS NULL ORDER BY u.id",$scope)->fetchAll();
     $pending=query($db,'SELECT token_hash FROM invitations WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?
         AND used_at IS NULL AND expires_at>now() UNION ALL
         SELECT token_hash FROM clinic_workspace_invitations WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?

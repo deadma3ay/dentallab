@@ -527,6 +527,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
         if (in_array($user['role'],STAFF_ROLES,true)) account($db);
         if ($user['role']==='clinic') {
+            if (isset($_SESSION['user'])) account($db);
             $current=query($db,"SELECT u.clinic_doctor_id FROM users u WHERE u.id=? AND u.lab_id=?
                 AND u.disabled_at IS NULL AND ".DOCTOR_WORKSPACE_ACTIVE,[$user['id'],$lab])->fetch();
             requireValue($current&&$current['clinic_doctor_id']===($user['clinic_doctor_id']??null),
@@ -538,15 +539,18 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
+            requireValue(!in_array($action,['invite','clinic-workspace-invite'],true),
+                'Ссылка уже создана. Если она потеряна, отмените приглашение в подключённых кабинетах и создайте новое.',409);
             $result = json_decode($prior['result'],true,16,JSON_THROW_ON_ERROR);
         } else {
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             if (!str_starts_with($action,'notification-')&&$action!=='journal-batch-review') syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+            if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+                $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
-                    [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
+                    [$user['id'],$key,$digest,json_encode($stored,JSON_THROW_ON_ERROR)]);
             }
         }
         $db->commit();
@@ -638,7 +642,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
         'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
-    if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke','clinic-workspace-profile'],true))
+    if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke','clinic-workspace-restore','clinic-workspace-profile'],true))
         return writeClinicMembership($db,$user,$action,$data);
     if ($action === 'clinic') {
         return saveParty($db,$user,'clinic',$data);
@@ -648,7 +652,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $clinic = id($data['id'] ?? null);
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
             'Клиника не найдена.',404);
-        $doctor=clinicDoctorAccess($db,[$lab,$clinic],$data['clinic_doctor_id']??null);
+        $doctor=assignedClinicAccess($db,[$lab,$clinic],$data,true);
         return ['token'=>newToken($db,$lab,$clinic,null,$doctor)];
     }
     if ($action === 'settings') {
