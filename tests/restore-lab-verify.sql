@@ -10,6 +10,14 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
         OR (SELECT count(*) FROM production_usage_corrections)<>1
+        OR (SELECT count(*) FROM shipment_incidents)<>1 OR (SELECT count(*) FROM logistics_shipments)<>1
+        OR NOT EXISTS (SELECT 1 FROM shipment_incidents i
+            JOIN logistics_shipments s ON s.lab_id=i.lab_id AND s.id=i.shipment_id AND s.request_id=i.request_id
+            JOIN logistics_shipment_events e ON e.lab_id=i.lab_id AND e.shipment_id=i.shipment_id
+            JOIN users u ON u.lab_id=i.lab_id AND u.id=i.reported_by
+            WHERE i.closed_at IS NULL AND i.kind='lost' AND i.reason='Label check' AND s.state='courier'
+                AND s.custody_revision=i.custody_revision+1 AND u.id=i.holder_id AND u.id=s.holder_id
+                AND u.role='courier' AND e.author_id=u.id AND e.action='collect')
         OR (SELECT count(*) FROM dental_task_lots)<>1
         OR NOT EXISTS (SELECT 1 FROM production_usage_corrections c
             JOIN dental_task_lots a USING(lab_id,order_id,task_id,material_id)

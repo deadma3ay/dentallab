@@ -43,6 +43,27 @@ test('the whole stop waits until both boxes are loaded, local state cannot sign 
   assert.deepEqual(localPoints(route,rows).map(p=>p.actions),[[],[]])
 })
 
+test('lost shipment stays with its last holder and only the other package can be delivered offline',()=>{
+  const route=plan()
+  route.points[1].shipments[1].state='courier'
+  enqueueMark('loss',route,depart)
+  enqueueMark('loss',route,{...depart,step:'arrive'})
+  const incident={id:'d',step:'incident',shipment_ids:['b'],custody_revision:1,incident_kind:'lost',note:'Проверяем'}
+  assert.throws(()=>enqueueMark('loss',route,{...incident,note:''}),/обстоятельства/)
+  enqueueMark('loss',route,incident)
+  const delivery={id:'d',step:'deliver',shipment_ids:['b'],recipient:'Стойка'}
+  assert.throws(()=>enqueueMark('loss',route,delivery),/остановлена/)
+  assert.throws(()=>enqueueMark('loss',route,incident),/остановлена/)
+  const [pickup,drop]=localPoints(route,pendingMarks('loss'))
+  assert.equal(drop.shipments[1].incident,'lost')
+  assert.equal(drop.shipments[1].state,'courier')
+  assert.equal(route.points[1].shipments[1].incident,undefined)
+  assert.ok(pickup.actions.includes('collect'))
+  assert.ok(drop.actions.includes('deliver'))
+  enqueueMark('loss',route,{...delivery,shipment_ids:['a']})
+  assert.equal(pendingMarks('loss').length,4)
+})
+
 test('expired plan or full storage cannot create a false pending mark',()=>{
   const route=plan()
   assert.throws(()=>enqueueMark('full',{...route,synced_at:Date.now()-lifetime},depart),/обновите маршрут/)

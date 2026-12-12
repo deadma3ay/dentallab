@@ -147,6 +147,7 @@ function SampleRow({order,sample:s,csrf,refresh}) {
   const missed=s.state==='origin'&&s.status==='canceled'
   const state=s.withdrawn_at?'Забор отменён':s.return_state==='received'?'Возвращено в клинику':s.return_request?'Оформлен возврат':
     s.replaced?'Заменено':missed?'Забор отменён':s.decision==='approved'?'Пригодно':s.decision==='rejected'?'Нужна замена':
+    s.incident?'Передача остановлена · последний держатель '+s.holder_name:
     s.state==='courier'?'У курьера · '+s.holder_name:s.state==='received'?'В лаборатории':
       s.status==='failed'?'Забор не состоялся':s.courier?'Курьер · '+s.courier:'Ожидает забора'
   return <div className="space-y-2 break-words p-3 text-sm">
@@ -157,7 +158,7 @@ function SampleRow({order,sample:s,csrf,refresh}) {
     {s.received_at&&<p className="text-muted-foreground">Приёмка {date(s.received_at,true)}</p>}
     {s.checked_at&&<p className="text-muted-foreground">Проверка {date(s.checked_at,true)} {s.reason}</p>}
     {s.return_request&&<a className="table-link" href={'#/logistics/'+s.return_request}>Открыть возврат</a>}
-    {s.state==='courier'&&<Button size="sm" disabled={action.pending} onClick={()=>send('accept')}>Принять место {s.number}</Button>}
+    {s.state==='courier'&&!s.incident&&<Button size="sm" disabled={action.pending} onClick={()=>send('accept')}>Принять место {s.number}</Button>}
     {order.active&&s.state==='received'&&!s.decision&&<>
       <Choice label="Состав и пригодность" value={decision} options={[['approved','Комплект проверен, пригоден'],['rejected','Нужна замена']]}
         onValueChange={setDecision} />

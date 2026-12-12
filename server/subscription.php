@@ -22,7 +22,8 @@ function requireSubscriptionWrite(PDO $db,array $user,string $action,array $data
         'notification-read','notification-read-all','notification-settings',
     ],true)) return;
     if (subscriptionState($db,$user['lab_id'])!=='expired') return;
-    if ($action==='courier-action'&&in_array($data['step']??null,['arrive','collect','deliver','delay','problem'],true)) return;
+    if (in_array($action,['shipment-incident','shipment-incident-close'],true)) return;
+    if ($action==='courier-action'&&in_array($data['step']??null,['arrive','collect','deliver','delay','problem','incident'],true)) return;
     if ($action==='logistics-status'&&in_array($data['status']??null,['picked_up','completed','failed','canceled'],true)) return;
     if (in_array($action,['logistics-shipment-accept','logistics-shipment-return','journal-sample-accept'],true)) return;
     if ($action==='logistics-new'&&($data['kind']??null)==='return'&&!empty($data['order_id'])) {

@@ -25,7 +25,7 @@ function recordedCourierAction(PDO $db,array $user,array $data): array {
     requireValue($day&&is_int($revision)&&$revision>0&&$revision<=2147483647&&is_int($at)&&is_int($synced)
         &&$at>=946684800000&&$at<4133980800000&&$synced>0,'Неверная дата или версия маршрута.');
     $step=text($data,'step','Действие',16,true);
-    requireValue(in_array($step,['depart','arrive','deliver','collect','problem','delay'],true),'Выберите действие.');
+    requireValue(in_array($step,['depart','arrive','deliver','collect','problem','delay','incident'],true),'Выберите действие.');
     $lab=$user['lab_id'];
     $driver=$user['id'];
     $visit=id($data['id']??null);
@@ -42,6 +42,7 @@ function recordedCourierAction(PDO $db,array $user,array $data): array {
         [...$scope,$revision,$visit])->fetch();
     requireValue((bool)$snapshot,'Точка отсутствует в вашей версии маршрута.',404);
     $details=[];
+    if ($step==='incident') $details['incident_kind']=text($data,'incident_kind','Вид инцидента',12,true);
     if (isset($data['shipment_ids'])) {
         $ids=$data['shipment_ids'];
         requireValue(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=20,'Выберите фактически переданные места.');
@@ -65,6 +66,17 @@ function recordedCourierAction(PDO $db,array $user,array $data): array {
             $current=logisticsRecord($db,$user,$visit);
             requireValue($current['visit_date']===$day&&$current['route_position']!==null,
                 'Визит перенесён или исключён из рейса.',409);
+            if ($step==='deliver') {
+                // A stale device cannot confirm delivery after a loss was investigated,
+                // even if the package is back with the original courier.
+                $selected=$details['shipment_ids']??[];
+                $filter=$selected?' AND shipment_id=ANY(?::uuid[])':'';
+                $args=[$lab,$visit,$synced];
+                if ($selected) $args[]='{'.implode(',',$selected).'}';
+                requireValue(!query($db,"SELECT 1 FROM shipment_incidents WHERE lab_id=? AND request_id=?
+                    AND (closed_at IS NULL OR closed_at>=to_timestamp(?::numeric/1000)) $filter",$args)->fetchColumn(),
+                    'После синхронизации был инцидент. Сверьте место и факт вручения.',409);
+            }
             $result=courierAction($db,$user,$data);
         } catch (RequestError $e) {
             if (!in_array($e->getCode(),[404,409,422],true)) throw $e;

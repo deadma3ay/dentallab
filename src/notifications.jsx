@@ -27,6 +27,7 @@ const descriptions={
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
   logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',
+  shipment_lost:'Утрата места в пути',shipment_damaged:'Повреждение места в пути',shipment_resolved:'Инцидент с отправлением закрыт',
   document_invoice:'Выставлен счёт',document_act:'Выпущен акт',document_detail:'Выпущена детализация',
   document_work_order:'Выпущен заказ-наряд',
   invoice_correction:'Выпущена корректировка начисления',

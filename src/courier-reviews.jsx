@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { useQuery, useMutation } from './api'
 import { Field, Problem, date } from './ui'
 
-const stepLabel={depart:'Выезд',arrive:'Прибытие',collect:'Забор',deliver:'Вручение',delay:'Задержка',problem:'Проблема на точке'}
+const stepLabel={depart:'Выезд',arrive:'Прибытие',collect:'Забор',deliver:'Вручение',delay:'Задержка',problem:'Проблема на точке',incident:'Инцидент с местом'}
 const statusLabel={new:'Новый',scheduled:'Запланирован',on_way:'В пути',picked_up:'Ждёт приёмки',
   completed:'Завершён',failed:'Проблема',canceled:'Отменён'}
 
@@ -33,6 +33,7 @@ function Review({row,csrf,refresh}) {
       <p className="text-amber-800">{row.conflict} Изменения по этой отметке не применены.</p>
       <p>Маршрут № {row.revision} · отметка на устройстве {date(row.marked_at,true)} · получена {date(row.received_at,true)}</p>
       {info.recipient&&<p>Получатель · {info.recipient}</p>}
+      {info.incident_kind&&<p>{info.incident_kind==='lost'?'Утрата':'Повреждение'}</p>}
       {info.note&&<p className="break-words">{info.note}</p>}
       {info.minutes&&<p>Задержка · {info.minutes} мин</p>}
       {info.shipment_ids?.length>0&&<p>Места · {info.shipment_ids.map(x=>x.slice(0,8).toUpperCase()).join(', ')}</p>}

@@ -36,9 +36,11 @@ export function ShipmentList({ items,kind }) {
       <span className="font-medium" title={item.id}>{shipmentRef(item)}</span>{item.contents&&' · '+item.contents}
       {item.waiting&&<span className="ml-1 text-amber-800">· Ожидает отправки</span>}
       <small className="block text-muted-foreground">{item.waiting?'На сервере · ':''}{{
-        origin:atOrigin,courier:item.holder_name?'У курьера · '+item.holder_name:'У курьера',
+        origin:atOrigin,courier:item.incident?'Последний держатель · '+(item.holder_name||'курьер'):
+          item.holder_name?'У курьера · '+item.holder_name:'У курьера',
         received:'Принято · '+destination,unknown:'Местонахождение не было зафиксировано',
       }[item.state]}</small>
+      {item.incident&&<span className="block font-medium text-amber-800">{item.incident==='lost'?'Утрата':'Повреждение'} · передача остановлена</span>}
     </li>)}
   </ul>
 }

@@ -50,11 +50,18 @@ export function enqueueMark(id,plan,data) {
     throw new Error('Подключитесь к сети и обновите маршрут перед новой отметкой.')
   const point=plan.points.find(p=>p.id===data.id)
   if (!point) throw new Error('Точка отсутствует в маршруте.')
+  if (data.step==='incident'&&(!data.note?.trim()||data.shipment_ids?.length!==1||
+      !['lost','damaged'].includes(data.incident_kind))) throw new Error('Проверьте место, вид инцидента и обстоятельства.')
   if (['collect','deliver'].includes(data.step)) {
     if (point.receipt_required&&!data.recipient?.trim()) throw new Error('Укажите получателя.')
     if (!data.shipment_ids?.length) throw new Error('Отметьте фактически переданные места.')
   }
   const queue=pendingMarks(id)
+  if (['incident','deliver'].includes(data.step)) {
+    const current=localPoints(plan,queue).find(p=>p.id===data.id)
+    if (data.shipment_ids?.some(id=>current.shipments.some(s=>s.id===id&&(s.incident||s.waiting))))
+      throw new Error('Передача этого места остановлена или уже ожидает отправки.')
+  }
   const row={requestId:crypto.randomUUID(),sequence:Math.max(now,(queue.at(-1)?.sequence||0)+1),
     data:{...data,offline:{date:plan.date,revision:plan.published.revision,synced_at:plan.synced_at,marked_at:now}}}
   writeMark(id,row)
@@ -129,6 +136,13 @@ export function localPoints(plan,queue) {
         p.actions=[]
         continue
       }
+      if (data.step==='incident') {
+        for (const s of p.shipments) if (data.shipment_ids?.includes(s.id)) {
+          s.waiting=true
+          s.incident=data.incident_kind
+        }
+        continue
+      }
       if (!p.actions?.includes(data.step)) continue
       if (data.step==='depart') {
         p.actions=['arrive','problem']
@@ -141,7 +155,7 @@ export function localPoints(plan,queue) {
       else if (data.step==='delay') p.actions=p.actions.filter(a=>a!=='delay')
       else {
         for (const s of p.shipments) if (!data.shipment_ids||data.shipment_ids.includes(s.id)) s.waiting=true
-        const more=p.shipments.some(s=>!s.waiting&&(p.kind==='pickup'?['origin','unknown'].includes(s.state):s.state==='courier'||s.localDispatch))
+        const more=p.shipments.some(s=>!s.waiting&&!s.incident&&(p.kind==='pickup'?['origin','unknown'].includes(s.state):s.state==='courier'||s.localDispatch))
         if (!more) p.actions=[]
       }
     }

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/shipment-incidents.php';
 
 function createLogisticsShipments(PDO $db,string $lab,string $request,string $kind,array $data): void {
     $count=countValue($data['shipment_count']??1,20);
@@ -12,7 +13,9 @@ function createLogisticsShipments(PDO $db,string $lab,string $request,string $ki
 }
 
 function logisticsShipments(PDO $db,string $lab,string $request): array {
-    return query($db,'SELECT id,number,contents,state,holder_id,holder_name,return_sample_id FROM logistics_shipments s
+    return query($db,'SELECT id,number,contents,state,holder_id,holder_name,return_sample_id,custody_revision,
+        (SELECT kind FROM shipment_incidents i WHERE i.lab_id=s.lab_id AND i.request_id=s.request_id
+            AND i.shipment_id=s.id AND i.closed_at IS NULL) AS incident FROM logistics_shipments s
         WHERE lab_id=? AND request_id=? AND NOT EXISTS(SELECT 1 FROM sample_assignments a
             WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL)
         ORDER BY number',[$lab,$request])->fetchAll();
@@ -45,7 +48,9 @@ function moveLogisticsShipments(PDO $db,array $user,array $visit,string $action,
     $holder=$to==='courier'?($visit['courier_id']??null):null;
     $holderName=$to==='courier'?$visit['courier']:'';
     foreach($move as $shipment) {
-        query($db,'UPDATE logistics_shipments SET state=?,holder_id=?,holder_name=? WHERE lab_id=? AND request_id=? AND id=?',
+        requireValue(!$shipment['incident'],'Место № '.$shipment['number'].' заблокировано. Сначала разберите инцидент в заявке.',409);
+        query($db,'UPDATE logistics_shipments SET state=?,holder_id=?,holder_name=?,custody_revision=custody_revision+1
+            WHERE lab_id=? AND request_id=? AND id=?',
             [$to,$holder,$holderName,$lab,$request,$shipment['id']]);
         query($db,'INSERT INTO logistics_shipment_events(lab_id,request_id,shipment_id,action,from_state,to_state,holder_name,author_id)
             VALUES (?,?,?,?,?,?,?,?)',[$lab,$request,$shipment['id'],$action,$shipment['state'],$to,$holderName,$user['id']]);
@@ -59,9 +64,9 @@ function moveLogisticsShipments(PDO $db,array $user,array $visit,string $action,
 }
 
 function checkShipmentCourier(PDO $db,array $user,array $visit,?string $courier,string $name): void {
-    if ($visit['kind']==='pickup') return;
     foreach(logisticsShipments($db,$user['lab_id'],$visit['id']) as $shipment) {
         if ($shipment['state']!=='courier') continue;
+        if ($visit['kind']==='pickup'&&!$shipment['incident']) continue;
         requireValue($shipment['holder_id']===$courier&&($courier!==null||$shipment['holder_name']===$name),
             'Перед сменой курьера подтвердите возврат непереданных отправлений в лабораторию.',409);
     }

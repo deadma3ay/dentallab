@@ -8,6 +8,7 @@ import { CourierReviews } from './courier-reviews'
 import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute, refreshOfflineRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
+import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
@@ -15,7 +16,7 @@ const kinds={pickup:'Забор',delivery:'Доставка',return:'Возвр�
 const visitTitle=point=>point.fitting_id?(point.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[point.kind]
 const states={scheduled:'Запланирован',on_way:'В пути',picked_up:'Забрано · ожидает приёмки',
   completed:'Выполнен',failed:'Проблема на точке'}
-const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',delay:'Сообщить о задержке',problem:'Сообщить о проблеме'}
+const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',delay:'Сообщить о задержке',problem:'Сообщить о проблеме',incident:'Инцидент с местом'}
 const visitTime=point=>point.window_from.slice(0,5)+'–'+point.window_to.slice(0,5)
 const pointStatus=point=>point.status==='on_way'&&point.arrived_at?'На месте':states[point.status]
 const routeSheet=(plan,extra={})=>'/api.php?'+new URLSearchParams({action:'courier-route-pdf',date:plan.date,...extra})
@@ -216,6 +217,7 @@ function useCourierQueue(id,csrf,refresh) {
     try {
       const row=enqueueMark(id,plan,data)
       send(row.requestId)
+      return true
     } catch(e) {setProblem(e.message)}
   }
   const blocked=rows.filter(r=>r.blocked)
@@ -377,7 +379,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
   const actions=(point.actions??[]).filter(step=>!grouped||!['depart','arrive'].includes(step))
   const payload={id:point.id,route_stop_id:point.route_stop_id??null}
-  const candidates=(point.shipments??[]).filter(item=>!item.waiting&&(point.kind==='pickup'
+  const candidates=(point.shipments??[]).filter(item=>!item.waiting&&!item.incident&&(point.kind==='pickup'
     ?['origin','unknown'].includes(item.state):item.state==='courier'||item.localDispatch))
   function perform(step) {
     if (step==='problem') setExplaining(true)
@@ -392,6 +394,8 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       {!grouped&&point.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(point.eta_seconds)}</p>}
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
       <ShipmentList items={point.shipments} kind={point.kind} />
+      {!readOnly&&<ReportIncident items={(point.shipments??[]).filter(item=>item.in_custody)} disabled={disabled}
+        send={(body,clear)=>{if(submit({...payload,step:'incident',...body}))clear()}} />}
       {point.strict_handoff&&point.kind!=='pickup'&&point.status==='scheduled'&&
         point.shipments?.some(s=>['origin','unknown'].includes(s.state))&&
         <p className="text-sm font-medium">Ожидаем подтверждения погрузки в лаборатории</p>}
@@ -401,7 +405,8 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
         {phone&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
       </div>
       {!readOnly&&<div className="flex flex-wrap gap-2">
-        {actions.map(step=><Button size="sm" key={step} disabled={disabled} variant={['problem','delay'].includes(step)?'outline':'default'}
+        {actions.map(step=><Button size="sm" key={step} disabled={disabled||(step==='deliver'&&(!candidates.length||
+          (point.fitting_id&&point.shipments.some(s=>s.incident))))} variant={['problem','delay'].includes(step)?'outline':'default'}
           onClick={()=>perform(step)}>{steps[step]}</Button>)}
       </div>}
       {handoff&&actions.includes(handoff)&&<form className="space-y-2" onSubmit={event=>{

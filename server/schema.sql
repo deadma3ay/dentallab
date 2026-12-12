@@ -343,6 +343,29 @@ CREATE TABLE IF NOT EXISTS logistics_shipment_events (
     FOREIGN KEY (lab_id,request_id,shipment_id) REFERENCES logistics_shipments(lab_id,request_id,id)
 );
 CREATE INDEX IF NOT EXISTS logistics_shipment_events_request ON logistics_shipment_events(lab_id,request_id,id DESC);
+ALTER TABLE logistics_shipments ADD COLUMN IF NOT EXISTS custody_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS shipment_incidents (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    shipment_id uuid NOT NULL,
+    custody_revision integer NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('lost','damaged')),
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+    holder_id uuid REFERENCES users(id),
+    holder_name text NOT NULL,
+    reported_by uuid NOT NULL REFERENCES users(id),
+    reported_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    closed_by uuid REFERENCES users(id),
+    closed_at timestamptz,
+    decision text CHECK (decision IN ('resume','return')),
+    resolution text CHECK (length(trim(resolution)) BETWEEN 1 AND 500),
+    FOREIGN KEY (lab_id,request_id,shipment_id) REFERENCES logistics_shipments(lab_id,request_id,id),
+    UNIQUE (lab_id,request_id,shipment_id,custody_revision),
+    CHECK (num_nonnulls(closed_by,closed_at,decision,resolution) IN (0,4))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shipment_incident_open ON shipment_incidents(lab_id,request_id,shipment_id)
+    WHERE closed_at IS NULL;
 CREATE TABLE IF NOT EXISTS logistics_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,
@@ -1574,6 +1597,14 @@ CREATE TABLE IF NOT EXISTS courier_marks (
 CREATE INDEX IF NOT EXISTS courier_marks_review ON courier_marks(lab_id,received_at)
     WHERE conflict IS NOT NULL AND closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS courier_marks_visit ON courier_marks(lab_id,visit_id,received_at);
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='courier_marks'::regclass
+            AND conname='courier_marks_step_check' AND pg_get_constraintdef(oid) NOT LIKE '%incident%') THEN
+        ALTER TABLE courier_marks DROP CONSTRAINT courier_marks_step_check;
+        ALTER TABLE courier_marks ADD CONSTRAINT courier_marks_step_check
+            CHECK (step IN ('depart','arrive','deliver','collect','problem','delay','incident'));
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS finance_period_events (
     id bigserial PRIMARY KEY,
     lab_id uuid NOT NULL,

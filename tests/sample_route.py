@@ -100,12 +100,45 @@ def exercise(f):
     run(pickup, "depart")
     run(pickup, "arrive")
     assert not order()["charged"]
+    snapshot = driver.request("courier-route", date=day)
+    outbound = next(p for p in snapshot["points"] if p["id"] == delivery)
+    package = outbound["shipments"][1]
+    assert package["id"] == second and package["in_custody"] and not package["incident"]
+    mark = dict(date=day, revision=snapshot["published"]["revision"],
+                synced_at=snapshot["synced_at"], marked_at=snapshot["synced_at"])
+    report = dict(id=delivery, step="incident", route_stop_id=stop, incident_kind="damaged", shipment_ids=[second],
+                  custody_revision=package["custody_revision"], note="Трещина на коробке", offline=mark)
+    key = str(uuid.uuid4())
+    incident = driver.request("courier-action", report, key=key)
+    assert driver.request("courier-action", report, key=key) == incident
+    details = visit(delivery)
+    assert len(details["incidents"]) == 1 and details["incidents"][0]["id"] == incident["incident_id"]
+    assert details["shipments"][1]["holder_id"] == courier and details["shipments"][1]["incident"] == "damaged"
+    external = buyer.request("logistics-item", id=delivery)
+    assert "incidents" not in external and "incident" not in external["shipments"][1]
+    assert any(r["id"] == delivery and int(r["open_incidents"]) == 1 for r in admin.request("logistics"))
+    attempt = dict(id=delivery, step="deliver", route_stop_id=stop, shipment_ids=[first,second], recipient="Регистратор")
+    driver.request("courier-action", attempt, expect=409)
+    assert not order()["charged"] and all(s["state"] == "courier" for s in visit(delivery)["shipments"])
+    owner.request("logistics-status", dict(id=delivery, status="completed", shipment_ids=[second], recipient="А"), expect=409)
+    close = dict(id=delivery, incident_id=incident["incident_id"], decision="return",
+                 resolution="Коробку приняли в лаборатории", confirmed=True)
+    admin.request("shipment-incident-close", close, expect=403)
+    owner.request("shipment-incident-close", dict(close, confirmed=False), expect=422)
+    owner.request("shipment-incident-close", close, expect=409)
+    assert not visit(delivery)["incidents"][0]["closed_at"]
+    assert driver.request("courier-action", dict(attempt, shipment_ids=[second], offline=mark))["review"]
+    assert not order()["charged"]
     run(delivery, "deliver", shipment_ids=[first], recipient="Администратор клиники")
     run(delivery, "problem", note="Вторая коробка возвращается")
     run(pickup, "problem", note="Слепок не готов")
     assert visit(delivery)["shipments"][1]["holder_id"] == courier
     assert visit(pickup)["status"] == "failed" and not released()
-    owner.request("logistics-shipment-return", dict(id=delivery, shipment_ids=[second]))
+    owner.request("logistics-shipment-return", dict(id=delivery, shipment_ids=[second]), expect=409)
+    owner.request("shipment-incident-close", close)
+    owner.request("shipment-incident-close", close, expect=409)
+    assert visit(delivery)["incidents"][0]["decision"] == "return"
+    assert visit(delivery)["shipments"][1]["state"] == "origin"
     owner.request("journal-cancel-remainder", dict(id=outgoing, item_ids=items[1:], reason="Отмена после возврата"))
     assert order()["balance"] == 450000 and order()["handed_count"] == 1
     assert visit(delivery)["status"] == "completed"
@@ -126,6 +159,20 @@ def exercise(f):
     assert not released() and visit(pickup)["status"] == "picked_up"
     assert not admin.request("journal", id=incoming)["next_pickup"]
     box = dict(id=incoming, shipment_id=sample)
+    held = visit(pickup)["shipments"][0]
+    lost = dict(id=pickup, incident_kind="lost", shipment_ids=[sample], custody_revision=held["custody_revision"],
+                note="Коробка не найдена при передаче")
+    admin.request("shipment-incident", dict(lost, shipment_ids=[first]), expect=409)
+    lost_id = admin.request("shipment-incident", lost)["incident_id"]
+    owner.request("shipment-incident", lost, expect=409)
+    admin.request("journal-sample-accept", box, expect=409)
+    owner.request("logistics-shipment-accept", dict(id=pickup, shipment_ids=[sample]), expect=409)
+    assert not released() and visit(pickup)["shipments"][0]["holder_id"] == courier
+    owner.request("shipment-incident-close", dict(id=pickup, incident_id=lost_id, decision="resume",
+                  resolution="Бирка сверена, место найдено у курьера", confirmed=True))
+    owner.request("shipment-incident", lost, expect=409)
+    assert not released() and visit(pickup)["shipments"][0]["state"] == "courier"
+    print("OK LG incidents · damaged package returned once, only one charged, missing sample held until verified")
     admin.request("journal-sample-accept", box)
     assert not released() and visit(pickup)["status"] == "completed"
     assert [s["action"] for s in reversed(visit(pickup)["shipment_events"])] == ["collect","accept"]

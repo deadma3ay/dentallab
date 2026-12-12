@@ -140,6 +140,8 @@ function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds
 
 function orderSamples(PDO $db,array $order): array {
     return query($db,"SELECT a.shipment_id AS id,a.request_id,s.number,s.contents,s.state,s.holder_name,
+        EXISTS(SELECT 1 FROM shipment_incidents i WHERE i.lab_id=s.lab_id AND i.request_id=s.request_id
+            AND i.shipment_id=s.id AND i.closed_at IS NULL) AS incident,
         p.status,p.visit_date,p.window_from,p.window_to,p.courier,p.local_intake,p.address,p.contact,
         v.decision,v.reason,v.checked_at,a.withdrawn_at,dental_sample_canceled(a.lab_id,a.order_id,s.id) AS only_canceled,
         x.received_at,b.replaced,ret.request_id AS return_request,ret.state AS return_state

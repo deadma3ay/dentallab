@@ -146,6 +146,21 @@ INSERT INTO stock_lot_audits (lab_id,material_id,lot_id,movement_id,author_id,ki
 -- but different costs. Only the chosen lab's balance may survive a scoped restore.
 INSERT INTO materials(lab_id,sku,name,unit,minimum,target,stock,reserved)
     SELECT id,'CORR','Corrected material','г',0,0,750,0 FROM labs;
+
+-- One open transit hold per lab. The same label and date must not conflate carriers.
+INSERT INTO users(lab_id,name,email,password_hash,role)
+    SELECT id,'Courier',id::text||'@courier.invalid','!','courier' FROM labs;
+INSERT INTO logistics_requests(lab_id,clinic_id,kind,address,contact,visit_date,window_from,window_to,comment,
+        courier,courier_id,status)
+    SELECT c.lab_id,c.id,'pickup','QA','QA','2090-02-01','09:00','11:00','','Courier',u.id,'picked_up'
+    FROM clinics c JOIN users u ON u.lab_id=c.lab_id AND u.role='courier';
+INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name,custody_revision)
+    SELECT lab_id,id,1,'Box','courier',courier_id,courier,2 FROM logistics_requests;
+INSERT INTO logistics_shipment_events(lab_id,request_id,shipment_id,action,from_state,to_state,holder_name,author_id)
+    SELECT lab_id,request_id,id,'collect','origin','courier',holder_name,holder_id FROM logistics_shipments;
+INSERT INTO shipment_incidents(lab_id,request_id,shipment_id,custody_revision,kind,reason,holder_id,holder_name,reported_by)
+    SELECT lab_id,request_id,id,1,CASE WHEN lab_id::text LIKE '%001' THEN 'lost' ELSE 'damaged' END,
+        'Label check',holder_id,holder_name,holder_id FROM logistics_shipments;
 INSERT INTO stock_lots(lab_id,material_id,label,unit_cost,quantity,remaining,remaining_cost)
     SELECT lab_id,id,'QA-LOT',CASE WHEN lab_id::text LIKE '%001' THEN 10000 ELSE 20000 END,
         1000,750,CASE WHEN lab_id::text LIKE '%001' THEN 7500 ELSE 15000 END

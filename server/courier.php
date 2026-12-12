@@ -52,7 +52,11 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
                 e.status=CASE WHEN r.kind='pickup' THEN 'picked_up' ELSE 'completed' END) AS handed_at
             FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) actual
         CROSS JOIN LATERAL (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'number',s.number,
-            'contents',s.contents,'state',s.state,'holder_name',s.holder_name) ORDER BY s.number),'[]'::jsonb) AS items
+            'contents',s.contents,'state',s.state,'holder_name',s.holder_name,
+            'in_custody',COALESCE(s.holder_id=r.courier_id AND s.state='courier',false),
+            'custody_revision',s.custody_revision,
+            'incident',(SELECT i.kind FROM shipment_incidents i WHERE i.lab_id=s.lab_id AND i.request_id=s.request_id
+                AND i.shipment_id=s.id AND i.closed_at IS NULL)) ORDER BY s.number),'[]'::jsonb) AS items
             FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id
                 AND NOT EXISTS(SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id
                     AND a.withdrawn_at IS NOT NULL)) shipment
@@ -135,6 +139,7 @@ function courierAction(PDO $db,array $user,array $data): array {
     requireValue($visit['route_position']!==null,'Дождитесь публикации маршрута.',409);
     $action=text($data,'step','Действие',16,true);
     requireValue(($data['route_stop_id']??null)===$visit['route_stop_id'],'Состав визита изменился. Обновите маршрут.',409);
+    if ($action==='incident') return reportShipmentIncident($db,$user,$visit,$data);
     requireValue(in_array($action,courierActions($visit),true),'Действие недоступно для этого визита.',409);
     if ($action==='delay') {
         $minutes=countValue($data['minutes']??null,240);

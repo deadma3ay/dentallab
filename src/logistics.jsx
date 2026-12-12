@@ -13,6 +13,7 @@ import { BranchChoice } from './branches'
 import { LinkPickup } from './samples'
 import { PrintLabels, placeTag } from './labels'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
+import { ShipmentIncidents } from './shipment-incidents'
 import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
@@ -90,7 +91,8 @@ export function Logistics({ user, params, csrf, inline=false }) {
             <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}
               {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
           </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
-            <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge></TableCell>
+            <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge>
+              {Number(row.open_incidents)>0&&<a href={href} className="block text-xs font-medium text-amber-800">На разборе · {row.open_incidents}</a>}</TableCell>
             <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
         })}</TableBody>
       </Table>:<Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}</Result>
@@ -180,7 +182,7 @@ export function LogisticsItem({ id, csrf, user }) {
   const [next,setNext]=useState(null)
   return <Result state={result}>{row=>{
     const action=next??row.next[0]
-    const held=row.shipments.filter(item=>item.state==='courier')
+    const held=row.shipments.filter(item=>item.state==='courier'&&!item.incident)
     const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
     const available=row.kind==='pickup'&&!row.order_id&&!row.local_intake&&!row.already_linked&&!['failed','canceled'].includes(row.status)&&
       row.shipments.length>(row.linked_samples?.length||0)
@@ -216,6 +218,7 @@ export function LogisticsItem({ id, csrf, user }) {
           {row.order_id&&<div><dt className="text-xs text-muted-foreground">Заказ</dt><dd className="mt-1"><a className="text-primary underline" href={'#/orders/'+row.order_id}>Открыть заказ</a></dd></div>}
         </dl>
         <ShipmentList items={row.shipments} kind={row.kind} />
+        <ShipmentIncidents row={row} user={user} csrf={csrf} refresh={result.refresh} />
         {row.linked_samples?.map(s=><a key={s.shipment_id} className="table-link block text-sm"
           href={(user.journal?'#/journal/':'#/orders/')+s.id}>Место {s.shipment_id.slice(0,8).toUpperCase()} · Наряд № {s.number}</a>)}
         {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
@@ -252,7 +255,8 @@ export function LogisticsItem({ id, csrf, user }) {
           {select&&<ShipmentChoices key={action} items={choices} />}
           {row.receipt_required&&action==='completed'&&<Field key={held.length} label="Получатель" name="recipient" maxLength={140} required />}
           <Problem>{mutation.error}</Problem>
-          <Button className="w-fit" type="submit" disabled={mutation.pending||(loading&&action==='on_way')}>{statusNames[action]}</Button>
+          <Button className="w-fit" type="submit" disabled={mutation.pending||(loading&&action==='on_way')||
+            (action==='completed'&&row.shipments.some(s=>s.incident)&&(!held.length||!!row.fitting_id))}>{statusNames[action]}</Button>
         </form>}
         {(accept||returned)&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()

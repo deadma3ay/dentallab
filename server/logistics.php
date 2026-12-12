@@ -128,7 +128,11 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
         $record['shipments']=logisticsShipments($db,$lab,$record['id']);
+        if (!canManageClinic($user)) foreach ($record['shipments'] as $index=>$shipment) {
+            unset($record['shipments'][$index]['incident'],$record['shipments'][$index]['custody_revision']);
+        }
         if (canManageClinic($user)) {
+            $record['incidents']=shipmentIncidentHistory($db,$record);
             $record['courier_handoffs']=query($db,"SELECT m.step,m.marked_at,m.received_at,m.revision,u.name AS courier,
                 m.details->>'recipient' AS recipient,m.details->'shipment_ids' AS packages,
                 m.conflict IS NOT NULL AS disputed,m.closed_at
@@ -172,13 +176,16 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $values[] = $order['id'];
         $values[] = $order['id'];
     }
+    $incidents=canManageClinic($user)?'(SELECT count(*) FROM shipment_incidents x WHERE x.lab_id=r.lab_id
+        AND x.request_id=r.id AND x.closed_at IS NULL)':'0::bigint';
     return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
+        $incidents AS open_incidents,
         (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id AND NOT EXISTS(
             SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL))
             AS shipment_count FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
-        WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
+        WHERE r.lab_id=? $filter ORDER BY open_incidents DESC,visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
 }
 
 function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $replan=true,?string $pickupChannel=null): array {
@@ -324,6 +331,8 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
         checkShipmentCourier($db,$user,$current,$current['courier_id'],$current['courier']);
         if ($current['strict_handoff']) {
             $places=logisticsShipments($db,$lab,$current['id']);
+            requireValue(array_filter($places,static fn($s)=>$s['state']==='courier'&&!$s['incident'])||
+                !array_filter($places,static fn($s)=>$s['incident']),'Доступных к передаче мест нет. Сначала разберите инцидент.',409);
             requireValue($places && !array_diff(array_column($places,'state'),['courier','received'])
                 && in_array('courier',array_column($places,'state'),true),
                 'Сначала подтвердите погрузку всех мест в лаборатории.',409);

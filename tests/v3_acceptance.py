@@ -60,7 +60,11 @@ def run():
     verify("Г", cutover)
     f = setup()  # No credentials are loaded from or saved to the owner's demo.
     try:
-        verify("А", lambda: sample_route.exercise(f))
+        def logistics():
+            php("shipment_incidents")
+            sample_route.exercise(f)
+
+        verify("А", logistics)
 
         def production():
             mixed_shift.exercise(f)

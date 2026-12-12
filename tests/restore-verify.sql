@@ -15,6 +15,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 24550
         OR (SELECT count(*) FROM production_usage_corrections)<>2
+        OR (SELECT count(*) FROM shipment_incidents WHERE closed_at IS NULL)<>2
         OR (SELECT sum(cost) FROM dental_task_lots) IS DISTINCT FROM 7500
         OR (SELECT sum(remaining_cost) FROM stock_lots) IS DISTINCT FROM 22500
         OR EXISTS(SELECT 1 FROM materials m WHERE m.stock<>(SELECT COALESCE(sum(l.remaining),0)
@@ -37,6 +38,8 @@ SELECT jsonb_build_object(
     'labs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM labs t),
     'clinics',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinics t),
     'users',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM users t),
+    'shipments',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM logistics_shipments t),
+    'incidents',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM shipment_incidents t),
     'orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t),
     'trial_import_batches',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,number) FROM trial_import_batches t),
     'trial_archive_orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,batch_number,external_key) FROM trial_archive_orders t),
