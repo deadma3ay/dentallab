@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','operation-billing','workspace','journal','fittings','samples','logistics','stock','stock-lots','stock-audit',
+foreach (['core','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
 
@@ -191,6 +191,19 @@ try {
     $accept($card($raw)['intake']['version'],'self');
     $finishAll($raw);
     checked($count($raw)===1 && $read($raw)['accrual_revision']===6 && $card($raw)['balance']===450000,'portal policy');
+    $prior=$report();
+    $claim=warrantyReport($db,$owner,['order'=>$first,'reason'=>'QA','items'=>[['item_id'=>$one[0],'quantity'=>1]]]);
+    $child=warrantyDecision($db,$owner,['id'=>$claim['id'],'decision'=>'approved','responsibility'=>'lab',
+        'due_on'=>$day,'source'=>'digital','handover_mode'=>'self'])['order_id'];
+    $finishAll($child);
+    checked($card($child)['charged']===null && !$count($child),'no charge before warranty delivery');
+    $deliver($child,[(string)$tasks($child)[0]['item_id']]);
+    $free=$card($child);
+    checked($free['status']==='delivered' && $free['handed_count']===1 && $free['charged']===0 && $free['balance']===0
+        && $free['first_charged_on']===null && !$count($child),'warranty handoff shows zero without a financial event');
+    checked($report()['charged']===$prior['charged'] && $report()['closing']===$prior['closing']
+        && $card($first)['balance']===600000 && $pdf()===$hash,'warranty leaves original debt, PDF and totals intact');
+    echo "Warranty OK: issued free replacement, no charge, unchanged balance and original invoice.\n";
     echo "Also OK: closed period, rework and delivery, reduced set and intake after contract review.\n";
     echo "Accrual OK: 4 orders, 3 on QC and 1 on receipt, 36000 charged, 3000 paid, two partial acts, one period bill, frozen rule and PDF.\n";
 } finally { $db->rollBack(); }

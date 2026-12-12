@@ -495,7 +495,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
                 WHEN inp.term<>'' AND lower(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
             o.allow_partial_handoff,o.accrual_basis,o.accrual_revision,h.handed_on,h.first_handed_on,
-            charges.first_charged_on,charges.amount AS charged,$money AS balance,
+            charges.first_charged_on,
+            COALESCE(charges.amount,CASE WHEN o.warranty AND charges.handed_count>0 THEN 0 END) AS charged,
+            $money AS balance,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
             o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
