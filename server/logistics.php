@@ -2,6 +2,13 @@
 declare(strict_types=1);
 
 function logisticsNext(array $request): array {
+    if (!empty($request['fitting_id'])) {
+        return match ($request['status']) {
+            'new','failed'=>['scheduled'],'scheduled'=>['on_way'],
+            'on_way'=>[$request['kind']==='pickup'?'picked_up':'completed','failed'],
+            'picked_up'=>['completed'],default=>[],
+        };
+    }
     if (($request['order_status']??null)==='canceled'&&$request['kind']!=='return') {
         return match ($request['status']) {'picked_up'=>['completed'],'on_way'=>['canceled'],default=>[]};
     }
@@ -31,7 +38,8 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $params[]=$user['id'];
     }
     $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status,
-        COALESCE(r.kind='delivery' AND o.handover_mode='delivery',false) AS receipt_required
+        COALESCE(r.kind='delivery' AND (r.fitting_id IS NOT NULL OR o.handover_mode='delivery'),false) AS receipt_required,
+        (SELECT f.status FROM order_fittings f WHERE f.lab_id=r.lab_id AND f.id=r.fitting_id) AS fitting_status
         FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=? AND r.id=? $filter",
@@ -63,8 +71,11 @@ function recordLogisticsEvent(PDO $db,array $user,string $request,string $status
     $notice=in_array($status,['new','scheduled','picked_up','completed','failed','rescheduled'],true);
     $replan=in_array($status,['new','canceled','rescheduled','on_way','arrived','picked_up','completed','failed','routing_delay'],true);
     if ($notice||$replan) {
-        $visit=query($db,'SELECT clinic_id,visit_date,local_intake FROM logistics_requests WHERE lab_id=? AND id=?',[$lab,$request])->fetch();
+        $visit=query($db,'SELECT clinic_id,visit_date,local_intake,fitting_id,kind FROM logistics_requests WHERE lab_id=? AND id=?',[$lab,$request])->fetch();
         if ($visit['local_intake']) return;
+        // The fitting event already notifies the clinic and lab about the same change.
+        if ($visit['fitting_id']&&($status==='new'||$status==='completed'||
+            ($status==='rescheduled'&&$visit['kind']==='delivery'))) $notice=false;
         if ($notice) notify($db,$lab,'logistics_'.$status,'visit:'.$event,'logistics',$request,'both',$visit['clinic_id'],$user['id']);
         if ($replan) queueRouteReplan($db,$lab,$visit['visit_date'],$status);
     }
@@ -83,12 +94,19 @@ function visitWindow(array $data): array {
 function rescheduleVisit(PDO $db,array $user,array $data): array {
     owner($user);
     $current=logisticsRecord($db,$user,id($data['id']??null));
+    requireValue(!$current['fitting_id']||$current['kind']==='pickup','Перенесите примерку в карточке наряда.',409);
     requireValue(in_array($current['status'],['new','scheduled','failed'],true)&&
         ($current['order_status']!=='canceled'||$current['kind']==='return'),'Визит нельзя перенести в этом статусе.',409);
     [$date,$from,$to]=visitWindow($data);
     requireValue([$date,$from,$to]!==[$current['visit_date'],substr($current['window_from'],0,5),substr($current['window_to'],0,5)],
         'Выберите другое окно визита.');
     $note=text($data,'note','Причина переноса',350,true);
+    moveVisitWindow($db,$user,$current,[$date,$from,$to],$note);
+    return ['id'=>$current['id']];
+}
+
+function moveVisitWindow(PDO $db,array $user,array $current,array $window,string $note): void {
+    [$date,$from,$to]=$window;
     $state=$current['courier']!==''?'scheduled':'new';
     query($db,'UPDATE logistics_requests SET status=?,visit_date=?,window_from=?,window_to=?,arrived_at=NULL,route_delay_until=NULL,route_position=NULL,
         route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL
@@ -97,7 +115,6 @@ function rescheduleVisit(PDO $db,array $user,array $data): array {
         $current['visit_date'].' '.substr($current['window_from'],0,5).'–'.substr($current['window_to'],0,5).
         ' → '.$date.' '.$from.'–'.$to.' · '.$note);
     if ($date!==$current['visit_date']) queueRouteReplan($db,$user['lab_id'],$current['visit_date'],'rescheduled');
-    return ['id'=>$current['id']];
 }
 
 function logisticsRead(PDO $db, array $user, string $action, array $params): array {
@@ -243,6 +260,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     $request=id($data['id']??null);
     $current=logisticsRecord($db,$user,$request);
     if ($action==='logistics-shipment-dispatch') {
+        if ($current['fitting_id']) fittingDispatch($db,$user,$current);
         requireValue($current['strict_handoff'] && $current['kind']!=='pickup' && $current['status']==='scheduled'
             && ($current['order_status']!=='canceled'||$current['kind']==='return'),'Погрузка недоступна.',409);
         requireValue(($data['courier_id']??null)===$current['courier_id'] && ($data['courier']??null)===$current['courier'],
@@ -303,7 +321,10 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
     if ($status==='picked_up'&&!moveLogisticsShipments($db,$user,$current,'collect',$selected)) return $current['status'];
     if ($status==='completed') {
         $done=moveLogisticsShipments($db,$user,$current,$current['kind']==='pickup'?'accept':'deliver',$selected);
-        if ($current['receipt_required']??false) {
+        if (!empty($current['fitting_id'])) {
+            requireValue($done,'Подтвердите весь комплект примерки.',409);
+            fittingTripCompleted($db,$user,$current,$input);
+        } elseif ($current['receipt_required']??false) {
             requireValue(is_array($selected)&&count($selected)>0,'Отметьте фактически вручённые места.');
             $order=visibleOrder($db,$user,$current['order_id']);
             $mapped=query($db,'SELECT item_id::text FROM delivery_items WHERE lab_id=? AND request_id=? AND order_id=?
@@ -315,7 +336,7 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
         if (!$done) return $current['status'];
     }
     query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
-    if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
+    if (empty($current['fitting_id'])&&$current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
         $order=visibleOrder($db,$user,$current['order_id']);
         if ($current['position_delivery']) {
             advancePositionDelivery($db,$user,$order,$current,$status);

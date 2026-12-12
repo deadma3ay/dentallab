@@ -7,6 +7,9 @@ import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 
 const descriptions={
+  fitting_planned:'Назначена примерка',fitting_moved:'Примерка перенесена',fitting_canceled:'Примерка отменена',
+  fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
+  fitting_feedback:'Получен результат примерки',fitting_received:'Примерка завершена',
   order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',

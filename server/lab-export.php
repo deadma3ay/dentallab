@@ -5,6 +5,7 @@ const LAB_EXPORT_TABLES = [
     'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','catalog_items',
     'orders','order_items','order_events','order_pause_events','order_price_events','operations',
     'doctor_rates','order_handoffs','order_charges',
+    'order_fittings','fitting_items','fitting_events',
     'operation_timers','operation_time_corrections','production_tasks','production_quality_events','production_task_pauses','production_material_changes','production_reserve_requests','order_cost_entries',
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','invoice_cancellations','payments','payment_transfers','payment_refunds',
     'clinic_advances','clinic_advance_moves','order_payment_allocations','order_allocation_reversals','clinic_receipt_voids',

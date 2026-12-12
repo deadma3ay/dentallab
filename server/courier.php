@@ -32,7 +32,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.strict_handoff,r.clinic_id,r.route_latitude,r.route_longitude,
-        COALESCE(r.kind='delivery' AND o.handover_mode='delivery',false) AS receipt_required,
+        r.fitting_id,COALESCE(r.kind='delivery' AND (r.fitting_id IS NOT NULL OR o.handover_mode='delivery'),false) AS receipt_required,
         r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon,
         COALESCE(r.route_service_minutes,profile.service_minutes,10) AS service_minutes,

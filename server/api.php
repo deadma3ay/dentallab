@@ -11,6 +11,7 @@ require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/journal.php';
+require_once __DIR__.'/fittings.php';
 require __DIR__ . '/journal-draft.php';
 require __DIR__ . '/samples.php';
 require __DIR__ . '/logistics.php';

@@ -33,6 +33,16 @@ export function WorkOrderPaper({ snapshot, title }) {
             className={'border py-1 '+(cell.selected?'bg-foreground font-bold text-white [print-color-adjust:exact]':'')}>{cell.tooth}</td>)}</tr>)}</tbody>
         </table>
       </div>}
+      {snapshot.fittings?.length>0&&<div className="space-y-2 text-sm"><strong>Примерки</strong>
+        <Table aria-label="Примерки">
+          <TableHeader><TableRow><TableHead>Дата и время</TableHead><TableHead>Изделия и этап</TableHead>
+            <TableHead>Передача</TableHead><TableHead>Результат</TableHead></TableRow></TableHeader>
+          <TableBody>{snapshot.fittings.map((fit,index)=><TableRow key={index}>
+            <TableCell>{date(fit.day)}<br/>{fit.slot}</TableCell><TableCell className="whitespace-normal">{fit.contents}</TableCell>
+            <TableCell>{fit.handoff}</TableCell><TableCell>{fit.result}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </div>}
       <Table aria-label="Конструкции">
         <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead>
           <TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead className="text-right">Количество</TableHead>

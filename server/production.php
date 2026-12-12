@@ -176,6 +176,8 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $limit=$order?'':'LIMIT 250';
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.implant_system,i.material AS item_material,o.case_code,
+        ft.blocked AS fitting_blocked,ft.status AS fitting_status,ft.visit_date AS fitting_date,
+        ft.finish_by AT TIME ZONE 'Asia/Yekaterinburg' AS finish_by,
         o.production_paused_at IS NOT NULL AS order_paused,p.paused_at AS task_paused_at,p.history AS pauses,
         (SELECT journal_enabled FROM labs WHERE id=t.lab_id) AS can_pause_task,o.handover_mode IS NOT NULL AS journal_order,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN floor($elapsed)::bigint END AS elapsed_seconds,
@@ -193,12 +195,14 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             AND x.position<t.position AND x.finished_at IS NULL) AS prior_open
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN order_items i ON i.id=t.item_id
+        LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
         $pauseJoin
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         LEFT JOIN LATERAL (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,
             'status',r.status,'decision_note',r.decision_note) AS request FROM production_reserve_requests r
             WHERE r.lab_id=t.lab_id AND r.task_id=t.id ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) reserve ON true
-        WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position $limit",
+        WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,
+            least(o.due_on+time '23:59',ft.finish_by),o.number,t.item_id,t.position $limit",
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);
@@ -301,6 +305,7 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
     } else {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
     }
+    if ($order['handover_mode']) noOpenFitting($db,$scope,$itemScope[0]??null);
     if ($order['source']==='digital') requireReviewedCadForItems($db,$order,$itemScope);
     requireValue(!query($db,"SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=? $itemFilter
         AND i.input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) LIMIT 1",
@@ -388,6 +393,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireActiveProduction($order);
     requireValue(!$task['task_paused_at'],'Сначала возобновите задание.',409);
+    requireValue(!$task['fitting_blocked'],'Дождитесь завершения примерки и приёмки изделия.',409);
     requireValue(($data['material_revision']??0)===(int)$task['material_revision'],
         'План материала изменился. Обновите задание перед работой.',409);
     requireValue($task['samples_ready'],'Примите и проверьте все образцы для этого изделия.',409);

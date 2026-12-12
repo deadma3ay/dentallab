@@ -10,6 +10,7 @@ import { routeEta, RoutingInputs } from './routing-inputs'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
+const visitTitle=point=>point.fitting_id?(point.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[point.kind]
 const states={scheduled:'Запланирован',on_way:'В пути',picked_up:'Забрано · ожидает приёмки',
   completed:'Выполнен',failed:'Проблема на точке'}
 const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',delay:'Сообщить о задержке',problem:'Сообщить о проблеме'}
@@ -137,7 +138,7 @@ function PlannerRows({ plan,csrf,refresh }) {
           {stop.length>1&&<div><h3 className="font-medium">{index+1}. Совмещённый визит</h3><p className="text-sm">{stop[0].address}</p></div>}
           {stop.map(point=><div key={point.id} className="space-y-1">
             <a className="table-link font-medium" href={'#/logistics/'+point.id}>
-              {stop.length===1&&(index+1)+'. '}{point.clinic} · {kinds[point.kind]}</a>
+              {stop.length===1&&(index+1)+'. '}{point.clinic} · {visitTitle(point)}</a>
             {stop.length===1&&<p className="text-sm">{point.address}</p>}
             <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.contact} · {pointStatus(point)}</p>
             {point.last_event_at&&<p className="text-xs text-muted-foreground">Последняя отметка {date(point.last_event_at,true)}</p>}
@@ -296,7 +297,7 @@ function CourierStopList({ points,disabled,submit,readOnly=false }) {
 function CourierStop({ stop,index,disabled,submit,readOnly }) {
   const first=stop[0]
   if (stop.length===1) return <Card className="shadow-none">
-    <CardHeader><CardTitle>{index+1}. {kinds[first.kind]} · {first.clinic}</CardTitle></CardHeader>
+    <CardHeader><CardTitle>{index+1}. {visitTitle(first)} · {first.clinic}</CardTitle></CardHeader>
     <CardContent><CourierPoint point={first} disabled={disabled} submit={submit} readOnly={readOnly} /></CardContent>
   </Card>
   const mark=!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions.includes(step))]).find(([,point])=>point)
@@ -315,8 +316,8 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
           id:mark[1].id,step:mark[0],route_stop_id:first.route_stop_id,
         })}>{steps[mark[0]]}</Button>}
       </div>
-      {stop.map(point=><section key={point.id} className="space-y-2 rounded-lg border p-3" aria-label={kinds[point.kind]}>
-        <h3 className="font-medium">{kinds[point.kind]}{point.order_number?' · заказ № '+point.order_number:''}</h3>
+      {stop.map(point=><section key={point.id} className="space-y-2 rounded-lg border p-3" aria-label={visitTitle(point)}>
+        <h3 className="font-medium">{visitTitle(point)}{point.order_number?' · заказ № '+point.order_number:''}</h3>
         <CourierPoint point={point} disabled={disabled} submit={submit} readOnly={readOnly} grouped />
       </section>)}
     </CardContent>

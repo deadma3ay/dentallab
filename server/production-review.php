@@ -57,7 +57,7 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
         $item['review_source']=$sources[$item['id']];
         $item['review_version']=qualityVersion($last['id'],$item['review_source']);
         $item['review_repeat']=$last['rework_of']!==null;
-        if ($last['locked']||$item['canceled_at']||!$last['finished_at']) continue;
+        if ($last['locked']||!empty($item['fitting_id'])||$item['canceled_at']||!$last['finished_at']) continue;
         $item['review_steps']=[];
         foreach ($all as $step) {
             if ($step['rework_of']!==null||!$step['finished_at']) continue;
@@ -95,6 +95,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     $reason=text($data,'reason','Причина доработки',500,true);
     $item=$data['item_id']??null;
     requireValue((is_string($item)||is_int($item))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$item)===1,'Выберите изделие.');
+    noOpenFitting($db,$scope,(string)$item);
     $step=query($db,"SELECT t.*,i.quality_checked_at,i.quality_checked_by,
         (SELECT id FROM production_tasks last WHERE last.lab_id=t.lab_id AND last.order_id=t.order_id
             AND last.item_id=t.item_id ORDER BY last.position DESC LIMIT 1) AS latest,

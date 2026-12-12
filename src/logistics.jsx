@@ -17,6 +17,7 @@ import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
+const visitTitle=row=>row.fitting_id?(row.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[row.kind]
 const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
   completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку',
   routing_delay:'Сообщил о задержке'}
@@ -84,7 +85,7 @@ export function Logistics({ user, params, csrf, inline=false }) {
         <TableBody>{rows.map(row=>{
           const href = '#/logistics/'+row.id
           return <TableRow key={row.id}><TableCell>
-            <a className="table-link" href={href}>{[row.local_intake?'Приём в лаборатории':kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
+            <a className="table-link" href={href}>{[row.local_intake?'Приём в лаборатории':visitTitle(row),row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
             <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}
               {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
@@ -183,7 +184,7 @@ export function LogisticsItem({ id, csrf, user }) {
     const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
     const available=row.kind==='pickup'&&!row.order_id&&!row.local_intake&&!row.already_linked&&!['failed','canceled'].includes(row.status)&&
       row.shipments.length>(row.linked_samples?.length||0)
-    const loading=user.role==='owner'&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
+    const loading=user.role==='owner'&&(!row.fitting_id||row.fitting_status==='packed')&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
       (row.order_status!=='canceled'||row.kind==='return')&&collecting.length>0
     const choices=action==='completed'?held:action==='picked_up'?collecting:[]
     const select=choices.length>0&&(row.shipments.length>1||row.receipt_required)
@@ -192,10 +193,11 @@ export function LogisticsItem({ id, csrf, user }) {
     const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
       (['failed','canceled','scheduled'].includes(row.status)||(row.status==='on_way'&&row.order_status==='canceled'))
     return <>
-    <Heading title={row.local_intake?'Приём в лаборатории':kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
+    <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
+      {row.fitting_id&&<Button asChild variant="outline"><a href={'#/orders/'+row.order_id}>К примерке</a></Button>}
       <Badge variant="outline">{states[row.status]}</Badge>
       {row.status!=='canceled'&&(user.journal||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({
-        code:placeTag(s.id), title:kinds[row.kind]+' · место '+s.number,
+        code:placeTag(s.id), title:visitTitle(row)+' · место '+s.number,
         subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
       }))} />}
       {available&&user.journal&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
@@ -232,6 +234,7 @@ export function LogisticsItem({ id, csrf, user }) {
           <ShipmentChoices items={collecting} />
           <Button className="w-fit" type="submit" disabled={mutation.pending}>Передать курьеру</Button>
         </form>}
+        {row.fitting_status==='planned'&&<p className="text-sm text-muted-foreground">Перед погрузкой подтвердите промежуточный контроль в карточке примерки.</p>}
         {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()
           const form=new FormData(event.currentTarget)
@@ -262,7 +265,7 @@ export function LogisticsItem({ id, csrf, user }) {
           </Button>
           {!row.next.length&&<Problem>{mutation.error}</Problem>}
         </form>}
-        {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&(row.order_status!=='canceled'||row.kind==='return')&&
+        {user.role==='owner'&&(!row.fitting_id||row.kind==='pickup')&&['new','scheduled','failed'].includes(row.status)&&(row.order_status!=='canceled'||row.kind==='return')&&
           <RescheduleForm row={row} csrf={csrf} refresh={result.refresh} />}
         {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&
           <VisitRoutingInputs row={row} csrf={csrf} refresh={result.refresh} />}

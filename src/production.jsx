@@ -18,6 +18,7 @@ const deficit = task => Number(task.required_quantity)-Number(task.reserved_quan
 const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
 
 function taskBlocker(task) {
+  if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
   if (task.order_paused) return 'Заказ на паузе'
   if (task.task_paused_at) return 'Задание на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
@@ -176,7 +177,9 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               <small className="block text-muted-foreground">{task.case_code}</small>
               <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
-            <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
+            <TableCell>{task.finish_by?date(task.finish_by,true):date(task.due_on)}
+              {task.finish_by&&<small className="block">К примерке · сдача {date(task.due_on)}</small>}
+              {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               <ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />
@@ -298,7 +301,7 @@ function TaskWork({ task,pending,run }) {
     {timer}<Button type="button" variant="outline" disabled={pending}
       onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
   </div>
-  if (task.finished_at||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
+  if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
     if (usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,material_revision:Number(task.material_revision)})
@@ -438,7 +441,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
           <div>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
             <ReviewDetails item={item} order={order} csrf={csrf} refresh={refresh} /></div>
-          {item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending||Boolean(order.production_paused_at)}
+          {item.fitting_id?<span className="text-sm text-muted-foreground">Ожидает завершения примерки</span>:
+            item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending||Boolean(order.production_paused_at)}
             onClick={()=>send('production-quality',{checked:true,item_id:String(item.id),...reviewProof([item])})}>Подтвердить качество</Button>:
             <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':item.production_state==='unplanned'?'Нужен план':'Операции не завершены'}</span>}
         </li>)}

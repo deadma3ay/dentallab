@@ -205,6 +205,13 @@ function workOrderPdfSource(array $document): array {
         <h2>Конструкции</h2><table><thead><tr><th style="width:35%">Наименование</th><th style="width:12%">Зубы FDI</th>
         <th style="width:21%">Материал</th><th style="width:15%">Оттенок</th><th style="width:17%">Количество</th>
         </tr></thead><tbody>'.$items.'</tbody></table>';
+    if (!empty($snapshot['fittings'])) {
+        $html.='<h2>Примерки</h2><table><thead><tr><th style="width:23%">Дата и время</th><th style="width:40%">Изделия и этап</th>
+            <th style="width:17%">Передача</th><th style="width:20%">Результат</th></tr></thead><tbody>';
+        foreach ($snapshot['fittings'] as $fit) $html.=$lines([(new DateTimeImmutable($fit['day']))->format('d.m.Y').' '.$fit['slot'],
+            $fit['contents'],$fit['handoff'],$fit['result']]);
+        $html.='</tbody></table>';
+    }
     if ($operations!=='') $html.='<h2>Операции</h2><table><thead><tr><th style="width:64%">Операция</th>
         <th style="width:18%">План</th><th style="width:18%">Факт</th></tr></thead><tbody>'.$operations.'</tbody></table>';
     $suffix=$revision!==''?'-rev-'.$document['revision']:'';

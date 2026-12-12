@@ -22,6 +22,17 @@ function workOrderPreview(PDO $db,array $order): array {
         'operations'=>$operations,
     ];
     if ($order['handover_mode']&&preg_match('/^DL-[A-F0-9]{12}$/D',$order['case_code'])) {
+        $schedule=query($db,"SELECT f.visit_date AS day,left(f.window_from::text,5)||'–'||left(f.window_to::text,5) AS slot,
+            CASE f.mode WHEN 'digital' THEN 'Цифровая' WHEN 'delivery' THEN 'Курьер' ELSE 'Самовывоз' END AS handoff,
+            string_agg(concat_ws(' · ',i.name,NULLIF(i.teeth,''),t.name),', ' ORDER BY i.id) AS contents,
+            CASE f.status WHEN 'planned' THEN 'Запланирована' WHEN 'packed' THEN 'Упаковано'
+                WHEN 'doctor' THEN 'У врача' WHEN 'returning' THEN 'Ждём возврата'
+                WHEN 'completed' THEN CASE f.decision WHEN 'adjust' THEN 'Корректировка' ELSE 'Подходит' END END AS result
+            FROM order_fittings f JOIN fitting_items a ON a.lab_id=f.lab_id AND a.fitting_id=f.id
+            JOIN order_items i ON i.id=a.item_id JOIN production_tasks t ON t.id=a.checkpoint
+            WHERE f.lab_id=? AND f.order_id=? AND f.status<>'canceled'
+            GROUP BY f.id ORDER BY f.visit_date,f.window_from,f.id",$scope)->fetchAll();
+        if ($schedule) $snapshot['fittings']=$schedule;
         $kinds=array_unique(array_filter(array_column($snapshot['items'],'input_kind')));
         if ($kinds) $snapshot['source']=count($kinds)>1||in_array('both',$kinds,true)?'mixed':reset($kinds);
         $snapshot['tag']=$order['case_code'];

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, MessageSquare, Pause, Play, Plus, RefreshCw, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -90,6 +91,9 @@ export function Order({ id, params, user, csrf }) {
         {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
+        {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
+          <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
+        </div>}
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
           {[['Клиника',order.clinic],...(order.branch?[['Филиал',order.branch.name+' · '+order.branch.address]]:[]),
             ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],['Код случая',order.case_code || '—'],
@@ -111,7 +115,7 @@ export function Order({ id, params, user, csrf }) {
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
-            {order.planned_production&&<TableCell>{positionState[item.production_state]}</TableCell>}
+            {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
             <TableCell className="text-right">{item.canceled_at?'Не начислено':rub(item.quantity * item.unit_price)}
               {priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
             </TableCell>

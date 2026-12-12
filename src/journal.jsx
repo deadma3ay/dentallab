@@ -15,6 +15,7 @@ import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
+import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
 import { ReviewDetails, reviewProof } from './quality-review'
 import { ReceiptForm } from './receipt-allocation'
@@ -133,8 +134,18 @@ function Amount({row}) {
       row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
 }
 
+function ControlDate({row}) {
+  const next=row.fitting_date&&row.fitting_date<=row.due_on
+  return <span className={row.active&&row.control_date<row.today?'text-destructive':''}>
+    {date(row.control_date||row.due_on)}{next&&' · '+row.fitting_time}
+    {row.handover_mode&&<span className={muted}>{next?'Примерка':'Сдача'}{row.fitting_conflict?' · проверить сроки':''}</span>}
+  </span>
+}
+
 function Stage({row}) {
-  const label=row.awaiting_receipt?'Слепок у курьера':row.need_return?'Ждёт возврата':
+  const label=row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
+    row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
+    row.awaiting_receipt?'Слепок у курьера':row.need_return?'Ждёт возврата':
     row.canceled_count>0?'Сдано '+row.handed_count+' · отменено '+row.canceled_count:
     row.active&&row.unassigned_samples?'Связать с забором':
     row.active&&row.awaiting_review?'Проверить слепок':row.active&&row.rejected_sample?'Нужна замена':
@@ -158,7 +169,7 @@ function JournalList({rows}) {
             <span className={muted}>{row.doctor}</span>
             {row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal">{description(row)}</TableCell>
-          <TableCell className={row.active&&row.due_on<row.today?'text-destructive':''}>{date(row.due_on)}</TableCell>
+          <TableCell><ControlDate row={row}/></TableCell>
           <TableCell><Stage row={row} /></TableCell>
           <TableCell><Amount row={row} /></TableCell>
           <TableCell><Button asChild variant="outline" size="sm"><a href={link(row.id)}>{row.next_action}</a></Button></TableCell>
@@ -170,7 +181,7 @@ function JournalList({rows}) {
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
-        <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} /></div><span>{date(row.due_on)}</span></div>
+        <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} /></div><ControlDate row={row}/></div>
         <div className="flex flex-wrap items-center justify-between gap-2"><div><Amount row={row} /></div>
           <span className="font-semibold text-primary">{row.next_action} →</span></div>
       </a>
@@ -207,7 +218,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</>}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
-          order.status==='canceled'?'Отменено':item.quality_checked_at?'Контроль пройден':
+          order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
@@ -232,6 +243,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
       })}
+      {order.handover_mode&&order.planned_production&&<Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/>}
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
@@ -300,6 +312,7 @@ function NextAction({row,csrf,refresh}) {
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (row.command==='fitting') return null
   if (row.command==='payment') return <div className="panel p-4">
     <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} />
   </div>

@@ -25,6 +25,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));
     if ($action==='trial-import') return trialInfo($db,$user,$params);
     if (str_starts_with($action,'journal')) return journalRead($db,$user,$action,$params);
     if ($action==='subscription') return readSubscription($db,$user);
@@ -108,7 +109,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at FROM order_items
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+            (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
+            FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
@@ -530,6 +533,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (str_starts_with($action,'fitting-')) return fittingWrite($db,$user,$action,$data);
     if (str_starts_with($action,'trial-')) return trialAction($db,$user,$action,$data);
     if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
@@ -644,6 +648,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             'Этот переход доступен ответственному за этап.',403);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         if ($next!=='canceled') requireActiveProduction($order);
+        elseif ($order['handover_mode']) noOpenFitting($db,[$lab,$order['id']]);
         if ($next==='canceled'&&$order['planned_production']) requireValue(!array_intersect(
             array_column(orderPositionDelivery($db,$order),'delivery_status'),['on_way','completed','failed']),
             'Часть заказа уже передана в доставку. Сначала разберите связанные визиты.',409);

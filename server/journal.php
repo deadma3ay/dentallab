@@ -295,6 +295,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     owner($user);
     $order=visibleOrder($db,$user,$data['id']??null);
     $scope=[$user['lab_id'],$order['id']];
+    noOpenFitting($db,$scope);
     requireValue($order['handover_mode']&&$order['allow_partial_handoff']&&
         in_array($order['status'],['production','quality','ready','transferred'],true),
         'Для этого наряда отмена остатка недоступна.',409);
@@ -385,7 +386,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $offset=($page-1)*30;
     $where=match ($filter) {
         'open'=>'active OR attention'.($finance?' OR balance>0':''),
-        'today'=>'due_on=today OR handed_on=today OR visit_today',
+        'today'=>'due_on=today OR fitting_date=today OR handed_on=today OR visit_today',
         'attention'=>'attention',
         'debt'=>$finance?'balance>0':throw new RequestError('Нет доступа к расчётам.',403),
         'all'=>'true',
@@ -413,6 +414,8 @@ function journalRows(PDO $db,array $user,array $params): array {
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
         SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
             o.due_on,o.handover_mode,o.warranty,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
+            fit.visit_date AS fitting_date,left(fit.window_from::text,5) AS fitting_time,fit.status AS fitting_status,
+            fit.conflict AS fitting_conflict,fit.can_pack AS fitting_ready,least(o.due_on,fit.visit_date) AS control_date,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
@@ -433,6 +436,11 @@ function journalRows(PDO $db,array $user,array $params): array {
                 ELSE NOT EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                     AND l.kind='pickup' AND l.status='completed') END ELSE false END AS missing_source
         FROM orders o CROSS JOIN input inp JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+        LEFT JOIN LATERAL (SELECT f.visit_date,f.window_from,f.status,f.conflict,
+            NOT EXISTS(SELECT 1 FROM fitting_items fi JOIN production_tasks t ON t.id=fi.checkpoint
+                WHERE fi.lab_id=f.lab_id AND fi.fitting_id=f.id AND t.finished_at IS NULL) AS can_pack
+            FROM order_fittings f WHERE f.lab_id=o.lab_id AND f.order_id=o.id AND f.status NOT IN ('completed','canceled')
+            ORDER BY f.visit_date,f.window_from,f.id LIMIT 1) fit ON true
         LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on
             FROM order_handoffs WHERE lab_id=o.lab_id AND order_id=o.id) h ON true
         LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_handoff_items
@@ -461,7 +469,8 @@ function journalRows(PDO $db,array $user,array $params): array {
             bool_or(input_kind IN ('physical','both')) AS has_samples,
             bool_or(input_kind IN ('physical','both') AND canceled_at IS NULL AND
                 NOT dental_samples_ready(oi.lab_id,oi.order_id,oi.id)) AS missing_sample,
-            bool_or(quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
+            bool_or(quality_checked_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f
+                WHERE f.lab_id=oi.lab_id AND f.item_id=oi.id) AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=oi.lab_id AND t.order_id=oi.order_id AND t.item_id=oi.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL))) AS pending_quality
             FROM order_items oi WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
@@ -473,14 +482,15 @@ function journalRows(PDO $db,array $user,array $params): array {
             OR strpos(lower(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
-        SELECT *,need_return OR awaiting_receipt OR active AND (due_on<today OR status IN ('new','waiting','quality','ready')
+        SELECT *,need_return OR awaiting_receipt OR active AND (control_date<today OR status IN ('new','waiting','quality','ready')
+            OR COALESCE(fitting_conflict OR fitting_ready,false)
             OR paused OR missing_source OR missing_sample
             OR (allow_partial_handoff AND (checked_count>handed_count OR pending_quality))
             OR COALESCE(shortage,false) OR COALESCE(unassigned,false)) AS attention FROM base
     ), found AS (SELECT * FROM flagged WHERE $where),
-    page AS (SELECT * FROM found ORDER BY exact DESC,attention DESC,active DESC,due_on,number DESC LIMIT 30 OFFSET $offset)
+    page AS (SELECT * FROM found ORDER BY exact DESC,attention DESC,active DESC,control_date,number DESC LIMIT 30 OFFSET $offset)
     SELECT count(*) AS count,COALESCE(sum(GREATEST(balance,0)),0) AS debt,
-        (SELECT jsonb_agg(to_jsonb(p) ORDER BY exact DESC,attention DESC,active DESC,due_on,number DESC) FROM page p) AS rows FROM found",
+        (SELECT jsonb_agg(to_jsonb(p) ORDER BY exact DESC,attention DESC,active DESC,control_date,number DESC) FROM page p) AS rows FROM found",
         $args)->fetch();
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     foreach ($rows as &$row) {
@@ -497,7 +507,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b
                 WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,
             COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at,c.handoff_id,i.canceled_at,i.cancel_reason,
-            quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
+            (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id) AS fitting_id,
+            quality_checked_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id)
+            AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
@@ -548,6 +560,12 @@ function journalAction(array $row,bool $owner): array {
         $row['missing_source']=>!$owner?$responsible:($row['has_files']?['files','Проверить файлы','Владелец']:
             ['source','Проверить исходник','Владелец']),
         $row['missing_sample']=>['samples','Проверить забор','Диспетчер'],
+        !empty($row['fitting_status'])&&($row['fitting_ready']||$row['status']==='quality')=>match($row['fitting_status']) {
+            'doctor'=>['fitting','Ответ врача','Врач'],
+            'returning'=>['fitting','Проверить возврат','Лаборатория'],
+            'packed'=>['fitting','Передать на примерку','Администратор'],
+            default=>['fitting','Проверить к примерке','Владелец'],
+        },
         $row['status']==='quality'=>$owner?['quality','Проверить качество','Владелец']:$responsible,
         $row['shortage']=>['open','Открыть','Дефицит · склад'],
         $row['unassigned']=>$owner?['assign','Назначить техника','Владелец']:$responsible,

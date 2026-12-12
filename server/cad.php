@@ -77,7 +77,8 @@ function pinTaskDigitalSource(PDO $db,array $order,array $task): void {
 function cadReviewPositions(PDO $db,array $order): array {
     return query($db,'SELECT i.id::text AS id,i.name,i.teeth,i.quality_checked_at,
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
-            AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM order_handoff_items c
+            AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id
+            AND f.order_id=i.order_id AND f.item_id=i.id AND f.status<>\'planned\') OR EXISTS(SELECT 1 FROM order_handoff_items c
             WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) AS assigned_delivery
         FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.input_kind IS DISTINCT FROM \'physical\'
         ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
@@ -86,7 +87,7 @@ function cadReviewPositions(PDO $db,array $order): array {
 function cadAffectedItems(array $positions,mixed $selected,bool $required): array {
     $editable=array_column(array_filter($positions,static fn(array $item): bool=>!$item['assigned_delivery']),'id');
     if ($editable===[]&&$positions!==[])
-        throw new RequestError('Позиции уже включены в доставку. Переданные работы меняются через переделку.',409);
+        throw new RequestError('Позиции уже включены в доставку или переданы на примерку. Проверьте статус выдачи и возврата.',409);
     if (!$required) return $editable;
     requireValue(is_array($selected)&&array_is_list($selected)&&count($selected)>0&&count($selected)<=count($positions),
         'Укажите позиции, которых касается новая версия.');
