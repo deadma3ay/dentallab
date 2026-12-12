@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+const SUPPLIER_INVOICE_MAX_BYTES = 4194304;
+const SUPPLIER_INVOICE_REQUEST_BYTES = 5630000;
+
 function procurementRead(PDO $db,array $user,string $action,array $params): array {
     supplyAccess($user,'purchaser','storekeeper');
     $lab=$user['lab_id'];
@@ -58,6 +61,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         }
     }
     if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts']));
+    $batch['invoice_file']=query($db,'SELECT original_name,created_at FROM supplier_invoice_files
+        WHERE lab_id=? AND batch_id=?',[$lab,$batch['id']])->fetch()?:null;
     if ($batch['status']==='short_closed') {
         $batch['settlement']=query($db,'SELECT s.method,s.amount,s.settled_on,s.reference,s.note,s.created_at,u.name AS author
             FROM purchase_short_settlements s JOIN users u ON u.lab_id=s.lab_id AND u.id=s.author_id
@@ -67,6 +72,37 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     $batch['discrepancy']=purchaseDiscrepancy($batch,$batch['items']);
     $batch['mail_ready']=purchaseMailSender()!==null;
     return $batch;
+}
+
+function attachSupplierInvoice(PDO $db,array $user,string $batch,mixed $file): void {
+    requireValue(is_array($file),'Выберите PDF счёта.');
+    $encoded=$file['base64']??null;
+    requireValue(is_string($encoded),'Выберите PDF счёта.');
+    requireValue(strlen($encoded)<=4*intdiv(SUPPLIER_INVOICE_MAX_BYTES+2,3),'Максимальный размер PDF — 4 МБ.',413);
+    $pdf=base64_decode($encoded,true);
+    requireValue(is_string($pdf)&&str_starts_with($pdf,'%PDF-')
+        && str_ends_with(rtrim($pdf,"\x00\x09\x0A\x0C\x0D\x20"),'%%EOF'),'Приложите исходный файл PDF.',415);
+    requireValue(strlen($pdf)<=SUPPLIER_INVOICE_MAX_BYTES,'Максимальный размер PDF — 4 МБ.',413);
+    $name=text($file,'name','Имя PDF',160,true);
+    $added=query($db,"INSERT INTO supplier_invoice_files(lab_id,batch_id,original_name,contents,author_id)
+        VALUES (?,?,?,decode(?,'base64'),?) ON CONFLICT(lab_id,batch_id) DO NOTHING RETURNING batch_id",
+        [$user['lab_id'],$batch,$name,base64_encode($pdf),$user['id']])->fetchColumn();
+    requireValue(is_string($added),'К этому счёту уже приложен оригинал.',409);
+}
+
+function downloadSupplierInvoice(PDO $db,array $user,array $params): never {
+    supplyAccess($user,'purchaser');
+    $file=query($db,"SELECT b.number,b.invoice_date,encode(f.contents,'base64') AS contents
+        FROM supplier_invoice_files f JOIN purchase_batches b ON b.lab_id=f.lab_id AND b.id=f.batch_id
+        WHERE f.lab_id=? AND f.batch_id=?",[$user['lab_id'],id($params['id']??null)])->fetch();
+    requireValue((bool)$file,'Оригинал счёта не найден.',404);
+    $pdf=base64_decode($file['contents'],true);
+    header('Content-Type: application/pdf');
+    header("Content-Security-Policy: sandbox; default-src 'none'");
+    header('Content-Disposition: attachment; filename="dental-supplier-invoice-'.$file['number'].'-'.$file['invoice_date'].'.pdf"');
+    header('Content-Length: '.strlen($pdf));
+    echo $pdf;
+    exit;
 }
 
 function procurementSupplier(PDO $db,string $lab,string $id): array {
@@ -274,6 +310,10 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         query($db,"UPDATE purchase_batches SET status='invoiced',invoice_number=?,invoice_date=?,invoice_amount=?,invoice_source=?
             WHERE lab_id=? AND id=?",[text($data,'invoice_number','Номер входящего счёта',80,true),$date,money($data['invoice_amount']??null),
                 text($data,'invoice_source','Источник счёта',240),$lab,$id]);
+        if (isset($data['attachment'])) attachSupplierInvoice($db,$user,$id,$data['attachment']);
+    } elseif ($action==='supplier-invoice-attachment') {
+        requireValue($batch['invoice_date']!==null,'Сначала зарегистрируйте входящий счёт.',409);
+        attachSupplierInvoice($db,$user,$id,$data['attachment']??null);
     } elseif ($action==='purchase-paid') {
         requireValue($batch['status']==='invoiced','Внесите входящий счёт до отметки оплаты.',409);
         $date=optionalDate($data,'paid_on','Дата оплаты');

@@ -399,7 +399,8 @@ def main():
     with owner.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="purchase-pdf",id=batch)),timeout=15) as result:
         assert result.headers["Content-Type"]=="application/pdf" and result.headers["Cache-Control"]=="no-store"
         assert re.search(r'dental-purchase-\d+-\d{4}-\d{2}-\d{2}\.pdf',result.headers["Content-Disposition"])
-        assert result.read().startswith(b"%PDF-")
+        purchase_pdf=result.read()
+        assert purchase_pdf.startswith(b"%PDF-")
     prepared = owner.request("purchase-batch", id=batch)
     assert prepared["status"] == "prepared" and "SYN-04" in prepared["message"]
     check_money(prepared["amount"], 6200)
@@ -407,8 +408,22 @@ def main():
     receive = dict(id=batch, checked=True, quantities={line:"1.25"},lots={line:dict(lot="Поставка A",expires_on="2030-07-01")})
     owner.request("purchase-check", receive, expect=409)
     owner.request("purchase-sent", dict(id=batch))
-    owner.request("supplier-invoice", dict(id=batch, invoice_number="TEST-4", invoice_date="2026-12-01",
-                  invoice_amount="62.00", invoice_source="Тестовый счёт"))
+    supplier_invoice=dict(id=batch,invoice_number="TEST-4",invoice_date="2026-12-01",invoice_amount="62.00",
+                          invoice_source="Тестовый счёт")
+    attachment=dict(name="Счёт TEST-4.pdf",base64=base64.b64encode(purchase_pdf).decode("ascii"))
+    owner.request("supplier-invoice",dict(supplier_invoice,attachment=dict(attachment,base64="YWJj")),expect=415)
+    assert owner.request("purchase-batch",id=batch)["status"]=="sent"
+    invoice_key=str(uuid.uuid4())
+    owner.request("supplier-invoice",dict(supplier_invoice,attachment=attachment),key=invoice_key)
+    owner.request("supplier-invoice",dict(supplier_invoice,attachment=attachment),key=invoice_key)
+    assert owner.request("purchase-batch",id=batch)["invoice_file"]["original_name"]==attachment["name"]
+    clinic_user.request("supplier-invoice-pdf",id=batch,expect=403)
+    other.request("supplier-invoice-pdf",id=batch,expect=404)
+    owner.request("supplier-invoice-attachment",dict(id=batch,attachment=attachment),expect=409)
+    with owner.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="supplier-invoice-pdf",id=batch)),timeout=15) as result:
+        assert result.headers["Content-Type"]=="application/pdf" and result.headers["Cache-Control"]=="no-store"
+        assert re.search(r'dental-supplier-invoice-\d+-2026-12-01\.pdf',result.headers["Content-Disposition"])
+        assert result.read()==purchase_pdf
     owner.request("purchase-paid", dict(id=batch, paid_on="2026-12-02", payment_reference="TEST-4"))
     owner.request("purchase-check", dict(receive, checked=False), expect=422)
     owner.request("purchase-check", receive)

@@ -52,6 +52,7 @@ try {
         $limit=match($action) {
             'message','clinic-chat-send'=>3020000,
             'warranty-photo-add'=>1010000,
+            'supplier-invoice','supplier-invoice-attachment'=>SUPPLIER_INVOICE_REQUEST_BYTES,
             default=>65536,
         };
         $raw = file_get_contents('php://input',false,null,0,$limit+1);
@@ -104,6 +105,7 @@ try {
             'Бухгалтеру доступны счета, оплаты и сверка.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
+        if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
         if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
         if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);

@@ -155,10 +155,38 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
   const result=useQuery('purchase-batch',{id})
   const mutation=useMutation(csrf)
   const [copied,setCopied]=useState('')
+  const [reading,setReading]=useState(false)
   const receiving=role==='storekeeper'
   function submit(action,event,extra={}) {
     event.preventDefault()
     mutation.send(action,{id,...fields(event.currentTarget),...extra},result.refresh)
+  }
+  async function submitInvoice(action,event) {
+    event.preventDefault()
+    if (reading||mutation.pending) return
+    const { invoice_pdf:file,...data }=fields(event.currentTarget)
+    if (!file?.name) {
+      await mutation.send(action,{id,...data},result.refresh)
+      return
+    }
+    if (file.size>4*1024*1024) {
+      mutation.setError('Максимальный размер PDF — 4 МБ.')
+      return
+    }
+    setReading(true)
+    try {
+      const base64=await new Promise((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve(reader.result.split(',')[1])
+        reader.onerror=reject
+        reader.readAsDataURL(file)
+      })
+      await mutation.send(action,{id,...data,attachment:{name:file.name,base64}},result.refresh)
+    } catch {
+      mutation.setError('Не удалось прочитать PDF. Выберите файл ещё раз.')
+    } finally {
+      setReading(false)
+    }
   }
   async function copy(letter,key) {
     try { await navigator.clipboard.writeText(letter.subject+'\n\n'+letter.body);setCopied(key) }
@@ -223,16 +251,25 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         <CardContent className="space-y-2 text-sm"><p>Счёт № {batch.invoice_number} от {date(batch.invoice_date)} · {rub(batch.invoice_amount)}</p>
           {batch.invoice_source&&<p>Источник · {batch.invoice_source}</p>}
           {batch.paid_on&&<p>Оплата {date(batch.paid_on)} · {batch.payment_reference}</p>}
+          {batch.invoice_file?<div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" asChild><a href={'/api.php?action=supplier-invoice-pdf&id='+encodeURIComponent(id)}>
+              <Download />Скачать оригинал PDF</a></Button>
+            <span className="min-w-0 break-all text-muted-foreground">{batch.invoice_file.original_name}</span>
+          </div>:<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submitInvoice('supplier-invoice-attachment',event)}>
+            <Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" required />
+            <Button type="submit" variant="outline" disabled={reading||mutation.pending}>Приложить PDF</Button>
+          </form>}
         </CardContent></Card>}
       {batch.status==='sent'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать входящий счёт</CardTitle></CardHeader>
-        <CardContent><form className="space-y-4" onSubmit={event=>submit('supplier-invoice',event)}>
+        <CardContent><form className="space-y-4" onSubmit={event=>submitInvoice('supplier-invoice',event)}>
           <div className="form-grid">
             <Field label="Номер входящего счёта" name="invoice_number" required maxLength={80} />
             <Field label="Дата счёта" name="invoice_date" type="date" required />
             <Field label="Сумма счёта, ₽" name="invoice_amount" required inputMode="decimal" defaultValue={(batch.amount/100).toFixed(2)} />
             <Field label="Источник счёта" name="invoice_source" placeholder="Например, письмо поставщика от 12.12" maxLength={240} />
           </div>
-          <Button type="submit" disabled={mutation.pending}>Сохранить входящий счёт</Button>
+          <Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" />
+          <Button type="submit" disabled={reading||mutation.pending}>Сохранить входящий счёт</Button>
         </form></CardContent></Card>}
       {role==='owner'&&batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>submit('purchase-paid',event)}>

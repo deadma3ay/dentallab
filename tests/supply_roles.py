@@ -1,3 +1,4 @@
+import base64
 import json
 import urllib.parse
 import uuid
@@ -61,7 +62,8 @@ def main():
     receiver.request("purchase-pdf",id=batch,expect=403)
     url=ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="purchase-pdf",id=batch))
     with purchaser.http.open(url,timeout=20) as response:
-        assert response.headers["Content-Type"]=="application/pdf" and response.read().startswith(b"%PDF-")
+        purchase_pdf=response.read()
+        assert response.headers["Content-Type"]=="application/pdf" and purchase_pdf.startswith(b"%PDF-")
     purchaser.request("purchase-sent",dict(id=batch))
     purchaser.request("supplier-invoice",dict(id=batch,invoice_number=suffix,invoice_date="2026-12-01",invoice_amount="84"))
     pay=dict(id=batch,paid_on="2026-12-02",payment_reference=suffix)
@@ -70,7 +72,14 @@ def main():
     owner.request("purchase-paid",pay)
     assert has_notification(receiver,"purchase_paid",batch)
     current=receiver.request("purchase-batch",id=batch)
-    assert not {"invoice_amount","payment_reference","recipient","party_snapshot"}.intersection(current)
+    assert not {"invoice_amount","invoice_file","payment_reference","recipient","party_snapshot"}.intersection(current)
+    file_upload=dict(id=batch,attachment=dict(name="QA invoice.pdf",base64=base64.b64encode(purchase_pdf).decode("ascii")))
+    receiver.request("supplier-invoice-attachment",file_upload,expect=403)
+    receiver.request("supplier-invoice-pdf",id=batch,expect=403)
+    purchaser.request("supplier-invoice-attachment",file_upload)
+    invoice_url=ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="supplier-invoice-pdf",id=batch))
+    with purchaser.http.open(invoice_url,timeout=20) as response:
+        assert response.read()==purchase_pdf
     line=current["items"][0]["id"]
     receipt=dict(id=batch,checked=True,quantities={line:"1"},lots={line:dict(lot="QA-A")})
     purchaser.request("purchase-check",receipt,expect=403)

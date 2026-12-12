@@ -362,6 +362,16 @@ ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS party_snapshot jsonb;
 ALTER TABLE purchase_batches DROP CONSTRAINT IF EXISTS purchase_batches_status_check;
 ALTER TABLE purchase_batches ADD CONSTRAINT purchase_batches_status_check
     CHECK (status IN ('prepared','sent','invoiced','paid','partial','received','canceled','short_closed'));
+CREATE TABLE IF NOT EXISTS supplier_invoice_files (
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    original_name text NOT NULL CHECK (char_length(original_name) BETWEEN 1 AND 160),
+    contents bytea NOT NULL CHECK (octet_length(contents) BETWEEN 1 AND 4194304),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,batch_id),
+    FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id)
+);
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS block_expired boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS stock_movement_scope ON stock_movements(lab_id,material_id,id);
 CREATE TABLE IF NOT EXISTS stock_lots (
