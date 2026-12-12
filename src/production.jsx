@@ -29,6 +29,8 @@ export function ProductionTemplate({ item, csrf }) {
   const [steps,setSteps]=useState(()=>item.production_template.map(step=>({
     ...step,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
     billing_unit:step.billing_unit??'minute',billing_included:step.billing_included??true,
+    labor_cost_hour:step.labor_cost_hour==null?'':(step.labor_cost_hour/100).toFixed(2),
+    equipment_cost_hour:step.equipment_cost_hour==null?'':(step.equipment_cost_hour/100).toFixed(2),
   })))
   const [saved,setSaved]=useState(false)
   function change(index,patch) {
@@ -60,6 +62,13 @@ export function ProductionTemplate({ item, csrf }) {
           {step.material_id&&<Field label="Расход на конструкцию" name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
         </div>
+        <div className="form-grid">
+          <Field label="Себестоимость труда, ₽/ч" name={'labor-cost-'+index} inputMode="decimal" value={step.labor_cost_hour}
+            onChange={event=>change(index,{labor_cost_hour:event.target.value})} />
+          <Field label="Себестоимость оборудования, ₽/ч" name={'equipment-cost-'+index} inputMode="decimal" value={step.equipment_cost_hour}
+            onChange={event=>change(index,{equipment_cost_hour:event.target.value})} />
+        </div>
+        <p className="text-sm text-muted-foreground">Укажите 0, если расхода нет. Пустое поле отмечается как неизвестный тариф.</p>
         <Label className="gap-2">
           <Checkbox checked={step.billing_included} onCheckedChange={value=>change(index,{billing_included:value===true})} />
           Включить в цену конструкции
@@ -75,7 +84,7 @@ export function ProductionTemplate({ item, csrf }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" disabled={steps.length>=12} onClick={()=>{
           setSteps(rows=>[...rows,{key:crypto.randomUUID(),name:'',assignee:'',minutes:'',material_id:'',quantity:'',
-            billing_included:true,billing_unit:'minute',billing_rate:'0'}]);setSaved(false)
+            billing_included:true,billing_unit:'minute',billing_rate:'0',labor_cost_hour:'',equipment_cost_hour:''}]);setSaved(false)
         }}><Plus />Операция</Button>
         <Button type="submit" disabled={mutation.pending}>Сохранить шаблон</Button>
         {saved&&<span role="status" className="text-sm text-muted-foreground">Шаблон сохранён</span>}

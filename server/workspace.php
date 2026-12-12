@@ -32,7 +32,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user);
         if ($user['role']==='technician') {
-            foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included']);
+            foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included'],
+                $task['labor_cost_hour'],$task['equipment_cost_hour'],$task['material_cost_unit']);
             unset($task);
         }
         return $tasks;
@@ -156,6 +157,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 JOIN materials m ON m.lab_id=r.lab_id AND m.id=r.material_id
                 WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
             $order['material_costs']=orderStockCost($db,$lab,$order['id']);
+            $order['costs']=orderCosts($db,$lab,$order);
             $order['timer'] = activeTimer($db,$lab,$order['id']) ?: null;
         } else unset($order['digital_source_ref'],$order['quality_checked_by']);
         if ($clinic) unset($order['delivery_draft']);
@@ -424,6 +426,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
+    if (in_array($action,['order-cost-add','order-cost-void'],true)) return writeOrderCost($db,$user,$action,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);
     }

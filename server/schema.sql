@@ -552,6 +552,26 @@ ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_rate bigint NOT NULL DEFAULT 0
     CHECK (billing_rate BETWEEN 0 AND 1000000000);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_included boolean NOT NULL DEFAULT true;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS labor_cost_hour bigint CHECK (labor_cost_hour BETWEEN 0 AND 1000000000);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS equipment_cost_hour bigint CHECK (equipment_cost_hour BETWEEN 0 AND 1000000000);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS material_cost_unit bigint CHECK (material_cost_unit>=0);
+CREATE TABLE IF NOT EXISTS order_cost_entries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    category text NOT NULL CHECK (category IN ('labor','equipment','contractor','other')),
+    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+    planned bigint CHECK (planned BETWEEN 0 AND 1000000000),
+    actual bigint CHECK (actual BETWEEN 0 AND 1000000000),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    voided_at timestamptz,
+    voided_by uuid REFERENCES users(id),
+    void_reason text,
+    CHECK (planned IS NOT NULL OR actual IS NOT NULL),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_cost_entries_order ON order_cost_entries(lab_id,order_id,created_at,id);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAULT 'minute'
     CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);

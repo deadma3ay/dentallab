@@ -26,6 +26,8 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
             'minutes'=>countValue($step['minutes']??null,480),
             'material_id'=>$material['id']??null,
             'quantity'=>$material?milliQuantity($step['quantity']??null):0,
+            'labor_cost_hour'=>optionalCost($step,'labor_cost_hour'),
+            'equipment_cost_hour'=>optionalCost($step,'equipment_cost_hour'),
             'billing_unit'=>$unit,'billing_included'=>$included,'billing_rate'=>$included?0:money($step['billing_rate']??null)];
     }
     $item=query($db,'UPDATE catalog_items SET production_template=? WHERE lab_id=? AND id=? RETURNING id',
@@ -55,15 +57,18 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $materials=[];
     foreach($lines as $line) {
         foreach($stepsByLine[$line['id']] as $position=>$step) {
+            $material=$step['material_id'];
+            if ($material&&!array_key_exists($material,$materials))
+                $materials[$material]=plannedMaterialUnitCost($db,$scope[0],$material);
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
-                material_id,required_quantity,billing_unit,billing_rate,billing_included)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
-                    $step['technician_id']??null,$step['minutes']*$line['quantity'],$step['material_id'],
+                material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
+                    $step['technician_id']??null,$step['minutes']*$line['quantity'],$material,
                     $step['quantity']*$line['quantity'],$step['billing_unit']??'minute',$step['billing_rate']??0,
-                    $order['warranty']||($step['billing_included']??true)?'true':'false'])->fetchColumn();
+                    $order['warranty']||($step['billing_included']??true)?'true':'false',
+                    $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null])->fetchColumn();
             if (!empty($step['technician_id']))
                 notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$step['technician_id']);
-            if ($step['material_id']) $materials[$step['material_id']]=true;
         }
     }
     foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material);

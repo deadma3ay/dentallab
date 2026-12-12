@@ -13,6 +13,7 @@ import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
 import { OrderProduction } from './production'
+import { OrderCosts } from './order-costs'
 import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
@@ -35,7 +36,7 @@ export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
-  const availableTabs=['chat','work','files',...(canViewWarranty?['warranty']:[])]
+  const availableTabs=['chat','work','files',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
   const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
@@ -65,6 +66,7 @@ export function Order({ id, params, user, csrf }) {
         <TabsTrigger value="main">Основное</TabsTrigger>
         <TabsTrigger value="work">Работы</TabsTrigger>
         {isOwner&&<TabsTrigger value="stock">Материалы</TabsTrigger>}
+        {isOwner&&<TabsTrigger value="costs">Себестоимость</TabsTrigger>}
         <TabsTrigger value="files">Файлы</TabsTrigger>
         <TabsTrigger value="chat">Переписка</TabsTrigger>
         <TabsTrigger value="logistics">Логистика</TabsTrigger>
@@ -129,6 +131,7 @@ export function Order({ id, params, user, csrf }) {
         </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
       </TabsContent>
       {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
+      {isOwner&&<TabsContent value="costs"><OrderCosts order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
       <TabsContent value="files"><CadFiles orderId={id} csrf={csrf} onChange={result.refresh} /></TabsContent>
       <TabsContent value="chat" className="p-5">
         <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button></div>

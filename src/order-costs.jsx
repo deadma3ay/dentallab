@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import { Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useMutation } from './api'
+import { Choice, Field, Problem, date, fields, rub } from './ui'
+
+const categories={material:'Материалы',labor:'Труд',equipment:'Оборудование',contractor:'Подрядчики',other:'Прочие расходы'}
+const manualCategories=Object.entries(categories).filter(([key])=>key!=='material')
+const cost=value=>value==null?'—':rub(value)
+const percent=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:2})
+
+export function OrderCosts({ order, csrf, refresh }) {
+  const { categories:totals,entries,commercial,commercial_source,planned_total,actual_total,profit,margin,gaps }=order.costs
+  const [dialog,setDialog]=useState(null)
+  const mutation=useMutation(csrf)
+  const row=dialog?.entry
+  const planGaps=[gaps.material_planned&&'закупочная цена материала',gaps.labor_planned&&'тариф труда',
+    gaps.equipment_planned&&'тариф оборудования'].filter(Boolean)
+  const actualGaps=[gaps.material_actual&&'цена списанных партий',gaps.labor_actual&&'тариф труда',
+    gaps.equipment_actual&&'тариф оборудования'].filter(Boolean)
+  function open(value) {
+    mutation.setError('')
+    setDialog(value)
+  }
+  function submit(event) {
+    event.preventDefault()
+    const data=fields(event.currentTarget)
+    mutation.send(row?'order-cost-void':'order-cost-add',{id:order.id,...data,...(row&&{entry_id:row.id})},()=>{
+      setDialog(null)
+      refresh()
+    })
+  }
+  return <section className="space-y-5 p-5">
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {[[commercial_source==='invoice'?'Коммерческая сумма по счёту':'Коммерческая сумма заказа',rub(commercial)],
+        ['Учтённые расходы',cost(actual_total)],['Прибыль по учтённым расходам',cost(profit)],
+        ['Рентабельность по учтённым расходам',margin==null?'—':percent.format(margin/100)]].map(([label,value])=>
+        <div className="rounded-lg border p-3" key={label}>
+          <dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
+        </div>)}
+    </dl>
+    <div className="rounded-lg border">
+      <Table aria-label="Себестоимость по видам расходов">
+        <TableHeader><TableRow><TableHead>Вид расхода</TableHead><TableHead className="text-right">План</TableHead>
+          <TableHead className="text-right">Факт</TableHead></TableRow></TableHeader>
+        <TableBody>{Object.entries(categories).map(([key,label])=><TableRow key={key}>
+          <TableCell>{label}</TableCell><TableCell className="text-right">{cost(totals[key].planned)}</TableCell>
+          <TableCell className="text-right">{cost(totals[key].actual)}</TableCell>
+        </TableRow>)}
+        <TableRow className="font-semibold"><TableCell>Итого</TableCell><TableCell className="text-right">{cost(planned_total)}</TableCell>
+          <TableCell className="text-right">{cost(actual_total)}</TableCell></TableRow></TableBody>
+      </Table>
+    </div>
+    {(planGaps.length>0||actualGaps.length>0||gaps.manual_operations)&&<div className="space-y-1 text-sm text-muted-foreground">
+      {planGaps.length>0&&<p>В плане не указаны {planGaps.join(', ')}.</p>}
+      {actualGaps.length>0&&<p>В фактическом расчёте не указаны {actualGaps.join(', ')}.</p>}
+      {gaps.manual_operations&&<p>Труд и оборудование по ручным операциям учитываются через добавленные расходы.</p>}
+    </div>}
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Дополнительные расходы</h2>
+        <Button type="button" variant="outline" onClick={()=>open({})}><Plus />Добавить расход</Button>
+      </div>
+      {entries.length>0&&<div className="rounded-lg border"><Table aria-label="Дополнительные расходы">
+        <TableHeader><TableRow><TableHead>Расход</TableHead><TableHead className="text-right">План</TableHead>
+          <TableHead className="text-right">Факт</TableHead><TableHead>Учёт</TableHead></TableRow></TableHeader>
+        <TableBody>{entries.map(entry=><TableRow key={entry.id}>
+          <TableCell><p>{entry.name}</p><p className="text-xs text-muted-foreground">{categories[entry.category]} · {entry.author} · {date(entry.created_at)}</p></TableCell>
+          <TableCell className="text-right">{cost(entry.planned)}</TableCell><TableCell className="text-right">{cost(entry.actual)}</TableCell>
+          <TableCell>{entry.voided_at?<><p>Отменён · {entry.void_author}</p><p className="text-xs text-muted-foreground">{entry.void_reason}</p></>:
+            <Button size="sm" variant="ghost" onClick={()=>open({entry})}>Отменить расход</Button>}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table></div>}
+    </section>
+    <Dialog open={dialog!==null} onOpenChange={value=>{if(!value&&!mutation.pending)setDialog(null)}}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{row?'Отменить расход':'Добавить расход'}</DialogTitle>
+          <DialogDescription>{row?row.name:'Заполните плановую, фактическую или обе суммы.'}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={submit}>
+          {row?<Field name="reason" label="Причина отмены" required maxLength={240} />:<>
+            <Choice name="category" label="Вид расхода" options={manualCategories} defaultValue="contractor" required />
+            <Field name="name" label="За что" required maxLength={120} />
+            <div className="form-grid">
+              <Field name="planned" label="План, ₽" inputMode="decimal" />
+              <Field name="actual" label="Факт, ₽" inputMode="decimal" />
+            </div>
+          </>}
+          <Problem>{mutation.error}</Problem>
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline" disabled={mutation.pending}>Закрыть</Button></DialogClose>
+            <Button type="submit" disabled={mutation.pending}>{row?'Подтвердить отмену':'Сохранить'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </section>
+}

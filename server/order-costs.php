@@ -1,0 +1,94 @@
+<?php
+declare(strict_types=1);
+
+function optionalCost(array $data,string $key): ?int {
+    $value=$data[$key]??'';
+    return $value===''?null:money($value);
+}
+
+function plannedMaterialUnitCost(PDO $db,string $lab,string $material): ?int {
+    $price=query($db,'SELECT COALESCE(
+        (SELECT unit_price FROM supplier_materials WHERE lab_id=? AND material_id=? AND preferred),
+        (SELECT unit_cost FROM stock_lots WHERE lab_id=? AND material_id=? AND unit_cost IS NOT NULL
+            ORDER BY received_at DESC,id DESC LIMIT 1))',[$lab,$material,$lab,$material])->fetchColumn();
+    return $price===null?null:(int)$price;
+}
+
+function orderCosts(PDO $db,string $lab,array $order): array {
+    $scope=[$lab,$order['id']];
+    $tasks=query($db,"SELECT
+        sum(round(required_quantity::numeric*material_cost_unit/1000)) AS material_planned,
+        sum(round(planned_minutes::numeric*labor_cost_hour/60)) AS labor_planned,
+        sum(round(planned_minutes::numeric*equipment_cost_hour/60)) AS equipment_planned,
+        sum(round(actual_minutes::numeric*labor_cost_hour/60)) AS labor_actual,
+        sum(round(actual_minutes::numeric*equipment_cost_hour/60)) AS equipment_actual,
+        count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced,
+        count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
+        count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced,
+        count(*) FILTER (WHERE finished_at IS NOT NULL AND labor_cost_hour IS NULL) AS labor_actual_unpriced,
+        count(*) FILTER (WHERE finished_at IS NOT NULL AND equipment_cost_hour IS NULL) AS equipment_actual_unpriced
+        FROM production_tasks WHERE lab_id=? AND order_id=?",$scope)->fetch();
+    $manual=query($db,'SELECT e.id,e.category,e.name,e.planned,e.actual,e.created_at,e.voided_at,e.void_reason,
+        u.name AS author,v.name AS void_author FROM order_cost_entries e
+        JOIN users u ON e.author_id=u.id LEFT JOIN users v ON e.voided_by=v.id
+        WHERE e.lab_id=? AND e.order_id=? ORDER BY e.created_at DESC,e.id', $scope)->fetchAll();
+    $totals=[];
+    foreach(['material','labor','equipment','contractor','other'] as $category) {
+        $totals[$category]=[
+            'planned'=>$tasks[$category.'_planned']??null,
+            'actual'=>$tasks[$category.'_actual']??null,
+        ];
+    }
+    if ($order['material_costs']!==[]) $totals['material']['actual']=array_sum(array_column($order['material_costs'],'known_cost'));
+    foreach($manual as $entry) {
+        if ($entry['voided_at']) continue;
+        foreach(['planned','actual'] as $stage) {
+            if ($entry[$stage]!==null) $totals[$entry['category']][$stage]+=$entry[$stage];
+        }
+    }
+    $actual=array_column($totals,'actual');
+    $planned=array_column($totals,'planned');
+    $hasActual=count(array_filter($actual,static fn($value)=>$value!==null))>0;
+    $actualTotal=$hasActual?array_sum($actual):null;
+    $commercial=$order['invoice_total']!==false?(int)$order['invoice_total']:
+        ($order['status']==='canceled'?0:(int)$order['total']);
+    $profit=$actualTotal===null?null:$commercial-$actualTotal;
+    return [
+        'categories'=>$totals,'entries'=>$manual,
+        'commercial'=>$commercial,'commercial_source'=>$order['invoice_total']!==false?'invoice':'order',
+        'planned_total'=>array_filter($planned,static fn($value)=>$value!==null)?array_sum($planned):null,
+        'actual_total'=>$actualTotal,'profit'=>$profit,
+        'margin'=>$profit!==null&&$commercial>0?round(100*$profit/$commercial,2):null,
+        'gaps'=>[
+            'material_planned'=>(int)$tasks['material_unpriced'],
+            'labor_planned'=>(int)$tasks['labor_unpriced'],
+            'equipment_planned'=>(int)$tasks['equipment_unpriced'],
+            'material_actual'=>array_sum(array_column($order['material_costs'],'unknown_quantity'))>0,
+            'labor_actual'=>(int)$tasks['labor_actual_unpriced'],
+            'equipment_actual'=>(int)$tasks['equipment_actual_unpriced'],
+            'manual_operations'=>!$order['planned_production']&&$order['operations']!==[],
+        ],
+    ];
+}
+
+function writeOrderCost(PDO $db,array $user,string $action,array $data): array {
+    owner($user);
+    $order=visibleOrder($db,$user,$data['id']??null);
+    $scope=[$user['lab_id'],$order['id']];
+    if ($action==='order-cost-void') {
+        $entry=query($db,'UPDATE order_cost_entries SET voided_at=now(),voided_by=?,void_reason=?
+            WHERE lab_id=? AND order_id=? AND id=? AND voided_at IS NULL RETURNING id',
+            [$user['id'],text($data,'reason','Причина отмены',240,true),...$scope,id($data['entry_id']??null)])->fetchColumn();
+        requireValue(is_string($entry),'Расход не найден или уже отменён.',409);
+        return ['id'=>$entry];
+    }
+    $category=text($data,'category','Вид расхода',20,true);
+    requireValue(in_array($category,['labor','equipment','contractor','other'],true),'Выберите вид расхода.');
+    $planned=optionalCost($data,'planned');
+    $actual=optionalCost($data,'actual');
+    requireValue($planned!==null||$actual!==null,'Укажите плановую или фактическую сумму.');
+    $entry=query($db,'INSERT INTO order_cost_entries(lab_id,order_id,category,name,planned,actual,author_id)
+        VALUES (?,?,?,?,?,?,?) RETURNING id',[...$scope,$category,text($data,'name','Расход',120,true),
+        $planned,$actual,$user['id']])->fetchColumn();
+    return ['id'=>$entry];
+}
