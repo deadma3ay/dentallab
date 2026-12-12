@@ -84,16 +84,19 @@ function Registry({id,owner,csrf,storage}) {
 
 function Amount({row}) {
   return <><strong className="fin-value">{rub(row.total)}</strong>
+    {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
       row.balance<0?<span className={muted}>Переплата {rub(-row.balance)}</span>:
-      row.charged?<span className={muted}>Оплачено</span>:
+      row.charged?<span className={muted}>{row.active?'Выданное оплачено':'Оплачено'}</span>:
       row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
 }
 
 function Stage({row}) {
-  const label=row.handed_on?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
+  const label=row.canceled_count>0?'Сдано '+row.handed_count+' · отменено '+row.canceled_count:
+    row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
     row.shortage?'Дефицит материала':statusLabels[row.status]
-  return <>{label}<span className={muted}>{row.handover_mode&&row.status==='ready'?'Самовывоз':row.responsible}</span></>
+  return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
+    <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':row.responsible}</span></>
 }
 
 function JournalList({rows}) {
@@ -137,20 +140,44 @@ function CardBody({id,csrf,owner,onUpdate}) {
       <div className="flex flex-wrap justify-between gap-3">
         <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
       </div>
-      <p className={muted}>{order.case_code} · Срок {date(order.due_on)}{order.handover_mode?' · Самовывоз':''}</p>
+      <p className={muted}>{order.case_code} · Срок {date(order.due_on)}
+        {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+      {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <span className={muted}>{item.quantity} × {rub(item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
+        {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
+          item.quality_checked_at?'Контроль пройден':item.needs_check?'Ожидает проверки':'В работе'}</span>}
       </div>)}</div>
-      {order.handed_on&&<p>Получатель {order.recipient} · {date(order.handed_on)}</p>}
-      <NextAction row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      {order.handoffs.map(receipt=>{
+        const items=order.items.filter(i=>i.handoff_id===receipt.id)
+        const act=order.documents.find(d=>d.handoff_id===receipt.id)
+        return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
+          <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
+          <p>{items.map(i=>[i.name,i.teeth].filter(Boolean).join(' · ')).join(', ')} · {rub(items.reduce((s,i)=>s+i.quantity*i.unit_price,0))}</p>
+          {act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
+            <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
+        </section>
+      })}
+      <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance].join('-')}
+        row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
+        <details key={'quality-'+order.checked_count}>
+          <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить другое изделие</summary>
+          <NextAction row={{...order,command:'check-item',next_action:'Проверить изделие'}} csrf={csrf}
+            refresh={()=>{card.refresh();onUpdate()}} />
+        </details>}
+      {owner&&order.active&&order.handover_mode&&order.balance>0&&<details>
+        <summary className="mb-2 cursor-pointer font-semibold text-primary">Учесть оплату за выданные изделия</summary>
+        <NextAction key={order.balance} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      </details>}
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
         {owner&&<Button asChild variant="outline" size="sm"><a href={'#/finance/reconciliation?'+new URLSearchParams({
-          clinic:order.clinic_id,from:order.handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
+          clinic:order.clinic_id,from:order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
       </div>
       <div className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Документы</h3>
@@ -160,17 +187,46 @@ function CardBody({id,csrf,owner,onUpdate}) {
         </div>)}
         {!['new','waiting','canceled'].includes(order.status)&&!order.documents.some(d=>d.kind==='work_order')&&
           <IssueWorkOrder orderId={id} csrf={csrf} from={link(id)} />}
-        {order.handed_on&&!order.documents.some(d=>d.kind==='act')&&
-          <IssueDocuments orderId={id} csrf={csrf} initialKind="act" from={link(id)} />}
+        {order.handed_on&&!order.active&&!order.documents.some(d=>d.kind==='invoice')&&
+          <IssueDocuments orderId={id} csrf={csrf} from={link(id)} />}
       </div>
+      {owner&&order.active&&order.handed_count>0&&order.allow_partial_handoff&&
+        <CancelRemainder key={order.handed_count} row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
     </div>}</Result>
   </>
+}
+
+function CancelRemainder({row,csrf,refresh}) {
+  const action=useMutation(csrf)
+  const remaining=row.items.filter(i=>!i.handoff_id&&!i.canceled_at)
+  const [checked,setChecked]=useState(false)
+  return <details className="border-t pt-4 text-sm">
+    <summary className="cursor-pointer font-medium text-destructive">Отменить невыданные изделия</summary>
+    <form className="mt-4 space-y-3" onSubmit={event=>{
+      event.preventDefault()
+      action.send('journal-cancel-remainder',{id:row.id,item_ids:remaining.map(i=>i.id),reason:fields(event.currentTarget).reason},refresh)
+    }}>
+      <ul>{remaining.map(i=><li key={i.id}>{[i.name,i.teeth].filter(Boolean).join(' · ')}</li>)}</ul>
+      <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.charged)}.</p>
+      <Field name="reason" label="Причина отмены" required maxLength={350} />
+      <Label className="leading-normal"><Checkbox checked={checked} onCheckedChange={v=>setChecked(v===true)} />
+        Подтверждаю отмену всех перечисленных изделий</Label>
+      <Problem>{action.error}</Problem>
+      <Button type="submit" variant="destructive" disabled={!checked||action.pending}>Отменить остаток наряда</Button>
+    </form>
+  </details>
 }
 
 function NextAction({row,csrf,refresh}) {
   const action=useMutation(csrf)
   const [checked,setChecked]=useState(false)
+  const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id)
+  const choose=row.allow_partial_handoff&&available.length>1
+  const [picked,setPicked]=useState([])
+  const selected=choose?available.filter(i=>picked.includes(i.id)):available
+  const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
   if (row.command==='assign') return <Assign id={id} action={action} refresh={refresh} />
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
   if (row.command==='open') return <div className="flex flex-wrap gap-2">
@@ -183,27 +239,38 @@ function NextAction({row,csrf,refresh}) {
     const [name,body]={
       source:['production-source',{order_id:id,reference:input.reference}],
       quality:['production-quality',{order_id:id,checked}],
-      handoff:['journal-handoff',{id,item_ids:row.items.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on}],
+      'check-item':['production-quality',{order_id:id,checked,item_id:checkId}],
+      handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on}],
       payment:['journal-payment',{id,reference:input.reference,amount:input.amount,received_on:input.received_on}],
     }[row.command]
     action.send(name,body,refresh)
   }
-  const confirm={quality:'Качество всех изделий проверено',handoff:'Все перечисленные изделия переданы получателю',
+  const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю',
     source:'Исходник проверен и подходит для работы',payment:'Деньги поступили'}[row.command]
   return <form className="panel space-y-3 p-4" onSubmit={submit}>
     {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
+    {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
+      [i.id,[i.name,i.teeth].filter(Boolean).join(' · ')])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
     {row.command==='handoff'&&<>
+      <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
+      {available.map(i=><Label key={i.id} className="leading-normal">
+        {choose&&<Checkbox checked={picked.includes(i.id)} onCheckedChange={v=>{
+          setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false)
+        }} />}
+        {[i.name,i.teeth,rub(i.quantity*i.unit_price)].filter(Boolean).join(' · ')}
+      </Label>)}
+      <p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</strong></p>
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}
     {row.command==='payment'&&<>
       <Field name="amount" required label="Сумма оплаты, ₽" inputMode="decimal" defaultValue={row.balance/100} />
       <Field name="reference" required label="Номер платежа" maxLength={100} />
-      <Field name="received_on" type="date" label="Дата оплаты" defaultValue={row.today} min={row.handed_on} max={row.today} required />
+      <Field name="received_on" type="date" label="Дата оплаты" defaultValue={row.today} min={row.first_handed_on} max={row.today} required />
     </>}
     <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={checked} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
     <Problem>{action.error}</Problem>
-    <Button type="submit" disabled={action.pending||!checked}>{row.command==='payment'?'Записать оплату':row.next_action}</Button>
+    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&!selected.length)}>{row.command==='payment'?'Записать оплату':row.next_action}</Button>
   </form>
 }
 

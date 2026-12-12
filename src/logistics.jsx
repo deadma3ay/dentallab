@@ -112,6 +112,7 @@ export function NewLogistics({ user, csrf, params }) {
       const point=source.branch??branch
       const prefilled=kind==='return'?source.return_draft:kind==='delivery'?source.delivery_draft:null
       const positionDelivery=kind==='delivery'&&source.planned_production
+      const byItem=positionDelivery&&source.handover_mode==='delivery'
       const positions=source.delivery_positions??[]
       return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
@@ -124,7 +125,7 @@ export function NewLogistics({ user, csrf, params }) {
           delete values.delivery_item
           delete values.shipment_contents
           mutation.send('logistics-new',{kind,...values,branch:point?.id,order_id:order??'',
-            shipment_contents:form.getAll('shipment_contents'),
+            ...(!byItem&&{shipment_contents:form.getAll('shipment_contents')}),
             ...(positionDelivery&&{item_ids:form.getAll('delivery_item')})},r=>{
             window.location.hash='/logistics/'+r.id
           })
@@ -140,7 +141,8 @@ export function NewLogistics({ user, csrf, params }) {
           {positionDelivery&&<fieldset className="space-y-2 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">Позиции к доставке</legend>
             {positions.length?positions.map(item=><Label key={item.id} className="flex items-start gap-2 whitespace-normal">
-              <Checkbox name="delivery_item" value={String(item.id)} defaultChecked />
+              {byItem&&!source.allow_partial_handoff?<input type="hidden" name="delivery_item" value={String(item.id)} />:
+                <Checkbox name="delivery_item" value={String(item.id)} defaultChecked />}
               <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
             </Label>):<p className="text-sm text-muted-foreground">Нет проверенных позиций без назначенной доставки.</p>}
           </fieldset>}
@@ -154,7 +156,8 @@ export function NewLogistics({ user, csrf, params }) {
             <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
             <Field label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
           </div>
-          <ShipmentFields />
+          {byItem?<p className="text-sm text-muted-foreground">Для каждого выбранного изделия будет создано отдельное место.
+            {source.allow_partial_handoff?'':' Клиника принимает только полный комплект.'}</p>:<ShipmentFields />}
           <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
             <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
           </div>
@@ -177,7 +180,7 @@ export function LogisticsItem({ id, csrf, user }) {
     const loading=user.role==='owner'&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
       (row.order_status!=='canceled'||row.kind==='return')&&collecting.length>0
     const choices=action==='completed'?held:action==='picked_up'?collecting:[]
-    const select=choices.length>0&&row.shipments.length>1
+    const select=choices.length>0&&(row.shipments.length>1||row.receipt_required)
     const accept=user.role==='owner'&&row.kind==='pickup'&&row.status!=='picked_up'&&
       ['on_way','failed','scheduled'].includes(row.status)&&held.length>0
     const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
@@ -200,6 +203,7 @@ export function LogisticsItem({ id, csrf, user }) {
         {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
           <h2 className="text-sm font-semibold">Позиции в доставке</h2>
           <ul className="space-y-1 text-sm">{row.positions.map((item,index)=><li key={index}>
+            {item.shipment_id&&<strong>Место {row.shipments.find(s=>s.id===item.shipment_id)?.number} · </strong>}
             {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
           </li>)}</ul>
         </div>}
@@ -227,6 +231,7 @@ export function LogisticsItem({ id, csrf, user }) {
           {action==='scheduled'&&<CourierAssignee row={row} />}
           {action==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
           {select&&<ShipmentChoices key={action} items={choices} />}
+          {row.receipt_required&&action==='completed'&&<Field key={held.length} label="Получатель" name="recipient" maxLength={140} required />}
           <Problem>{mutation.error}</Problem>
           <Button className="w-fit" type="submit" disabled={mutation.pending||(loading&&action==='on_way')}>{statusNames[action]}</Button>
         </form>}

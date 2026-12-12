@@ -112,7 +112,7 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{rub(item.quantity * item.unit_price)}
+            <TableCell className="text-right">{item.canceled_at?'Не начислено':rub(item.quantity * item.unit_price)}
               {priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
@@ -358,7 +358,7 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.status!=='ready')&&canIssue.includes(order.status)&&
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||['delivered','closed'].includes(order.status))&&canIssue.includes(order.status)&&
         <IssueDocuments orderId={order.id} csrf={csrf} from={from} />}
     </div>
   </>

@@ -30,7 +30,9 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $filter .= ' AND r.courier_id=?';
         $params[]=$user['id'];
     }
-    $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status FROM logistics_requests r
+    $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status,
+        COALESCE(r.kind='delivery' AND o.handover_mode='delivery',false) AS receipt_required
+        FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=? AND r.id=? $filter",
         $params)->fetch();
@@ -104,7 +106,7 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $record['next'] = $user['role']==='owner' ? logisticsNext($record) : [];
         $record['events'] = query($db,'SELECT e.status,e.note,e.created_at,u.name AS author FROM logistics_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',[$lab,$record['id']])->fetchAll();
-        if ($record['position_delivery']) $record['positions']=query($db,'SELECT i.name,i.quantity,i.unit,i.teeth
+        if ($record['position_delivery']) $record['positions']=query($db,'SELECT i.name,i.quantity,i.unit,i.teeth,d.shipment_id
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
         $record['shipments']=logisticsShipments($db,$lab,$record['id']);
@@ -167,6 +169,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         }
         $positionDelivery=$kind==='delivery'&&($order['planned_production']??false);
         $items=$positionDelivery?deliverySelection($db,$order,$data):[];
+        $mapped=$positionDelivery&&($order['handover_mode']??null)==='delivery';
         if (!$positionDelivery&&$kind==='delivery'&&($order['warranty']??false)) {
             requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
@@ -182,12 +185,20 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT journal_enabled FROM labs WHERE id=?)) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
                 $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab])->fetchColumn();
+        if ($mapped) {
+            // Never send work details, teeth or prices to the driver.
+            $labels=[];
+            foreach ($items as $item) $labels[]='Наряд № '.$order['number'].' · изделие '.$item;
+            $data=['shipment_count'=>count($items),'shipment_contents'=>$labels];
+            query($db,'UPDATE logistics_requests SET strict_handoff=true WHERE lab_id=? AND id=?',[$lab,$request]);
+        }
         createLogisticsShipments($db,$lab,$request,$kind,$data);
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($positionDelivery) {
-            foreach($items as $item) query($db,'INSERT INTO delivery_items(lab_id,request_id,order_id,item_id) VALUES (?,?,?,?)',
-                [$lab,$request,$orderId,$item]);
+            $packages=$mapped?logisticsShipments($db,$lab,$request):[];
+            foreach($items as $index=>$item) query($db,'INSERT INTO delivery_items(lab_id,request_id,order_id,item_id,shipment_id)
+                VALUES (?,?,?,?,?)',[$lab,$request,$orderId,$item,$mapped?$packages[$index]['id']:null]);
             $order['branch_snapshot']=$snapshot;
             syncPositionDeliveryDraft($db,$order);
         } elseif ($orderId&&$kind==='delivery'&&$order['warranty']) {
@@ -230,7 +241,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         $name=$courier['name']??text($data,'courier','Курьер',100,true);
         assignLogisticsCourier($db,$user,$current,$courier['id']??null,$name);
     }
-    $result=advanceLogistics($db,$user,$current,$status,$note,$data['shipment_ids']??null);
+    $result=advanceLogistics($db,$user,$current,$status,$note,$data['shipment_ids']??null,$data);
     if ($status==='scheduled'&&$replan)
         queueRouteReplan($db,$lab,$current['visit_date'],'scheduled');
     return ['id'=>$request,'status'=>$result];
@@ -243,7 +254,7 @@ function assignLogisticsCourier(PDO $db,array $user,array $visit,?string $courie
         [$name,$courier,$user['lab_id'],$visit['id']]);
 }
 
-function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note,mixed $selected=null): string {
+function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note,mixed $selected=null,array $input=[]): string {
     $lab=$user['lab_id'];
     if ($status==='canceled') foreach(logisticsShipments($db,$lab,$current['id']) as $shipment)
         requireValue(!in_array($shipment['state'],['received','courier'],true),
@@ -258,8 +269,19 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
         } else moveLogisticsShipments($db,$user,$current,'dispatch');
     }
     if ($status==='picked_up'&&!moveLogisticsShipments($db,$user,$current,'collect',$selected)) return $current['status'];
-    if ($status==='completed'&&!moveLogisticsShipments($db,$user,$current,$current['kind']==='pickup'?'accept':'deliver',$selected))
-        return $current['status'];
+    if ($status==='completed') {
+        $done=moveLogisticsShipments($db,$user,$current,$current['kind']==='pickup'?'accept':'deliver',$selected);
+        if ($current['receipt_required']??false) {
+            requireValue(is_array($selected)&&count($selected)>0,'Отметьте фактически вручённые места.');
+            $order=visibleOrder($db,$user,$current['order_id']);
+            $mapped=query($db,'SELECT item_id::text FROM delivery_items WHERE lab_id=? AND request_id=? AND order_id=?
+                AND released_at IS NULL AND shipment_id=ANY(?::uuid[])',
+                [$lab,$current['id'],$order['id'],'{'.implode(',',$selected).'}'])->fetchAll(PDO::FETCH_COLUMN);
+            requireValue(count($mapped)===count($selected),'Проверьте состав упаковки.',409);
+            recordHandoff($db,$user,$order,['item_ids'=>$mapped,'recipient'=>$input['recipient']??null,'handed_on'=>journalToday()]);
+        }
+        if (!$done) return $current['status'];
+    }
     query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
     if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
         $order=visibleOrder($db,$user,$current['order_id']);

@@ -22,8 +22,10 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
+        'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-handoff'=>journalHandoff($db,$user,$data),
+        'journal-cancel-remainder'=>cancelJournalRemainder($db,$user,$data),
         'journal-payment'=>journalPayment($db,$user,$data),
         default=>throw new RequestError('Команда не найдена.',404),
     };
@@ -56,6 +58,17 @@ function saveDoctorRate(PDO $db,array $user,array $data): array {
     return ['revision'=>$next];
 }
 
+function saveJournalPolicy(PDO $db,array $user,array $data): array {
+    owner($user);
+    $scope=clinicScope($db,$user,$data['clinic']??null);
+    $allow=$data['allow_partial_handoff']??null;
+    requireValue(is_bool($allow),'Укажите правило выдачи.');
+    $updated=query($db,'UPDATE clinics SET allow_partial_handoff=? WHERE lab_id=? AND id=? AND allow_partial_handoff<>? RETURNING id',
+        [(int)$allow,...$scope,(int)$allow])->fetchColumn();
+    requireValue((bool)$updated,'Правило уже изменилось. Обновите расчёт.',409);
+    return ['allow_partial_handoff'=>$allow];
+}
+
 function journalRate(PDO $db,array $user,array $data): array {
     [$scope,$item]=rateScope($db,$user,$data);
     $today=journalToday();
@@ -67,10 +80,12 @@ function journalRate(PDO $db,array $user,array $data): array {
     $price=(int)($active?$rate['price']:$item['price']);
     $quote=['source'=>$active?'doctor':$item['pricing_source'],'price'=>$price,'as_of'=>$today,
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
+    $quote['allow_partial_handoff']=(bool)query($db,'SELECT allow_partial_handoff FROM clinics WHERE lab_id=? AND id=?',
+        [$scope[0],$scope[1]])->fetchColumn();
     $reason=match (true) {
         $price<=0=>'Укажите положительную цену у врача или в каталоге.',
         !$template=>'Владелец должен добавить шаблон производства в каталоге.',
-        in_array(false,array_column($template,'billing_included'),true)=>'Для самовывоза выберите работу с включёнными операциями.',
+        in_array(false,array_column($template,'billing_included'),true)=>'Для наряда выберите работу с включёнными операциями.',
         default=>null,
     };
     $quote['version']=hash('sha256',json_encode([$quote,$item,$template],JSON_THROW_ON_ERROR));
@@ -80,7 +95,7 @@ function journalRate(PDO $db,array $user,array $data): array {
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $rate=journalRate($db,$user,$data);
     requireValue(hash_equals($rate['version'],text($data,'version','Версия цены',64,true)),
-        'Изменились врач, тариф или шаблон. Проверьте сумму заново.',409);
+        'Изменились врач, тариф, правило выдачи или шаблон. Обновите расчёт.',409);
     requireValue(!$rate['reason'],$rate['reason']??'',409);
     unset($rate['rate'],$rate['reason']);
     $teeth=$data['teeth']??null;
@@ -96,13 +111,15 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $base=['catalog_id'=>$rate['catalog_id'],'shade'=>text($data,'shade','Оттенок',40,$kind!=='model')];
     $items=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
         [$base+['quantity'=>max(1,count($teeth)),'teeth'=>implode(' ',$teeth)]];
-    requireValue(($data['handover_mode']??null)==='self'&&($data['source']??null)==='digital',
-        'Выберите цифровой исходник и самовывоз.');
+    $mode=$data['handover_mode']??null;
+    requireValue(in_array($mode,['self','delivery'],true)&&($data['source']??null)==='digital',
+        'Выберите цифровой исходник и способ выдачи.');
+    if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
     $catalog=findCatalogItem($db,$user['lab_id'],$rate['clinic'],$rate['catalog_id']);
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$rate['clinic'],'doctor_id'=>$rate['doctor_id'],'branch'=>$data['branch']??null,
         'title'=>$catalog['name'],'source'=>'digital','priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
-        $rate+['kind'=>$kind]);
+        $rate+['kind'=>$kind,'handover_mode'=>$mode]);
     $notes=text($data,'note','Комментарий для техника',500);
     if ($notes!=='') query($db,'UPDATE order_items SET technical_note=? WHERE lab_id=? AND order_id=?',
         [$notes,$user['lab_id'],$order['id']]);
@@ -110,41 +127,99 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     return $order+['case_code'=>$code,'total'=>$rate['price']*max(1,count($teeth))];
 }
 
-// One atomic, complete pickup. No courier, invoice or payment is inferred.
 function journalHandoff(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['id']??null);
-    $scope=[$user['lab_id'],$order['id']];
-    requireValue($order['handover_mode']==='self'&&$order['status']==='ready'&&$order['quality_checked_at'],
-        'Сдать можно только проверенный наряд на самовывоз.',409);
+    requireValue($order['handover_mode']==='self'&&in_array($order['status'],['production','quality','ready'],true),
+        'Сдать можно только проверенные изделия на самовывоз.',409);
+    requireActiveProduction($order);
     requireReviewedCad($db,$order);
+    $receipt=recordHandoff($db,$user,$order,$data);
+    if ($receipt['complete']) {
+        query($db,"UPDATE orders SET status='delivered',delivery_draft=NULL WHERE lab_id=? AND id=?",[$user['lab_id'],$order['id']]);
+        addEvent($db,$user,$order['id'],'delivered');
+    }
+    return $receipt;
+}
+
+// Called inside the same lab transaction as the change of custody.
+function recordHandoff(PDO $db,array $user,array $order,array $data): array {
+    $scope=[$user['lab_id'],$order['id']];
     $recipient=text($data,'recipient','Получатель',140,true);
     $date=optionalDate($data,'handed_on','Дата сдачи');
-    $quality=(new DateTimeImmutable($order['quality_checked_at']))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'))->format('Y-m-d');
-    requireValue($date && $date>=$quality && $date<=journalToday(),'Сдача возможна с даты проверки до сегодняшнего дня.');
-    $items=query($db,'SELECT id::text AS id,quality_checked_at,quantity*unit_price AS amount FROM order_items
-        WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
     $ids=$data['item_ids']??null;
-    requireValue(is_array($ids)&&array_is_list($ids)&&$items && count($ids)===count($items),'Подтвердите состав выдачи.');
-    foreach ($ids as $item) requireValue(is_string($item),'Проверьте идентификатор изделия.');
-    $expected=array_column($items,'id');
-    sort($expected,SORT_STRING);
+    requireValue(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=20,'Подтвердите состав выдачи.');
+    foreach ($ids as $item) requireValue(is_string($item)&&preg_match('/^[1-9][0-9]{0,18}$/D',$item)===1,'Проверьте изделие.');
+    requireValue(count(array_unique($ids))===count($ids),'Изделие указано дважды.');
+    $items=query($db,"SELECT i.id::text AS id,i.quantity*i.unit_price AS amount,c.handoff_id,
+        (i.quality_checked_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS checked_on,
+        EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
+            AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
+        FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+        WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id FOR UPDATE OF i",$scope)->fetchAll();
+    if (!$order['allow_partial_handoff']) requireValue(count($ids)===count($items),'Клиника принимает только полный комплект.');
+    $remaining=array_filter($items,fn($i)=>!$i['handoff_id']);
+    requireValue(!array_diff($ids,array_column($remaining,'id'))&&array_sum(array_column($items,'amount'))===(int)$order['total'],
+        'Проверьте стоимость и состав. Повторная выдача запрещена.',409);
+    $selected=array_filter($remaining,fn($i)=>in_array($i['id'],$ids,true));
+    foreach ($selected as $item) {
+        requireValue($item['checked_on']&&!$item['pending'],'Сначала завершите операции и контроль качества каждого выбранного изделия.',409);
+        requireValue($date&&$date>=$item['checked_on']&&$date<=journalToday(),'Сдача возможна с даты проверки до сегодняшнего дня.');
+    }
+    $complete=count($remaining)===count($selected);
+    if ($complete) requireValue(in_array($order['status'],['ready','transferred'],true)&&$order['quality_checked_at'],
+        'Проверьте готовность наряда.',409);
+    $handoff=query($db,'INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id) VALUES (?,?,?,?,?) RETURNING id',
+        [...$scope,$recipient,$date,$user['id']])->fetchColumn();
+    foreach ($selected as $item) query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount) VALUES (?,?,?,?,?)',
+        [...$scope,$item['id'],$handoff,$item['amount']]);
+    return ['id'=>$order['id'],'handoff_id'=>$handoff,'charged'=>array_sum(array_column($selected,'amount')),'complete'=>$complete];
+}
+
+function cancelJournalRemainder(PDO $db,array $user,array $data): array {
+    owner($user);
+    $order=visibleOrder($db,$user,$data['id']??null);
+    $scope=[$user['lab_id'],$order['id']];
+    requireValue($order['handover_mode']&&$order['allow_partial_handoff']&&
+        in_array($order['status'],['production','quality','ready','transferred'],true),
+        'Для этого наряда отмена остатка недоступна.',409);
+    $reason=text($data,'reason','Причина отмены',350,true);
+    $ids=$data['item_ids']??null;
+    requireValue(is_array($ids)&&array_is_list($ids)&&$ids!==[]&&count($ids)<=20,'Подтвердите состав отмены.');
+    foreach ($ids as $id) requireValue(is_string($id),'Проверьте изделие.');
+    $remaining=query($db,'SELECT i.id::text FROM order_items i WHERE i.lab_id=? AND i.order_id=?
+        AND i.canceled_at IS NULL AND NOT EXISTS (SELECT 1 FROM order_charges c
+            WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) FOR UPDATE',$scope)->fetchAll(PDO::FETCH_COLUMN);
+    $charged=(int)query($db,'SELECT sum(amount) FROM order_charges WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
     sort($ids,SORT_STRING);
-    requireValue($expected===$ids&&!in_array(null,array_column($items,'quality_checked_at'),true)
-        &&array_sum(array_column($items,'amount'))===(int)$order['total'],'Состав или стоимость изменились. Проверьте наряд.',409);
-    query($db,'INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id) VALUES (?,?,?,?,?)',
-        [...$scope,$recipient,$date,$user['id']]);
-    query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,amount)
-        SELECT lab_id,order_id,id,quantity*unit_price FROM order_items WHERE lab_id=? AND order_id=?',$scope);
-    query($db,"UPDATE orders SET status='delivered',delivery_draft=NULL WHERE lab_id=? AND id=?",$scope);
+    sort($remaining,SORT_STRING);
+    requireValue($charged>0&&$remaining===$ids,'Состав изменился. Можно отменить только весь невыданный остаток.',409);
+    requireValue(!query($db,'SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=?
+        AND started_at IS NOT NULL AND finished_at IS NULL LIMIT 1',$scope)->fetchColumn(),
+        'Завершите активные задания и зафиксируйте фактический расход.',409);
+    requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=?
+        AND status IN ('on_way','picked_up') LIMIT 1",$scope)->fetchColumn(),
+        'Сначала завершите визит и верните оставшиеся места в лабораторию.',409);
+    if ($order['handover_mode']==='delivery') closeReturnedDeliveryRemainders($db,$user,$order);
+    cancelPendingOrderVisits($db,$user,$order['id']);
+    endProductionPause($db,$user,$order,'canceled');
+    query($db,'UPDATE order_items SET canceled_at=now(),canceled_by=?,cancel_reason=?
+        WHERE lab_id=? AND order_id=? AND id=ANY(?::bigint[])',[$user['id'],$reason,...$scope,'{'.implode(',',$remaining).'}']);
+    // Close the queue before allocation, so released stock can only go to other work.
+    query($db,"UPDATE orders SET status='delivered',total=?,delivery_draft=NULL WHERE lab_id=? AND id=?",[$charged,...$scope]);
+    releaseOrderStock($db,$user,$order['id']);
+    $materials=query($db,'UPDATE production_tasks SET reserved_quantity=0 WHERE lab_id=? AND order_id=?
+        AND finished_at IS NULL AND material_id IS NOT NULL RETURNING material_id',$scope)->fetchAll(PDO::FETCH_COLUMN);
+    cancelPendingProductionReserve($db,$user,$order['id'],null,'Остаток наряда отменён.');
+    foreach (array_unique($materials) as $material) allocateProductionMaterial($db,$user,$material);
     addEvent($db,$user,$order['id'],'delivered');
-    return ['id'=>$order['id'],'charged'=>(int)$order['total']];
+    return ['id'=>$order['id'],'canceled_items'=>$remaining,'total'=>$charged];
 }
 
 function journalPayment(PDO $db,array $user,array $data): array {
     owner($user);
     $order=visibleOrder($db,$user,$data['id']??null);
     $scope=[$user['lab_id'],$order['id']];
-    $handoff=query($db,'SELECT handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+    $handoff=query($db,'SELECT min(handed_on) FROM order_handoffs WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
     requireValue((bool)$handoff,'Сначала подтвердите получение изделий.',409);
     $amount=money($data['amount']??null);
     $ref=text($data,'reference','Номер платежа',100,true);
@@ -215,10 +290,11 @@ function journalRows(PDO $db,array $user,array $params): array {
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
         SELECT o.id,o.number,o.title,o.case_code,o.clinic_id,c.name AS clinic,o.doctor,o.status,o.source,
             o.due_on,o.handover_mode,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
-            o.production_paused_at IS NOT NULL AS paused,
+            o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             o.number::text=regexp_replace(inp.term,'^№ *','') AS exact,
-            h.handed_on,charges.amount AS charged,$money AS balance,
+            o.allow_partial_handoff,h.handed_on,h.first_handed_on,charges.amount AS charged,$money AS balance,
+            charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,
             EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.status<>'canceled' AND l.visit_date=inp.today) AS visit_today,
@@ -228,13 +304,18 @@ function journalRows(PDO $db,array $user,array $params): array {
                 ELSE NOT EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                     AND l.kind='pickup' AND l.status='completed') END ELSE false END AS missing_source
         FROM orders o CROSS JOIN input inp JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
-        LEFT JOIN order_handoffs h ON h.lab_id=o.lab_id AND h.order_id=o.id
-        LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM order_charges
+        LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on
+            FROM order_handoffs WHERE lab_id=o.lab_id AND order_id=o.id) h ON true
+        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_charges
             WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
         $ledger
         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT name,', ') AS works,string_agg(sku,' ') AS codes,
-            string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth,string_agg(DISTINCT NULLIF(shade,''),', ') AS shades
-            FROM order_items WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
+            string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth,string_agg(DISTINCT NULLIF(shade,''),', ') AS shades,
+            count(*) AS item_count,count(quality_checked_at) AS checked_count,count(canceled_at) AS canceled_count,
+            bool_or(quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
+                WHERE t.lab_id=oi.lab_id AND t.order_id=oi.order_id AND t.item_id=oi.id
+                GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL))) AS pending_quality
+            FROM order_items oi WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
         LEFT JOIN LATERAL (SELECT bool_or(required_quantity>reserved_quantity) AS shortage,
             bool_or(technician_id IS NULL AND started_at IS NULL) AS unassigned,
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
@@ -244,6 +325,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
         SELECT *,active AND (due_on<today OR status IN ('new','waiting','quality','ready') OR paused OR missing_source
+            OR (allow_partial_handoff AND (checked_count>handed_count OR pending_quality))
             OR COALESCE(shortage,false) OR COALESCE(unassigned,false)) AS attention FROM base
     ), found AS (SELECT * FROM flagged WHERE $where),
     page AS (SELECT * FROM found ORDER BY exact DESC,attention DESC,active DESC,due_on,number DESC LIMIT 30 OFFSET $offset)
@@ -259,11 +341,17 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($single) {
         requireValue(count($rows)===1,'Наряд не найден.',404);
         $scope=[$lab,$rows[0]['id']];
-        $rows[0]['items']=query($db,"SELECT id::text AS id,name,teeth,shade,quantity,unit_price,technical_note,
-            COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at
-            FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id",$scope)->fetchAll();
-        $rows[0]['recipient']=query($db,'SELECT recipient FROM order_handoffs WHERE lab_id=? AND order_id=?',$scope)->fetchColumn()?:null;
-        $rows[0]['documents']=query($db,'SELECT id,kind,number FROM documents WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit_price,technical_note,
+            COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at,c.handoff_id,i.canceled_at,i.cancel_reason,
+            quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
+                WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
+                GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
+            FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+            WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+        $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
+            WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();
+        $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
+        $rows[0]['documents']=query($db,'SELECT id,kind,number,handoff_id FROM documents WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         return $rows[0];
     }
     return ['rows'=>$rows,'count'=>(int)$result['count']]+($finance?['debt'=>(int)$result['debt']]:[]);
@@ -274,12 +362,16 @@ function journalAction(array $row,bool $owner): array {
     $open=['open','Открыть',''];
     $responsible=['open','Открыть','Владелец'];
     return match (true) {
-        !$row['active']=>$self && ($row['balance']??0)>0?['payment','Оплата','Владелец']:$open,
+        !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата','Владелец']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
+        $row['handover_mode']==='delivery'&&$row['draft_ready']&&!$row['missing_source']=>
+            ['delivery','Оформить доставку','Администратор'],
         $row['status']==='ready'=>$self?['handoff','Сдать','Администратор']:['open','Открыть','Доставка'],
         $row['missing_source']&&$row['source']==='physical'=>['open','Уточнить забор','Диспетчер'],
         $row['missing_source']=>!$owner?$responsible:($row['has_files']?['files','Проверить файлы','Владелец']:
             ['source','Проверить исходник','Владелец']),
+        $self&&$row['allow_partial_handoff']&&$row['checked_count']>$row['handed_count']=>['handoff','Сдать','Администратор'],
+        $row['allow_partial_handoff']&&$row['pending_quality']=>$owner?['check-item','Проверить изделие','Владелец']:$responsible,
         $row['status']==='quality'=>$owner?['quality','Проверить качество','Владелец']:$responsible,
         $row['shortage']=>['open','Открыть','Дефицит · склад'],
         $row['unassigned']=>$owner?['assign','Назначить техника','Владелец']:$responsible,

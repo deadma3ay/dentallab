@@ -26,6 +26,7 @@ function taskBlocker(task) {
 
 function taskState(task) {
   if (task.finished_at) return 'Завершено'
+  if (task.item_canceled_at) return 'Отменено'
   if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
   return taskBlocker(task)||(task.started_at?'В работе':'Можно начать')
 }

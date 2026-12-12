@@ -897,8 +897,23 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS journal_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS viewer_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode text CHECK (handover_mode='self');
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='journal_handover_modes') THEN
+        ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_handover_mode_check;
+        ALTER TABLE orders ADD CONSTRAINT journal_handover_modes CHECK (handover_mode IN ('self','delivery'));
+        ALTER TABLE delivery_items ADD COLUMN shipment_id uuid;
+        ALTER TABLE delivery_items ADD CONSTRAINT delivery_item_shipment FOREIGN KEY (lab_id,request_id,shipment_id)
+            REFERENCES logistics_shipments(lab_id,request_id,id);
+        CREATE UNIQUE INDEX delivery_package_item ON delivery_items(lab_id,request_id,shipment_id) WHERE shipment_id IS NOT NULL;
+    END IF;
+END $$;
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS allow_partial_handoff boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS allow_partial_handoff boolean NOT NULL DEFAULT false;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;
 CREATE UNIQUE INDEX IF NOT EXISTS journal_case_code ON orders(lab_id,case_code) WHERE handover_mode IS NOT NULL;
 CREATE TABLE IF NOT EXISTS doctor_rates (
     lab_id uuid NOT NULL,
@@ -917,22 +932,46 @@ CREATE TABLE IF NOT EXISTS doctor_rates (
 CREATE TABLE IF NOT EXISTS order_handoffs (
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
     recipient text NOT NULL CHECK (length(trim(recipient))>0),
     handed_on date NOT NULL,
     author_id uuid NOT NULL REFERENCES users(id),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (lab_id,order_id),
+    PRIMARY KEY (lab_id,order_id,id),
     FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
 );
+ALTER TABLE order_handoffs ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE TABLE IF NOT EXISTS order_charges (
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,
     item_id bigint NOT NULL,
     amount bigint NOT NULL CHECK (amount>0),
     PRIMARY KEY (lab_id,order_id,item_id),
-    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
-    FOREIGN KEY (lab_id,order_id) REFERENCES order_handoffs(lab_id,order_id)
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id)
 );
+-- The original one-receipt key guarantees an unambiguous in-place upgrade.
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='order_charges'::regclass
+            AND attname='handoff_id' AND NOT attisdropped) THEN
+        ALTER TABLE order_charges ADD COLUMN handoff_id uuid;
+        UPDATE order_charges c SET handoff_id=h.id FROM order_handoffs h
+            WHERE h.lab_id=c.lab_id AND h.order_id=c.order_id;
+        ALTER TABLE order_charges ALTER COLUMN handoff_id SET NOT NULL;
+        ALTER TABLE order_charges DROP CONSTRAINT IF EXISTS order_charges_lab_id_order_id_fkey;
+        ALTER TABLE order_handoffs DROP CONSTRAINT order_handoffs_pkey;
+        ALTER TABLE order_handoffs ADD PRIMARY KEY (lab_id,order_id,id);
+        ALTER TABLE order_charges ADD CONSTRAINT charge_receipt FOREIGN KEY (lab_id,order_id,handoff_id)
+            REFERENCES order_handoffs(lab_id,order_id,id);
+        ALTER TABLE documents ADD COLUMN handoff_id uuid CHECK (handoff_id IS NULL OR kind='act');
+        ALTER TABLE documents ADD CONSTRAINT act_receipt FOREIGN KEY (lab_id,order_id,handoff_id)
+            REFERENCES order_handoffs(lab_id,order_id,id);
+        UPDATE documents d SET handoff_id=h.id FROM order_handoffs h
+            WHERE d.kind='act' AND h.lab_id=d.lab_id AND h.order_id=d.order_id;
+        ALTER TABLE documents DROP CONSTRAINT documents_lab_id_order_id_kind_key;
+        CREATE UNIQUE INDEX documents_order_kind ON documents(lab_id,order_id,kind) WHERE handoff_id IS NULL;
+        CREATE UNIQUE INDEX documents_receipt_act ON documents(lab_id,order_id,handoff_id) WHERE handoff_id IS NOT NULL;
+    END IF;
+END $$;
 DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='orders_clinic_doctor') THEN
         ALTER TABLE orders ADD CONSTRAINT orders_clinic_doctor FOREIGN KEY (lab_id,clinic_id,doctor_id)

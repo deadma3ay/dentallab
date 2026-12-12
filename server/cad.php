@@ -65,7 +65,8 @@ function pinTaskDigitalSource(PDO $db,array $order,array $task): void {
 function cadReviewPositions(PDO $db,array $order): array {
     return query($db,'SELECT i.id::text AS id,i.name,i.teeth,i.quality_checked_at,
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
-            AND d.released_at IS NULL) AS assigned_delivery
+            AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM order_charges c
+            WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) AS assigned_delivery
         FROM order_items i WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
 }
 

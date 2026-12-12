@@ -149,7 +149,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         $scope[]=$user['id'];
     }
     $elapsed=ACTIVE_PRODUCTION_SECONDS;
-    $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,
+    $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,o.case_code,
         o.production_paused_at IS NOT NULL AS order_paused,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN floor($elapsed)::bigint END AS elapsed_seconds,

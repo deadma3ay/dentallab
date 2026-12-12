@@ -104,7 +104,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at FROM order_items
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
@@ -159,7 +159,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
-            if (!$clinic) $order['delivery_positions']=$order['handover_mode']?[]:availableDeliveryPositions($positions);
+            if (!$clinic) $order['delivery_positions']=in_array($order['status'],['delivered','closed','canceled'],true)
+                ?[]:orderDeliveryChoices($order,$positions);
             if (array_intersect($delivering,['on_way','completed','failed']))
                 $order['next']=array_values(array_diff($order['next'],['canceled']));
             $states=query($db,"SELECT item_id,CASE
@@ -172,7 +173,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
                 $state=$states[$item['id']]??'unplanned';
-                $item['production_state']=$order['status']==='canceled'?'canceled':match($delivering[$item['id']]??null) {
+                $item['production_state']=$order['status']==='canceled'||$item['canceled_at']?'canceled':match($delivering[$item['id']]??null) {
                     'new','scheduled'=>'delivery_scheduled','on_way'=>'transferred',
                     'failed'=>'delivery_failed','completed'=>'delivered',
                     default=>in_array($order['status'],['delivered','closed'],true)?'delivered':
@@ -249,11 +250,18 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
+        if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
+        requireValue(!$order['handover_mode']||in_array($order['status'],['delivered','closed'],true),
+            'Для частичной выдачи откройте акт в журнале. Общий счёт доступен после сдачи наряда.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
         if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
         $snapshot = documentSnapshot($db,$order);
         $total=documentTotalForOrder($db,$order);
-        return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
+        $multiple=$order['handover_mode']&&query($db,'SELECT count(*) FROM order_handoffs WHERE lab_id=? AND order_id=?',
+            [$lab,$order['id']])->fetchColumn()>1;
+        $act=$order['handover_mode']&&!$multiple&&($params['with_act']??'')==='1'?handoffDraft($db,$order,$params):null;
+        return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),
+            'multiple_handoffs'=>$multiple,'act'=>$act];
     }
     if ($action==='document-orders') {
         manageClinic($user);
@@ -266,6 +274,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $eligible=($params['kind']??'')==='work_order'
             ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
             : "NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
+                AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed'))
                 AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic FROM orders o
             JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $clinicFilter AND ($eligible)
@@ -741,7 +750,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
         insertOrderLine($db,$lab,$order,$line);
     }
     if ($acceptedRate) {
-        query($db,"UPDATE orders SET handover_mode='self' WHERE lab_id=? AND id=?",[$lab,$order]);
+        query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=? WHERE lab_id=? AND id=?',
+            [$acceptedRate['handover_mode'],(int)$acceptedRate['allow_partial_handoff'],$lab,$order]);
         query($db,'UPDATE order_items SET price_snapshot=? WHERE lab_id=? AND order_id=?',
             [json_encode($acceptedRate,JSON_THROW_ON_ERROR),$lab,$order]);
     }
@@ -749,37 +759,73 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
     return ['id'=>$order];
 }
 
+function handoffDraft(PDO $db,array $order,array $data): array {
+    $scope=[$order['lab_id'],$order['id']];
+    $filter='';
+    if (isset($data['handoff_id'])) {
+        $filter=' AND id=?';
+        $scope[]=id($data['handoff_id']);
+    }
+    $matches=query($db,'SELECT id,recipient,handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?'.$filter,$scope)->fetchAll();
+    requireValue(count($matches)===1,'Выберите конкретную выдачу в карточке наряда.',409);
+    $receipt=$matches[0]+['mode'=>$order['handover_mode']];
+    $scope=[$order['lab_id'],$order['id'],$receipt['id']];
+    $prior=query($db,'SELECT snapshot,total FROM documents WHERE lab_id=? AND order_id=? AND handoff_id=?',$scope)->fetch();
+    if ($prior) {
+        $snapshot=json_decode($prior['snapshot'],true,16,JSON_THROW_ON_ERROR);
+        $total=(int)$prior['total'];
+    } else {
+        $snapshot=documentSnapshot($db,$order);
+        $snapshot['handoff']=$receipt;
+        $snapshot['items']=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,
+            i.quantity,i.unit_price,i.sku,i.unit,i.catalog_item_id,c.amount
+            FROM order_charges c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
+            WHERE c.lab_id=? AND c.order_id=? AND c.handoff_id=? ORDER BY i.id",$scope)->fetchAll();
+        $snapshot['operations']=[];
+        $total=array_sum(array_column($snapshot['items'],'amount'));
+        requireValue($total>0,'Проверьте состав выдачи.',409);
+    }
+    return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),'handoff_id'=>$receipt['id']];
+}
+
 function issueDocument(PDO $db, array $order, array $data): array {
     $lab = $order['lab_id'];
     $kind = text($data,'kind','Тип документа',20,true);
     if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
-    requireValue(!$order['handover_mode']||in_array($order['status'],['delivered','closed'],true),'Сначала подтвердите получение наряда.',409);
+    $byReceipt=$order['handover_mode']&&$kind==='act';
+    requireValue(!isset($data['handoff_id'])||$byReceipt,'Выдачу можно указать только для акта.');
+    requireValue(!$order['handover_mode']||$byReceipt||in_array($order['status'],['delivered','closed'],true),'Сначала подтвердите получение наряда.',409);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
-    requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
-    if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
+    requireValue($byReceipt||in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
+    if (!$byReceipt&&$order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
     $kinds = [$kind];
     if ($kind==='invoice') {
         foreach (['act','detail'] as $related) {
             if (($data['with_' . $related] ?? false)===true) $kinds[] = $related;
         }
     }
-    $snapshot = documentSnapshot($db,$order);
-    $total = documentTotalForOrder($db,$order);
+    $draft=$order['handover_mode']&&in_array('act',$kinds,true)?handoffDraft($db,$order,$data):null;
+    if ($draft&&isset($data['act_hash'])) requireValue(hash_equals($draft['preview_hash'],text($data,'act_hash','Версия акта',64,true)),
+        'Состав акта изменился. Обновите предпросмотр.',409);
+    $snapshot=$byReceipt?$draft['snapshot']:documentSnapshot($db,$order);
+    $total=$byReceipt?$draft['total']:documentTotalForOrder($db,$order);
     if (isset($data['preview_hash'])) {
         requireValue(hash_equals(documentVersion($snapshot,$total),text($data,'preview_hash','Версия предпросмотра',64,true)),
             'Данные изменились. Обновите предпросмотр перед выпуском.',409);
     }
     $issued = [];
     foreach ($kinds as $current) {
-        $prior = query($db,'SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind=?',[$lab,$order['id'],$current])->fetchColumn();
+        $receipt=$current==='act'?$draft:null;
+        $prior=query($db,'SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind=? AND handoff_id IS NOT DISTINCT FROM ?::uuid',
+            [$lab,$order['id'],$current,$receipt['handoff_id']??null])->fetchColumn();
         if ($prior) {
             $issued[$current] = $prior;
             continue;
         }
-        $issued[$current]=insertIssuedDocument($db,$lab,$order['id'],$current,$snapshot,$total,
-            $current==='invoice'?optionalDate($data,'pay_due_on','Оплатить до'):null);
+        $issued[$current]=insertIssuedDocument($db,$lab,$order['id'],$current,$receipt['snapshot']??$snapshot,$receipt['total']??$total,
+            $current==='invoice'?optionalDate($data,'pay_due_on','Оплатить до'):null,$receipt['handoff_id']??null);
     }
     return ['id'=>$issued[$kind],'documents'=>$issued];
 }
@@ -788,10 +834,10 @@ function periodBilled(PDO $db,array $order): bool {
     return (bool)query($db,'SELECT 1 FROM period_invoice_orders WHERE lab_id=? AND order_id=?',[$order['lab_id'],$order['id']])->fetchColumn();
 }
 
-function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due): string {
+function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null): string {
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
-    $document=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on)
-        VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due])->fetchColumn();
+    $document=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on,handoff_id)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due,$receipt])->fetchColumn();
     if ($kind==='invoice') query($db,'UPDATE payments SET document_id=? WHERE lab_id=? AND order_id=? AND document_id IS NULL',
         [$document,$lab,$order]);
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
@@ -801,7 +847,7 @@ function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,arr
 }
 
 function documentTotalForOrder(PDO $db,array $order): int {
-    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order'
+    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
     return $issued===false?(int)$order['total']:(int)$issued;
 }
@@ -818,17 +864,20 @@ function documentVersion(array $snapshot, int $total): string {
 
 function documentSnapshot(PDO $db, array $order): array {
     $lab = $order['lab_id'];
-    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order'
+    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) return json_decode($prior,true,16,JSON_THROW_ON_ERROR);
     return [
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
-        ...(!empty($order['handover_mode'])?['handoff'=>query($db,'SELECT recipient,handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?',
-            [$lab,$order['id']])->fetch()?:null]:[]),
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
-        'operations'=>query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
+        'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items
+            WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',[$lab,$order['id']])->fetchAll(),
+        'operations'=>query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations op
+            WHERE lab_id=? AND order_id=? AND NOT EXISTS(SELECT 1 FROM production_tasks t
+                JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+                WHERE t.lab_id=op.lab_id AND t.order_id=op.order_id AND t.id=op.production_task_id AND i.canceled_at IS NOT NULL)
+            ORDER BY id',[$lab,$order['id']])->fetchAll(),
     ];
 }
 

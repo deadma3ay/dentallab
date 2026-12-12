@@ -53,7 +53,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         {Boolean(snapshot.billing?.delivery)&&<p>Доставка · {rub(snapshot.billing.delivery)}</p>}
         <p>Итого <strong className="ml-2">{rub(total)}</strong></p>
       </div>
-      {kind==='act'&&snapshot.handoff&&<p>Самовывоз · {date(snapshot.handoff.handed_on)} · Получатель {snapshot.handoff.recipient}</p>}
+      {kind==='act'&&snapshot.handoff&&<p>{snapshot.handoff.mode==='delivery'?'Доставка':'Самовывоз'} · {date(snapshot.handoff.handed_on)} · Получатель {snapshot.handoff.recipient}</p>}
       {kind==='act'&&<div className="grid gap-6 py-6 text-sm sm:grid-cols-2">
         <Signature heading="Исполнитель" party={seller} /><Signature heading="Заказчик" party={client} />
       </div>}
@@ -108,7 +108,7 @@ export function NewDocument({ csrf, params }) {
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice' }) {
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId }) {
   const [kind,setKind]=useState(initialKind)
   const [act,setAct]=useState(prepared)
   const [detail,setDetail]=useState(prepared)
@@ -118,9 +118,9 @@ export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind=
   return <>
     <form className="space-y-3" onSubmit={event=>{event.preventDefault();setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
-        <Choice label="Тип документа" options={Object.entries(billingDocLabels)} value={kind} onValueChange={setKind} />
+        {!handoffId&&<Choice label="Тип документа" options={Object.entries(billingDocLabels)} value={kind} onValueChange={setKind} />}
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
-        <Button type="submit"><Eye />Предпросмотр</Button>
+        <Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId?'Предпросмотр акта':'Предпросмотр'}</Button>
       </div>
       {kind==='invoice'&&<div className="flex flex-wrap gap-4">
         {secondary.map(([key,label,checked,select])=><Label key={key} className="gap-2">
@@ -130,19 +130,21 @@ export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind=
     </form>
     <Dialog open={open} onOpenChange={setOpen}>
       {open&&<PreviewDialog orderId={orderId} csrf={csrf} kind={kind} from={from}
-        extra={{pay_due_on:due,with_act:kind==='invoice'&&act,with_detail:kind==='invoice'&&detail}} />}
+        extra={{handoff_id:handoffId,pay_due_on:due,with_act:kind==='invoice'&&act,with_detail:kind==='invoice'&&detail}} />}
     </Dialog>
   </>
 }
 
 function PreviewDialog({ orderId, csrf, kind, extra,from }) {
-  const result=useQuery('document-preview',{id:orderId})
+  const result=useQuery('document-preview',{id:orderId,kind,...(extra.with_act?{with_act:'1'}:{}),
+    ...(extra.handoff_id?{handoff_id:extra.handoff_id}:{})})
   const mutation=useMutation(csrf)
   const types=[kind,...(extra.with_act?['act']:[]),...(extra.with_detail?['detail']:[])]
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
     <DialogHeader><DialogTitle>Проверка перед выпуском</DialogTitle>
       <DialogDescription>Проверьте реквизиты, позиции и итоговую сумму.</DialogDescription></DialogHeader>
-    <Result state={result}>{data=><>
+    <Result state={result}>{data=>data.multiple_handoffs&&extra.with_act?
+      <Problem>Для каждой выдачи нужен отдельный акт. Снимите отметку «Выпустить акт» и откройте нужную выдачу в журнале.</Problem>:<>
       <Tabs defaultValue={data.snapshot.handoff&&kind==='act'?'act':'data'}>
         <TabsList aria-label="Предпросмотр документов"><TabsTrigger value="data">Данные</TabsTrigger>
           {types.map(type=><TabsTrigger key={type} value={type}>{docLabels[type]}</TabsTrigger>)}
@@ -159,15 +161,18 @@ function PreviewDialog({ orderId, csrf, kind, extra,from }) {
               </div>)}
           </dl>
         </TabsContent>
-        {types.map(type=><TabsContent key={type} value={type}><DocumentPaper snapshot={data.snapshot} total={data.total}
-          title={docLabels[type]} kind={type} /></TabsContent>)}
+        {types.map(type=>{
+          const draft=type==='act'&&data.act?data.act:data
+          return <TabsContent key={type} value={type}><DocumentPaper snapshot={draft.snapshot} total={draft.total}
+            title={docLabels[type]} kind={type} /></TabsContent>
+        })}
       </Tabs>
       <Problem>{mutation.error}</Problem>
       <DialogFooter>
         <DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>
         {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
-          'issue',{id:orderId,kind,preview_hash:data.preview_hash,...extra},response=>{
+          'issue',{id:orderId,kind,preview_hash:data.preview_hash,act_hash:data.act?.preview_hash,...extra},response=>{
             window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
           },
         )}>{types.length>1?'Выпустить документы':'Выпустить документ'}</Button>

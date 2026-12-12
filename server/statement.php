@@ -65,7 +65,8 @@ function documentPdf(array $document): never {
     };
     $signatures = $kind==='act' ? $signature('Исполнитель',$snapshot['seller']) . $signature('Заказчик',$snapshot['client']) : '';
     if ($kind==='act' && !empty($snapshot['handoff'])) {
-        $signatures='<p>Самовывоз · '.(new DateTimeImmutable($snapshot['handoff']['handed_on']))->format('d.m.Y').
+        $signatures='<p>'.(($snapshot['handoff']['mode']??'self')==='delivery'?'Доставка':'Самовывоз').' · '.
+            (new DateTimeImmutable($snapshot['handoff']['handed_on']))->format('d.m.Y').
             ' · Получатель '.$escape($snapshot['handoff']['recipient']).'</p>'.$signatures;
     }
     $html = '<!doctype html><html lang="ru"><meta charset="UTF-8"><title>' . $escape($title) . '</title><style>

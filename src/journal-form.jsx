@@ -20,8 +20,8 @@ export function NewJournalOrder({owner,csrf,draft}) {
     setClinic(value)
   }
   return <>
-    <Heading title="Новый наряд" back="#/" description="Цифровой исходник · Самовывоз">
-      <Button variant="outline" asChild><a href="#/orders/new">Слепок или доставка</a></Button>
+    <Heading title="Новый наряд" back="#/" description="Цифровой исходник">
+      <Button variant="outline" asChild><a href="#/orders/new">Заказ со слепком</a></Button>
     </Heading>
     <div className="panel space-y-4 p-4 sm:p-5">
       <Result state={clinics}>{rows=>rows.length?
@@ -58,11 +58,12 @@ function ClinicFields({clinic,owner,csrf,draft}) {
   const [shade,setShade]=useState(draft.current.shade||'')
   const [due,setDue]=useState(draft.current.due||'')
   const [note,setNote]=useState(draft.current.note||'')
+  const [mode,setMode]=useState(draft.current.mode||'self')
   useEffect(()=>{
-    draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note}
-  },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note])
+    draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note,mode}
+  },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode])
   const site=branches.data?.length===1?branches.data[0].id:branch
-  const ready=!!branches.data&&(!branches.data.length||site)&&due&&(kind==='model'||
+  const ready=!!branches.data&&(!branches.data.length||site)&&(mode==='self'||site)&&due&&(kind==='model'||
     (shade.trim()&&teeth.length>=(kind==='bridge'?2:1)&&!(kind==='single'&&teeth.length>20)))
   function toggle(value) {
     setTeeth(current=>current.includes(value)?current.filter(x=>x!==value):[...current,value])
@@ -75,6 +76,9 @@ function ClinicFields({clinic,owner,csrf,draft}) {
       <Result state={branches}>{rows=>rows.length?
         <Choice label="Филиал" value={site} onValueChange={setBranch} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
+      <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
+        options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
+      {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
       <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
@@ -102,7 +106,7 @@ function ClinicFields({clinic,owner,csrf,draft}) {
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>setNote(event.target.value)} />
     {item&&doctor?<Quote key={doctor+item.id} owner={owner} csrf={csrf} ready={ready} draft={draft}
       scope={{clinic,doctor_id:doctor,catalog_id:item.id}}
-      details={{branch:site,kind,teeth,shade,note,due_on:due,source:'digital',handover_mode:'self'}} />:
+      details={{branch:site,kind,teeth,shade,note,due_on:due,source:'digital',handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }
@@ -126,6 +130,17 @@ function Quote({owner,csrf,scope,details,ready,draft}) {
           })}>Принять наряд</Button>
       </div>
       <Problem>{q.reason}</Problem>
+      <p className="text-sm text-muted-foreground">{q.allow_partial_handoff?
+        'Клиника принимает готовые изделия по отдельности. Мост выдаётся целиком.':
+        'Выдача только полным комплектом.'}</p>
+      {owner&&<details className="text-sm">
+        <summary className="cursor-pointer font-medium text-primary">Правило выдачи клиники</summary>
+        <p className="my-2 text-muted-foreground">Изменение применяется ко всем новым нарядам этой клиники. Условия принятых нарядов сохранятся.</p>
+        <Button type="button" variant="outline" disabled={change.pending||save.pending}
+          onClick={()=>change.send('journal-policy',{clinic:scope.clinic,allow_partial_handoff:!q.allow_partial_handoff},quote.refresh)}>
+          {q.allow_partial_handoff?'Выдавать только полным комплектом':'Разрешить частичную выдачу'}
+        </Button>
+      </details>}
       {owner&&<details className="text-sm"><summary className="cursor-pointer font-medium text-primary">Индивидуальный тариф врача</summary>
         <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event=>{
           event.preventDefault()

@@ -36,7 +36,7 @@ function reconciliation(PDO $db,array $user,array $params): array {
             concat_ws(' ',i.name,NULLIF(i.teeth,'')),c.amount,0,0,0
         FROM order_handoffs h JOIN orders o ON o.lab_id=h.lab_id AND o.id=h.order_id
         JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
-        JOIN order_charges c ON c.lab_id=h.lab_id AND c.order_id=h.order_id
+        JOIN order_charges c ON c.lab_id=h.lab_id AND c.order_id=h.order_id AND c.handoff_id=h.id
         JOIN order_items i ON i.id=c.item_id AND i.lab_id=c.lab_id AND i.order_id=c.order_id
         UNION ALL
         SELECT NULL,o.number,p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.id,'order_payment',p.reference,0,p.amount,0,0

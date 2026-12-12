@@ -10,7 +10,7 @@ function workOrderPreview(PDO $db,array $order): array {
     $operations=$order['planned_production']
         ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,t.planned_minutes,t.actual_minutes
             FROM production_tasks t JOIN order_items i ON i.id=t.item_id
-            WHERE t.lab_id=? AND t.order_id=? ORDER BY t.item_id,t.position',$scope)->fetchAll()
+            WHERE t.lab_id=? AND t.order_id=? AND i.canceled_at IS NULL ORDER BY t.item_id,t.position',$scope)->fetchAll()
         : query($db,'SELECT name,minutes AS actual_minutes FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
     $snapshot=[
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],'branch'=>$branch['name']??'',
@@ -18,7 +18,7 @@ function workOrderPreview(PDO $db,array $order): array {
         'seller'=>query($db,'SELECT name,legal_name,inn FROM labs WHERE id=?',[$scope[0]])->fetch(),
         'client'=>query($db,'SELECT name,legal_name,inn FROM clinics WHERE lab_id=? AND id=?',[$scope[0],$order['clinic_id']])->fetch(),
         'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note FROM order_items
-            WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll(),
+            WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll(),
         'operations'=>$operations,
     ];
     return ['snapshot'=>$snapshot,'total'=>0,'preview_hash'=>documentVersion($snapshot,0)];

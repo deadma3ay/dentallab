@@ -32,6 +32,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.strict_handoff,r.clinic_id,r.route_latitude,r.route_longitude,
+        COALESCE(r.kind='delivery' AND o.handover_mode='delivery',false) AS receipt_required,
         r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon,
         COALESCE(r.route_service_minutes,profile.service_minutes,10) AS service_minutes,
@@ -151,7 +152,7 @@ function courierAction(PDO $db,array $user,array $data): array {
     $note=text($data,'note','Причина',500,$status==='failed');
     $currentStatus=$status;
     foreach($requests as $request) {
-        $updated=advanceLogistics($db,$user,$request,$status,$note,$data['shipment_ids']??null);
+        $updated=advanceLogistics($db,$user,$request,$status,$note,$data['shipment_ids']??null,$data);
         if ($request['id']===$visit['id']) $currentStatus=$updated;
     }
     return ['id'=>$visit['id'],'status'=>$currentStatus];

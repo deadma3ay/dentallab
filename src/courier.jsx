@@ -336,7 +336,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   function perform(step) {
     if (step==='problem') setExplaining(true)
     else if (step==='delay') setDelaying(true)
-    else if (['collect','deliver'].includes(step)&&(point.shipments?.length??0)>1) setHandoff(step)
+    else if (['collect','deliver'].includes(step)&&(point.receipt_required||(point.shipments?.length??0)>1)) setHandoff(step)
     else submit({...payload,step})
   }
   return <div className="space-y-3">
@@ -358,10 +358,13 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       </div>}
       {handoff&&actions.includes(handoff)&&<form className="space-y-2" onSubmit={event=>{
         event.preventDefault()
-        submit({...payload,step:handoff,shipment_ids:new FormData(event.currentTarget).getAll('shipment_id')})
+        const form=new FormData(event.currentTarget)
+        submit({...payload,step:handoff,shipment_ids:form.getAll('shipment_id'),
+          ...(point.receipt_required&&{recipient:form.get('recipient')})})
         setHandoff('')
       }}>
         <ShipmentChoices items={candidates} />
+        {point.receipt_required&&<Field name="recipient" label="Получатель" maxLength={140} required />}
         <Button size="sm" type="submit" disabled={disabled}>Подтвердить передачу</Button>
       </form>}
       {explaining&&actions.includes('problem')&&<form className="space-y-2" onSubmit={event=>{
