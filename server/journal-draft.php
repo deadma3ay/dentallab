@@ -84,7 +84,12 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     requireValue(is_array($body)&&isset($body['clinic']),'Выберите клинику.');
     $scope=clinicScope($db,$user,$body['clinic']);
     $raw=$body;
-    $body=array_intersect_key($body,array_flip(['clinic','doctor','branch','due','mode','plan','pickup','reference']));
+    $body=array_intersect_key($body,array_flip(['clinic','doctor','branch','due','mode','plan','pickup','reference','lead_id']));
+    if (!empty($body['lead_id'])) {
+        $body['lead_id']=id($body['lead_id']);
+        requireValue((bool)query($db,"SELECT 1 FROM users WHERE lab_id=? AND role='technician' AND id=?",
+            [$scope[0],$body['lead_id']])->fetchColumn(),'Техник недоступен.',404);
+    } else unset($body['lead_id']);
     if (isset($body['reference'])) $body['reference']=text($body,'reference','Номер клиники',80);
     foreach (['doctor','branch','due','mode','pickup'] as $field)
         requireValue(is_string($body[$field]??''),'Проверьте поля черновика.');

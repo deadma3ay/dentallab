@@ -55,7 +55,10 @@ try {
         SELECT ?::uuid,?::uuid,?::uuid,'Коронка',n::text,'','A2',1,450000,'digital'
         FROM generate_series(11,12) n RETURNING id::text",[$lab,$o['id'],$item])->fetchAll(PDO::FETCH_COLUMN);
     buildProductionPlan($db,$owner,$o,true);
+    $coordinator=['id'=>$newUser('technician'),'role'=>'technician']+$owner;
+    journalWrite($db,$owner,'journal-lead',['id'=>$o['id'],'lead_id'=>$coordinator['id'],'revision'=>0]);
     $q=fn($u,$tag='')=>productionTasks($db,$u,$o['id'],true,$tag);
+    checked(!$q($coordinator)&&orderLeadBoard($db,$coordinator,[])['count']===1,'Coordination changed assignment');
     $tag=$o['case_code'].'-I'.$ids[1];
     checked(count($q($owner))===5&&count($q($a))===2,'Once per order or unclaimed queue');
     checked(!$q($c,$tag)&&!$q($a,'DL-777777777777'),'Scope');
@@ -101,6 +104,11 @@ try {
     }
     $new=$rate($cad,$a,420,$initial);
     checked($total($a)===85000&&$total($b)===100000&&$total($owner)===185000&&!$total($c),'Rate history and isolation');
+    checked(!$total($coordinator)&&!$report($coordinator)['rows'],'Coordination created extra pay');
+    $team=orderLeadBoard($db,$coordinator,[])['rows'][0]['items'];
+    checked(count($team)===2&&count(array_filter(array_merge(...array_column($team,'operations')),
+        fn($step)=>$step['finished']))===5,'Lead cannot follow both operators');
+    echo "Lead OK. Five tasks, 850 + 1000 for the two operators, zero coordinator pay.\n";
     checked(!$report($a,'closed')['rows']&&!$report($owner)['sheets'],'Premature sheet');
     query($db,'UPDATE production_tasks SET equipment_cost_hour=0,labor_cost_hour=99999 WHERE lab_id=?',[$lab]);
     $costs=fn()=>orderCosts($db,$lab,visibleOrder($db,$owner,$o['id'])+['invoice_total'=>false,
@@ -147,6 +155,21 @@ try {
     checked(array_sum(array_column($parts['shares'],'amount'))===1,'Two half kopecks became two kopecks');
     checked((int)visibleOrder($db,$owner,$o['id'])['total']===900000&&!query($db,'SELECT 1 FROM payments WHERE lab_id=?',[$lab])->fetchColumn(),'Customer price or payment changed');
     echo "Piecework OK. 2 items, 5 tasks, scan claim race, 850 + 1000, split, versions, partial QC, 2 sheets, payout and 9000 clinic price.\n";
+    $supervisor=['id'=>$newUser('technician'),'role'=>'technician']+$owner;
+    query($db,"WITH incoming AS (
+        INSERT INTO orders(lab_id,clinic_id,number,title,due_on,source,priority,status,total)
+        SELECT ?::uuid,?::uuid,n,'QA',current_date+n,'digital',CASE WHEN n=43 THEN 'urgent' ELSE 'normal' END,
+            CASE WHEN n=42 THEN 'canceled' ELSE 'accepted' END,0 FROM generate_series(2,43) n RETURNING lab_id,id
+    ) INSERT INTO order_lead_history(lab_id,order_id,revision,technician_id,lead_name,changed_by)
+        SELECT lab_id,id,1,?,'QA',? FROM incoming",[$lab,$clinic,$supervisor['id'],$owner['id']]);
+    $page=fn($n)=>orderLeadBoard($db,$supervisor,['page'=>$n]);
+    $numbers=fn($n)=>array_column($page($n)['rows'],'number');
+    checked($page(1)['count']===41&&$numbers(1)===[43,...range(2,20)]&&$numbers(2)===range(21,40)
+        &&$numbers(3)===[41]&&$page(400)['page']===3,'Scope, urgency or pagination');
+    $lastId=query($db,'SELECT id FROM orders WHERE lab_id=? AND number=41',[$lab])->fetchColumn();
+    assignOrderLead($db,$owner,['id'=>$lastId,'lead_id'=>null,'revision'=>1]);
+    checked($page(3)['page']===2&&$numbers(3)===range(21,40),'Last page remained blank after reassignment');
+    echo "Lead queue OK. 41 open, urgent first, canceled excluded, last page after removal.\n";
 } finally {
     $db->rollBack();
 }

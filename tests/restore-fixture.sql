@@ -256,3 +256,8 @@ INSERT INTO clinic_price_history(lab_id,clinic_id,catalog_item_id,revision,previ
     FROM catalog_items i JOIN orders o USING(lab_id)
     CROSS JOIN (VALUES (1,NULL,420000),(2,420000,NULL)) AS v(rev,before_price,after_price)
     WHERE i.sku='RESTORE-ZR' AND o.number=7;
+INSERT INTO order_lead_history(lab_id,order_id,revision,technician_id,lead_name,changed_by)
+    SELECT o.lab_id,o.id,1,t.id,t.name,a.id FROM orders o
+    JOIN users t ON t.lab_id=o.lab_id AND t.role='technician'
+    JOIN users a ON a.lab_id=o.lab_id AND a.role='administrator'
+    WHERE o.number=7;

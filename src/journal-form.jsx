@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
+import { LeadChoice } from './order-leads'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { SamplePlan, samplePayload } from './samples'
@@ -130,7 +131,7 @@ function useClinicReference(clinic,initial) {
 
 function ReferenceField({check}) {
   const {input,reference,change,result,confirmed,confirm,retry}=check
-  return <div className="space-y-2 sm:col-span-2">
+  return <div className="min-w-0 space-y-2">
     <div className="field sm:max-w-sm">
       <Label htmlFor="clinic-reference">Номер клиники</Label>
       <Input id="clinic-reference" ref={input} value={reference} autoComplete="off" maxLength={80}
@@ -161,6 +162,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
   const [current,select]=useState(works[0].key)
   const [due,setDue]=useState(saved.due||'')
+  const [lead,setLead]=useState(saved.lead_id||null)
   const check=useClinicReference(clinic,saved.reference)
   const {reference}=check
   const [mode,setMode]=useState(saved.mode||'self')
@@ -175,8 +177,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference})
-  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference])
+    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead})})
+  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const site=unavailable?'':branch
   const checked=checkWorks(works)
@@ -207,6 +209,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
       <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
       {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
       <ReferenceField check={check} />
+      <LeadChoice value={lead} onChange={setLead}/>
     </div>
     <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
@@ -218,7 +221,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {ids&&doctor?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{branch:site,works:rows,due_on:due,...check.payload,
+      details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>

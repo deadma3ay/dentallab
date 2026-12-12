@@ -46,6 +46,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='piecework') return pieceworkReport($db,$user,$params);
+    if ($action==='production-coordination') return orderLeadBoard($db,$user,$params);
     if ($action==='piecework-settings') return pieceworkSettings($db,$user);
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true,

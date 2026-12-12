@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { date, rub } from './ui'
 
-const options={created:'Дата создания',team:'Техники',movement:'Движение',payment:'Оплата',closed:'Закрытие'}
+const options={created:'Дата создания',lead:'Главный техник',team:'Техники',movement:'Движение',payment:'Оплата',closed:'Закрытие'}
 const kinds={delivery:'Доставка',pickup:'Забор',return:'Возврат'}
 const visits={new:'заявка',scheduled:'назначен курьер',on_way:'в пути',picked_up:'у курьера',completed:'выполнено',failed:'не состоялось'}
 
@@ -31,7 +31,7 @@ export function payment(row) {
 }
 
 const formatters={created:r=>date(r.created_on),closed:r=>date(r.closed_on),
-  team:r=>r.technicians||'—',movement,payment}
+  lead:r=>r.lead_name||'—',team:r=>r.technicians||'—',movement,payment}
 
 export function useJournalView(storage,finance) {
   const [view,setView]=useState(()=>{

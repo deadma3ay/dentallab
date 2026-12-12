@@ -21,6 +21,11 @@ function workOrderPreview(PDO $db,array $order): array {
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll(),
         'operations'=>$operations,
     ];
+    $lead=query($db,'SELECT lead_name,revision FROM dental_order_leads WHERE lab_id=? AND order_id=?',$scope)->fetch();
+    if ($lead) {
+        $snapshot['lead_revision']=$lead['revision'];
+        $snapshot['lead_name']=$lead['lead_name'];
+    }
     if ($order['handover_mode']&&preg_match('/^DL-[A-F0-9]{12}$/D',$order['case_code'])) {
         $schedule=query($db,"SELECT f.visit_date AS day,left(f.window_from::text,5)||'–'||left(f.window_to::text,5) AS slot,
             CASE f.mode WHEN 'digital' THEN 'Цифровая' WHEN 'delivery' THEN 'Курьер' ELSE 'Самовывоз' END AS handoff,

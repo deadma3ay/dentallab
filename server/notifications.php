@@ -47,6 +47,14 @@ function notificationsFilter(array $user): array {
     $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
         WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];
+    if ($user['role']==='technician') {
+        $states=LEAD_OPEN_STATES;
+        $where.=" AND (type<>'order_lead' OR EXISTS(SELECT 1 FROM dental_order_leads h
+            JOIN labs l ON l.id=h.lab_id JOIN orders o ON o.lab_id=h.lab_id AND o.id=h.order_id
+            WHERE h.lab_id=notifications.lab_id AND h.order_id=notifications.reference_id
+            AND h.technician_id=notifications.user_id AND l.journal_enabled AND o.status IN ($states)
+            AND notifications.event_key='order-lead:'||o.id||':'||h.revision))";
+    }
     if ($doctor=$user['clinic_doctor_id']??null) {
         $where.=" AND (
             target='support'

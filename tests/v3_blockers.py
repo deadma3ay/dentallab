@@ -31,6 +31,8 @@ CASES = {
     "portal_pricing.py": "04 U02 OR13 (portal prices and units)",
     "clarifications.py": "U02 (doctor clarification)",
     "order_waits.php": "03 (order waits)",
+    "order_leads.py": "08 (lead technician)",
+    "piecework.php": "08 (production and pay)",
     "branch_revision.py": "CR04",
     "branch_visits.php": "CR04 (route)",
     "physical_inputs.py": "LG01 LG04",

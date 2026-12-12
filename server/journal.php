@@ -4,6 +4,7 @@ require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/journal-queue.php';
 require_once __DIR__.'/clarifications.php';
 require_once __DIR__.'/order-waits.php';
+require_once __DIR__.'/order-leads.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
@@ -87,6 +88,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
         'journal-question-state'=>clarificationState($db,$user['lab_id'],$params),
         'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
@@ -108,6 +110,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
+        'journal-lead'=>assignOrderLead($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
         'journal-repeat'=>repeatJournalComposition($db,$user,$data),
@@ -365,6 +368,8 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
             $user['lab_id'],$first['clinic'],$order['id']]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
     applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
+    if (!empty($data['lead_id'])) assignOrderLead($db,$user,[
+        'id'=>$order['id'],'lead_id'=>$data['lead_id'],'revision'=>0]);
     return $order+['case_code'=>$code];
 }
 
@@ -592,6 +597,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
         $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);
+        $rows[0]['lead_history']=orderLeadHistory($db,$scope);
         if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;
         $spent=productionLotHistory($db,$scope,$owner,'item_id');
         if ($owner&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);

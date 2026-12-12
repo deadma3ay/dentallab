@@ -29,10 +29,11 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         // Use the UTF-8 ctype for Cyrillic even on a C-locale restore. Keep
         // the deterministic fallback on hosts without this system collation.
         $unicode=$db->query("SELECT to_regcollation('pg_catalog.\"C.utf8\"') IS NOT NULL")->fetchColumn();
-        $fields="concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)";
+        $fields="concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes,lead.lead_name)";
         $haystack=$unicode?"lower($fields COLLATE pg_catalog.\"C.utf8\")":"dental_fold($fields)";
         // Match compound phrases across work names and SKUs as well as a single FDI number.
         $searchJoin="JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+            LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
             LEFT JOIN (SELECT order_id,string_agg(DISTINCT name,', ') AS works,string_agg(sku,' ') AS codes,
                 string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth FROM order_items
                 WHERE lab_id=(SELECT lab FROM input) GROUP BY order_id) i ON i.order_id=o.id";
@@ -136,6 +137,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
             o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
+            lead.technician_id AS lead_id,lead.lead_name,COALESCE(lead.revision,0) AS lead_revision,
             COALESCE(i.missing_sample,false) AS missing_sample,sp.next_pickup,
             COALESCE(i.missing_sample AND sp.order_id IS NULL,false) AS unassigned_samples,
             COALESCE(sp.awaiting_receipt,false) AS awaiting_receipt,COALESCE(sp.awaiting_review,false) AS awaiting_review,
@@ -143,6 +145,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             EXISTS(SELECT 1 FROM cad_series x WHERE x.lab_id=o.lab_id AND x.order_id=o.id) AS has_files,
             $missingSource AS missing_source
         FROM selection s JOIN found f ON f.id=s.id JOIN orders o ON o.id=s.id AND o.lab_id=(SELECT lab FROM input)
+        LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         LEFT JOIN fittings fit ON fit.order_id=o.id LEFT JOIN samples sp ON sp.order_id=o.id
         LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on

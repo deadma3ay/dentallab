@@ -235,7 +235,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;
     $limit=$order?'':'LIMIT 250';
+    $lead=$queueOnly?"(SELECT h.lead_name FROM dental_order_leads h JOIN labs l ON l.id=h.lab_id
+        WHERE h.lab_id=t.lab_id AND h.order_id=t.order_id AND l.journal_enabled) AS lead_name,":'';
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
+        $lead
         i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
         CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
           encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.material_revision,

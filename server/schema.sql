@@ -1899,6 +1899,28 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(lab_id,user_id,deliver_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,deliver_at) WHERE read_at IS NULL;
 
+-- A lead follows the entire case. Task assignment and pay are independent.
+CREATE UNIQUE INDEX IF NOT EXISTS users_lab_identity ON users(lab_id,id);
+CREATE TABLE IF NOT EXISTS order_lead_history (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    technician_id uuid,
+    lead_name text,
+    changed_by uuid NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    reason text NOT NULL DEFAULT '',
+    CHECK ((technician_id IS NULL)=(lead_name IS NULL)),
+    PRIMARY KEY (lab_id,order_id,revision),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,technician_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY (lab_id,changed_by) REFERENCES users(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_leads_by_technician ON order_lead_history(lab_id,technician_id,order_id,revision);
+CREATE OR REPLACE VIEW dental_order_leads AS
+    SELECT h.* FROM order_lead_history h WHERE NOT EXISTS(
+        SELECT 1 FROM order_lead_history n WHERE n.lab_id=h.lab_id AND n.order_id=h.order_id AND n.revision>h.revision);
+
 -- A question belongs to one order and one authorised clinic profile. General
 -- chat messages and file uploads are never treated as a response to it.
 CREATE TABLE IF NOT EXISTS order_clarifications (

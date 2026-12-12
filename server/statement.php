@@ -175,6 +175,7 @@ function workOrderPdfSource(array $document): array {
         'Лаборатория'=>$snapshot['seller']['legal_name']?:$snapshot['seller']['name'],
         'Клиника'=>$snapshot['client']['legal_name']?:$snapshot['client']['name'],
         'Филиал'=>$snapshot['branch'],'Врач'=>$snapshot['doctor'],'Код случая'=>$snapshot['case_code'],
+        'Главный техник'=>$snapshot['lead_name']??'',
         'Срок'=>(new DateTimeImmutable($snapshot['due_on']))->format('d.m.Y'),
         'Источник'=>match($snapshot['source']) {'mixed'=>'Скан и слепок','digital'=>'Цифровой',default=>'Физический'},
         'Приоритет'=>$snapshot['priority']==='urgent'?'Срочный':'Обычный',

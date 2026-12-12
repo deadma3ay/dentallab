@@ -15,6 +15,7 @@ export function WorkOrderPaper({ snapshot, title }) {
   const { seller,client,items,operations }=snapshot
   const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
     ['Филиал',snapshot.branch],['Врач',snapshot.doctor],['Код случая',snapshot.case_code],
+    ['Главный техник',snapshot.lead_name],
     ['Срок',date(snapshot.due_on)],['Источник',snapshot.source==='mixed'?'Скан и слепок':sourceLabels[snapshot.source]],
     ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
   return <Card className="print-document w-full shadow-none">

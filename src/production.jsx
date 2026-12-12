@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
+import { Coordination } from './order-leads'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { ReviewDetails, reviewProof } from './quality-review'
@@ -165,7 +166,8 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, csrf, orderId }) {
+export function ProductionQueue({ technician=false, coordination=false, csrf, orderId }) {
+  const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
   const [assignee,setAssignee]=useState('')
@@ -182,19 +184,24 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
   const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{})}
   const result=useQuery('production-queue',params)
+  function reload() {
+    result.refresh()
+    bump(v=>v+1)
+  }
   const changeTag=value=>{setTag(value);setState('all');setNotice(null);mutation.setError('')}
   function run(action,task,data={}) {
     setNotice(null)
     const scan=lookup&&action==='production-start'?{tag:effectiveTag}:{}
     return mutation.send(action,{id:task.id,order_id:task.order_id,...scan,...data},saved=>{
       if (saved.work) setNotice({...saved.work,name:task.name,number:task.number})
-      result.refresh()
-    },()=>result.refresh())
+      reload()
+    },reload)
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
-    <Button variant="outline" aria-label="Обновить задания" onClick={result.refresh}><RefreshCw /></Button>
+    <Button variant="outline" aria-label="Обновить задания" onClick={reload}><RefreshCw /></Button>
   </Heading>
+    {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion}/>}
     <Problem>{mutation.error}</Problem>
     {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
       <a className="table-link" href="#/piecework">Моя выработка</a></p>}
@@ -242,7 +249,9 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
-            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}</TableCell><TableCell className="whitespace-normal">{taskState(task)}
+            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}
+              {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
+            </TableCell><TableCell className="whitespace-normal">{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
               {technician&&!expanded&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>

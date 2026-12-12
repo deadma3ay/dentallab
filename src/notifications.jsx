@@ -7,6 +7,7 @@ import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 
 const descriptions={
+  order_lead:'Вы назначены главным техником',
   wait_lead_question:'Проконтролировать ответ врача',wait_backup_question:'Истёк срок ответа врача',
   wait_lead_stock:'Проверить дефицит по наряду',wait_backup_stock:'Материал всё ещё в дефиците',
   wait_lead_cad:'Проконтролировать согласование CAD',wait_backup_cad:'Истёк срок согласования CAD',

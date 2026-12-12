@@ -15,6 +15,7 @@ import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
+import { LeadAssignment } from './order-leads'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
@@ -115,7 +116,7 @@ function Registry({id,owner,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} placeholder="Номер, код, клиника, врач, FDI"
+          <SearchBox label="Найти наряд" value={term} placeholder="Номер, клиника, врач, FDI"
             onChange={event=>{setTerm(event.target.value);navigate()}} />
           {view.menu}
         </div>
@@ -235,6 +236,7 @@ function JournalList({rows,view,focus}) {
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id}>
       <a {...bind(row)} className="block space-y-2 break-words p-4 text-sm">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
+        {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
         {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
@@ -268,6 +270,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
       <WaitHistory order={order} owner={owner}/>
+      <LeadAssignment order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}}/>
       {order.transfer&&<section aria-label="История до переноса" className="space-y-1 break-words rounded-lg border bg-muted/40 p-3 text-sm">
         <h3 className="font-semibold">До переноса · № {order.transfer.legacy_number} · {order.transfer.prior_case}</h3>
         <p className="text-muted-foreground">Пакет № {order.transfer.batch_number} на {date(order.transfer.as_of)} · {order.transfer.external_key}</p>
