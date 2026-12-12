@@ -31,7 +31,7 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
         m.name AS material,m.unit,t.source_snapshot,
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
             AND d.item_id=t.item_id AND d.released_at IS NULL)
-        OR EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id) AS locked
+        OR EXISTS(SELECT 1 FROM order_handoff_items c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id) AS locked
         FROM production_tasks t LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         WHERE t.lab_id=? AND t.order_id=? ORDER BY t.item_id,t.position",$scope);
     foreach ($rows as $row) {
@@ -106,7 +106,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
           AND NOT EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id AND x.finished_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
             AND d.item_id=t.item_id AND d.released_at IS NULL)
-          AND NOT EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id)",
+          AND NOT EXISTS(SELECT 1 FROM order_handoff_items c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id)",
         [...$scope,(string)$item,id($data['step_id']??null)])->fetch();
     requireValue((bool)$step,'Проверьте этап и изделие. Завершите операции и убедитесь, что изделие ещё в цехе.',409);
     requireValue(($data['review_task']??null)===$step['latest']&&($data['checked_at']??null)===$step['quality_checked_at'],

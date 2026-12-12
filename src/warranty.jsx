@@ -27,12 +27,14 @@ export function WarrantyPanel({ order,owner,csrf }) {
   const result=useQuery('warranty-claims',{order:order.id})
   const mutation=useMutation(csrf)
   const [report,setReport]=useState(false)
-  const eligible=order.items.filter(item=>order.warranty_item_ids.includes(String(item.id)))
+  const journal=Boolean(order.handover_mode)
   return <section className="space-y-4 p-5"><Result state={result}>{claims=>{
-    const active=claims.some(claim=>claim.state==='reported'||claim.child_status&&!['canceled','delivered','closed'].includes(claim.child_status))
+    const active=claims.filter(claim=>claim.state==='reported'||claim.child_status&&!['canceled','delivered','closed'].includes(claim.child_status))
+    const pending=new Set(active.flatMap(claim=>claim.items.map(item=>String(item.item_id))))
+    const eligible=order.items.filter(item=>order.warranty_item_ids.includes(String(item.id))&&(!journal||!pending.has(String(item.id))))
     return <>
-      {!active&&!report&&eligible.length>0&&<Button onClick={()=>setReport(true)}>Подать рекламацию</Button>}
-      {report&&<ReportForm orderId={order.id} eligible={eligible} mutation={mutation} onCancel={()=>setReport(false)} onSave={()=>{
+      {(journal||!active.length)&&!report&&eligible.length>0&&<Button onClick={()=>setReport(true)}>Подать рекламацию</Button>}
+      {report&&<ReportForm orderId={order.id} wholeItems={journal} eligible={eligible} mutation={mutation} onCancel={()=>setReport(false)} onSave={()=>{
         setReport(false);result.refresh()
       }} />}
       {!claims.length&&!report&&<Empty title="Рекламаций по заказу пока нет" />}
@@ -55,30 +57,31 @@ export function WarrantyPanel({ order,owner,csrf }) {
           {claim.state!=='reported'&&<div className="space-y-1 text-sm">
             <p>Ответственность · {responsibilities[claim.responsibility]}</p>
             {claim.resolution_note&&<p className="whitespace-pre-line">{claim.resolution_note}</p>}
-            {claim.child_order_id&&<a className="table-link" href={'#/orders/'+claim.child_order_id}>
+            {claim.child_order_id&&<a className="table-link" href={(journal&&owner&&claim.journal_child?'#/journal/':'#/orders/')+claim.child_order_id}>
               Переделка № {claim.child_number} · {statusLabels[claim.child_status]}</a>}
           </div>}
-          {owner&&claim.state==='reported'&&<DecisionForm claim={claim} source={order.source} csrf={csrf} onSave={result.refresh} />}
+          {owner&&claim.state==='reported'&&<DecisionForm claim={claim} order={order} csrf={csrf} onSave={result.refresh} />}
         </CardContent>
       </Card>)}
     </>
   }}</Result></section>
 }
 
-function ReportForm({ orderId,eligible,mutation,onCancel,onSave }) {
+function ReportForm({ orderId,wholeItems,eligible,mutation,onCancel,onSave }) {
   const [selected,setSelected]=useState({})
   return <form className="max-w-2xl space-y-4" onSubmit={event=>{
     event.preventDefault()
     const values=fields(event.currentTarget)
-    const items=eligible.filter(item=>selected[item.id]).map(item=>({item_id:item.id,quantity:values['quantity-'+item.id]}))
+    const items=eligible.filter(item=>selected[item.id]).map(item=>({item_id:item.id,quantity:wholeItems?item.quantity:values['quantity-'+item.id]}))
     mutation.send('warranty-report',{order:orderId,reason:values.reason,items},onSave)
   }}>
+    {wholeItems&&<p className="text-sm text-muted-foreground">Выберите выданные изделия. Мост со всеми звеньями считается одним изделием.</p>}
     <div className="space-y-2">{eligible.map(item=><div key={item.id} className="flex flex-wrap items-end gap-3">
       <Label className="min-w-52">
         <Checkbox checked={Boolean(selected[item.id])} onCheckedChange={value=>setSelected(rows=>({...rows,[item.id]:value===true}))} />
         {item.name}{item.teeth&&' · '+item.teeth} · {item.quantity} {item.unit}
       </Label>
-      {selected[item.id]&&<Field label="Количество для переделки" name={'quantity-'+item.id} type="number" min={1}
+      {!wholeItems&&selected[item.id]&&<Field label="Количество для переделки" name={'quantity-'+item.id} type="number" min={1}
         max={item.quantity} defaultValue={item.quantity} required />}
     </div>)}</div>
     <div className="field"><Label htmlFor="warranty-reason">Причина рекламации</Label>
@@ -91,7 +94,7 @@ function ReportForm({ orderId,eligible,mutation,onCancel,onSave }) {
   </form>
 }
 
-function DecisionForm({ claim,source,csrf,onSave }) {
+function DecisionForm({ claim,order,csrf,onSave }) {
   const mutation=useMutation(csrf)
   const [decision,setDecision]=useState('approved')
   return <form className="space-y-3 border-t pt-4" onSubmit={event=>{
@@ -103,10 +106,13 @@ function DecisionForm({ claim,source,csrf,onSave }) {
         options={[[ 'approved','Одобрить гарантийную переделку' ],[ 'declined','Отклонить заявку' ]]} />
       <Choice label="Ответственность" name="responsibility" defaultValue="undetermined" options={Object.entries(responsibilities)} />
       {decision==='approved'&&<>
-        <Choice label="Исходные данные для переделки" name="source" defaultValue={source} options={Object.entries(sourceLabels)} />
+        <Choice label="Исходные данные для переделки" name="source" defaultValue={order.source} options={Object.entries(sourceLabels)} />
         <Field label="Срок переделки" name="due_on" type="date" required />
+        {order.handover_mode&&<Choice label="Выдача замены" name="handover_mode" defaultValue={order.handover_mode}
+          options={order.branch?[['self','Самовывоз'],['delivery','Доставка в филиал']]:[['self','Самовывоз']]} />}
       </>}
     </div>
+    {order.handover_mode&&decision==='approved'&&<p className="text-sm text-muted-foreground">Откроется отдельный наряд без начислений. Подтвердите новый исходник и пройдите контроль качества перед выдачей.</p>}
     <Field label="Комментарий к решению" name="note" maxLength={600} required={decision==='declined'} />
     <Problem>{mutation.error}</Problem>
     <Button type="submit" disabled={mutation.pending}>Сохранить решение</Button>

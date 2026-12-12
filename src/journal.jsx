@@ -123,6 +123,7 @@ function Registry({id,owner,csrf,storage}) {
 }
 
 function Amount({row}) {
+  if (row.warranty) return <><strong>Гарантия</strong><span className={muted}>Без начислений</span></>
   return <><strong className="fin-value">{rub(row.total)}</strong>
     {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
@@ -194,6 +195,8 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
       </p>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
+      {order.original_order&&<a className="table-link block text-sm" href={link(order.original_order.id)}>Исходный наряд № {order.original_order.number}</a>}
+      {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
         {item.input_kind&&<span className={muted}>{inputLabels[item.input_kind]}</span>}
@@ -201,7 +204,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
-        <span className={muted}>{item.quantity} {item.unit} × {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
+        <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</>}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
@@ -222,7 +225,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
           <p>{items.map(i=>[i.name,i.teeth].filter(Boolean).join(' · ')).join(', ')} · {rub(items.reduce((s,i)=>s+i.quantity*i.unit_price,0))}</p>
-          {act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
+          {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
       })}
@@ -255,7 +258,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         </div>)}
         {!['new','waiting','canceled'].includes(order.status)&&!order.documents.some(d=>d.kind==='work_order')&&
           <IssueWorkOrder orderId={id} csrf={csrf} from={link(id)} />}
-        {order.handed_on&&!order.active&&!order.documents.some(d=>d.kind==='invoice')&&
+        {!order.warranty&&order.handed_on&&!order.active&&!order.documents.some(d=>d.kind==='invoice')&&
           <IssueDocuments orderId={id} csrf={csrf} from={link(id)} />}
       </div>
       {owner&&order.active&&order.handed_count>0&&order.allow_partial_handoff&&
@@ -329,7 +332,7 @@ function NextAction({row,csrf,refresh}) {
         }} />}
         {[i.name,i.teeth,rub(i.quantity*i.unit_price)].filter(Boolean).join(' · ')}
       </Label>)}
-      <p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</strong></p>
+      {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</strong></p>}
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}

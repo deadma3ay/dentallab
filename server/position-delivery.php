@@ -3,9 +3,9 @@ declare(strict_types=1);
 
 function orderPositionDelivery(PDO $db,array $order): array {
     return query($db,"SELECT i.id::text AS id,i.name,i.quantity,i.unit,i.teeth,i.quality_checked_at,
-        r.id AS delivery_request_id,CASE WHEN EXISTS(SELECT 1 FROM order_charges c
-            WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) THEN 'completed' ELSE r.status END AS delivery_status
-        FROM order_items i LEFT JOIN delivery_items d ON d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
+        r.id AS delivery_request_id,c.handoff_id,CASE WHEN c.handoff_id IS NOT NULL THEN 'completed' ELSE r.status END AS delivery_status
+        FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+        LEFT JOIN delivery_items d ON d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
             AND d.released_at IS NULL
         LEFT JOIN logistics_requests r ON r.lab_id=d.lab_id AND r.id=d.request_id
         WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$order['lab_id'],$order['id']])->fetchAll();
@@ -74,7 +74,7 @@ function closeReturnedDeliveryRemainders(PDO $db,array $user,array $order): void
     $requests=query($db,"SELECT r.id FROM logistics_requests r JOIN delivery_items d
         ON d.lab_id=r.lab_id AND d.request_id=r.id AND d.order_id=r.order_id AND d.released_at IS NULL
         JOIN logistics_shipments s ON s.lab_id=d.lab_id AND s.request_id=d.request_id AND s.id=d.shipment_id
-        LEFT JOIN order_charges c ON c.lab_id=d.lab_id AND c.order_id=d.order_id AND c.item_id=d.item_id
+        LEFT JOIN order_handoff_items c ON c.lab_id=d.lab_id AND c.order_id=d.order_id AND c.item_id=d.item_id
         WHERE r.lab_id=? AND r.order_id=? AND r.kind='delivery' AND r.status IN ('failed','scheduled')
         GROUP BY r.id HAVING bool_or(s.state='received') AND bool_or(s.state='origin')
         AND bool_and((s.state='origin' AND c.item_id IS NULL) OR (s.state='received' AND c.item_id IS NOT NULL))",

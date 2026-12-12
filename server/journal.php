@@ -263,7 +263,7 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
         (i.quality_checked_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS checked_on,
         EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
             AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
-        FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+        FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
         WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id FOR UPDATE OF i",$scope)->fetchAll();
     if (!$order['allow_partial_handoff']) requireValue(count($ids)===count($items),'Клиника принимает только полный комплект.');
     $remaining=array_filter($items,fn($i)=>!$i['handoff_id']);
@@ -279,8 +279,15 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
         'Проверьте готовность наряда.',409);
     $handoff=query($db,'INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [...$scope,$recipient,$date,$user['id']])->fetchColumn();
-    foreach ($selected as $item) query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount) VALUES (?,?,?,?,?)',
-        [...$scope,$item['id'],$handoff,$item['amount']]);
+    foreach ($selected as $item) {
+        $params=[...$scope,$item['id'],$handoff];
+        if ($order['warranty']) {
+            requireValue((int)$item['amount']===0,'У гарантийного изделия не должно быть цены.',409);
+            query($db,'INSERT INTO warranty_handoff_items(lab_id,order_id,item_id,handoff_id) VALUES (?,?,?,?)',$params);
+        } else {
+            query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount) VALUES (?,?,?,?,?)',[...$params,$item['amount']]);
+        }
+    }
     return ['id'=>$order['id'],'handoff_id'=>$handoff,'charged'=>array_sum(array_column($selected,'amount')),'complete'=>$complete];
 }
 
@@ -296,12 +303,13 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     requireValue(is_array($ids)&&array_is_list($ids)&&$ids!==[]&&count($ids)<=20,'Подтвердите состав отмены.');
     foreach ($ids as $id) requireValue(is_string($id),'Проверьте изделие.');
     $remaining=query($db,'SELECT i.id::text FROM order_items i WHERE i.lab_id=? AND i.order_id=?
-        AND i.canceled_at IS NULL AND NOT EXISTS (SELECT 1 FROM order_charges c
+        AND i.canceled_at IS NULL AND NOT EXISTS (SELECT 1 FROM order_handoff_items c
             WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) FOR UPDATE',$scope)->fetchAll(PDO::FETCH_COLUMN);
-    $charged=(int)query($db,'SELECT sum(amount) FROM order_charges WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+    $charged=query($db,'SELECT sum(amount) FROM order_handoff_items WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
     sort($ids,SORT_STRING);
     sort($remaining,SORT_STRING);
-    requireValue($charged>0&&$remaining===$ids,'Состав изменился. Можно отменить только весь невыданный остаток.',409);
+    requireValue($charged!==null&&$charged!==false&&$remaining===$ids,'Состав изменился. Можно отменить только весь невыданный остаток.',409);
+    $charged=(int)$charged;
     requireValue(!query($db,'SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=?
         AND started_at IS NOT NULL AND finished_at IS NULL LIMIT 1',$scope)->fetchColumn(),
         'Завершите активные задания и зафиксируйте фактический расход.',409);
@@ -329,6 +337,7 @@ function journalPayment(PDO $db,array $user,array $data): array {
     owner($user);
     $order=visibleOrder($db,$user,$data['id']??null);
     $scope=[$user['lab_id'],$order['id']];
+    requireValue(!$order['warranty'],'По гарантии оплата не требуется.',409);
     $handoff=query($db,'SELECT min(handed_on) FROM order_handoffs WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
     requireValue((bool)$handoff,'Сначала подтвердите получение изделий.',409);
     $amount=money($data['amount']??null);
@@ -399,7 +408,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     array_push($args,...array_slice($scope,2));
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
         SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
-            o.due_on,o.handover_mode,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
+            o.due_on,o.handover_mode,o.warranty,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
@@ -422,7 +431,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         FROM orders o CROSS JOIN input inp JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on
             FROM order_handoffs WHERE lab_id=o.lab_id AND order_id=o.id) h ON true
-        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_charges
+        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_handoff_items
             WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
         $ledger
         LEFT JOIN LATERAL (SELECT
@@ -487,7 +496,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
-            FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+            FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $spent=productionLotHistory($db,$scope,$finance,'item_id');
         if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
@@ -496,6 +505,8 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
             WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();
+        if ($rows[0]['warranty']) $rows[0]['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
+            JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
         $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
         $rows[0]['documents']=query($db,'SELECT id,kind,number,handoff_id FROM documents WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         return $rows[0];

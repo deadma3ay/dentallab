@@ -1262,6 +1262,21 @@ CREATE TABLE IF NOT EXISTS warranty_claims (
     CHECK ((state='approved')=(child_order_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS warranty_claims_source ON warranty_claims(lab_id,original_order_id,created_at DESC);
+-- Warranty deliveries transfer custody without creating even a zero-value charge.
+CREATE TABLE IF NOT EXISTS warranty_handoff_items (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    handoff_id uuid NOT NULL,
+    PRIMARY KEY (lab_id,order_id,item_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id,handoff_id) REFERENCES order_handoffs(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES warranty_claims(lab_id,child_order_id)
+);
+CREATE OR REPLACE VIEW order_handoff_items AS
+    SELECT lab_id,order_id,item_id,handoff_id,amount FROM order_charges
+    UNION ALL
+    SELECT lab_id,order_id,item_id,handoff_id,0::bigint FROM warranty_handoff_items;
 CREATE TABLE IF NOT EXISTS warranty_photos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
