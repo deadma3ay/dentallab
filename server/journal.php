@@ -18,7 +18,8 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
         'journal-draft'=>readJournalDraft($db,$user),
-        'journal-quote'=>journalRate($db,$user,$params),
+        'journal-suggestions'=>journalSuggestions($db,$user,$params),
+        'journal-quote'=>journalQuotes($db,$user,$params),
         'journal-sample-options'=>sampleOptions($db,$user,$params),
         'journal-sample-orders'=>awaitingSampleOrders($db,$user,$params),
         default=>throw new RequestError('Раздел не найден.',404),
@@ -33,6 +34,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
+        'journal-repeat'=>repeatJournalComposition($db,$user,$data),
         'journal-sample-link'=>linkPendingSamples($db,$user,$data),
         'journal-sample-accept','journal-sample-review','journal-sample-replace'=>sampleAction($db,$user,$action,$data),
         'journal-handoff'=>journalHandoff($db,$user,$data),
@@ -91,10 +93,12 @@ function journalRate(PDO $db,array $user,array $data): array {
     $price=(int)($active?$rate['price']:$item['price']);
     $quote=['source'=>$active?'doctor':$item['pricing_source'],'price'=>$price,'as_of'=>$today,
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
+    $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
+    $quote['currency']='RUB';
     $quote['allow_partial_handoff']=(bool)query($db,'SELECT allow_partial_handoff FROM clinics WHERE lab_id=? AND id=?',
         [$scope[0],$scope[1]])->fetchColumn();
     $reason=match (true) {
-        $price<=0=>'Укажите положительную цену у врача или в каталоге.',
+        $price<=0=>'Нужна оценка. Укажите положительную цену у врача или в каталоге.',
         !$template=>'Владелец должен добавить шаблон производства в каталоге.',
         in_array(false,array_column($template,'billing_included'),true)=>'Для наряда выберите работу с включёнными операциями.',
         default=>null,
@@ -103,43 +107,108 @@ function journalRate(PDO $db,array $user,array $data): array {
     return $quote+['reason'=>$reason,'rate'=>$user['role']==='owner'&&$rate?$rate:null];
 }
 
+function journalSuggestions(PDO $db,array $user,array $params): array {
+    $term=text($params,'q','Поиск врача',100);
+    $lab=$user['lab_id'];
+    $base="SELECT d.id,d.name,d.specialty,c.id AS clinic_id,c.name AS clinic,c.inn
+        FROM clinic_doctors d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id";
+    if ($term!=='') {
+        return ['doctors'=>query($db,"$base WHERE d.lab_id=? AND d.active
+            AND strpos(lower(d.name||' '||d.specialty||' '||c.name||' '||c.inn),lower(?))>0
+            ORDER BY d.name,c.name,d.id LIMIT 30",[$lab,$term])->fetchAll()];
+    }
+    $recent="WITH recent AS (SELECT id,number,doctor_id,clinic_id FROM orders
+        WHERE lab_id=? AND status<>'canceled' AND handover_mode IS NOT NULL ORDER BY number DESC LIMIT 100)";
+    $doctors=query($db,"$recent $base JOIN recent r ON r.doctor_id=d.id AND r.clinic_id=d.clinic_id
+        WHERE d.lab_id=? AND d.active GROUP BY d.id,c.id ORDER BY max(r.number) DESC LIMIT 4",[$lab,$lab])->fetchAll();
+    $works=query($db,"$recent SELECT c.id,c.name,c.sku,c.unit,c.material,c.journal_kind,c.implant_required
+        FROM recent r JOIN order_items i ON i.order_id=r.id AND i.lab_id=? AND i.canceled_at IS NULL
+        JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id AND c.active
+        GROUP BY c.id ORDER BY max(r.number) DESC,c.name,c.id LIMIT 4",[$lab,$lab])->fetchAll();
+    return ['doctors'=>$doctors,'works'=>$works];
+}
+
+function journalQuotes(PDO $db,array $user,array $params): array {
+    if (!isset($params['catalog_ids'])) return journalRate($db,$user,$params);
+    $ids=explode(',',text($params,'catalog_ids','Работы',740,true));
+    requireValue(count($ids)<=20,'За один раз можно выбрать до 20 работ.');
+    $rates=[];
+    foreach (array_unique($ids) as $catalog) {
+        $params['catalog_id']=id($catalog);
+        $rates[$catalog]=journalRate($db,$user,$params);
+    }
+    return $rates;
+}
+
+// A work is a catalog selection. Each independent crown is a separate deliverable.
+// A bridge remains one deliverable even when its charge and norms use several links.
+function journalComposition(PDO $db,array $user,array $data,string $mode): array {
+    $works=array_key_exists('works',$data)?$data['works']:[$data];
+    requireValue(is_array($works)&&array_is_list($works)&&count($works)>0&&count($works)<=20,'Добавьте от 1 до 20 работ.');
+    $items=$units=$inputs=$seen=$rates=[];
+    $scope=['clinic'=>$data['clinic']??null,'doctor_id'=>$data['doctor_id']??null];
+    foreach ($works as $index=>$work) {
+        $position=$index+1;
+        requireValue(is_array($work)&&!empty($work['catalog_id']),"Работа № $position. Выберите позицию каталога.");
+        $catalog=id($work['catalog_id']);
+        $rate=$rates[$catalog]??=journalRate($db,$user,$scope+['catalog_id'=>$catalog]);
+        requireValue(hash_equals($rate['version'],text($work,'version','Версия цены',64,true)),
+            "Работа № $position. Изменились врач, тариф, правило выдачи или шаблон. Обновите расчёт.",409);
+        requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
+        unset($rate['rate'],$rate['reason']);
+        $teeth=$work['teeth']??null;
+        $kind=text($work,'kind','Вид работы',12,true);
+        requireValue(in_array($kind,['single','bridge','model'],true)&&is_array($teeth)&&array_is_list($teeth)
+            &&count($teeth)<=32,"Работа № $position. Выберите вид работы и зубы.");
+        requireValue($rate['journal_kind']==='ask'||$rate['journal_kind']===$kind,"Работа № $position. Проверьте вид конструкции в каталоге.");
+        requireValue(match ($kind) {
+            'single'=>count($teeth)>0 && count($teeth)<=20,
+            'bridge'=>count($teeth)>=2,
+            'model'=>!$teeth,
+        },"Работа № $position. Проверьте количество и состав изделий.");
+        foreach ($teeth as $tooth) {
+            requireValue(is_string($tooth)&&preg_match('/^[1-4][1-8]$/D',$tooth)===1,'Проверьте номера FDI.');
+            requireValue(!isset($seen[$tooth]),"Зуб $tooth выбран дважды. Проверьте работу № $position.");
+            $seen[$tooth]=true;
+        }
+        if ($kind==='model') {
+            requireValue(!isset($seen[$catalog]),"Работа № $position. Такая модель уже добавлена.");
+            $seen[$catalog]=true;
+        }
+        $base=['catalog_id'=>$catalog,'shade'=>text($work,'shade',"Оттенок работы № $position",40,$kind!=='model'),
+            'material'=>text($work,'material','Материал',80)];
+        $note=text($work,'note','Комментарий для техника',500);
+        $implant=text($work,'implant_system',"Система импланта для работы № $position",100,$rate['implant_required']);
+        $lines=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
+            [$base+['quantity'=>max(1,count($teeth)),'teeth'=>implode(' ',$teeth)]];
+        requireValue(count($lines)+count($items)<=20,'В наряде может быть до 20 выдаваемых изделий.');
+        array_push($inputs,...journalInputKinds($work,count($lines)));
+        $rate+=['kind'=>$kind,'work_number'=>$position,'handover_mode'=>$mode];
+        foreach ($lines as $line) {
+            $items[]=$line;
+            $units[]=['rate'=>$rate,'note'=>$note,'implant_system'=>$implant];
+        }
+    }
+    $first=$units[0]['rate'];
+    $title=$first['name'].(count($works)>1?' и ещё '.(count($works)-1):'');
+    return [$first,$title,$items,$units,$inputs];
+}
+
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
     if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision']);
-    $rate=journalRate($db,$user,$data);
-    requireValue(hash_equals($rate['version'],text($data,'version','Версия цены',64,true)),
-        'Изменились врач, тариф, правило выдачи или шаблон. Обновите расчёт.',409);
-    requireValue(!$rate['reason'],$rate['reason']??'',409);
-    unset($rate['rate'],$rate['reason']);
-    $teeth=$data['teeth']??null;
-    $kind=text($data,'kind','Вид работы',12,true);
-    requireValue(in_array($kind,['single','bridge','model'],true)&&is_array($teeth)&&array_is_list($teeth)
-        &&count($teeth)<=32,'Выберите вид работы и зубы.');
-    foreach ($teeth as $tooth) requireValue(is_string($tooth)&&preg_match('/^[1-4][1-8]$/D',$tooth)===1,'Проверьте номера FDI.');
-    requireValue(count(array_unique($teeth))===count($teeth) && match ($kind) {
-        'single'=>count($teeth)>0 && count($teeth)<=20,
-        'bridge'=>count($teeth)>=2,
-        'model'=>!$teeth,
-    },'Проверьте количество и состав изделий.');
-    $base=['catalog_id'=>$rate['catalog_id'],'shade'=>text($data,'shade','Оттенок',40,$kind!=='model')];
-    $items=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
-        [$base+['quantity'=>max(1,count($teeth)),'teeth'=>implode(' ',$teeth)]];
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
-    $inputs=journalInputKinds($data,count($items));
+    [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
     $source=array_diff($inputs,['physical'])?'digital':'physical';
     if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
-    $catalog=findCatalogItem($db,$user['lab_id'],$rate['clinic'],$rate['catalog_id']);
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
-    $order=createOrder($db,$user,['clinic'=>$rate['clinic'],'doctor_id'=>$rate['doctor_id'],'branch'=>$data['branch']??null,
-        'title'=>$catalog['name'],'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
-        $rate+['kind'=>$kind,'handover_mode'=>$mode]);
+    $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
+        'title'=>$title,'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
+        ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
-    $notes=text($data,'note','Комментарий для техника',500);
-    if ($notes!=='') query($db,'UPDATE order_items SET technical_note=? WHERE lab_id=? AND order_id=?',
-        [$notes,$user['lab_id'],$order['id']]);
-    applyChange($db,$user,'status',$order+['status'=>'accepted']);
-    return $order+['case_code'=>$code,'total'=>$rate['price']*max(1,count($teeth))];
+    applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
+    return $order+['case_code'=>$code];
 }
 
 function journalHandoff(PDO $db,array $user,array $data): array {
@@ -383,7 +452,8 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($single) {
         requireValue(count($rows)===1,'Наряд не найден.',404);
         $scope=[$lab,$rows[0]['id']];
-        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit_price,technical_note,input_kind,
+        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,technical_note,input_kind,implant_system,material,sku,catalog_item_id,
+            price_snapshot->>'kind' AS kind,(price_snapshot->>'work_number')::integer AS work_number,
             input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) AS missing_sample,
             (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b
                 WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,

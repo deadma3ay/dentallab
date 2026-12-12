@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 function catalogPriceQuery(bool $owner): string {
     $internal=$owner?',i.price AS list_price,p.price AS clinic_price':'';
-    return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,
+    return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,
         COALESCE(p.price,(i.price*(10000-COALESCE(c.catalog_discount,0))+5000)/10000) AS price,
         CASE WHEN p.price IS NOT NULL THEN 'contract'
             WHEN c.catalog_discount>0 THEN 'discount' ELSE 'catalog' END AS pricing_source $internal
@@ -32,8 +32,22 @@ function catalogRead(PDO $db, array $user, array $params): array {
     }
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*30;
+    $rows=query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll();
+    if (!empty($params['doctor_id'])) {
+        requireValue(journalEnabled($db,$user)&&$clinic,'Тарифы врача недоступны.',403);
+        [$doctor]=orderDoctor($db,$user['lab_id'],$clinic['id'],$params);
+        $today=journalToday();
+        $rates=query($db,'SELECT catalog_item_id,price FROM doctor_rates WHERE lab_id=? AND clinic_id=? AND doctor_id=?
+            AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)',
+            [$user['lab_id'],$clinic['id'],$doctor,$today,$today])->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($rows as &$row) if (isset($rates[$row['id']])) {
+            $row['price']=$rates[$row['id']];
+            $row['pricing_source']='doctor';
+        }
+        unset($row);
+    }
     return [
-        'rows'=>query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll(),
+        'rows'=>$rows,
         'count'=>(int)query($db,"SELECT count(*) FROM catalog_items i $where",$args)->fetchColumn(),
     ];
 }
@@ -57,15 +71,22 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     }
     $unit = text($data,'unit','Единица учёта',16,true);
     requireValue(isset(STOCK_UNITS[$unit]),'Выберите единицу учёта из списка.');
+    $kind=$data['journal_kind']??null;
+    $implant=$data['implant_required']??null;
+    requireValue(in_array($kind,[null,'ask','single','bridge','model'],true),'Проверьте вид конструкции.');
+    requireValue(in_array($implant,[null,true,false,'0','1'],true),'Проверьте требование системы импланта.');
+    $implant=$implant===null?null:($implant?'true':'false');
     $values = [text($data,'name','Наименование',120,true),text($data,'sku','Артикул',48,true),$unit,
-        text($data,'material','Материал',80),money($data['price'] ?? null),$lab];
+        text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$lab];
     try {
         if (isset($data['id'])) {
-            $item = query($db,'UPDATE catalog_items SET name=?,sku=?,unit=?,material=?,price=? WHERE lab_id=? AND id=? RETURNING id',
+            $item = query($db,'UPDATE catalog_items SET name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
+                implant_required=COALESCE(?,implant_required) WHERE lab_id=? AND id=? RETURNING id',
                 [...$values,id($data['id'])])->fetchColumn();
             requireValue(is_string($item),'Позиция каталога не найдена.',404);
         } else {
-            $item = query($db,'INSERT INTO catalog_items(name,sku,unit,material,price,lab_id) VALUES (?,?,?,?,?,?) RETURNING id',$values)->fetchColumn();
+            $item = query($db,"INSERT INTO catalog_items(name,sku,unit,material,price,journal_kind,implant_required,lab_id)
+                VALUES (?,?,?,?,?,COALESCE(?,'ask'),COALESCE(?,false),?) RETURNING id",$values)->fetchColumn();
         }
     } catch (PDOException $error) {
         if ($error->getCode()==='23505') throw new RequestError('Такой артикул уже есть в каталоге.',409);
@@ -94,7 +115,9 @@ function orderLine(PDO $db, array $user, string $clinic, array $item): array {
     ];
 }
 
-function insertOrderLine(PDO $db, string $lab, string $order, array $line): void {
-    query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',[$lab,$order,...$line]);
+function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null): void {
+    query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,
+        price_snapshot,technical_note,implant_system) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [$lab,$order,...$line,$accepted?json_encode($accepted['rate'],JSON_THROW_ON_ERROR):null,
+            $accepted['note']??'',$accepted['implant_system']??'']);
 }

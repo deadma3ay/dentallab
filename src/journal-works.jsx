@@ -1,0 +1,145 @@
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { CatalogPicker } from './catalog'
+import { Choice, Field, Problem } from './ui'
+import { inputLabels } from './samples'
+
+const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
+const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов'}
+
+export function makeWork(saved={},pickup=false) {
+  const item=saved.item||null
+  return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
+    teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',
+    implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{}}
+}
+
+export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
+export const quantity=w=>w.kind==='model'?1:w.teeth.length
+const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='bridge'?'Мост':'Модель']
+
+export function checkWorks(works) {
+  const used=new Map()
+  const issues={}
+  const units=[]
+  const rows=[]
+  for (const w of works) {
+    if (!hasWork(w)) continue
+    const warn=message=>{issues[w.key]??=message}
+    if (!w.item) warn('Выберите работу в каталоге или уберите строку.')
+    if (w.kind!=='model') {
+      if (w.teeth.length<(w.kind==='bridge'?2:1)) warn(w.kind==='bridge'?'Для моста выберите минимум два зуба.':'Выберите зубы.')
+      if (!w.shade.trim()) warn('Укажите оттенок.')
+    }
+    if (w.item?.implant_required&&!w.implant_system.trim()) warn('Укажите систему импланта.')
+    for (const value of w.kind==='model'?[w.item?.id]:w.teeth) {
+      if (used.has(value)) {
+        const problem=w.kind==='model'?'Эта модель уже добавлена.':'Зуб '+value+' выбран в двух работах.'
+        warn(problem)
+        issues[used.get(value)]=problem
+      }
+      used.set(value,w.key)
+    }
+    const input_kinds=labels(w).map(label=>{
+      const kind=w.input==='custom'?w.custom[label]||'digital':w.input
+      const title=w.kind==='bridge'?'Мост '+w.teeth.join(', '):label
+      units.push({key:w.key+'-'+label,title:[title,w.item?.name].filter(Boolean).join(' · '),kind})
+      return kind
+    })
+    if (units.length>20) warn('В наряде может быть до 20 выдаваемых изделий.')
+    if (w.item) rows.push({catalog_id:w.item.id,kind:w.kind,teeth:w.teeth,shade:w.shade,material:w.material,
+      implant_system:w.implant_system,note:w.note,input_kinds})
+  }
+  return {rows,issues,units}
+}
+
+export function WorkFields({works,update,current,select,checked,owner,clinic,doctor,csrf,pickup,recent}) {
+  const w=works.find(work=>work.key===current)||works[0]
+  const {kind,teeth,shade,input,custom,note,item}=w
+  const incomplete=checked.issues[w.key]
+  const fixed=item?.journal_kind&&item.journal_kind!=='ask'
+  const patch=data=>update(works.map(work=>work===w?{...work,...data}:work))
+  function toggle(value) {
+    patch({teeth:teeth.includes(value)?teeth.filter(x=>x!==value):[...teeth,value]})
+  }
+  function addBlank() {
+    const next=makeWork({},!!pickup)
+    update([...works,next])
+    select(next.key)
+  }
+  function remove(key) {
+    const next=works.filter(row=>row.key!==key)
+    if (!next.length) next.push(makeWork({},!!pickup))
+    update(next)
+    if (w.key===key) select(next[0].key)
+  }
+  function choose(items) {
+    const selected=items.map(({id,name,sku,unit,material,journal_kind,implant_required})=>
+      makeWork({item:{id,name,sku,unit,material,journal_kind,implant_required}},!!pickup))
+    const [first,...rest]=selected
+    const replace=!item||first.item.id===item.id
+    const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first
+    if (next.kind!==w.kind) {next.teeth=[];next.custom={};next.shade='';if (next.input==='custom') next.input='digital'}
+    update([...works.map(work=>work===w?next:work),...rest])
+    select(next.key)
+  }
+  const units=labels(w)
+  return <>
+    {works.length>1&&<div className="divide-y rounded-lg border" aria-label="Состав наряда">
+      {works.map((work,index)=><div key={work.key} className={'flex flex-wrap items-center gap-2 p-3 text-sm '+(w===work?'bg-muted':'')}>
+        <button type="button" className="min-w-0 flex-1 cursor-pointer break-words text-left" aria-current={work===w?'true':undefined}
+          onClick={()=>select(work.key)}>
+          <span className="font-semibold">{index+1}. {work.item?.name||'Новая работа'}</span>
+          <span className="block text-muted-foreground">{[types[work.kind],work.teeth.join(', '),work.shade].filter(Boolean).join(' · ')}</span>
+          {checked.issues[work.key]&&<span className="block text-destructive">{checked.issues[work.key]}</span>}
+        </button>
+        <Button type="button" variant="outline" size="icon" aria-label={'Изменить работу '+(index+1)} onClick={()=>select(work.key)}><Pencil /></Button>
+        <Button type="button" variant="ghost" size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}><Trash2 /></Button>
+      </div>)}
+    </div>}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+      <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
+      <CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />
+    </div>
+    {!item&&recent?.length>0&&<div className="flex flex-wrap items-center gap-2">
+      <span className="text-sm text-muted-foreground">Недавние работы</span>
+      {recent.map(row=><Button key={row.id} type="button" variant="outline" size="sm"
+        className="h-auto max-w-full whitespace-normal" onClick={()=>choose([row])}>{row.name} · {row.sku}</Button>)}
+    </div>}
+    <div className="grid gap-4 sm:grid-cols-2">
+      {fixed?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}</div>:
+        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,teeth:[],shade:'',custom:{},input:input==='custom'?'digital':input})}
+          options={Object.entries(types)} />}
+      {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
+      {item?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{item.material}</div>:
+        <Field label="Материал" value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />}
+      <Field label={item?.implant_required?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
+        maxLength={100} onChange={e=>patch({implant_system:e.target.value})} />
+    </div>
+    {kind!=='model'&&<fieldset className="min-w-0 space-y-2">
+      <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
+      {arches.map((arch,index)=><div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4" key={arch}
+        role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
+        {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
+          {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="min-w-0 px-0" key={n}
+            aria-pressed={teeth.includes(n)} variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
+        </div>)}
+      </div>)}
+      <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
+        {teeth.length>0&&' Выбрано '+teeth.length}</p>
+    </fieldset>}
+    <Choice label="Исходник" value={input} onValueChange={v=>patch({input:v})}
+      options={[...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
+    {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
+      <Choice key={u} label={u} options={Object.entries(inputLabels)} value={custom[u]||'digital'}
+        onValueChange={v=>patch({custom:{...custom,[u]:v}})} />)}</div>}
+    <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>patch({note:event.target.value})} />
+    {works.length===1&&<Problem>{incomplete}</Problem>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" onClick={addBlank}
+        disabled={!item||!!incomplete||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>
+        <Plus />Добавить работу</Button>
+      {works.length===1&&hasWork(w)&&<Button variant="ghost" type="button" onClick={()=>remove(w.key)}>Убрать работу</Button>}
+    </div>
+  </>
+}

@@ -713,7 +713,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     return ['ok'=>true];
 }
 
-function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=null): array {
+function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null): array {
     $lab = $user['lab_id'];
     $pickup=($data['pickup']??'')===''?null:logisticsRecord($db,$user,id($data['pickup']));
     if ($pickup) {
@@ -745,10 +745,14 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
     requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)<=20,'Добавьте от 1 до 20 позиций.');
     $total = 0;
     $lines = [];
-    foreach ($items as $item) {
+    if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
+    foreach ($items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
         $line = orderLine($db,$user,$clinic,$item);
-        if ($acceptedRate) {
+        if ($acceptance) {
+            $acceptedRate=$acceptance['units'][$index]['rate'];
+            requireValue($acceptedRate['catalog_id']===$line[6]&&$acceptedRate['doctor_id']===$doctorId&&$acceptedRate['clinic']===$clinic,
+                'Тариф не соответствует изделию.',409);
             $line[5]=$acceptedRate['price'];
             if ($acceptedRate['source']==='doctor') $line[9]='contract';
         }
@@ -762,17 +766,15 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
             $doctorId,$doctor,text($data,'case_code','Код случая',48),$source,$priority,$total,
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
-    foreach ($lines as $line) {
-        insertOrderLine($db,$lab,$order,$line);
+    foreach ($lines as $index=>$line) {
+        insertOrderLine($db,$lab,$order,$line,$acceptance['units'][$index]??null);
     }
-    if ($acceptedRate) {
+    if ($acceptance) {
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=? WHERE lab_id=? AND id=?',
-            [$acceptedRate['handover_mode'],(int)$acceptedRate['allow_partial_handoff'],$lab,$order]);
-        query($db,'UPDATE order_items SET price_snapshot=? WHERE lab_id=? AND order_id=?',
-            [json_encode($acceptedRate,JSON_THROW_ON_ERROR),$lab,$order]);
+            [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$lab,$order]);
     }
     addEvent($db,$user,$order,'new');
-    return ['id'=>$order];
+    return ['id'=>$order]+($acceptance?['total'=>$total]:[]);
 }
 
 function handoffDraft(PDO $db,array $order,array $data): array {

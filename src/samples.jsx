@@ -26,7 +26,7 @@ export function samplePayload(plan,units,kinds) {
     window_from:plan.window_from,window_to:plan.window_to}
 }
 
-export function SamplePlan({clinic,doctor,branch,plan,change,units=[],kinds=[],pickup,allowPending=false,fixed=false}) {
+export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=units,kinds=[],pickup,allowPending=false,fixed=false}) {
   const options=useQuery('journal-sample-options',{clinic,...(doctor?{doctor_id:doctor}:{}),
     ...(branch?.id?{branch:branch.id}:{}),...(pickup?{pickup}:{})})
   const update=patch=>change({...plan,...patch})
@@ -76,11 +76,11 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],kinds=[],p
       </>}
       {mode&&ids.length>1&&kinds.filter(k=>k!=='digital').length>1&&<div className="space-y-3 border-t pt-3">
         <p>Отметьте все места, необходимые для каждого изделия.</p>
-        {units.map((unit,i)=>kinds[i]!=='digital'&&<fieldset key={unit} className="space-y-2">
+        {units.map((unit,i)=>kinds[i]!=='digital'&&<fieldset key={unitKeys[i]} className="space-y-2">
           <legend className="font-semibold">{unit}</legend>
           {ids.map((id,n)=><Label key={id} className="leading-normal">
-            <Checkbox checked={assigned(plan,unit).includes(id)}
-              onCheckedChange={()=>update({mapping:{...plan.mapping,[unit]:toggle(assigned(plan,unit),id)}})} />
+            <Checkbox checked={assigned(plan,unitKeys[i]).includes(id)}
+              onCheckedChange={()=>update({mapping:{...plan.mapping,[unitKeys[i]]:toggle(assigned(plan,unitKeys[i]),id)}})} />
             {mode==='existing'?short(id)+' · '+(selected.find(s=>s.id===id)?.contents||''):
               'Место '+(n+1)+' · '+(contents(plan)[n]||'Слепок или модель')}
           </Label>)}

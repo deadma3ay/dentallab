@@ -1,17 +1,50 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { CatalogPicker } from './catalog'
+import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
 import { useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
-import { inputLabels, SamplePlan, samplePayload } from './samples'
+import { SamplePlan, samplePayload } from './samples'
 
 export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
-const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
-const choices=rows=>rows.map(row=>[row.id,row.name])
+const choices=rows=>rows.map(row=>[row.id,rows.some(other=>other.id!==row.id&&other.name===row.name)
+  ?[row.name,row.specialty||row.address||row.inn,row.id.slice(0,6)].filter(Boolean).join(' · '):row.name])
+
+function DoctorStart({recent,pick}) {
+  const [term,setTerm]=useState('')
+  const [query,setQuery]=useState('')
+  useEffect(()=>{
+    const timer=setTimeout(()=>setQuery(term.trim()),180)
+    return ()=>clearTimeout(timer)
+  },[term])
+  return <div className="space-y-2 border-t pt-4">
+    <Label htmlFor="doctor-lookup">Найти врача</Label>
+    <Input id="doctor-lookup" type="search" autoComplete="off" maxLength={100} value={term}
+      placeholder="Фамилия врача, клиника или ИНН" onChange={event=>setTerm(event.target.value)} />
+    {term.trim()?query===term.trim()&&<DoctorMatches key={query} query={query} pick={pick} />:<DoctorOptions results={recent} pick={pick} />}
+  </div>
+}
+
+function DoctorMatches({query,pick}) {
+  const found=useQuery('journal-suggestions',{q:query})
+  return <DoctorOptions results={found} pick={pick} searching />
+}
+
+function DoctorOptions({results,pick,searching=false}) {
+  return <Result state={results}>{data=><div className="flex flex-wrap gap-2">
+      {!searching&&data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние клиники и врачи</p>}
+      {searching&&!data.doctors.length&&<p className="text-sm text-muted-foreground">Врач не найден. Уточните фамилию или выберите клинику.</p>}
+      {data.doctors.map(d=><Button variant="outline" type="button" className="h-auto max-w-full whitespace-normal text-left" key={d.id} onClick={()=>pick(d)}>
+        {[d.name,d.specialty,d.clinic,d.inn&&'ИНН '+d.inn,data.doctors.some(x=>x.id!==d.id&&x.name===d.name&&x.clinic===d.clinic)&&d.id.slice(0,6)].filter(Boolean).join(' · ')}
+      </Button>)}
+    </div>}</Result>
+}
 
 export function NewJournalOrder({owner,csrf,draft,params,controls}) {
   const clinics=useQuery('clinics')
+  const recent=useQuery('journal-suggestions')
   const [pickup,setPickup]=useState(()=>params.get('pickup')||draft.current.pickup||null)
   const [clinic,setClinic]=useState(draft.current.clinic||(pickup&&params.get('clinic'))||'')
   const [next,setNext]=useState('')
@@ -20,8 +53,8 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
       setPickup(null)
       window.history.replaceState(window.history.state,'','#/journal/new')
     }
-    const {item,kind,teeth}=draft.current
-    draft.current=keep?{clinic:value,item,kind,teeth}:{clinic:value}
+    const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth})=>makeWork({item,kind,teeth}))
+    draft.current=keep&&works.length?{clinic:value,works}:{clinic:value}
     setNext('')
     setClinic(value)
   }
@@ -37,7 +70,11 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
           else if (!clinic) changeClinic(value)
         }} />:
         <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
-      {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft}
+      {!clinic&&<DoctorStart recent={recent} pick={row=>{
+        draft.current={clinic:row.clinic_id,doctor:row.id}
+        setClinic(row.clinic_id)
+      }} />}
+      {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
         presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
@@ -47,7 +84,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
-            {draft.current.item&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить работу и зубы</Button>}
+            {draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить работу и зубы</Button>}
             <Button onClick={()=>changeClinic(next)}>Очистить форму</Button>
           </DialogFooter>
         </DialogContent>
@@ -56,39 +93,39 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
   </>
 }
 
-function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}) {
+function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
   const branches=useQuery('clinic-branches',{clinic})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
   const [doctor,setDoctor]=useState(saved.doctor||(pickup&&presetDoctor)||'')
   const [branch,setBranch]=useState(saved.branch||(pickup&&presetBranch)||'')
-  const [item,setItem]=useState(saved.item||null)
-  const [kind,setKind]=useState(saved.kind||'single')
-  const [teeth,setTeeth]=useState(saved.teeth||[])
-  const [shade,setShade]=useState(saved.shade||'')
+  const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
+  const [current,select]=useState(works[0].key)
   const [due,setDue]=useState(saved.due||'')
-  const [note,setNote]=useState(saved.note||'')
   const [mode,setMode]=useState(saved.mode||'self')
-  const [input,setInput]=useState(saved.input||(pickup?'physical':'digital'))
-  const [custom,setCustom]=useState(saved.custom||{})
-  const [plan,setPlan]=useState(saved.plan||(pickup?{mode:'existing'}:{}))
+  const [plan,setPlan]=useState(()=>{
+    if (!saved.plan) return pickup?{mode:'existing'}:{}
+    if (saved.works||!saved.plan.mapping) return saved.plan
+    const mapping=Object.fromEntries(Object.entries(saved.plan.mapping).map(([label,ids])=>[works[0].key+'-'+label,ids]))
+    return {...saved.plan,mapping}
+  })
   const lastQuote=useRef(null)
   useEffect(()=>{
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup})
-  },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup])
+    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup})
+  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const site=unavailable?'':branch
-  const units=kind==='single'?teeth.map(t=>'Зуб '+t):[kind==='bridge'?'Мост':'Модель']
-  const kinds=units.map(u=>input==='custom'?custom[u]||'digital':input)
-  const physical=kinds.some(k=>k!=='digital')||['physical','both'].includes(input)
-  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&due&&(kind==='model'||
-    (shade.trim()&&teeth.length>=(kind==='bridge'?2:1)&&!(kind==='single'&&teeth.length>20)))
-  function toggle(value) {
-    setTeeth(current=>current.includes(value)?current.filter(x=>x!==value):[...current,value])
-  }
+  const checked=checkWorks(works)
+  const {units,rows}=checked
+  const kinds=units.map(u=>u.kind)
+  const unitKeys=units.map(u=>u.key)
+  const physical=kinds.some(k=>k!=='digital')||works.some(w=>['physical','both'].includes(w.input))
+  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&
+    due&&Object.keys(checked.issues).length===0&&rows.length>0
+  const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
     <div className="grid gap-4 sm:grid-cols-2">
       <Result state={doctors}>{rows=>rows.length?
@@ -106,46 +143,20 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
       </div>}
       <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
         options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
+      <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
       {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-      <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
-      <CatalogPicker clinic={clinic} owner={owner} csrf={csrf} remaining={()=>1} addLabel="Выбрать"
-        onAdd={rows=>{const {id,name,sku}=rows[0];setItem({id,name,sku});setTeeth([]);setShade('');setNote('')}} />
-    </div>
-    <div className="grid gap-4 sm:grid-cols-3">
-      <Choice label="Конструкция" value={kind} onValueChange={v=>{setKind(v);setTeeth([]);setShade('');setCustom({});if(input==='custom')setInput('digital')}}
-        options={[['single','Отдельные изделия'],['bridge','Мост'],['model','Модель без зубов']]} />
-      {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>setShade(e.target.value)} />}
-      <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
-    </div>
-    {kind!=='model'&&<fieldset className="min-w-0 space-y-2">
-      <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
-      {arches.map((arch,index)=><div key={arch} className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4"
-        role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
-        {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
-          {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="px-0" key={n}
-            aria-pressed={teeth.includes(n)} variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
-        </div>)}
-      </div>)}
-      <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
-        {teeth.length>0&&' Выбрано '+teeth.length}</p>
-    </fieldset>}
-    <Choice label="Исходник" value={input} onValueChange={setInput}
-      options={[...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
-    {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
-      <Choice key={u} label={u} options={Object.entries(inputLabels)} value={custom[u]||'digital'}
-        onValueChange={v=>setCustom({...custom,[u]:v})} />)}</div>}
+    <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked}
+      owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
     {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
       Выберите филиал, чтобы указать, как получить слепки и модели.</p>}
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
-      branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units} kinds={kinds}
+      branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
-    <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>setNote(event.target.value)} />
-    {item&&doctor?<Quote key={doctor+item.id} owner={owner} csrf={csrf} ready={ready} draft={draft} lastQuote={lastQuote}
-      scope={{clinic,doctor_id:doctor,catalog_id:item.id}}
-      details={{branch:site,kind,teeth,shade,note,due_on:due,input_kinds:kinds,
-        ...(physical?{samples:samplePayload(plan,units,kinds)}:{}),handover_mode:mode}} />:
+    {ids&&doctor?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready} draft={draft} lastQuote={lastQuote}
+      scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
+      details={{branch:site,works:rows,due_on:due,
+        ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }
@@ -160,11 +171,13 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
   useEffect(()=>{
     if (quote.data) lastQuote.current=quote.data
   },[lastQuote,quote.data])
-  const quantity=details.kind==='model'?1:details.teeth.length
-  function compare(failure,q,values=null) {
+  const [selected,setSelected]=useState(details.works[0].catalog_id)
+  const total=rates=>details.works.reduce((sum,w)=>sum+quantity(w)*rates[w.catalog_id].price,0)
+  const oldRates=previous&&details.works.every(w=>previous[w.catalog_id]&&previous[w.catalog_id].doctor_id!==scope.doctor_id)?previous:null
+  function compare(failure,rates,values=null) {
     if (values) setProposal(values)
     if (failure.status!==409) return
-    setOutdated({q,rate:!!values})
+    setOutdated({rates,rate:!!values})
     quote.refresh()
   }
   function resolve(keep) {
@@ -174,34 +187,60 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
     save.setError('')
   }
   return <section className="space-y-3 border-t pt-4">
-    <Result state={quote}>{q=><>
+    <Result state={quote}>{rates=>{
+      const q=rates[selected]
+      const blocked=Object.values(rates).some(rate=>rate.reason)
+      const before=oldRates?total(oldRates):null
+      const amount=total(rates)
+      const multiple=details.works.length>1
+      return <>
+      <div className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
+        {details.works.map((work,index)=>{
+          const rate=rates[work.catalog_id]
+          return <div key={index} className="py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><p className="font-medium">{index+1}. {rate.name}{work.teeth.length?' · '+work.teeth.join(', '):''}</p>
+                <span className="text-muted-foreground">{priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.price)}</span>
+                {work.kind==='bridge'&&<small className="block text-muted-foreground">Один мост · звеньев {work.teeth.length}</small>}
+              </div>
+              <strong>{rub(rate.price*quantity(work))}</strong>
+            </div>
+            <Problem>{rate.reason}</Problem>
+          </div>
+        })}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div aria-live="polite">
-          <p className="text-sm text-muted-foreground">{priceSources[q.source]} · {quantity} × {rub(q.price)}</p>
-          <strong className="text-xl">{rub(q.price*quantity)}</strong>
-          {!!quantity&&previous?.catalog_id===q.catalog_id&&previous.doctor_id!==q.doctor_id&&previous.price!==q.price&&
-            <p className="text-sm text-muted-foreground">До смены врача {rub(previous.price*quantity)} · Разница {rub((q.price-previous.price)*quantity)}</p>}
+          <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>
+          <strong className="text-xl">{rub(amount)}</strong>
+          {before!==null&&before!==amount&&<p className="text-sm text-muted-foreground">До смены врача {rub(before)} · Разница {rub(amount-before)}</p>}
         </div>
-        <Button type="button" disabled={!ready||!draft.ready()||!!q.reason||save.pending||change.pending||!!outdated||!!proposal}
+        <Button type="button" disabled={!ready||!draft.ready()||blocked||save.pending||change.pending||!!outdated||!!proposal}
           onClick={()=>{
             if (!draft.ready()) return
             draft.lock(true)
-            save.send('journal-create',{...scope,...details,version:q.version,draft_revision:draft.revision},created=>{
+            const works=details.works.map(w=>({...w,version:rates[w.catalog_id].version}))
+            save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_revision:draft.revision},created=>{
               window.location.hash='#/journal/'+created.id
             },failure=>{
               draft.lock(false)
               if (failure.status===409&&failure.message.startsWith('Черновик')) {
                 draft.conflict=true
                 draft.error=failure.message
-              } else compare(failure,q)
+              } else compare(failure,rates)
             })
           }}>Принять наряд</Button>
       </div>
       {outdated&&<section className="space-y-3 rounded-lg border p-4 text-sm" role="status">
         <h3 className="font-semibold">Сравнение расчётов</h3>
-        <p>Прежний расчёт · {priceSources[outdated.q.source]} · {rub(outdated.q.price)} за единицу · {rub(outdated.q.price*quantity)}</p>
-        <p>Сейчас · {priceSources[q.source]} · {rub(q.price)} за единицу · {rub(q.price*quantity)}</p>
-        {outdated.q.allow_partial_handoff!==q.allow_partial_handoff&&<p>Изменилось правило выдачи клиники.</p>}
+        <p>Прежний расчёт · {rub(total(outdated.rates))}</p>
+        <p>Сейчас · {rub(amount)}</p>
+        {Object.values(rates).map(rate=>{
+          const old=outdated.rates[rate.catalog_id]
+          if (old.version===rate.version) return null
+          return <p key={rate.catalog_id}>{rate.name} · {priceSources[old.source]} {rub(old.price)} → {priceSources[rate.source]} {rub(rate.price)}</p>
+        })}
+        {outdated.rates[selected].allow_partial_handoff!==q.allow_partial_handoff&&<p>Изменилось правило выдачи клиники.</p>}
         {outdated.rate&&proposal&&<>
           <p>Сохранённый тариф врача · {q.rate?rub(q.rate.price)+' с '+q.rate.valid_from+(q.rate.valid_to?' по '+q.rate.valid_to:''):'нет'}</p>
           <p>Моя правка · {proposal.price} ₽ с {proposal.valid_from}{proposal.valid_to?' по '+proposal.valid_to:''}</p>
@@ -211,7 +250,6 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
           {outdated.rate&&<Button type="button" variant="outline" onClick={()=>resolve(true)}>Вернуть мою правку в форму</Button>}
         </div>
       </section>}
-      <Problem>{q.reason}</Problem>
       <p className="text-sm text-muted-foreground">{q.allow_partial_handoff?
         'Клиника принимает готовые изделия по отдельности. Мост выдаётся целиком.':
         'Выдача только полным комплектом.'}</p>
@@ -219,18 +257,20 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
         <summary className="cursor-pointer font-medium text-primary">Правило выдачи клиники</summary>
         <p className="my-2 text-muted-foreground">Изменение применяется ко всем новым нарядам этой клиники. Условия принятых нарядов сохранятся.</p>
         <Button type="button" variant="outline" disabled={change.pending||save.pending||!!outdated||!!proposal}
-          onClick={()=>change.send('journal-policy',{clinic:scope.clinic,allow_partial_handoff:!q.allow_partial_handoff},quote.refresh,failure=>compare(failure,q))}>
+          onClick={()=>change.send('journal-policy',{clinic:scope.clinic,allow_partial_handoff:!q.allow_partial_handoff},quote.refresh,failure=>compare(failure,rates))}>
           {q.allow_partial_handoff?'Выдавать только полным комплектом':'Разрешить частичную выдачу'}
         </Button>
       </details>}
       {owner&&!outdated&&<details className="text-sm" open={!!proposal||undefined}><summary className="cursor-pointer font-medium text-primary">Индивидуальный тариф врача</summary>
-        <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event=>{
+        {multiple&&<Choice label="Работа" value={selected} disabled={!!proposal||change.pending}
+          options={Object.values(rates).map(rate=>[rate.catalog_id,rate.name+' · '+rate.sku])} onValueChange={setSelected} />}
+        <form key={selected} className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event=>{
           event.preventDefault()
           const values=fields(event.currentTarget)
-          change.send('journal-rate',{...scope,revision:q.revision,...values},()=>{
+          change.send('journal-rate',{clinic:scope.clinic,doctor_id:scope.doctor_id,catalog_id:selected,revision:q.revision,...values},()=>{
             resolve(false)
             quote.refresh()
-          },failure=>compare(failure,q,values))
+          },failure=>compare(failure,rates,values))
         }}>
           <Field label="Цена, ₽" name="price" inputMode="decimal" defaultValue={proposal?.price??(q.rate?q.rate.price/100:'')} required />
           <Field label="Действует с" type="date" name="valid_from" defaultValue={proposal?.valid_from??q.rate?.valid_from??q.as_of} required />
@@ -239,7 +279,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
           {proposal&&<Button type="button" variant="ghost" disabled={change.pending} onClick={()=>{resolve(false);quote.refresh()}}>Отменить правку</Button>}
         </form>
       </details>}
-    </>}</Result>
+    </>}}</Result>
     <Problem>{change.error||save.error}</Problem>
     {!outdated&&(save.error||change.error)&&<Button variant="outline" onClick={()=>{save.setError('');change.setError('');quote.refresh()}}>Обновить расчёт</Button>}
   </section>

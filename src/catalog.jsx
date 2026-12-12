@@ -13,7 +13,7 @@ import { ClinicSections } from './clinic-sections'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
-function useCatalogSearch(active,clinic) {
+function useCatalogSearch(active,clinic,doctor) {
   const [query,setQuery] = useState('')
   const [page,setPage] = useState(1)
   const [committed,setCommitted] = useState('')
@@ -21,7 +21,7 @@ function useCatalogSearch(active,clinic) {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic})
+  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(doctor?{doctor_id:doctor}:{})})
   return {query,setQuery,page,setPage,state}
 }
 
@@ -100,12 +100,18 @@ function CatalogForm({ item, csrf, onSave }) {
       <Field label="Цена, ₽" name="price" defaultValue={item ? (item.price/100).toFixed(2) : ''} inputMode="decimal" required />
     </div>
     <Field label="Материал" name="material" defaultValue={item?.material} maxLength={80} />
+    <div className="form-grid">
+      <Choice label="Конструкция в наряде" name="journal_kind" defaultValue={item?.journal_kind||'ask'}
+        options={[['ask','Выбрать в наряде'],['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов']]} />
+      <Choice label="Система импланта" name="implant_required" defaultValue={item?.implant_required?'1':'0'}
+        options={[['0','Необязательна'],['1','Обязательна']]} />
+    </div>
     <Problem>{mutation.error}</Problem>
     <div className="flex justify-end"><Button type="submit" disabled={mutation.pending}>Сохранить</Button></div>
   </form>}</Result>
 }
 
-export function CatalogPicker({ owner, csrf, clinic, onAdd, remaining, disabled=false, addLabel='Добавить в заказ' }) {
+export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ' }) {
   const [open,setOpen] = useState(false)
   const [newItem,setNewItem] = useState(false)
   const [selected,setSelected] = useState({})
@@ -125,7 +131,7 @@ export function CatalogPicker({ owner, csrf, clinic, onAdd, remaining, disabled=
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />Каталог</Button></PopoverTrigger>
       <PopoverContent align="end" sideOffset={4} aria-label="Подбор позиций" className="catalog-picker">
-        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} />
+        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
           {owner?<Button type="button" variant="ghost" size="sm" onClick={()=>{setOpen(false);setNewItem(true)}}><Plus />Добавить в каталог</Button>:<span />}
           <Button type="button" size="sm" disabled={!count || disabled} onClick={()=>add(Object.values(selected))}>
@@ -152,8 +158,8 @@ export function CatalogPicker({ owner, csrf, clinic, onAdd, remaining, disabled=
   </>
 }
 
-function CatalogPickerList({ selected,setSelected,limit,clinic }) {
-  const search=useCatalogSearch(true,clinic)
+function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
+  const search=useCatalogSearch(true,clinic,doctor)
   const baseId=useId()
   const count=Object.keys(selected).length
   return <>
@@ -173,7 +179,8 @@ function CatalogPickerList({ selected,setSelected,limit,clinic }) {
               })} />
             <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer text-sm">
               <span className="block font-medium">{item.name}</span>
-              <span className="block text-xs text-muted-foreground">{item.sku} · {rub(item.price)} / {item.unit}</span>
+              <span className="block text-xs text-muted-foreground">{item.sku} · {item.pricing_source==='doctor'&&'Тариф врача · '}
+                {doctor&&!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit}</span>
             </label>
           </li>
         })}

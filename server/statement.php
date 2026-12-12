@@ -139,6 +139,7 @@ function workOrderPdf(array $document): never {
         $name=$item['name'].($item['sku']?' · '.$item['sku']:'');
         if (!empty($item['input_kind'])) $name.=' · '.match($item['input_kind']) {
             'physical'=>'Слепок','both'=>'Скан и слепок',default=>'Скан'};
+        if (!empty($item['implant_system'])) $name.=' · Система импланта '.$item['implant_system'];
         if (!empty($item['technical_note'])) $name.=' · '.$item['technical_note'];
         $items.=$lines([$name,$item['teeth']?:'—',$item['material']?:'—',$item['shade']?:'—',$item['quantity'].' '.$item['unit']]);
     }

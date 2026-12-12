@@ -165,6 +165,8 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
           <TableBody>{visible.map(task=><TableRow key={task.id}>
             <TableCell>{task.name}<small className="block text-muted-foreground">
               {[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
+              {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
+              {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>

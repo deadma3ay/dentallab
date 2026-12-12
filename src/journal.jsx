@@ -3,6 +3,7 @@ import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -24,6 +25,40 @@ export function Journal({id,params,user,csrf}) {
   const owner=user.role==='owner'
   if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={owner} csrf={csrf} />
   return <Registry id={id} owner={owner} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
+}
+
+function RepeatWorks({order,csrf}) {
+  const [selected,setSelected]=useState([])
+  const mutation=useMutation(csrf)
+  const items=order.items.filter(i=>i.kind&&!i.canceled_at)
+  if (!items.length||!order.handover_mode) return null
+  return <Dialog onOpenChange={()=>{setSelected([]);mutation.setError('')}}>
+    <DialogTrigger asChild><Button type="button" variant="outline" size="sm">Повторить состав</Button></DialogTrigger>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>Повторить состав наряда № {order.number}</DialogTitle>
+        <DialogDescription>Выберите изделия для нового черновика. Тарифы пересчитаются. Срок, комментарии, файлы, образцы и оплаты останутся в прежнем наряде.</DialogDescription>
+      </DialogHeader>
+      <div className="divide-y rounded-lg border px-3">{items.map(item=>
+        <Label key={item.id} className="flex items-start gap-3 py-3 leading-5">
+          <Checkbox className="mt-0.5" checked={selected.includes(item.id)} disabled={mutation.pending}
+            onCheckedChange={v=>setSelected(current=>v?[...current,item.id]:current.filter(id=>id!==item.id))} />
+          <span>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}
+            {item.kind==='bridge'&&<small className={muted}>Мост целиком</small>}
+          </span>
+        </Label>)}</div>
+      <Problem>{mutation.error}</Problem>
+      {mutation.error&&<a href="#/journal/new" className="table-link text-sm">Открыть новый наряд</a>}
+      <DialogFooter>
+        <Button type="button" variant="outline" disabled={mutation.pending}
+          onClick={()=>setSelected(selected.length===items.length?[]:items.map(item=>item.id))}>
+          {selected.length===items.length?'Снять выбор':'Выбрать все'}</Button>
+        <Button type="button" disabled={!selected.length||mutation.pending} onClick={()=>{
+          mutation.send('journal-repeat',{id:order.id,item_ids:selected},()=>{window.location.hash='#/journal/new'})
+        }}>В новый наряд · {selected.length}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 }
 
 function Registry({id,owner,csrf,storage}) {
@@ -155,8 +190,10 @@ function CardBody({id,csrf,owner,onUpdate}) {
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
         {item.input_kind&&<span className={muted}>{inputLabels[item.input_kind]}</span>}
+        {item.material&&<span className={muted}>{item.material}</span>}
+        {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
-        <span className={muted}>{item.quantity} × {rub(item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
+        <span className={muted}>{item.quantity} {item.unit} × {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
@@ -194,6 +231,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
       </details>}
       <div className="flex flex-wrap gap-2">
         <OrderLabels order={order} />
+        <RepeatWorks order={order} csrf={csrf} />
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
