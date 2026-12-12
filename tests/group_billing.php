@@ -71,6 +71,8 @@ try {
     $issue=issuePeriodDocuments($db,$u,$cmd);
     $id=$issue['id'];
     $doc=$paper($id);
+    $sealed=query($db,'SELECT sha256 FROM document_pdf_files WHERE lab_id=? AND document_id=? AND revision=1',[$lab,$id])->fetchColumn();
+    checkGroup($sealed&&$sealed===hash('sha256',issuedPdfBytes($db,$doc)[1]),'PDF sealed at issue before first download');
     checkGroup(array_keys($issue['documents'])===['invoice']&&count($doc['snapshot']['items'])===10&&
         count($doc['snapshot']['orders'])===5&&(int)$doc['applied_paid']===13500,'one invoice, five orders, no duplicate acts');
     checkGroup((int)clinicAdvances($db,$u,['clinic'=>$clinic])['available']===0&&count($doc['advance_moves'])===1,'advance applied once');
@@ -141,6 +143,8 @@ try {
     $redraft=$draft($f);
     checkGroup($redraft['total']===50500&&$redraft['snapshot']['paid_before_issue']===18500,'carry adjustment and receipts');
     $second=issuePeriodDocuments($db,$u,$f+['preview_hash'=>$redraft['preview_hash']])['id'];
+    checkGroup($sealed===hash('sha256',issuedPdfBytes($db,$paper($id))[1])
+        &&$sealed!==hash('sha256',issuedPdfBytes($db,$paper($second))[1]),'PDF remains byte-identical after payment, cancellation and reissue');
     checkGroup($paper($second)['number']===2&&$balances()===[0,7000,9500,7500,8000],'new number and shares');
     rejectGroup(fn()=>readWorkspace($db,$doctor,'document',['id'=>$id]),404);
     cancelInvoice($db,$u,$command($second));
@@ -158,6 +162,23 @@ try {
     rejectGroup(fn()=>reverseReceipt($db,$u,['clinic'=>$clinic,'advance'=>$converted,'reason'=>'QA'],'receipt-void'));
     moveClinicAdvance($db,$u,'advance-refund',['clinic'=>$clinic,'advance'=>$converted,'amount'=>'20','reference'=>'return','reason'=>'QA']);
     checkGroup((int)$report()['closing']===(int)$priorClosing+2000,'actual refund from released credit');
+    $job=$orders[0];
+    $job['case_code']='DL-12345ABCDEF6';
+    $draftJob=workOrderPreview($db,$job);
+    $jobId=issueWorkOrder($db,$job,['preview_hash'=>$draftJob['preview_hash'],'instructions'=>'Версия А'])['id'];
+    $first=$paper($jobId);
+    $original=issuedPdfBytes($db,$first);
+    $updated=$first['snapshot'];
+    $updated['instructions']='Версия Б';
+    saveDocumentRevision($db,$u,$first,$updated,0,null,null);
+    $archived=readWorkspace($db,$u,'document',['id'=>$jobId,'version'=>'1']);
+    $secondPdf=issuedPdfBytes($db,$paper($jobId));
+    checkGroup($archived['archived']&&$original===issuedPdfBytes($db,$archived)
+        &&str_starts_with($original[1],'%PDF-')&&$original[1]!==$secondPdf[1]&&str_contains($secondPdf[0],'-rev-2'),
+        'work order revision, QR, and unchanged download of version one');
+    query($db,"UPDATE document_pdf_files SET contents=decode('0000','hex') WHERE lab_id=? AND document_id=? AND revision=1",[$lab,$jobId]);
+    rejectGroup(fn()=>issuedPdfBytes($db,$archived),500);
+    echo "PDF OK. Invoice and work order bytes, version history and integrity check.\n";
     echo "Cancellation OK. Stale previews rejected, five works released, mixed credits, repeated issue, history, correction and actual refund.\n";
     echo "Group OK. 5 orders, 10 charges, two doctors, prepayments, both acts, permissions, correction, advance, no second debt.\n";
 } finally {

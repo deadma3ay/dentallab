@@ -1,13 +1,33 @@
 """FN01–FN02 HTTP checks. Only run with a fresh synthetic journal_shift lab."""
 from concurrent.futures import ThreadPoolExecutor
 import csv
+import hashlib
 import io
+import json
+import zipfile
 from datetime import datetime
 import uuid
 from zoneinfo import ZoneInfo
 from journal_shift import setup, toggle
 from supply_roles import sign_in, invite
 from smoke import ORIGIN
+
+
+def pdf_bytes(client,doc):
+    with client.http.open(ORIGIN+"/api.php?action=pdf&id="+doc,timeout=20) as res:
+        body=res.read()
+        assert body.startswith(b"%PDF-")
+        return body
+
+
+def verify_original(owner,doc,expected):
+    assert pdf_bytes(owner,doc)==expected
+    with owner.http.open(ORIGIN+"/api.php?action=lab-export",timeout=30) as res:
+        with zipfile.ZipFile(io.BytesIO(res.read())) as archive:
+            files=map(json.loads,archive.read("data/document_pdf_files.jsonl").splitlines())
+            entry=next(r for r in files if r["document_id"]==doc and r["revision"]==1)
+            assert archive.read(entry["export_path"])==expected
+            assert entry["sha256"]==hashlib.sha256(expected).hexdigest()
 
 
 def delivered(f,owner,tech,day):
@@ -55,6 +75,7 @@ def exercise(f):
         d=draft(order)
         return owner.request("issue",dict(id=order,kind="invoice",preview_hash=d["preview_hash"]))["id"]
     docs=[issue(o) for o in orders[:2]]
+    original=pdf_bytes(book,docs[0])
     def invoice(n):
         return book.request("document",id=docs[n])
     assert [invoice(i)["applied_paid"] for i in range(2)]==[900000,200025]
@@ -78,6 +99,7 @@ def exercise(f):
     owner.request("payment-transfer-reverse",reverse)
     assert [invoice(i)["applied_paid"] for i in range(2)]==[1000000,0]
     assert int(report()["closing"])==1499975
+    verify_original(owner,docs[0],original)
     with book.http.open(ORIGIN+"/api.php?action=reconciliation-pdf&clinic="+q["clinic"]+"&from="+day+"&to="+day,timeout=20) as res:
         assert res.read().startswith(b"%PDF-")
     with book.http.open(ORIGIN+"/api.php?action=reconciliation-csv&clinic="+q["clinic"]+"&from="+day+"&to="+day,timeout=20) as res:

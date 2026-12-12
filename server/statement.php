@@ -1,8 +1,37 @@
 <?php
 declare(strict_types=1);
 
-function documentPdf(array $document): never {
-    if ($document['kind']==='work_order') workOrderPdf($document);
+function documentPdf(array $document,?PDO $db=null): never {
+    [$filename,$bytes]=issuedPdfBytes($db??db(),$document);
+    sendDentalPdf($bytes,$filename);
+}
+
+// Keep the bytes of each issue, including the first edition after later edits.
+// For pre-archive issues concurrent first downloads converge on the first insert.
+function issuedPdfBytes(PDO $db,array $document): array {
+    $scope=[$document['lab_id'],$document['id'],$document['revision']];
+    $read=static fn()=>query($db,"SELECT filename,sha256,encode(contents,'base64') AS body
+        FROM document_pdf_files WHERE lab_id=? AND document_id=? AND revision=?",$scope)->fetch();
+    $file=$read();
+    if (!$file) {
+        if (is_string($document['snapshot'])) $document['snapshot']=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
+        unset($document['archived']);
+        [$html,$filename]=documentPdfSource($document);
+        $bytes=renderDentalPdf($html);
+        requireValue(str_starts_with($bytes,'%PDF-'),'Не удалось подготовить документ.',500);
+        query($db,"INSERT INTO document_pdf_files(lab_id,document_id,revision,filename,sha256,contents)
+            VALUES (?,?,?,?,?,decode(?,'base64')) ON CONFLICT(lab_id,document_id,revision) DO NOTHING",
+            [...$scope,$filename,hash('sha256',$bytes),base64_encode($bytes)]);
+        $file=$read();
+    }
+    $bytes=$file?base64_decode($file['body'],true):false;
+    requireValue(is_string($bytes)&&hash_equals($file['sha256'],hash('sha256',$bytes)),
+        'Не удалось проверить сохранённый PDF. Обратитесь к владельцу лаборатории.',500);
+    return [$file['filename'],$bytes];
+}
+
+function documentPdfSource(array $document): array {
+    if ($document['kind']==='work_order') return workOrderPdfSource($document);
     $snapshot = $document['snapshot'];
     $kind = $document['kind'];
     $label = ['invoice'=>'Счёт','act'=>'Акт','detail'=>'Детализация'][$kind];
@@ -100,10 +129,10 @@ function documentPdf(array $document): never {
         $rows . '</tbody></table>' . $billing . $summary . $signatures . '</body></html>';
 
     $revision=((int)$document['revision']>1 || !empty($document['archived']))?'-rev-' . (int)$document['revision']:'';
-    streamDentalPdf($html,'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf');
+    return [$html,'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf'];
 }
 
-function workOrderPdf(array $document): never {
+function workOrderPdfSource(array $document): array {
     $snapshot=$document['snapshot'];
     $qr='';
     if (isset($snapshot['tag'])&&preg_match('/^DL-[A-F0-9]{12}$/D',$snapshot['tag'])) {
@@ -179,7 +208,7 @@ function workOrderPdf(array $document): never {
     if ($operations!=='') $html.='<h2>Операции</h2><table><thead><tr><th style="width:64%">Операция</th>
         <th style="width:18%">План</th><th style="width:18%">Факт</th></tr></thead><tbody>'.$operations.'</tbody></table>';
     $suffix=$revision!==''?'-rev-'.$document['revision']:'';
-    streamDentalPdf($html.'</body></html>','dental-work-order-'.$document['number'].'-'.$when->format('Y-m-d').$suffix.'.pdf');
+    return [$html.'</body></html>','dental-work-order-'.$document['number'].'-'.$when->format('Y-m-d').$suffix.'.pdf'];
 }
 
 function purchasePdf(array $batch,array $lines): never {
@@ -233,6 +262,10 @@ function purchasePdf(array $batch,array $lines): never {
 }
 
 function streamDentalPdf(string $html,string $filename): never {
+    sendDentalPdf(renderDentalPdf($html),$filename);
+}
+
+function renderDentalPdf(string $html): string {
     require_once dirname(__DIR__) . '/vendor/autoload.php';
     $options = new Dompdf\Options([
         'defaultFont'=>'DejaVu Sans','isRemoteEnabled'=>false,'isPhpEnabled'=>false,
@@ -243,8 +276,12 @@ function streamDentalPdf(string $html,string $filename): never {
     $renderer->loadHtml($html,'UTF-8');
     $renderer->setPaper('A4');
     $renderer->render();
+    return $renderer->output();
+}
+
+function sendDentalPdf(string $bytes,string $filename): never {
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
-    echo $renderer->output();
+    echo $bytes;
     exit;
 }

@@ -883,8 +883,11 @@ function periodBilled(PDO $db,array $order): bool {
 
 function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null): string {
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
-    $document=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on,handoff_id)
-        VALUES (?,?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due,$receipt])->fetchColumn();
+    $row=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on,handoff_id)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING *',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due,$receipt])->fetch();
+    require_once __DIR__.'/statement.php';
+    issuedPdfBytes($db,$row);
+    $document=$row['id'];
     if ($kind==='invoice') query($db,'UPDATE payments SET document_id=? WHERE lab_id=? AND order_id=? AND document_id IS NULL',
         [$document,$lab,$order]);
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();

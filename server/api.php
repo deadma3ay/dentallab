@@ -148,7 +148,7 @@ try {
                 'reconciliation','reconciliation-pdf','reconciliation-csv','correction-pdf','payment-transfer-targets',
                 'clinic-advances','advance-moves','advance-options','receipt-targets','notifications'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
-            if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+            if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET),$db);
             if ($action === 'lab-export') downloadLabExport($db,$user);
             if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
             if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);

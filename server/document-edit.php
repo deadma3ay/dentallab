@@ -94,14 +94,17 @@ function saveDocumentRevision(PDO $db,array $user,array $document,array $snapsho
     $scope=$document['kind']==='work_order'?"kind='work_order'":"kind<>'work_order'";
     $family=query($db,"SELECT * FROM documents WHERE lab_id=? AND order_id=? AND $scope",[$lab,$document['order_id']])->fetchAll();
     $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
+    require_once __DIR__.'/statement.php';
     foreach($family as $member) {
+        issuedPdfBytes($db,$member);
         query($db,'INSERT INTO document_revisions(lab_id,document_id,revision,snapshot,total,issued_on,pay_due_on,valid_from,replaced_by)
             VALUES (?,?,?,?,?,?,?,?,?)',[$lab,$member['id'],$member['revision'],$member['snapshot'],$member['total'],
                 $member['issued_on'],$member['pay_due_on'],$member['revised_at']??$member['created_at'],$user['id']]);
         $memberDate=$member['id']===$id ? $date : $member['issued_on'];
         $memberDue=$member['id']===$id&&$member['kind']==='invoice' ? $due : $member['pay_due_on'];
-        query($db,'UPDATE documents SET snapshot=?,total=?,issued_on=?,pay_due_on=?,revision=revision+1,revised_at=now()
-            WHERE lab_id=? AND id=?',[$encoded,$total,$memberDate,$memberDue,$lab,$member['id']]);
+        $updated=query($db,'UPDATE documents SET snapshot=?,total=?,issued_on=?,pay_due_on=?,revision=revision+1,revised_at=now()
+            WHERE lab_id=? AND id=? RETURNING *',[$encoded,$total,$memberDate,$memberDue,$lab,$member['id']])->fetch();
+        issuedPdfBytes($db,$updated);
     }
     return ['id'=>$id,'revision'=>(int)$document['revision']+1];
 }

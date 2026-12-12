@@ -17,6 +17,7 @@ const LAB_EXPORT_TABLES = [
     'messages','clinic_messages','cad_series','cad_item_sources',
 ];
 const LAB_EXPORT_ATTACHMENTS = [
+    'document_pdf_files'=>['id','contents','pdf',true],
     'supplier_invoice_files'=>['batch_id','contents','pdf',true],
     'purchase_invoice_inbox'=>['id','contents','pdf',true],
     'warranty_photos'=>['id','jpeg_base64','jpg',false],

@@ -1646,6 +1646,18 @@ CREATE TABLE IF NOT EXISTS invoice_cancellations (
     FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id)
 );
 CREATE OR REPLACE VIEW dental_current_documents AS SELECT * FROM documents WHERE cancelled_at IS NULL;
+CREATE TABLE IF NOT EXISTS document_pdf_files (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    filename text NOT NULL,
+    sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    contents bytea NOT NULL CHECK (octet_length(contents)>0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,document_id) REFERENCES documents(lab_id,id),
+    UNIQUE (lab_id,document_id,revision)
+);
 CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
 CREATE OR REPLACE VIEW dental_released_adjustments AS
     SELECT c.lab_id,c.order_id,sum(c.delta)::bigint AS delta FROM invoice_corrections c
