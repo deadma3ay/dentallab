@@ -244,6 +244,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
         requireValue(move_uploaded_file($path,$stored)&&chmod($stored,0600),'Не удалось сохранить файл.',503);
         query($db,'UPDATE cad_series SET current_version=? WHERE lab_id=? AND id=?',[$version,$lab,$series['id']]);
         notifyOrder($db,$user,$order['id'],'cad_uploaded','cad-upload:'.$id);
+        syncOrderWaits($db,$lab);
     } catch (Throwable $failure) {
         $db->rollBack();
         if ($stored&&is_file($stored)) unlink($stored);

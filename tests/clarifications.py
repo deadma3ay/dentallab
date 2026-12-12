@@ -57,6 +57,14 @@ def exercise(f):
     def accept(): return dict(id=oid,status="accepted",intake_version=intake()["version"])
     def question():
         return dict(id=oid,recipient_id=doctor.session()["id"],question="Подтвердите параметры, пожалуйста.",intake_version=intake()["version"])
+    rule=dict(kind="question",lead_id=admin.session()["id"],backup_id=owner.session()["id"],enabled=True,minutes=15,revision=0)
+    admin.request("order-wait-rule",rule,expect=403)
+    owner.request("order-wait-rule",dict(rule,lead_id=rule["backup_id"]),expect=422)
+    owner.request("order-wait-rule",dict(rule,lead_id=doctor.session()["id"]),expect=422)
+    owner.request("order-wait-rule",dict(rule,minutes=0),expect=422)
+    assert owner.request("order-wait-rule",rule)["revision"]==1
+    owner.request("order-wait-rule",rule,expect=409)
+    assert owner.request("staff")["wait_rules"][0]["minutes"]==15
     info=intake()
     assert details()["command"]=="clarify"
     assert [r["fields"] for r in info["missing"]]==[["shade","implant_system"],["teeth"]]
@@ -77,6 +85,10 @@ def exercise(f):
     other.request("order",id=oid,expect=404)
     assert not shared.request("order",id=oid)["clarifications"] and not another.request("order",id=oid)["clarifications"]
     assert len(notices(doctor,"clarification_question"))==1
+    wait,=details()["waits"]
+    assert wait["kind"]=="question" and not wait["closed_at"] and not wait["overdue"]
+    assert len(notices(admin,"wait_lead_question"))==1 and not notices(owner,"wait_backup_question")
+    assert not notices(doctor,"wait_lead_question") and not notices(doctor,"wait_backup_question")
     assert not notices(another,"clarification_question") and not notices(shared,"clarification_question")
     doctor.request("message",dict(id=oid,body="Сейчас посмотрю"))
     doctor.request("order-catalog",dict(id=oid,items=[dict(catalog_id=f["item"],quantity=1)]),expect=409)
@@ -98,6 +110,7 @@ def exercise(f):
     assert not details()["items"][0]["shade"]
     key=str(uuid.uuid4())
     sent=doctor.request("order-clarification-answer",reply,key=key)
+    assert details()["waits"][0]["closed_reason"]=="ended" and not notices(admin,"wait_lead_question")
     assert admin.request("journal-question-state",id=oid)=={"request_id":None}
     assert admin.request("journal-question-state",id=oid,watch=asked["id"])["answer"]["comment"]==reply["comment"]
     assert admin.request("journal-question-state",id=oid,watch=str(uuid.uuid4()))=={"request_id":None}

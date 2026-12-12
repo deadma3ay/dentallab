@@ -7,6 +7,9 @@ import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 
 const descriptions={
+  wait_lead_question:'Проконтролировать ответ врача',wait_backup_question:'Истёк срок ответа врача',
+  wait_lead_stock:'Проверить дефицит по наряду',wait_backup_stock:'Материал всё ещё в дефиците',
+  wait_lead_cad:'Проконтролировать согласование CAD',wait_backup_cad:'Истёк срок согласования CAD',
   courier_review:'Нужно сверить отметку курьера',
   fitting_planned:'Назначена примерка',fitting_moved:'Примерка перенесена',fitting_canceled:'Примерка отменена',
   fitting_location:'Изменилась точка примерки',
@@ -46,7 +49,8 @@ const descriptions={
 function target(row) {
   if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
-  if (row.type==='clarification_answer') return '#/journal/'+ref
+  if (row.type==='clarification_answer'||row.type.startsWith('wait_')&&row.type.endsWith('_question')) return '#/journal/'+ref
+  if (row.type.startsWith('wait_')&&row.type.endsWith('_cad')) return '#/orders/'+ref+'?tab=files'
   if (row.target==='order') {
     const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':
       row.type==='task_reserve_requested'?'work':''
@@ -75,7 +79,7 @@ export function NotificationLink({ unread }) {
 export function Notifications({ csrf,refreshCount }) {
   const [unread,setUnread]=useState(false)
   const [page,setPage]=useState(1)
-  const result=useQuery('notifications',{unread:unread?'1':'0',page})
+  const result=useQuery('notifications',{unread:unread?'1':'0',page},15000)
   const mutation=useMutation(csrf)
   function refresh() { result.refresh();refreshCount() }
   return <><Heading title="Уведомления">
@@ -100,7 +104,7 @@ export function Notifications({ csrf,refreshCount }) {
           await mutation.send('notification-read',{id:row.id},refreshCount)
           window.location.hash=target(row)
         }}>{descriptions[row.type]??'Обновление в Dental'}</a>
-          <p className="text-sm text-muted-foreground">{[row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')}</p></div>
+          <p className="text-sm text-muted-foreground">{[row.wait_label,row.wait_label&&row.target==='order'?null:row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')}</p></div>
         {!row.read_at&&<Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>{
           if (unread&&list.rows.length===1&&page>1) setPage(page-1)
           mutation.send('notification-read',{id:row.id},refresh)

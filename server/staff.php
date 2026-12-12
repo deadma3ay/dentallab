@@ -24,6 +24,7 @@ function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     owner($user);
     $role=$accountingOnly?'accountant':null;
     return [
+        'wait_rules'=>!$accountingOnly&&journalPilot($db,$user)?waitRules($db,$user['lab_id']):null,
         'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id,
                 r.revision AS receipt_revision,r.enabled AS receipt_enabled,
                 d.revision AS discount_revision,d.max_discount
@@ -111,6 +112,7 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
         AND (?::text IS NULL OR role=?) RETURNING id",
         [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
     requireValue((bool)$found,'Сотрудник не найден.',404);
+    if (!$enabled) revokeWaitRules($db,$user,$id);
     return ['id'=>$id];
 }
 

@@ -29,6 +29,7 @@ CASES = {
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",
     "clarifications.py": "U02 (doctor clarification)",
+    "order_waits.php": "03 (order waits)",
     "branch_revision.py": "CR04",
     "branch_visits.php": "CR04 (route)",
     "physical_inputs.py": "LG01 LG04",

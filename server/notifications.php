@@ -44,6 +44,8 @@ function notificationsFilter(array $user): array {
             AND o.id=notifications.reference_id AND o.status IN ('new','waiting','accepted','modeling','production','quality'))
             AND (type<>'due' OR NOT EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
                 AND o.id=notifications.reference_id AND o.due_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)))";
+    $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
+        WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];
     if ($doctor=$user['clinic_doctor_id']??null) {
         $where.=" AND (
@@ -70,6 +72,10 @@ function readNotifications(PDO $db,array $user,array $params): array {
     return ['unread'=>$unread,'total'=>(int)query($db,"SELECT count(*) FROM notifications $where",$scope)->fetchColumn(),
         'messages'=>query($db,'SELECT notify_messages FROM users WHERE lab_id=? AND id=?',[$user['lab_id'],$user['id']])->fetchColumn(),
         'rows'=>query($db,"SELECT id,type,target,reference_id,route_date,read_at,deliver_at,
+            CASE WHEN wait_id IS NOT NULL THEN (SELECT 'Наряд № '||o.number||' · '||r.minutes||' мин'
+                FROM order_waits w JOIN order_wait_rules r USING(lab_id,kind,revision)
+                JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.order_id
+                WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id) END AS wait_label,
             CASE target
                 WHEN 'order' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
                 WHEN 'production' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)

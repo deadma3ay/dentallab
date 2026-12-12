@@ -1,6 +1,10 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
         OR (SELECT count(*) FROM order_clarifications)<>1
+        OR (SELECT count(*) FROM order_wait_rules)<>1 OR (SELECT count(*) FROM order_waits)<>1
+        OR NOT EXISTS(SELECT 1 FROM order_waits w JOIN order_wait_rules r USING(lab_id,kind,revision)
+            JOIN order_clarifications c ON c.lab_id=w.lab_id AND c.order_id=w.order_id AND c.id=w.source_id
+            WHERE w.closed_at>w.deadline AND w.detail='QA wait '||w.lab_id AND r.lead_id=c.requested_by)
         OR NOT EXISTS(SELECT 1 FROM order_clarifications q JOIN orders o ON o.id=q.order_id AND o.lab_id=q.lab_id
             JOIN users r ON r.lab_id=q.lab_id AND r.id=q.recipient_id AND r.clinic_id=o.clinic_id
             WHERE q.state='answered' AND q.resolved_by=r.id AND q.comment='QA reply '||q.lab_id)

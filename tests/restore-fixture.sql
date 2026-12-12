@@ -58,6 +58,12 @@ INSERT INTO order_clarifications(lab_id,order_id,requested_by,recipient_id,recip
     SELECT t.lab_id,t.order_id,a.id,c.id,c.name,'Confirm shade','[]','answered',c.id,now(),'QA reply '||t.lab_id
     FROM trial_work_transfers t JOIN users a ON a.lab_id=t.lab_id AND a.role='administrator'
     JOIN users c ON c.lab_id=t.lab_id AND c.role='clinic';
+INSERT INTO order_wait_rules(lab_id,kind,revision,lead_id,backup_id,minutes,changed_by)
+    SELECT t.lab_id,'question',1,a.id,t.approved_by,60,t.approved_by
+    FROM trial_work_transfers t JOIN users a ON a.lab_id=t.lab_id AND a.role='administrator';
+INSERT INTO order_waits(lab_id,order_id,kind,source_id,revision,detail,opened_at,deadline,closed_at,closed_reason)
+    SELECT lab_id,order_id,'question',id,1,'QA wait '||lab_id,now()-interval '2 hours',now()-interval '1 hour',now(),'ended'
+    FROM order_clarifications;
 INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,login_revision,enabled,author_id)
     SELECT u.lab_id,u.id,1,0,0,true,t.approved_by FROM users u JOIN trial_work_transfers t ON t.lab_id=u.lab_id
     WHERE u.role='administrator';

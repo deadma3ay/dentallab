@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { percentText } from './journal-amounts'
+import { WaitRules } from './order-waits'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
 
 const invitationRoles=['administrator','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
@@ -96,6 +97,7 @@ export function Staff({ csrf }) {
           </TableRow>})}</TableBody>
         </Table>:<Empty title="Сотрудники ещё не подключились" />}
       </section>
+      {data.wait_rules&&<WaitRules rules={data.wait_rules} accounts={data.accounts} csrf={csrf} refresh={result.refresh}/>}
     </>}</Result>
     <Dialog open={!!discounter} onOpenChange={open=>{if(!open&&!mutation.pending){setDiscounter(null);mutation.setError('');result.refresh()}}}>
       {discounter&&<DialogContent>

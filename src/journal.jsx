@@ -1,4 +1,5 @@
 import { workTotal, ruleText } from './journal-amounts'
+import { WaitHistory } from './order-waits'
 import { useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -266,6 +267,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+      <WaitHistory order={order} owner={owner}/>
       {order.transfer&&<section aria-label="История до переноса" className="space-y-1 break-words rounded-lg border bg-muted/40 p-3 text-sm">
         <h3 className="font-semibold">До переноса · № {order.transfer.legacy_number} · {order.transfer.prior_case}</h3>
         <p className="text-muted-foreground">Пакет № {order.transfer.batch_number} на {date(order.transfer.as_of)} · {order.transfer.external_key}</p>

@@ -1908,6 +1908,45 @@ CREATE TABLE IF NOT EXISTS order_clarifications (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS order_clarifications_pending ON order_clarifications(lab_id,order_id) WHERE state='waiting';
 CREATE INDEX IF NOT EXISTS order_clarifications_history ON order_clarifications(lab_id,order_id,requested_at DESC,id DESC);
+
+-- Rules are opt-in. A wait keeps the rule under which it started.
+CREATE TABLE IF NOT EXISTS order_wait_rules (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    kind text NOT NULL CHECK (kind IN ('question','cad','stock')),
+    revision integer NOT NULL CHECK (revision>0),
+    lead_id uuid REFERENCES users(id),
+    backup_id uuid REFERENCES users(id),
+    minutes integer CHECK (minutes BETWEEN 1 AND 43200),
+    changed_by uuid NOT NULL REFERENCES users(id),
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (lab_id,kind,revision),
+    CHECK ((lead_id IS NULL AND backup_id IS NULL AND minutes IS NULL) OR
+        (lead_id IS NOT NULL AND backup_id IS NOT NULL AND minutes IS NOT NULL AND lead_id<>backup_id))
+);
+CREATE TABLE IF NOT EXISTS order_waits (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    kind text NOT NULL,
+    source_id uuid NOT NULL,
+    revision integer NOT NULL,
+    detail text NOT NULL,
+    opened_at timestamptz NOT NULL,
+    deadline timestamptz NOT NULL,
+    closed_at timestamptz,
+    closed_reason text,
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,kind,revision) REFERENCES order_wait_rules(lab_id,kind,revision),
+    CHECK (deadline>opened_at AND (closed_at IS NULL)=(closed_reason IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS order_wait_one ON order_waits(lab_id,order_id,kind,source_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS order_wait_history ON order_waits(lab_id,order_id,opened_at DESC);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS wait_id uuid;
+CREATE INDEX IF NOT EXISTS order_wait_extra_material ON production_task_supplies(lab_id,order_id)
+    WHERE reserved_quantity<required_quantity;
+CREATE INDEX IF NOT EXISTS order_wait_base_material ON production_tasks(lab_id,order_id)
+    WHERE finished_at IS NULL AND reserved_quantity<required_quantity;
+CREATE INDEX IF NOT EXISTS order_wait_pending_version ON cad_versions(lab_id,series_id,version) WHERE decision='pending';
 CREATE TABLE IF NOT EXISTS support_operators (
     user_id uuid PRIMARY KEY REFERENCES users(id),
     granted_at timestamptz NOT NULL DEFAULT now(),

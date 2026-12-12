@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/journal-queue.php';
 require_once __DIR__.'/clarifications.php';
+require_once __DIR__.'/order-waits.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
@@ -586,6 +587,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
+        $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);
         if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;
         $spent=productionLotHistory($db,$scope,$owner,'item_id');
         if ($owner&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
