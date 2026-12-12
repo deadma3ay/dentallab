@@ -7,6 +7,14 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_stock_imports)<>1 OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM clinic_openings)<>1 OR (SELECT count(*) FROM clinic_opening_lines)<>2
         OR (SELECT count(*) FROM clinic_opening_allocations)<>1 OR (SELECT count(*) FROM clinic_advances)<>1
+        OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
+        OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
+        OR NOT EXISTS (SELECT 1 FROM piecework_credits p
+            JOIN piecework_rates r ON r.lab_id=p.lab_id AND r.technician_id=p.technician_id AND r.id=p.rate_id
+            JOIN piecework_codes c ON c.lab_id=r.lab_id AND c.id=r.work_code_id
+            JOIN piecework_sheets s ON s.lab_id=p.lab_id AND s.id=p.sheet_id AND s.technician_id=p.technician_id
+            JOIN piecework_decisions d ON d.lab_id=p.lab_id AND d.task_id=p.task_id
+            WHERE c.code='CAD' AND r.amount=p.amount AND s.paid_amount=p.amount AND d.accepted AND p.amount=35000)
         OR NOT EXISTS (SELECT 1 FROM clinic_opening_allocations x JOIN clinic_opening_lines l
             ON l.lab_id=x.lab_id AND l.clinic_id=x.clinic_id AND l.id=x.line_id
             JOIN clinic_advances a ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id

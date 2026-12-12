@@ -39,9 +39,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
+    if ($action==='piecework') return pieceworkReport($db,$user,$params);
+    if ($action==='piecework-settings') return pieceworkSettings($db,$user);
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true,
-            text($params,'tag','Код бирки',48));
+            text($params,'tag','Код бирки',87));
         if ($user['role']==='technician') {
             foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included'],
                 $task['labor_cost_hour'],$task['equipment_cost_hour'],$task['material_cost_unit']);
@@ -541,6 +543,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (str_starts_with($action,'piecework-')) return pieceworkWrite($db,$user,$action,$data);
     if (str_starts_with($action,'fitting-')) return fittingWrite($db,$user,$action,$data);
     if (str_starts_with($action,'trial-')) return trialAction($db,$user,$action,$data);
     if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);

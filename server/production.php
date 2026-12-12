@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/production-review.php';
+require_once __DIR__.'/piecework.php';
 
 function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
     requireValue(is_array($steps)&&array_is_list($steps)&&count($steps)<=12,'Добавьте до 12 операций.');
@@ -21,7 +22,7 @@ function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
                 [$user['lab_id'],id($step['technician_id'])])->fetch();
             requireValue((bool)$technician,'Техник не найден.',404);
         }
-        $template[]=['name'=>text($step,'name','Операция',120,true),
+        $template[]=normalizePiecework($db,$user,$step,count($template),count($steps))+['name'=>text($step,'name','Операция',120,true),
             'assignee'=>$technician['name']??text($step,'assignee','Исполнитель',100),'technician_id'=>$technician['id']??null,
             'minutes'=>countValue($step['minutes']??null,480),
             'material_id'=>$material['id']??null,
@@ -68,8 +69,25 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=?',$scope);
     $materials=[];
     $assigned=[];
+    $batches=[];
     foreach($lines as $line) {
+        $batch=null;
         foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
+            $workCode=$step['work_code_id']??null;
+            $shared=($step['work_basis']??null)==='order';
+            $factor=$shared?1:$line['quantity'];
+            if ($shared) {
+                if (!isset($batches[$workCode])) {
+                    $existing=query($db,'SELECT id FROM production_tasks WHERE lab_id=? AND order_id=? AND work_code_id=?
+                        AND rework_of IS NULL',[...$scope,$workCode])->fetchColumn();
+                    if ($existing) $batches[$workCode]=[$existing,$step];
+                }
+                if (isset($batches[$workCode])) {
+                    [$batch,$prior]=$batches[$workCode];
+                    requireValue($prior==$step,'Сверьте норматив и исполнителя общей подготовки в шаблонах.',409);
+                    continue;
+                }
+            }
             $material=$step['material_id'];
             if ($material&&!array_key_exists($material,$materials))
                 $materials[$material]=plannedMaterialUnitCost($db,$scope[0],$material);
@@ -81,12 +99,18 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
             $technician=$candidate!==null?$assigned[$candidate]:null;
             $assignee=$candidate===null||$technician!==null?$step['assignee']:'';
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
-                material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
-                    $technician,$step['minutes']*$line['quantity'],$material,
-                    $step['quantity']*$line['quantity'],$step['billing_unit']??'minute',$step['billing_rate']??0,
+                material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit,
+                work_code_id,batch_task_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
+                    $technician,$step['minutes']*$factor,$material,
+                    $step['quantity']*$factor,$step['billing_unit']??'minute',$step['billing_rate']??0,
                     $order['warranty']||($step['billing_included']??true)?'true':'false',
-                    $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null])->fetchColumn();
+                    $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null,
+                    $workCode,$batch])->fetchColumn();
+            if ($shared) {
+                $batches[$workCode]=[$task,$step];
+                $batch=$task;
+            }
             if ($technician!==null)
                 notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$technician);
         }
@@ -152,17 +176,37 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
     if ($queueOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality') AND t.finished_at IS NULL";
     if ($user['role']==='technician') {
-        $where.=' AND t.technician_id=?';
+        $where.=' AND (t.technician_id=?';
         $scope[]=$user['id'];
+        if ($tag!=='') {
+            $where.=" OR (t.technician_id IS NULL AND t.started_at IS NULL AND t.finished_at IS NULL AND w.dispatch='scan'
+                AND (SELECT journal_enabled FROM labs WHERE id=t.lab_id)
+                AND (SELECT r.allowed FROM piecework_rates r WHERE r.lab_id=t.lab_id AND r.work_code_id=w.id
+                    AND r.technician_id=? AND r.valid_from<=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date
+                    ORDER BY r.valid_from DESC,r.id DESC LIMIT 1))";
+            $scope[]=$user['id'];
+        }
+        $where.=')';
     }
     if ($tag!=='') {
-        $tag=strtoupper($tag);
-        if (preg_match('/^(DL-[0-9A-F]{12})(?:-I([1-9][0-9]{0,18}))?$/D',$tag,$match)) {
+        $tag=mb_strtoupper($tag);
+        if (preg_match('/^LEGACY:([А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._\/-]{0,79})$/uD',$tag,$match)) {
+            // Only a confirmed transfer establishes a legacy alias. Resolve
+            // ambiguity lab-wide before applying technician visibility.
+            $ids=query($db,'SELECT DISTINCT tr.order_id FROM trial_work_transfers tr
+                JOIN trial_archive_orders a ON a.lab_id=tr.lab_id AND a.batch_number=tr.batch_number AND a.external_key=tr.external_key
+                WHERE tr.lab_id=? AND (upper(a.legacy_number)=? OR upper(tr.prior_case)=?) LIMIT 2',
+                [$user['lab_id'],$match[1],$match[1]])->fetchAll(PDO::FETCH_COLUMN);
+            if (count($ids)!==1) return [];
+            $where.=' AND o.id=?';
+            $scope[]=$ids[0];
+        } elseif (preg_match('/^(DL-[0-9A-F]{12})(?:-I([1-9][0-9]{0,18}))?$/D',$tag,$match)) {
             $where.=' AND o.handover_mode IS NOT NULL AND o.case_code=?';
             $scope[]=$match[1];
             if (isset($match[2])) {
-                $where.=' AND t.item_id::text=?';
-                $scope[]=$match[2];
+                $where.=' AND (t.item_id::text=? OR EXISTS(SELECT 1 FROM production_tasks child
+                    WHERE child.lab_id=t.lab_id AND child.batch_task_id=t.id AND child.item_id::text=?))';
+                array_push($scope,$match[2],$match[2]);
             }
         } elseif (preg_match('/^DLP-([0-9A-F]{32})$/D',$tag,$match)) {
             $where.=" AND (EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
@@ -180,6 +224,15 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $pauseJoin=TASK_PAUSE_JOIN;
     $limit=$order?'':'LIMIT 250';
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
+        i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
+        CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
+          encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.material_revision,
+            CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN o.digital_source_ref END,
+            CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
+              FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v) END,
+            CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
+              FROM sample_items b WHERE b.lab_id=t.lab_id AND b.order_id=t.order_id AND b.item_id=t.item_id AND b.replaced_at IS NULL) END
+          )::text,'UTF8')),'hex') END AS start_version,
         o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.implant_system,i.material AS item_material,o.case_code,
         ft.blocked AS fitting_blocked,ft.status AS fitting_status,ft.visit_date AS fitting_date,
         ft.finish_by AT TIME ZONE 'Asia/Yekaterinburg' AS finish_by,
@@ -196,9 +249,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical'
             THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
             ELSE true END AS scan_ready,
-        EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id
-            AND x.position<t.position AND x.finished_at IS NULL) AS prior_open
+        EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.order_id=t.order_id
+            AND ((x.item_id=t.item_id AND x.position<t.position) OR x.id=t.batch_task_id) AND x.finished_at IS NULL) AS prior_open
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
         JOIN order_items i ON i.id=t.item_id
         LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
         $pauseJoin
@@ -217,6 +271,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         if ($task['reserve_request']!==null) $task['reserve_request']=json_decode($task['reserve_request'],true,16,JSON_THROW_ON_ERROR);
     }
     unset($task);
+    attachWorkCrew($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
     return $tasks;
 }
@@ -329,6 +384,7 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
         query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',[$user['id'],...$scope]);
         productionStatus($db,$user,$order,'ready');
+        includePiecework($db,$scope);
         prepareBilling($db,$order);
     }
     syncPositionDeliveryDraft($db,$order);
@@ -372,7 +428,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     $taskId=id($data['id']??null);
     $task=null;
-    foreach(productionTasks($db,$user,$id) as $candidate) {
+    $tag=$action==='production-start'&&$user['role']==='technician'?text($data,'tag','Код бирки',87):'';
+    foreach(productionTasks($db,$user,$id,false,$tag) as $candidate) {
         if ($candidate['id']===$taskId) $task=$candidate;
     }
     requireValue($task!==null,'Задание не найдено.',404);
@@ -390,6 +447,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
                 [$lab,id($data['technician_id'])])->fetch();
             requireValue((bool)$technician,'Техник не найден.',404);
         }
+        if ($task['work_code_id']) productionRate($db,$lab,$task['work_code_id'],$technician['id']??null,pieceworkDay());
         query($db,'UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?',
             [$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
         if ($technician&&$technician['id']!==$task['technician_id'])
@@ -407,6 +465,19 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue(($action==='production-finish'&&$task['started_at'])||
         (int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
     if ($action==='production-start') requireValue(!$task['expired_short'],'Недостаточно доступного материала. Проверьте срок годности и карантин.',409);
+    if (!$task['started_at']&&$task['start_version']&&($task['work_code_id']||isset($data['start_version'])))
+        requireValue(hash_equals($task['start_version'],text($data,'start_version','Версия задания',64)),
+            'Задание или исходники изменились. Проверьте обновлённую версию перед работой.',409);
+    if ($task['work_code_id']&&$action==='production-start') {
+        $claim=$task['technician_id']===null&&$task['work_dispatch']==='scan'&&$tag!==''&&$user['role']==='technician';
+        productionRate($db,$lab,$task['work_code_id'],$claim?$user['id']:$task['technician_id'],pieceworkDay());
+        if ($claim) {
+            $task['assignee']=query($db,'UPDATE production_tasks t SET technician_id=u.id,assignee=u.name
+                FROM users u WHERE t.lab_id=? AND t.id=? AND t.technician_id IS NULL AND t.started_at IS NULL
+                AND u.lab_id=t.lab_id AND u.id=? RETURNING t.assignee',[$lab,$taskId,$user['id']])->fetchColumn();
+            requireValue((bool)$task['assignee'],'Задание уже взято. Обновите очередь.',409);
+        }
+    }
     requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);
@@ -418,6 +489,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return ['id'=>$taskId];
     }
     requireValue($action==='production-finish','Действие недоступно.',404);
+    $work=$task['work_code_id']?pieceworkShares($db,$user,$order,$task,$data):null;
     $minutes=$data['minutes']??'';
     if ($minutes==='') {
         requireValue((bool)$task['started_at'],'Введите фактическое время или запустите таймер.');
@@ -443,6 +515,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     query($db,'UPDATE production_tasks SET finished_at=statement_timestamp(),actual_minutes=?,actual_quantity=?,timer_seconds=?,
         reserved_quantity=0 WHERE lab_id=? AND id=?',[$minutes,$actual,$task['elapsed_seconds'],$lab,$taskId]);
     cancelPendingProductionReserve($db,$user,$id,$taskId,'Операция завершена.');
+    $credit=$work?savePiecework($db,$user,$task,$work):null;
     query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount,production_task_id)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount,$taskId]);
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$id]);
@@ -457,5 +530,5 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         OR EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
             AND t.finished_at IS NULL)) LIMIT 1',$scope)->fetchColumn())
         productionStatus($db,$user,$order,'quality');
-    return ['id'=>$taskId];
+    return ['id'=>$taskId]+($credit?['work'=>$credit]:[]);
 }

@@ -147,7 +147,9 @@ function Camera({accept,validate}) {
   </div>
 }
 
-export function ScanTag({onRead,lot=false}) {
+const isLegacyTag=value=>typeof value==='string'&&/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/iu.test(value)
+
+export function ScanTag({onRead,lot=false,legacy=false}) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button></DialogTrigger>
@@ -155,7 +157,7 @@ export function ScanTag({onRead,lot=false}) {
       <DialogHeader><DialogTitle>{lot?'Сканировать партию':'Сканировать бирку'}</DialogTitle>
         <DialogDescription>Наведите камеру на один QR-код. Изображение обрабатывается на устройстве. Сервер получает только код бирки.</DialogDescription>
       </DialogHeader>
-      {open&&<Camera validate={lot?isLotTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
+      {open&&<Camera validate={lot?isLotTag:legacy?isLegacyTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
       <DialogFooter><Button variant="outline" type="button" onClick={()=>setOpen(false)}>Ввести номер вручную</Button></DialogFooter>
     </DialogContent>
   </Dialog>

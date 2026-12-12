@@ -26,6 +26,8 @@ function taskBlocker(task) {
   if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
+  if (task.no_admission) return 'Требуется допуск к операции'
+  if (!task.assignee&&task.work_dispatch==='scan') return ''
   if (!task.assignee) return 'Нужен исполнитель'
   return ''
 }
@@ -50,6 +52,8 @@ function TaskDigitalSource({ task }) {
 export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   const stock=useQuery('stock',{options:'1'})
   const staff=useQuery('technicians')
+  const pay=useQuery('piecework-settings')
+  const work=step=>pay.data?.codes?.find(c=>c.id===step.work_code_id)
   const mutation=useMutation(csrf)
   const [steps,setSteps]=useState(()=>(item.production_template??[]).map(step=>({
     ...step,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
@@ -75,17 +79,24 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
           <Button type="button" size="icon" variant="ghost" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}><Trash2 /></Button></div>
         <div className="form-grid">
           <Field label="Название" name={'name-'+index} required value={step.name} onChange={event=>change(index,{name:event.target.value})} />
+          {pay.data?.enabled&&<Choice label="Операция для выработки" value={step.work_code_id||'none'} options={[
+            ['none','Без сдельного начисления'],...pay.data.codes.map(c=>[c.id,c.code+' · '+c.title])]}
+            onValueChange={id=>{
+              const next=pay.data.codes.find(c=>c.id===id)
+              change(index,{work_code_id:next?.id??'',assignee:'',technician_id:'',name:step.name||next?.title||''})
+            }}/>}
+          {work(step)?.dispatch==='scan'?<p className="self-end text-sm text-muted-foreground">По бирке · любой техник с допуском</p>:
           <Result state={staff}>{people=><Choice label={orderId?'Техник':'Техник по умолчанию'} name={'technician-'+index}
             value={step.technician_id||'none'} onValueChange={value=>change(index,{technician_id:value==='none'?'':value})}
-            options={[['none','Назначать в заказе'],...people.map(person=>[person.id,person.name])]} />}</Result>
-          {!step.technician_id&&<Field label="Имя исполнителя без учётной записи" name={'assignee-'+index} value={step.assignee}
+            options={[['none','Назначать в заказе'],...people.map(person=>[person.id,person.name])]} />}</Result>}
+          {!step.technician_id&&!step.work_code_id&&<Field label="Имя исполнителя без учётной записи" name={'assignee-'+index} value={step.assignee}
             onChange={event=>change(index,{assignee:event.target.value})} />}
           <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
             value={step.minutes} onChange={event=>change(index,{minutes:event.target.value})} />
           <Choice label="Складской материал" name={'material-'+index} value={step.material_id||'none'}
             onValueChange={value=>change(index,{material_id:value==='none'?'':value})}
             options={[['none','Без расхода'],...materials.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
-          {step.material_id&&<Field label="Расход на конструкцию" name={'quantity-'+index} value={step.quantity} required
+          {step.material_id&&<Field label={work(step)?.basis==='order'?'Расход на наряд':'Расход на конструкцию'} name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
         </div>
         <div className="form-grid">
@@ -95,6 +106,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
             onChange={event=>change(index,{equipment_cost_hour:event.target.value})} />
         </div>
         <p className="text-sm text-muted-foreground">Укажите 0, если расхода нет. Пустое поле отмечается как неизвестный тариф.</p>
+        {work(step)?.basis==='order'&&<p className="text-sm">Подготовку поставьте первой. Норма, резерв и начисление применяются один раз на наряд.</p>}
         <Label className="gap-2">
           <Checkbox checked={step.billing_included} onCheckedChange={value=>change(index,{billing_included:value===true})} />
           Включить в цену конструкции
@@ -107,6 +119,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
         </div>}
       </fieldset>)}
       <Problem>{mutation.error}</Problem>
+      {pay.data?.enabled&&<a className="table-link block text-sm" href="#/piecework/settings">Операции, допуски и ставки техников</a>}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" disabled={steps.length>=12} onClick={()=>{
           setSteps(rows=>[...rows,{key:crypto.randomUUID(),name:'',assignee:'',minutes:'',material_id:'',quantity:'',
@@ -121,32 +134,45 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
 
 export function ProductionQueue({ technician=false, csrf, orderId }) {
   const mutation=useMutation(csrf)
+  const [notice,setNotice]=useState(null)
   const [assignee,setAssignee]=useState('')
   const [tag,setTag]=useState('')
+  const [legacy,setLegacy]=useState(false)
   const [state,setState]=useState('all')
   const code=tag.trim().replace(/^№\s*/,'').toUpperCase()
   const [lookup,setLookup]=useState('')
-  const valid=isTag(code)||/^[1-9][0-9]{0,18}$/.test(code)
+  const valid=legacy?/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/u.test(code):isTag(code)||/^[1-9][0-9]{0,18}$/.test(code)
   useEffect(()=>{
     const timer=setTimeout(()=>setLookup(valid?code:''),160)
     return ()=>clearTimeout(timer)
   },[code,valid])
-  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:lookup}:{})}
+  const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
+  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{})}
   const result=useQuery('production-queue',params)
-  const changeTag=value=>{setTag(value);setState('all')}
+  const changeTag=value=>{setTag(value);setState('all');setNotice(null);mutation.setError('')}
   function run(action,task,data={}) {
-    return mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
+    setNotice(null)
+    const scan=lookup&&action==='production-start'?{tag:effectiveTag}:{}
+    return mutation.send(action,{id:task.id,order_id:task.order_id,...scan,...data},saved=>{
+      if (saved.work) setNotice({...saved.work,name:task.name,number:task.number})
+      result.refresh()
+    },()=>result.refresh())
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
     <Button variant="outline" aria-label="Обновить задания" onClick={result.refresh}><RefreshCw /></Button>
   </Heading>
     <Problem>{mutation.error}</Problem>
+    {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
+      <a className="table-link" href="#/piecework">Моя выработка</a></p>}
     {technician&&<div className="mb-4 flex flex-wrap items-end gap-3">
-      <Field label="Код бирки или номер наряда" type="search" maxLength={48} autoComplete="off" value={tag}
+      <Field label={legacy?'Старый номер или код случая':'Код бирки или номер наряда'} type="search" maxLength={legacy?80:48} autoComplete="off" value={tag}
         onChange={event=>changeTag(event.target.value)} />
-      <ScanTag onRead={changeTag} />
-      {tag&&<Button variant="ghost" onClick={()=>changeTag('')}>Все задания</Button>}
+      <ScanTag legacy={legacy} onRead={changeTag} />
+      {tag&&<Button variant="ghost" onClick={()=>{setLegacy(false);changeTag('')}}>Все задания</Button>}
+      <Label className="basis-full gap-2"><Checkbox checked={legacy} onCheckedChange={v=>{
+        changeTag('');setLookup('');setLegacy(v===true)
+      }}/>Старая бирка перенесённого наряда</Label>
     </div>}
     <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
@@ -167,7 +193,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=><TableRow key={task.id}>
             <TableCell>{task.name}<small className="block text-muted-foreground">
-              {[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
+              {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
               {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
@@ -175,16 +201,16 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
               <small className="block text-muted-foreground">{task.case_code}</small>
-              <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
+              {task.technician_id&&<a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a>}</>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
-            <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
+            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}</TableCell><TableCell>{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               <ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />
-              {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
+              {technician&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>
           </TableRow>)}</TableBody>
         </Table>:<Empty title="Нет подходящих открытых заданий" />}
       </section>
@@ -294,26 +320,47 @@ function TaskPause({task,pending,run}) {
   </Dialog>
 }
 
-function TaskWork({ task,pending,run }) {
+function TaskWork({ task,pending,run,technician=false }) {
   const usage=useConsumption(task)
+  const [contributors,setCrew]=useState([])
   const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={!!(task.order_paused||task.task_paused_at)} />
   if (task.order_paused) return timer
   if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
     {timer}<Button type="button" variant="outline" disabled={pending}
       onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
   </div>
-  if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
+  const claim=technician&&!task.assignee&&task.work_dispatch==='scan'
+  if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||task.no_admission||
+    (!task.started_at&&deficit(task)!==0)||(!task.assignee&&!claim)) return timer
+  const quick=technician&&task.can_pause_task
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
-    if (usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,material_revision:Number(task.material_revision)})
+    if (!claim&&usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,
+      ...(contributors.length?{contributors}:{}),start_version:task.start_version,material_revision:Number(task.material_revision)})
   }}>
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
     {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
-      onClick={()=>run('production-start',task,{material_revision:Number(task.material_revision)})}><Timer />Запустить таймер</Button>}
+      onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
+    {!claim&&(!quick||task.started_at)&&<>
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {usage.input}
-    <Button type="submit" disabled={pending||!usage.ready}>Завершить операцию</Button>
+    <Button type="submit" disabled={pending||!usage.ready}>{quick?'Готово':'Завершить операцию'}</Button>
+    {task.crew?.length>0&&<details className="basis-full text-sm"><summary className="cursor-pointer">Разделить работу</summary>
+      <p className="my-2 text-muted-foreground">Остаток получит основной исполнитель. Доли проверит владелец.</p>
+      {contributors.map((person,i)=><div key={i} className="mb-2 flex flex-wrap items-end gap-2">
+        <Choice label="Соисполнитель" value={person.technician_id} options={task.crew.map(p=>[p.id,p.name])}
+          onValueChange={v=>setCrew(rows=>rows.map((r,j)=>i===j?{...r,technician_id:v}:r))}/>
+        <Field label="Доля, %" inputMode="decimal" value={person.percent} required className="w-24"
+          onChange={e=>setCrew(rows=>rows.map((r,j)=>i===j?{...r,percent:e.target.value}:r))}/>
+        <Button type="button" size="sm" variant="outline" onClick={()=>setCrew(rows=>rows.filter((_,j)=>i!==j))}>Убрать</Button>
+      </div>)}
+      {contributors.length<Math.min(9,task.crew.length)&&<Button type="button" variant="outline" size="sm" onClick={()=>{
+        const person=task.crew.find(p=>!contributors.some(r=>r.technician_id===p.id))
+        setCrew([...contributors,{technician_id:person.id,percent:''}])
+      }}>Добавить соисполнителя</Button>}
+    </details>}
+    </>}
   </form>
 }
 

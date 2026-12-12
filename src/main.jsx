@@ -41,6 +41,7 @@ const Supplier = lazyPage(procurement, 'Supplier')
 const SupplierRegister = lazyPage(procurement, 'SupplierRegister')
 const production = () => import('./production')
 const ProductionQueue = lazyPage(production, 'ProductionQueue')
+const Piecework = lazyPage(() => import('./piecework'), 'Piecework')
 const Technicians = lazyPage(production, 'Technicians')
 const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
 const Reconciliation = lazyPage(() => import('./reconciliation'), 'Reconciliation')
@@ -67,6 +68,7 @@ const navigation = [
   ['catalog','Каталог',Package,true],
   ['messages','Сообщения',MessageSquare],
   ['production','Производство',Wrench,true],
+  ['piecework','Выработка',Wallet,true],
   ['stock','Склад',Boxes,true],
   ['suppliers','Контрагенты лаборатории',Building2,true],
   ['purchases','Закупки',ShoppingCart,true],
@@ -141,7 +143,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
-      {links.filter(([key,,,restricted])=>key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
+      {links.filter(([key,,,restricted])=>key==='piecework'?user.piecework:key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
           user.role==='administrator'?['','orders','clinics','messages','documents','logistics'].includes(key):
@@ -207,11 +209,13 @@ function Workspace({ session, route, refresh }) {
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
   const journal=user.journal&&(!section||section==='journal')
   const crumbs = journal?'Наряды':operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
-    section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
+    section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (journal) {
     page=<Journal id={id} params={params} user={user} csrf={csrf} />
+  } else if (section==='piecework'&&user.piecework) {
+    page=<Piecework csrf={csrf} owner={owner} id={id} />
   } else if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
   } else if (operations) {

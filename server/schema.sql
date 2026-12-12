@@ -868,6 +868,96 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAU
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
 CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab_id,order_id,id);
+
+-- Prices charged to a clinic and remuneration of staff have different owners,
+-- units and effective dates. Neither is derived from a production cost estimate.
+CREATE TABLE IF NOT EXISTS piecework_codes (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    code text NOT NULL,
+    title text NOT NULL,
+    basis text NOT NULL CHECK(basis IN ('item','link','set','order')),
+    dispatch text NOT NULL CHECK(dispatch IN ('assign','scan')),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(lab_id,id),
+    UNIQUE(lab_id,code)
+);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS work_code_id uuid;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS batch_task_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='production_tasks'::regclass AND conname='production_work_code') THEN
+        ALTER TABLE production_tasks ADD CONSTRAINT production_work_code FOREIGN KEY(lab_id,work_code_id)
+            REFERENCES piecework_codes(lab_id,id);
+        ALTER TABLE production_tasks ADD CONSTRAINT production_batch_task FOREIGN KEY(lab_id,order_id,batch_task_id)
+            REFERENCES production_tasks(lab_id,order_id,id);
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS piecework_rates (
+    lab_id uuid NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    work_code_id uuid NOT NULL,
+    technician_id uuid NOT NULL REFERENCES users(id),
+    category text NOT NULL,
+    allowed boolean NOT NULL,
+    amount bigint NOT NULL CHECK(amount BETWEEN 0 AND 1000000000),
+    valid_from date NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY(lab_id,work_code_id) REFERENCES piecework_codes(lab_id,id),
+    UNIQUE(lab_id,technician_id,id)
+);
+CREATE INDEX IF NOT EXISTS piecework_active_rates ON piecework_rates(lab_id,work_code_id,technician_id,valid_from DESC,id DESC);
+CREATE TABLE IF NOT EXISTS piecework_sheets (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    technician_id uuid NOT NULL REFERENCES users(id),
+    month_start date NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    paid_at timestamptz,
+    paid_amount bigint,
+    paid_by uuid REFERENCES users(id),
+    reference text,
+    UNIQUE(lab_id,technician_id,id),
+    UNIQUE(lab_id,reference),
+    CHECK((paid_at IS NULL)=(paid_by IS NULL) AND (paid_at IS NULL)=(reference IS NULL)
+        AND (paid_at IS NULL)=(paid_amount IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS piecework_open_sheet ON piecework_sheets(lab_id,technician_id,month_start) WHERE paid_at IS NULL;
+CREATE TABLE IF NOT EXISTS piecework_decisions (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    accepted boolean NOT NULL,
+    reason text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(lab_id,task_id),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id)
+);
+CREATE TABLE IF NOT EXISTS piecework_credits (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    technician_id uuid NOT NULL REFERENCES users(id),
+    rate_id bigint NOT NULL,
+    units integer NOT NULL CHECK(units>0),
+    share_bp integer NOT NULL CHECK(share_bp BETWEEN 1 AND 10000),
+    amount bigint NOT NULL CHECK(amount>=0),
+    completed_at timestamptz NOT NULL,
+    recorded_by uuid NOT NULL REFERENCES users(id),
+    review_required boolean NOT NULL,
+    closed_at timestamptz,
+    sheet_id bigint,
+    included_at timestamptz,
+    PRIMARY KEY(lab_id,task_id,technician_id),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,technician_id,rate_id) REFERENCES piecework_rates(lab_id,technician_id,id),
+    FOREIGN KEY(lab_id,technician_id,sheet_id) REFERENCES piecework_sheets(lab_id,technician_id,id),
+    CHECK((sheet_id IS NULL)=(included_at IS NULL) AND (sheet_id IS NULL OR closed_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS piecework_tech_completion ON piecework_credits(lab_id,technician_id,completed_at);
+CREATE INDEX IF NOT EXISTS piecework_by_order ON piecework_credits(lab_id,order_id);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS rework_of uuid;
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS rework_reason text NOT NULL DEFAULT '';
 DO $$ BEGIN

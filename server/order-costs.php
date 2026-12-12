@@ -1,9 +1,18 @@
 <?php
 declare(strict_types=1);
 
-const ORDER_TASK_ACTUAL_COSTS = "sum(round(actual_minutes::numeric*labor_cost_hour/60)) AS labor_actual,
+// A configured piece rate replaces the hourly estimate for the actual
+// labour cost. Pending approval is an unknown amount, never an implicit zero.
+const ORDER_TASK_COST_SOURCE = "production_tasks LEFT JOIN LATERAL (
+    SELECT sum(CASE WHEN p.sheet_id IS NOT NULL THEN p.amount WHEN d.accepted=false THEN 0 END) AS confirmed_fee
+    FROM piecework_credits p LEFT JOIN piecework_decisions d ON d.lab_id=p.lab_id AND d.task_id=p.task_id
+    WHERE p.lab_id=production_tasks.lab_id AND p.task_id=production_tasks.id
+) pay ON production_tasks.work_code_id IS NOT NULL";
+const ORDER_TASK_ACTUAL_COSTS = "sum(CASE WHEN work_code_id IS NOT NULL THEN pay.confirmed_fee
+        ELSE round(actual_minutes::numeric*labor_cost_hour/60) END) AS labor_actual,
     sum(round(actual_minutes::numeric*equipment_cost_hour/60)) AS equipment_actual,
-    count(*) FILTER (WHERE finished_at IS NOT NULL AND labor_cost_hour IS NULL) AS labor_actual_unpriced,
+    count(*) FILTER (WHERE finished_at IS NOT NULL AND CASE WHEN work_code_id IS NOT NULL
+        THEN pay.confirmed_fee IS NULL ELSE labor_cost_hour IS NULL END) AS labor_actual_unpriced,
     count(*) FILTER (WHERE finished_at IS NOT NULL AND equipment_cost_hour IS NULL) AS equipment_actual_unpriced";
 
 function optionalCost(array $data,string $key): ?int {
@@ -27,10 +36,12 @@ function orderCosts(PDO $db,string $lab,array $order): array {
         sum(round(planned_minutes::numeric*labor_cost_hour/60)) AS labor_planned,
         sum(round(planned_minutes::numeric*equipment_cost_hour/60)) AS equipment_planned,
         ".ORDER_TASK_ACTUAL_COSTS.",
+        sum(pay.confirmed_fee) AS piecework_actual,
+        count(*) FILTER (WHERE finished_at IS NOT NULL AND work_code_id IS NOT NULL AND pay.confirmed_fee IS NULL) AS awaiting_piecework,
         count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced,
         count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
         count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced
-        FROM production_tasks WHERE lab_id=? AND order_id=?",$scope)->fetch();
+        FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=?",$scope)->fetch();
     $manual=query($db,'SELECT e.id,e.category,e.name,e.planned,e.actual,e.created_at,e.voided_at,e.void_reason,
         u.name AS author,v.name AS void_author FROM order_cost_entries e
         JOIN users u ON e.author_id=u.id LEFT JOIN users v ON e.voided_by=v.id
@@ -74,6 +85,7 @@ function orderCosts(PDO $db,string $lab,array $order): array {
     $profit=$incomplete?null:$commercial-$actualTotal;
     return [
         'categories'=>$totals,'entries'=>$manual,
+        'piecework_actual'=>$tasks['piecework_actual'],'awaiting_piecework'=>(int)$tasks['awaiting_piecework'],
         'material_extra_planned'=>$tasks['material_extra_planned'],
         'commercial'=>$commercial,'commercial_source'=>$order['invoice_total']!==false?'invoice':'order',
         'planned_total'=>array_filter($planned,static fn($value)=>$value!==null)?array_sum($planned):null,

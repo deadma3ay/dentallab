@@ -96,7 +96,10 @@ try {
     checked(!$counts('order_charges')&&!$counts('operations')&&!$counts('order_handoffs'),'Unexpected production or billing');
     $kinds=query($db,'SELECT input_kind FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$id])->fetchAll(PDO::FETCH_COLUMN);
     checked($kinds===['digital','physical'],'Source mixup');
+    $legacy=fn($tag)=>productionTasks($db,['role'=>'technician','id'=>$tech]+$owner,null,true,'LEGACY:'.$tag);
+    checked(count($legacy('0018'))===2&&!$legacy('0017')&&!$legacy('18'),'Legacy tag must match the confirmed exact number');
     $run('rollback',['number'=>$cmd['batch']]);
+    checked(count($legacy('0018'))===2,'Withdrawing the archive broke the live work label');
     $cmd['batch']=$load(['source'=>'expert']+$input);
     blocked(fn()=>$run('resume-preview',$cmd),409);
     $run('rollback',['number'=>$cmd['batch']]);

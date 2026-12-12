@@ -127,6 +127,7 @@ try {
             $user=null;
         }
         if ($user && canManageClinic($user)) $user['journal']=journalEnabled($db,$user);
+        if ($user&&in_array($user['role'],['owner','technician'],true)) $user['piecework']=journalPilot($db,$user);
         if (!empty($user['clinic_doctor_id'])) $user['standalone_pickup']=journalPilot($db,$user);
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
         if ($user) $result['subscription_state']=subscriptionState($db,$user['lab_id']);
@@ -144,7 +145,7 @@ try {
         } else {
             doctorRoute($user,$method,$action);
             officeRoute($user,$method,$action);
-            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
+            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','piecework','cad-files','cad-download','notifications'],true),
                 'Раздел недоступен технику.',403);
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',

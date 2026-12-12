@@ -17,6 +17,7 @@ function profitability(PDO $db,array $user,array $params): array {
     }
 
     $taskCosts=ORDER_TASK_ACTUAL_COSTS;
+    $taskSource=ORDER_TASK_COST_SOURCE;
     $stockCostJoin=STOCK_MOVEMENT_LOT_COST_JOIN;
     $rows=query($db,"WITH invoices AS MATERIALIZED (
         SELECT d.id,d.lab_id,d.order_id,o.clinic_id,d.total+COALESCE(correction.delta,0) AS revenue
@@ -51,7 +52,7 @@ function profitability(PDO $db,array $user,array $params): array {
             NOT o.planned_production AND (m.labor IS NULL OR m.equipment IS NULL) AND EXISTS(SELECT 1 FROM operations
                 WHERE lab_id=c.lab_id AND order_id=c.order_id) AS missing_manual
         FROM cost_orders c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
-        CROSS JOIN LATERAL (SELECT $taskCosts FROM production_tasks WHERE lab_id=c.lab_id AND order_id=c.order_id) t
+        CROSS JOIN LATERAL (SELECT $taskCosts FROM $taskSource WHERE lab_id=c.lab_id AND order_id=c.order_id) t
         CROSS JOIN LATERAL (SELECT sum(a.cost) AS material,bool_or(s.quantity>COALESCE(a.valued_quantity,0)) AS unpriced
             FROM stock_movements s $stockCostJoin
             WHERE s.lab_id=c.lab_id AND s.order_id=c.order_id AND s.kind='consume') stock

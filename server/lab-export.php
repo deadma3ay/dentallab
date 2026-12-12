@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const LAB_EXPORT_TABLES = [
     'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','catalog_items',
+    'piecework_codes','piecework_rates','piecework_sheets','piecework_decisions','piecework_credits',
     'orders','order_items','order_events','order_pause_events','order_price_events','operations',
     'doctor_rates','order_handoffs','order_charges',
     'order_fittings','fitting_items','fitting_events',

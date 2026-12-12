@@ -38,6 +38,28 @@ INSERT INTO trial_work_transfers(lab_id,batch_number,source,organization,externa
     SELECT b.lab_id,b.number,b.source,b.organization,'O-02','K-01',o.clinic_id,'DL-018',o.id,
         b.author_id,b.file_sha256,jsonb_build_object('history',jsonb_build_array(o.title))
     FROM trial_import_batches b JOIN orders o ON o.lab_id=b.lab_id AND o.status IN ('new','production');
+-- Same piecework code in two labs, different pay. Retain the completed
+-- operation, effective rate, approval, statement and payout as a single chain.
+INSERT INTO users(lab_id,name,email,password_hash,role)
+    SELECT id,'Synthetic tech',id::text||'@example.test','invalid','technician' FROM labs;
+INSERT INTO piecework_codes(lab_id,code,title,basis,dispatch,author_id)
+    SELECT lab_id,'CAD','Modelling','item','assign',approved_by FROM trial_work_transfers;
+INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,category,allowed,amount,valid_from,author_id)
+    SELECT c.lab_id,c.id,u.id,'A',true,CASE WHEN u.lab_id::text LIKE '%001' THEN 35000 ELSE 55555 END,'2025-01-01',c.author_id
+    FROM piecework_codes c JOIN users u ON u.lab_id=c.lab_id AND u.role='technician';
+INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price)
+    SELECT lab_id,order_id,'QA crown','11','Zr','A2',1,450000 FROM trial_work_transfers;
+INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,work_code_id,finished_at)
+    SELECT i.lab_id,i.order_id,i.id,0,'Modelling','Synthetic tech',r.technician_id,10,r.work_code_id,now()
+    FROM order_items i JOIN piecework_rates r ON r.lab_id=i.lab_id;
+INSERT INTO piecework_sheets(lab_id,technician_id,month_start,paid_at,paid_amount,paid_by,reference)
+    SELECT lab_id,technician_id,date_trunc('month',now())::date,now(),amount,author_id,'QA' FROM piecework_rates;
+INSERT INTO piecework_decisions(lab_id,order_id,task_id,author_id,accepted,reason)
+    SELECT t.lab_id,t.order_id,t.id,r.author_id,true,'Validated' FROM production_tasks t JOIN piecework_rates r USING(lab_id);
+INSERT INTO piecework_credits(lab_id,order_id,task_id,technician_id,rate_id,units,share_bp,amount,completed_at,
+    recorded_by,review_required,closed_at,sheet_id,included_at)
+    SELECT t.lab_id,t.order_id,t.id,r.technician_id,r.id,1,10000,r.amount,t.finished_at,r.technician_id,true,now(),s.id,now()
+    FROM production_tasks t JOIN piecework_rates r USING(lab_id) JOIN piecework_sheets s USING(lab_id);
 INSERT INTO clinic_openings(lab_id,clinic_id,batch_number,source,organization,payer_key,as_of,balance,version,snapshot,author_id,reason)
     SELECT t.lab_id,t.clinic_id,t.batch_number,t.source,t.organization,t.payer_key,b.as_of,550000,t.version,
         jsonb_build_object('fixture',b.report->>'fixture'),t.approved_by,'QA'

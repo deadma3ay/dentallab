@@ -11,7 +11,7 @@ const percentages=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFraction
 const amount=value=>value==null?'—':rub(value)
 const percent=value=>value==null?'—':percentages.format(value/100)
 const gaps=row=>[row.missing_all&&'нет фактических расходов',row.missing_material&&'нет цены партии',
-  row.missing_labor&&'нет ставки труда',row.missing_equipment&&'нет ставки оборудования',
+  row.missing_labor&&'нет ставки труда или подтверждения выработки',row.missing_equipment&&'нет ставки оборудования',
   row.missing_entries&&'указан только план расхода',row.open_warranty&&'гарантийная работа не завершена',
   row.missing_manual&&'нет затрат по ручным операциям',row.legacy_work&&'не сверены затраты до переноса'].filter(Boolean).join(', ')
 

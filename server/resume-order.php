@@ -90,6 +90,8 @@ function resumeRoutes(PDO $db,string $lab,array $lines,array $works,array $items
                 requireValue(!$steps,'Завершённый этап нельзя ставить после незаконченного. Проверьте порядок операций.');
                 continue;
             }
+            requireValue(($step['work_basis']??null)!=='order',
+                'Общая подготовка наряда требует отдельной сверки. Привяжите к изделиям только индивидуальные открытые операции.',409);
             $person=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician' AND disabled_at IS NULL",
                 [$lab,id($choice['technician_id']??null)])->fetch();
             requireValue((bool)$person,'Выберите действующего техника своей лаборатории.',409);

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/trial-archive.php';
+require_once __DIR__.'/piecework.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -379,6 +380,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     cancelPendingProductionReserve($db,$user,$order['id'],null,'Остаток наряда отменён.');
     foreach (array_unique($materials) as $material) allocateProductionMaterial($db,$user,$material);
     addEvent($db,$user,$order['id'],'delivered');
+    includePiecework($db,$scope);
     return ['id'=>$order['id'],'canceled_items'=>$remaining,'total'=>$charged];
 }
 

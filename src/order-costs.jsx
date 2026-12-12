@@ -18,7 +18,7 @@ export function OrderCosts({ order, csrf, refresh }) {
   const row=dialog?.entry
   const planGaps=[gaps.material_planned&&'закупочная цена материала',gaps.labor_planned&&'тариф труда',
     gaps.equipment_planned&&'тариф оборудования'].filter(Boolean)
-  const actualGaps=[gaps.material_actual&&'цена списанных партий',gaps.labor_actual&&'тариф труда',
+  const actualGaps=[gaps.material_actual&&'цена списанных партий',gaps.labor_actual>order.costs.awaiting_piecework&&'тариф труда',
     gaps.equipment_actual&&'тариф оборудования',gaps.manual_operations&&'труд и оборудование по ручным операциям',
     gaps.legacy_work&&'затраты на завершённые до переноса операции',
     ...(order.costs.missing_actuals||[]).map(key=>categories[key].toLowerCase()+' по плановым расходам')].filter(Boolean)
@@ -38,6 +38,7 @@ export function OrderCosts({ order, csrf, refresh }) {
     {order.costs.incomplete&&<div className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm" role="status">
       <p className="font-semibold">{actual_total==null?'Нет данных о фактических расходах':'Предварительно'}</p>
       {order.costs.unfinished&&<p>Остались незавершённые задания.</p>}
+      {order.costs.awaiting_piecework>0&&<p>Ожидают подтверждения выработки · {order.costs.awaiting_piecework} оп.</p>}
       {actualGaps.length>0&&<p>Не указаны {actualGaps.join(', ')}.</p>}
       <p>Прибыль и рентабельность появятся после уточнения расходов.</p>
     </div>}
@@ -61,6 +62,10 @@ export function OrderCosts({ order, csrf, refresh }) {
           <TableCell className="text-right">{cost(actual_total)}</TableCell></TableRow></TableBody>
       </Table>
     </div>
+    {order.costs.piecework_actual!=null&&<p className="text-sm text-muted-foreground">
+      В труд включена <a className="table-link" href="#/piecework">сдельная выработка</a> · {rub(order.costs.piecework_actual)}.
+      Часовая ставка для этих операций используется только в плане.
+    </p>}
     {Number(material_extra_planned)>0&&<p className="text-sm text-muted-foreground">
       Оценка согласованного материала сверх нормы · {rub(material_extra_planned)}
     </p>}

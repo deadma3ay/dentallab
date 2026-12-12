@@ -125,6 +125,8 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
         [...$scope,$item,(int)$step['last_position']+1,$step['name'],$step['active_assignee']??'',$step['active_technician'],
             $minutes,$required?$material:null,$required,$step['labor_cost_hour'],$step['equipment_cost_hour'],
             $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason])->fetchColumn();
+    if ($step['work_code_id']) query($db,'UPDATE production_tasks SET work_code_id=? WHERE lab_id=? AND id=?',
+        [$step['work_code_id'],$scope[0],$new]);
     query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,repeat_task,reason,
         prior_check,prior_checker,author_id,source_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [...$scope,$item,$step['latest'],$new,$reason,$step['quality_checked_at'],$step['quality_checked_by'],$user['id'],

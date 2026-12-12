@@ -239,6 +239,8 @@ function fittingCorrection(PDO $db,array $user,array $order,array $f,array $step
         VALUES (?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?) RETURNING id",
         [...$scope,$step['position']+1,$step['name'],$tech['name']??'',$tech['id']??null,$step['planned_minutes'],
             $step['labor_cost_hour'],$step['equipment_cost_hour'],$step['rework_of']??$step['id'],$reason])->fetchColumn();
+    query($db,'UPDATE production_tasks t SET work_code_id=prev.work_code_id FROM production_tasks prev
+        WHERE t.lab_id=? AND t.id=? AND prev.lab_id=t.lab_id AND prev.id=t.rework_of AND prev.work_code_id IS NOT NULL',[$lab,$task]);
     query($db,'UPDATE fitting_items SET repeat_task=? WHERE lab_id=? AND fitting_id=? AND item_id=?',
         [$task,$lab,$f['id'],$step['item_id']]);
     query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,repeat_task,reason,author_id,source_snapshot)

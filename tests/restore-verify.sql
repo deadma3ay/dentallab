@@ -8,6 +8,8 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_stock_imports)<>2
         OR (SELECT count(*) FROM clinic_openings)<>2 OR (SELECT count(*) FROM clinic_opening_lines)<>4
         OR (SELECT count(*) FROM clinic_opening_allocations)<>2
+        OR (SELECT sum(amount) FROM piecework_credits) IS DISTINCT FROM 90555
+        OR (SELECT count(*) FROM piecework_sheets WHERE paid_at IS NOT NULL)<>2
         OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM trial_document_files WHERE encode(sha256(contents),'hex')=sha256)<>2
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
@@ -38,6 +40,11 @@ SELECT jsonb_build_object(
     'trial_document_files',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM trial_document_files t),
     'trial_work_transfers',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,order_id) FROM trial_work_transfers t),
     'clinic_openings',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,clinic_id) FROM clinic_openings t),
+    'piecework_codes',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM piecework_codes t),
+    'piecework_rates',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM piecework_rates t),
+    'piecework_credits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id) FROM piecework_credits t),
+    'piecework_decisions',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id) FROM piecework_decisions t),
+    'piecework_sheets',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM piecework_sheets t),
     'clinic_advances',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_advances t),
     'clinic_opening_lines',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_opening_lines t),
     'clinic_opening_allocations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinic_opening_allocations t),
