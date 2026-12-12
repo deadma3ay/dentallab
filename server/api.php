@@ -121,6 +121,7 @@ try {
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
         if ($user) $result['subscription_state']=subscriptionState($db,$user['lab_id']);
         if ($user&&$user['role']==='clinic') $result['workspaces']=clinicWorkspaces($db,$user);
+        elseif ($user) $result['staff_workspaces']=staffWorkspaces($db,$user);
     } elseif ($method==='GET'&&$action==='workspace-invite') {
         $result=clinicWorkspaceInvitation($db,account($db),$_GET);
     } elseif ($method === 'GET') {
@@ -164,8 +165,9 @@ try {
             $result = access($db,$action,$data);
         } elseif ($action==='workspace-select'||$action==='workspace-accept') {
             $user=account($db);
-            $result=$action==='workspace-select'?selectClinicWorkspace($db,$user,$data['id']??null)
-                :acceptClinicWorkspace($db,$user,$data);
+            if ($action==='workspace-accept') $result=acceptClinicWorkspace($db,$user,$data);
+            else $result=$user['role']==='clinic'?selectClinicWorkspace($db,$user,$data['id']??null)
+                :selectStaffWorkspace($db,$user,$data['id']??null);
         } else {
             $user = account($db);
             session_write_close();

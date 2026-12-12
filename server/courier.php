@@ -1,8 +1,9 @@
 <?php
 declare(strict_types=1);
 
-function courierAccount(PDO $db,string $lab,mixed $courier): array {
-    $account=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='courier'",[$lab,id($courier)])->fetch();
+function courierAccount(PDO $db,string $lab,mixed $courier,bool $active=false): array {
+    $account=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='courier'".
+        ($active?' AND disabled_at IS NULL':''),[$lab,id($courier)])->fetch();
     requireValue((bool)$account,'Курьер не найден.',404);
     return $account;
 }
@@ -92,6 +93,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
 function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,array $positions,array $stops,array $etas,?array $forecast=null): int {
     $lab=$user['lab_id'];
     $courier=$plan['courier']['id'];
+    courierAccount($db,$lab,$courier,true);
     $date=$plan['date'];
     $snapshot=[];
     foreach($points as $row) {

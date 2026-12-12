@@ -2,14 +2,31 @@
 declare(strict_types=1);
 
 const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator'];
+const STAFF_ROLES=[...OFFICE_ROLES,'technician','courier'];
 const INVITATION_ROLE="COALESCE(staff_role,CASE WHEN accountant_email IS NOT NULL THEN 'accountant' END)";
+
+function staffWorkspaces(PDO $db,array $user): array {
+    $login=$_SESSION['user'];
+    return query($db,"SELECT u.id,u.role FROM users u WHERE u.lab_id=? AND u.clinic_id IS NULL AND u.disabled_at IS NULL
+        AND (u.id=? OR u.login_user_id=? AND u.role NOT IN ('owner','clinic')) ORDER BY (u.id=?) DESC,u.role,u.id",
+        [$user['lab_id'],$login,$login,$login])->fetchAll();
+}
+
+function selectStaffWorkspace(PDO $db,array $user,mixed $id): array {
+    $member=id($id);
+    requireValue(in_array($member,array_column(staffWorkspaces($db,$user),'id'),true),'Роль недоступна.',404);
+    $_SESSION['workspace']=$member;
+    $_SESSION['csrf']=bin2hex(random_bytes(24));
+    return ['ok'=>true];
+}
 
 function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     owner($user);
     $role=$accountingOnly?'accountant':null;
     return [
-        'accounts'=>query($db,"SELECT id,name,email,role,disabled_at FROM users WHERE lab_id=?
-            AND role IN ('accountant','storekeeper','purchaser','administrator') AND (?::text IS NULL OR role=?) ORDER BY name,id",
+        'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id
+            FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
+            WHERE u.lab_id=? AND u.clinic_id IS NULL AND (?::text IS NULL OR u.role=?) ORDER BY root.name,root.id,u.id<>root.id,u.role,u.id",
             [$user['lab_id'],$role,$role])->fetchAll(),
         'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
             expires_at FROM invitations WHERE lab_id=? AND COALESCE(staff_email,accountant_email) IS NOT NULL
@@ -23,6 +40,19 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     $lab=$user['lab_id'];
     $accountingOnly=str_contains($action,'accountant');
     $role=$accountingOnly?'accountant':null;
+    if ($action==='staff-role-add') {
+        $role=text($data,'role','Роль',15,true);
+        requireValue(in_array($role,STAFF_ROLES,true),'Выберите дополнительную роль.');
+        $account=query($db,"SELECT id,name,role FROM users WHERE lab_id=? AND id=? AND login_user_id IS NULL
+            AND clinic_id IS NULL AND disabled_at IS NULL",[$lab,id($data['id']??null)])->fetch();
+        requireValue((bool)$account,'Активная учётная запись сотрудника не найдена.',404);
+        requireValue($role!==$account['role'],'У сотрудника уже есть эта роль.',409);
+        $member=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role,login_user_id)
+            VALUES (?,?,gen_random_uuid()::text||'@workspace.invalid','',?,?)
+            ON CONFLICT DO NOTHING RETURNING id",[$lab,$account['name'],$role,$account['id']])->fetchColumn();
+        requireValue(is_string($member),'Эта роль уже назначена. Приостановленный доступ можно восстановить.',409);
+        return ['id'=>$member];
+    }
     if (in_array($action,['invite-staff','invite-accountant'],true)) {
         $role??=text($data,'role','Роль',15,true);
         requireValue(in_array($role,OFFICE_ROLES,true),'Выберите роль сотрудника.');
@@ -51,7 +81,8 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     requireValue(is_bool($enabled),'Укажите доступ сотрудника.');
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
-        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator') AND (?::text IS NULL OR role=?) RETURNING id",
+        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier')
+        AND (?::text IS NULL OR role=?) RETURNING id",
         [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
     requireValue((bool)$found,'Сотрудник не найден.',404);
     return ['id'=>$id];

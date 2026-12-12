@@ -15,7 +15,7 @@ function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
                 'Для тарифа по расходу выберите складской материал с той же единицей учёта.');
         $technician=null;
         if (($step['technician_id']??'')!=='') {
-            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician'",
+            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician' AND disabled_at IS NULL",
                 [$user['lab_id'],id($step['technician_id'])])->fetch();
             requireValue((bool)$technician,'Техник не найден.',404);
         }
@@ -65,20 +65,28 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
         && !activeTimer($db,...$scope),'У заказа уже есть ручные операции или резерв.',409);
     query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=?',$scope);
     $materials=[];
+    $assigned=[];
     foreach($lines as $line) {
         foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
             $material=$step['material_id'];
             if ($material&&!array_key_exists($material,$materials))
                 $materials[$material]=plannedMaterialUnitCost($db,$scope[0],$material);
+            $candidate=$step['technician_id']??null;
+            if ($candidate!==null&&!array_key_exists($candidate,$assigned)) {
+                $assigned[$candidate]=query($db,"SELECT id FROM users WHERE lab_id=? AND id=?
+                    AND role='technician' AND disabled_at IS NULL",[$scope[0],$candidate])->fetchColumn()?:null;
+            }
+            $technician=$assigned[$candidate]??null;
+            $assignee=$candidate===null||$technician!==null?$step['assignee']:'';
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
                 material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$step['assignee'],
-                    $step['technician_id']??null,$step['minutes']*$line['quantity'],$material,
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
+                    $technician,$step['minutes']*$line['quantity'],$material,
                     $step['quantity']*$line['quantity'],$step['billing_unit']??'minute',$step['billing_rate']??0,
                     $order['warranty']||($step['billing_included']??true)?'true':'false',
                     $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null])->fetchColumn();
-            if (!empty($step['technician_id']))
-                notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$step['technician_id']);
+            if ($technician!==null)
+                notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$technician);
         }
     }
     foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material,false);
@@ -326,7 +334,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
         $technician=null;
         if (($data['technician_id']??'')!=='') {
-            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician'",
+            $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician' AND disabled_at IS NULL",
                 [$lab,id($data['technician_id'])])->fetch();
             requireValue((bool)$technician,'Техник не найден.',404);
         }

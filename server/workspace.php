@@ -65,7 +65,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='clinic-workspace-members') return readClinicMemberships($db,$user,$params);
     if ($action==='technicians') {
         owner($user);
-        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
+        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL
+            ORDER BY name,id",[$lab])->fetchAll();
     }
     if ($action==='couriers') {
         owner($user);
@@ -441,7 +442,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             lockPickupBotAccount($db,pickupBotRoot($db,$user));
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
-        if (in_array($user['role'],OFFICE_ROLES,true)) account($db);
+        if (in_array($user['role'],STAFF_ROLES,true)) account($db);
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
@@ -520,7 +521,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
-    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access'],true))
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,['production-plan','production-plan-position','production-source','production-assign','production-start','production-finish',
         'production-quality','production-material-change','production-reserve-request','production-reserve-review'],true))

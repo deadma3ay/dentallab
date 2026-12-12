@@ -26,7 +26,7 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
             service_minutes=excluded.service_minutes,author_id=excluded.author_id,updated_at=now()',
             [$lab,$point['lat'],$point['lon'],$minutes,$user['id']]);
     } elseif ($action==='routing-shift') {
-        $courier=courierAccount($db,$lab,$data['courier']??null);
+        $courier=courierAccount($db,$lab,$data['courier']??null,true);
         [$day,$from,$to]=visitWindow(['visit_date'=>$data['date']??'','window_from'=>$data['from']??'','window_to'=>$data['to']??'']);
         $start=routeCoordinatePair($data,'start_');
         $finish=routeCoordinatePair($data,'finish_');

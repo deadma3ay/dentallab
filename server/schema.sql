@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS invitations (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS login_user_id uuid REFERENCES users(id);
 CREATE UNIQUE INDEX IF NOT EXISTS users_clinic_workspace ON users(login_user_id,lab_id,clinic_id) WHERE login_user_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS users_staff_profile ON users(login_user_id,lab_id,role)
+    WHERE login_user_id IS NOT NULL AND clinic_id IS NULL;
 CREATE TABLE IF NOT EXISTS clinic_workspace_invitations (
     token_hash text PRIMARY KEY,
     lab_id uuid NOT NULL,

@@ -3,17 +3,19 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
 
-const staffRoles={administrator:'Администратор',accountant:'Бухгалтер',storekeeper:'Кладовщик',purchaser:'Закупщик'}
+const invitationRoles=['administrator','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
 
 export function Staff({ csrf }) {
   const result=useQuery('staff')
   const mutation=useMutation(csrf)
   const [link,setLink]=useState(null)
+  const [grant,setGrant]=useState(null)
   function change(action,data) {
     mutation.send(action,data,response=>{
       setLink(response.token?{url:location.origin+'/#/activate/'+response.token,email:data.email.toLowerCase()}:null)
+      setGrant(null)
       result.refresh()
     })
   }
@@ -28,7 +30,7 @@ export function Staff({ csrf }) {
         event.preventDefault()
         change('invite-staff',fields(event.currentTarget))
       }}>
-        <Choice label="Роль" name="role" options={Object.entries(staffRoles)} required />
+        <Choice label="Роль" name="role" options={invitationRoles} required />
         <Field label="Почта сотрудника" type="email" name="email" required maxLength={254} />
         <Button type="submit" disabled={mutation.pending}>Создать приглашение</Button>
       </form>
@@ -42,7 +44,7 @@ export function Staff({ csrf }) {
       {data.invitations.length>0&&<section className="panel mb-4">
         <h2 className="px-5 py-3 font-semibold">Ожидают активации</h2>
         <ul className="divide-y border-t">{data.invitations.map(invite=><li key={invite.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
-          <div><p>{invite.email}</p><p className="text-sm text-muted-foreground">{staffRoles[invite.role]} · До {date(invite.expires_at,true)}</p></div>
+          <div><p>{invite.email}</p><p className="text-sm text-muted-foreground">{staffRoleLabels[invite.role]} · До {date(invite.expires_at,true)}</p></div>
           <Button size="sm" variant="outline" disabled={mutation.pending}
             onClick={()=>change('staff-invite-revoke',{id:invite.id})}>Отозвать приглашение</Button>
         </li>)}</ul>
@@ -52,13 +54,32 @@ export function Staff({ csrf }) {
         {data.accounts.length?<Table className="min-w-[530px]">
           <TableHeader><TableRow><TableHead>Имя</TableHead><TableHead>Почта</TableHead><TableHead>Роль</TableHead><TableHead>Доступ</TableHead>
             <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
-          <TableBody>{data.accounts.map(person=><TableRow key={person.id}>
-            <TableCell>{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell>{staffRoles[person.role]}</TableCell>
+          <TableBody>{data.accounts.map(person=>{
+            const assigned=data.accounts.filter(row=>row.account_id===person.account_id).map(row=>row.role)
+            const available=Object.entries(staffRoleLabels).filter(([role])=>role!=='owner'&&!assigned.includes(role))
+            return <TableRow key={person.id}>
+            <TableCell>{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell>{staffRoleLabels[person.role]}</TableCell>
             <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge></TableCell>
-            <TableCell className="text-right"><Button variant="outline" size="sm" disabled={mutation.pending}
-              onClick={()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})}>
-              {person.disabled_at?'Восстановить доступ':'Приостановить доступ'}</Button></TableCell>
-          </TableRow>)}</TableBody>
+            <TableCell className="text-right">
+              <div className="flex flex-wrap justify-end gap-2">
+                {person.role!=='owner'&&<Button variant="outline" size="sm" disabled={mutation.pending}
+                  onClick={()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})}>
+                  {person.disabled_at?'Восстановить доступ':'Приостановить доступ'}</Button>}
+                {person.id===person.account_id&&!person.disabled_at&&available.length>0&&grant!==person.id&&
+                  <Button variant="outline" size="sm" disabled={mutation.pending} onClick={()=>setGrant(person.id)}>Добавить роль</Button>}
+              </div>
+              {grant===person.id&&<form className="mt-2 grid gap-2 text-left" onSubmit={event=>{
+                event.preventDefault()
+                change('staff-role-add',{id:person.id,...fields(event.currentTarget)})
+              }}>
+                <Choice label="Дополнительная роль" name="role" options={available} required />
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={()=>setGrant(null)}>Отмена</Button>
+                  <Button type="submit" size="sm" disabled={mutation.pending}>Назначить</Button>
+                </div>
+              </form>}
+            </TableCell>
+          </TableRow>})}</TableBody>
         </Table>:<Empty title="Сотрудники ещё не подключились" />}
       </section>
     </>}</Result>

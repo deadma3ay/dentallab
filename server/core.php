@@ -4,6 +4,11 @@ require_once __DIR__ . '/subscription.php';
 
 final class RequestError extends RuntimeException {}
 
+const LOGIN_HAS_ACTIVE_ROLE = "(u.disabled_at IS NULL OR (u.role<>'clinic' AND EXISTS (
+    SELECT 1 FROM users profile WHERE profile.login_user_id=u.id AND profile.lab_id=u.lab_id
+    AND profile.clinic_id IS NULL AND profile.role NOT IN ('owner','clinic') AND profile.disabled_at IS NULL
+)))";
+
 function db(): PDO {
     $secrets = databaseSettings();
     return new PDO($secrets['dsn'], $secrets['user'], $secrets['password'], [
@@ -92,26 +97,43 @@ function optionalDigits(array $data,string $key,string $label,array $lengths): s
 function account(PDO $db,bool $refresh=false): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
-    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,l.name AS lab_name,
+    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,u.disabled_at,l.name AS lab_name,
         EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
-        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL AND u.disabled_at IS NULL AND u.auth_revision=?',
+        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL AND u.auth_revision=? AND '.LOGIN_HAS_ACTIVE_ROLE,
         [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);
-    if (isset($_SESSION['workspace'])&&$_SESSION['workspace']!==$user['id']) {
-        $member=query($db,"SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,l.name AS lab_name FROM users u
-            JOIN labs l ON l.id=u.lab_id WHERE u.id=? AND u.login_user_id=? AND u.role='clinic' AND u.disabled_at IS NULL",
-            [$_SESSION['workspace'],$userId])->fetch();
-        if ($member&&$user['role']==='clinic') {
+    $selected=$_SESSION['workspace']??$userId;
+    if ($selected!==$userId||$user['disabled_at']!==null) {
+        $member=$selected!==$userId?accountProfile($db,$user,$selected):false;
+        if ($member) {
             $user=array_replace($user,$member,['support_operator'=>false]);
         } else {
             requireValue($refresh,'Доступ к кабинету изменился. Обновите страницу.',409);
             unset($_SESSION['workspace']);
+            if ($user['disabled_at']!==null) {
+                $member=accountProfile($db,$user,null);
+                requireValue((bool)$member,'Войдите в кабинет.',401);
+                $_SESSION['workspace']=$member['id'];
+                $user=array_replace($user,$member,['support_operator'=>false]);
+            }
             $_SESSION['csrf']=bin2hex(random_bytes(24));
         }
     }
+    unset($user['disabled_at']);
     $expected=$_SERVER['HTTP_X_DENTAL_WORKSPACE']??'';
     requireValue($refresh||$expected===''||$expected===$user['id'],'Выбран другой кабинет. Обновите страницу.',409);
     return $user;
+}
+
+function accountProfile(PDO $db,array $root,?string $selected): array|false {
+    $filter=$root['role']==='clinic'?"u.role='clinic'":
+        "u.lab_id=? AND u.clinic_id IS NULL AND u.role NOT IN ('owner','clinic')";
+    $scope=[$root['id'],$selected,$selected];
+    if ($root['role']!=='clinic') $scope[]=$root['lab_id'];
+    return query($db,"SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,l.name AS lab_name
+        FROM users u JOIN labs l ON l.id=u.lab_id
+        WHERE u.login_user_id=? AND (?::uuid IS NULL OR u.id=?) AND u.disabled_at IS NULL AND $filter
+        ORDER BY u.role,u.id LIMIT 1",$scope)->fetch();
 }
 
 function rateLimit(PDO $db, string $action, int $max): void {
@@ -138,7 +160,8 @@ function access(PDO $db, string $action, array $data): array {
     // bcrypt has a 72 byte input limit.
     requireValue(strlen($password) <= 72, 'Укажите пароль длиной до 72 байт.');
     if ($action === 'login') {
-        $user = query($db, 'SELECT id,password_hash,auth_revision FROM users WHERE email=? AND login_user_id IS NULL AND disabled_at IS NULL', [$email])->fetch();
+        $user = query($db, 'SELECT u.id,u.password_hash,u.auth_revision FROM users u
+            WHERE u.email=? AND u.login_user_id IS NULL AND '.LOGIN_HAS_ACTIVE_ROLE, [$email])->fetch();
         $verified = password_verify($password, $user['password_hash'] ??
             '$2y$12$4GYbc6D5ob3eVP.KVRNGYe7Guxu.EHRlfQlMFzwY.CI93BT98NeQK');
         requireValue($user && $verified, 'Не удалось войти. Проверьте почту и пароль.', 401);

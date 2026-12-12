@@ -17,7 +17,7 @@ import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
 import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
-import { Field, Loading, Problem, fields, managesClinics } from './ui'
+import { Field, Loading, Problem, fields, managesClinics, staffRoleLabels } from './ui'
 
 function lazyPage(load, name) {
   return lazy(async () => ({ default: (await load())[name] }))
@@ -129,7 +129,7 @@ function Access({ session, route, refresh }) {
   </main>
 }
 
-function Navigation({ user,route,workspaces,onWorkspace,onLogout }) {
+function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout }) {
   const { setOpenMobile } = useSidebar()
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
@@ -157,8 +157,14 @@ function Navigation({ user,route,workspaces,onWorkspace,onLogout }) {
           <DropdownMenuLabel><span className="block truncate">{user.name}</span><span className="block max-w-52 truncate text-xs font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
           {workspaces?.length>1&&<>
             <DropdownMenuSeparator /><DropdownMenuLabel>Кабинеты клиники</DropdownMenuLabel>
-            {workspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space.id)}>
+            {workspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space)}>
               <Building2 /><span>{space.lab_name} · {space.clinic_name}</span>
+            </DropdownMenuItem>)}
+          </>}
+          {staffWorkspaces?.length>1&&<>
+            <DropdownMenuSeparator /><DropdownMenuLabel>Роли в лаборатории</DropdownMenuLabel>
+            {staffWorkspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space)}>
+              <span>{staffRoleLabels[space.role]}</span>
             </DropdownMenuItem>)}
           </>}
           <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
@@ -264,14 +270,17 @@ function Workspace({ session, route, refresh }) {
       await refresh()
     })
   }
-  async function onWorkspace(id) {
-    await logout.send('workspace-select',{id},async()=>{
-      window.history.replaceState(null,'','/#/orders')
+  async function onWorkspace(space) {
+    await logout.send('workspace-select',{id:space.id},async()=>{
+      if (courier) clearCourierStorage(user)
+      const home={technician:'production',courier:'logistics',accountant:'finance',storekeeper:'stock',purchaser:'purchases'}
+      window.history.replaceState(null,'','/#/'+(home[space.role]??'orders'))
       await refresh()
     })
   }
   return <SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
-    <Navigation user={user} route={route} workspaces={session.workspaces} onWorkspace={onWorkspace} onLogout={onLogout} />
+    <Navigation user={user} route={route} workspaces={session.workspaces} staffWorkspaces={session.staff_workspaces}
+      onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>

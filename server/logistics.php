@@ -216,7 +216,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     $note=text($data,'note','Причина',500,$status==='failed');
     requireValue(in_array($status,logisticsNext($current),true),'Этот переход недоступен.',409);
     if ($status==='scheduled') {
-        $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id']):null;
+        $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id'],true):null;
         $name=$courier['name']??text($data,'courier','Курьер',100,true);
         assignLogisticsCourier($db,$user,$current,$courier['id']??null,$name);
     }
