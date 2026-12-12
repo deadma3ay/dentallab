@@ -188,7 +188,14 @@
   .workspace-content, .topline { padding-inline: 40px; }
 }
 @media (max-width: 767px) {
-  .topline { height: 48px; padding-inline: 12px; }
+  .topline { height: 48px; padding-inline: 6px; gap: 2px; }
+  .topline :is(button,a) { min-width: 44px; min-height: 44px; }
+  .topline [aria-haspopup="menu"] { margin-left: 0; }
+  .workspace-choices [data-slot="dropdown-menu-item"], .workspace-help [data-slot="button"],
+  .workspace-help [data-slot="input-group"] { min-height: 44px; }
+  .workspace-help [data-slot="dialog-close"] {
+    display: grid; place-items: center; top: 8px; right: 6px; width: 44px; height: 44px;
+  }
   .workspace-content { padding: 20px 16px; }
   .toolbar { padding-inline: 12px; }
   .item-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }

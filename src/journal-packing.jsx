@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useMutation, useQuery } from './api'
 import { Field, Heading, Problem, Result, date } from './ui'
 import { placeTag, PrintLabels, ScanTag } from './labels'
+import { ActionHint } from './workspace-help'
 import { WorkOrderPaper } from './work-order'
 
 const packing='#/journal/packing'
@@ -46,6 +47,9 @@ export function AssemblyTools({selection,rows,csrf}) {
     <Button type="button" size="sm" variant="ghost" onClick={()=>set(null)}>Отмена</Button>
     <Button type="button" size="sm" variant="outline" disabled={!n} onClick={()=>open('print')}><Printer/>Печать нарядов</Button>
     <Button type="button" size="sm" disabled={!n} onClick={()=>open('pack')}><PackageCheck/>Собрать к передаче</Button>
+    <ActionHint label="Как печатать и собирать наряды?">
+      Выбор сохраняется на других страницах журнала. Печать даёт рабочие копии без цен. При сборке проверьте готовность и места. Саму выдачу подтвердите отдельно.
+    </ActionHint>
     {mode&&<BatchDialog mode={mode} ids={ids} csrf={csrf} close={()=>open('')}/>}
   </div>
 }
@@ -193,7 +197,12 @@ export function PickupChecks({items,verified,onChange}) {
   return <div className="space-y-3 border-y py-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="text-sm">Сверьте места перед выдачей</strong>
-      <ScanTag onRead={read} fallback="Сверить вручную"/>
+      <div className="flex items-center gap-1">
+        <ScanTag onRead={read} fallback="Сверить вручную"/>
+        <ActionHint label="Как сверить место?">
+          Отсканируйте QR на упаковке или сравните код с биркой и отметьте место вручную. Чужой QR сбросит отметки. Укажите получателя после сверки.
+        </ActionHint>
+      </div>
     </div>
     {message?.error&&<Problem>{message.error}</Problem>}
     {message?.text&&<p role="status" className="text-sm text-primary">{message.text}</p>}

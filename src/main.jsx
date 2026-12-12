@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
+import { WorkspaceChoices, WorkspaceTitle } from './workspace-help'
 import { api, setActiveWorkspace, useMutation, useQuery } from './api'
 import { Dashboard, NewOrder, Orders } from './orders'
 import { Subscription, SubscriptionNotice } from './subscription'
@@ -17,7 +18,7 @@ import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
 import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
-import { Field, Loading, Problem, fields, managesClinics, staffRoleLabels } from './ui'
+import { Field, Loading, Problem, fields, managesClinics } from './ui'
 
 function lazyPage(load, name) {
   return lazy(async () => ({ default: (await load())[name] }))
@@ -165,18 +166,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top" sideOffset={4} className="min-w-48">
           <DropdownMenuLabel><span className="block truncate">{user.name}</span><span className="block max-w-52 truncate text-xs font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
-          {workspaces?.length>1&&<>
-            <DropdownMenuSeparator /><DropdownMenuLabel>Кабинеты клиники</DropdownMenuLabel>
-            {workspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space)}>
-              <Building2 /><span>{space.lab_name} · {space.clinic_name}</span>
-            </DropdownMenuItem>)}
-          </>}
-          {staffWorkspaces?.length>1&&<>
-            <DropdownMenuSeparator /><DropdownMenuLabel>Роли в лаборатории</DropdownMenuLabel>
-            {staffWorkspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space)}>
-              <span>{staffRoleLabels[space.role]}</span>
-            </DropdownMenuItem>)}
-          </>}
+          <WorkspaceChoices {...{user,workspaces,staffWorkspaces,onWorkspace}}/>
           {user.journal&&<>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild><a href="#/orders">Прежний список заказов</a></DropdownMenuItem>
@@ -307,7 +297,8 @@ function Workspace({ session, route, refresh }) {
       onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
-        <span className="max-w-[52%] truncate">{user.lab_name}{user.journal&&(owner?' · Владелец':' · Администратор')}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
+        <WorkspaceTitle session={session} onWorkspace={onWorkspace} section={journal?'journal':section}/>
+        <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
         <NotificationLink unread={summary.data?.unread??0} /></header>
       <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>

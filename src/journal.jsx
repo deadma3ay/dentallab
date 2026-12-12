@@ -17,6 +17,7 @@ import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
 import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
+import { journalShortcut } from './help'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
@@ -33,10 +34,9 @@ const description=row=>[row.works||row.title,row.teeth,row.shades].filter(Boolea
 const muted='block text-sm text-muted-foreground'
 
 export function Journal({id,params,user,csrf}) {
-  const owner=user.role==='owner'
   if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
-  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={owner} csrf={csrf} />
-  return <Registry id={id} owner={owner} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
+  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
+  return <Registry id={id} route={params} user={user} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 
 function RepeatWorks({order,csrf}) {
@@ -73,8 +73,15 @@ function RepeatWorks({order,csrf}) {
   </Dialog>
 }
 
-function Registry({id,owner,csrf,storage}) {
+function Registry({id,route,user,csrf,storage}) {
+  const owner=user.role==='owner'
   const selection=useAssembly()
+  useEffect(()=>{
+    if (!id&&['print','pack'].includes(route.get('select'))) {
+      selection.set(ids=>ids||[])
+      window.history.replaceState(null,'','#/journal')
+    }
+  },[route,id])
   const options=filters.filter(([key])=>owner||key!=='debt')
   const [filter,setFilter]=useState(()=>{
     let saved
@@ -82,6 +89,7 @@ function Registry({id,owner,csrf,storage}) {
     return options.find(([key])=>(sessionStorage.getItem(storage)||saved)===key)?.[0]||'open'
   })
   const [term,setTerm]=useState(()=>sessionStorage.getItem(storage+'-term')||'')
+  const shortcut=journalShortcut(user,term)
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
   const [anchor,setAnchor]=useState(id)
@@ -124,6 +132,15 @@ function Registry({id,owner,csrf,storage}) {
           {view.menu}
         </div>
       </div>
+      {shortcut&&<div className="flex flex-wrap items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
+        Перейти к действию
+        <Button size="sm" variant="link" asChild><a href={shortcut.href}
+          onClick={event=>{
+            if (!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey) {
+              setTerm('');setQuery('');navigate()
+            }
+          }}>{shortcut.title}</a></Button>
+      </div>}
       <Result state={reg}>{data=><>
         <div className="registry-results" aria-live="polite">
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
