@@ -1,0 +1,151 @@
+<?php
+declare(strict_types=1);
+
+const LAB_EXPORT_TABLES = [
+    'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','catalog_items',
+    'orders','order_items','order_events','order_pause_events','order_price_events','operations',
+    'operation_timers','operation_time_corrections','production_tasks','production_material_changes','order_cost_entries',
+    'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','payments','payment_transfers',
+    'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits',
+    'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_short_settlements',
+    'logistics_requests','logistics_events','delivery_items','courier_route_versions','warranty_claims',
+    'messages','clinic_messages','cad_series',
+];
+const LAB_EXPORT_ATTACHMENTS = [
+    'supplier_invoice_files'=>['batch_id','contents','pdf',true],
+    'purchase_invoice_inbox'=>['id','contents','pdf',true],
+    'warranty_photos'=>['id','jpeg_base64','jpg',false],
+    'chat_photos'=>['id','jpeg_base64','jpg',false],
+];
+
+function labExportRows(PDO $db,string $sql,string $lab,int $chunk=32): Generator {
+    query($db,'DECLARE dental_export NO SCROLL CURSOR FOR '.$sql,[$lab]);
+    while (true) {
+        $rows=$db->query('FETCH FORWARD '.$chunk.' FROM dental_export')->fetchAll();
+        if ($rows===[]) break;
+        yield from $rows;
+    }
+    $db->exec('CLOSE dental_export');
+}
+
+function putLabExportRows(ZipArchive $zip,string $directory,string $name,iterable $rows): int {
+    $path=$directory.'/'.$name.'.jsonl';
+    $file=fopen($path,'xb');
+    if (!$file) throw new RuntimeException('Cannot open export table.');
+    $count=0;
+    try {
+        foreach($rows as $record) {
+            $line=$record['entry']."\n";
+            if (fwrite($file,$line)!==strlen($line)) throw new RuntimeException('Cannot write export table.');
+            $count++;
+        }
+    } finally { fclose($file); }
+    if (!$zip->addFile($path,'data/'.$name.'.jsonl')) throw new RuntimeException('Cannot add export table.');
+    return $count;
+}
+
+function labExportAttachments(PDO $db,ZipArchive $zip,string $directory,string $lab,string $table,array $spec): Generator {
+    [$key,$binary,$extension,$encode]=$spec;
+    $payload=$encode?"encode(t.$binary,'base64')":"t.$binary";
+    $sql="SELECT t.$key AS file_id,(to_jsonb(t)-'$binary') AS metadata,$payload AS payload FROM $table t WHERE t.lab_id=?";
+    foreach(labExportRows($db,$sql,$lab,1) as $row) {
+        $name=id($row['file_id']).'.'.$extension;
+        $target='files/'.$table.'/'.$name;
+        $path=$directory.'/'.$table.'-'.$name;
+        $content=base64_decode($row['payload'],true);
+        if ($content===false||file_put_contents($path,$content)!==strlen($content)||!$zip->addFile($path,$target))
+            throw new RuntimeException('Cannot add export attachment.');
+        $entry=json_decode($row['metadata'],true,16,JSON_THROW_ON_ERROR);
+        $entry['export_path']=$target;
+        yield ['entry'=>json_encode($entry,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
+    }
+}
+
+function labExportCad(PDO $db,ZipArchive $zip,string $lab): Generator {
+    $storage=realpath(__DIR__.'/private');
+    if ($storage===false) throw new RuntimeException('Dental file storage is unavailable.');
+    $sql="SELECT to_jsonb(v) AS metadata,s.format FROM cad_versions v
+        JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=?";
+    foreach(labExportRows($db,$sql,$lab) as $row) {
+        $entry=json_decode($row['metadata'],true,16,JSON_THROW_ON_ERROR);
+        $relative=backupCadEntry($entry);
+        verifyBackupFile($storage,$relative,$entry);
+        $entry['export_path']='files/cad_versions/'.$entry['id'].'.'.$row['format'];
+        if (!$zip->addFile($storage.'/'.$relative,$entry['export_path'])) throw new RuntimeException('Cannot add CAD original.');
+        yield ['entry'=>json_encode($entry,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
+    }
+}
+
+function createLabExport(PDO $db,string $directory,string $archive,string $lab): array {
+    $zip=new ZipArchive();
+    if ($zip->open($archive,ZipArchive::CREATE|ZipArchive::EXCL)!==true) throw new RuntimeException('Cannot create export.');
+    $db->beginTransaction();
+    try {
+        $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $generated=query($db,'SELECT transaction_timestamp()')->fetchColumn();
+        $counts=[];
+        $counts['lab']=putLabExportRows($zip,$directory,'lab',labExportRows($db,
+            'SELECT row_to_json(l) AS entry FROM labs l WHERE l.id=?',$lab));
+        $counts['actors']=putLabExportRows($zip,$directory,'actors',labExportRows($db,
+            "SELECT jsonb_build_object('id',id,'name',name,'role',role,'clinic_id',clinic_id) AS entry FROM users WHERE lab_id=?",$lab));
+        foreach(LAB_EXPORT_TABLES as $table)
+            $counts[$table]=putLabExportRows($zip,$directory,$table,labExportRows($db,
+                "SELECT row_to_json(t) AS entry FROM $table t WHERE t.lab_id=?",$lab));
+        foreach(LAB_EXPORT_ATTACHMENTS as $table=>$spec)
+            $counts[$table]=putLabExportRows($zip,$directory,$table,labExportAttachments($db,$zip,$directory,$lab,$table,$spec));
+        $counts['cad_versions']=putLabExportRows($zip,$directory,'cad_versions',labExportCad($db,$zip,$lab));
+        $db->commit();
+    } catch (Throwable $failure) {
+        $db->rollBack();
+        throw $failure;
+    }
+    $manifest=['version'=>1,'lab_id'=>$lab,'created_at'=>$generated,'format'=>'JSON Lines UTF-8','tables'=>$counts];
+    $instructions="Архив данных Dental\n\n"
+        ."data — записи кабинета в формате JSON Lines, один объект на строку.\n"
+        ."files — исходные вложения. Путь указан в поле export_path соответствующей записи.\n"
+        ."Идентификаторы связывают заказы, позиции, документы, движения и оплаты.\n"
+        ."Денежные суммы хранятся в копейках, складские количества — в тысячных долях единицы.\n"
+        ."Снимки и редакции выпущенных документов находятся в documents и document_revisions.\n"
+        ."Готовые печатные PDF скачиваются из журнала документов Dental.\n"
+        ."Архив содержит данные лаборатории и её контрагентов. Храните его в закрытом месте.\n";
+    if (!$zip->addFromString('README.txt',$instructions)
+        || !$zip->addFromString('manifest.json',json_encode($manifest,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR))
+        || !$zip->close()) throw new RuntimeException('Cannot finish export.');
+    return $manifest;
+}
+
+function downloadLabExport(PDO $db,array $user): never {
+    owner($user);
+    $lab=id($user['lab_id']);
+    $base=__DIR__.'/private/exports';
+    umask(0077);
+    if (!is_dir($base)&&!mkdir($base,0700)&&!is_dir($base)) throw new RuntimeException('Cannot create export folder.');
+    $lock=fopen($base.'/'. $lab .'.lock','c');
+    if (!$lock) throw new RuntimeException('Cannot open export lock.');
+    requireValue(flock($lock,LOCK_EX|LOCK_NB),'Выгрузка уже формируется. Повторите после её завершения.',409);
+    $directory=$base.'/'.bin2hex(random_bytes(16));
+    if (!mkdir($directory,0700)) throw new RuntimeException('Cannot stage export.');
+    $cleanup=static function() use ($directory): void {
+        if (!is_dir($directory)) return;
+        foreach(new FilesystemIterator($directory) as $path) unlink($path->getPathname());
+        rmdir($directory);
+    };
+    register_shutdown_function($cleanup);
+    $archive=$directory.'/export.zip';
+    try {
+        $manifest=createLabExport($db,$directory,$archive,$lab);
+        $size=filesize($archive);
+        if ($size===false||$size===0) throw new RuntimeException('Export archive is empty.');
+        query($db,'INSERT INTO lab_export_audit(lab_id,author_id,bytes,summary) VALUES (?,?,?,?)',
+            [$lab,$user['id'],$size,json_encode($manifest,JSON_THROW_ON_ERROR)]);
+        $day=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="dental-export-'.$day.'.zip"');
+        header('Content-Length: '.$size);
+        readfile($archive);
+    } finally {
+        $cleanup();
+        fclose($lock);
+    }
+    exit;
+}

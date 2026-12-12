@@ -99,6 +99,12 @@ export function Settings({ csrf, refreshSession }) {
         {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
       </CardContent>
     </Card>}</Result>
+    <Card className="mt-4 max-w-3xl shadow-none">
+      <CardHeader><CardTitle>Выгрузка данных</CardTitle>
+        <CardDescription>Заказы, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>
+      </CardHeader>
+      <CardContent><Button variant="outline" asChild><a href="/api.php?action=lab-export" download><Download />Скачать архив ZIP</a></Button></CardContent>
+    </Card>
   </>
 }
 

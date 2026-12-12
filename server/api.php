@@ -3,6 +3,8 @@ declare(strict_types=1);
 ini_set('display_errors','0');
 require __DIR__ . '/core.php';
 require __DIR__ . '/clinic-memberships.php';
+require __DIR__ . '/backup.php';
+require __DIR__ . '/lab-export.php';
 require __DIR__ . '/photos.php';
 require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
@@ -120,6 +122,7 @@ try {
                 'reconciliation','reconciliation-pdf','correction-pdf','payment-transfer-targets','notifications'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+            if ($action === 'lab-export') downloadLabExport($db,$user);
             if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
             if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
             if ($action === 'supplier-invoice-inbox-pdf') downloadIncomingPurchaseInvoice($db,$user,$_GET);
