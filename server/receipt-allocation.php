@@ -27,10 +27,14 @@ function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
 // One invoice may cover several orders. Reserve earmarked credits first, then
 // settle the remaining orders by number. An overpayment belongs to the invoice
 // and is displayed once, on its anchor order. Refunds cannot consume item credits.
-function journalInvoiceShares(bool $oneClinic): string {
+function journalInvoiceShares(bool $oneClinic,bool $onlyCandidates=false): string {
+    // Narrow the set of whole invoices, never the positions used to split one.
+    // A hit on a non-anchor order must still account for its neighbours' payments.
+    $scope=$onlyCandidates?' AND d.order_id IN (SELECT COALESCE(b.anchor_order_id,c.id)
+        FROM candidates c LEFT JOIN dental_current_coverage b ON b.lab_id=c.lab_id AND b.order_id=c.id)':'';
     $base=documentScopeSql("AND d.kind='invoice' AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
         SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))".
-        ($oneClinic?' AND o.clinic_id=?':''));
+        ($oneClinic?' AND o.clinic_id=?':'').$scope);
     $bill=EFFECTIVE_DOCUMENT_TOTAL;
     $paid=APPLIED_DOCUMENT_PAYMENTS;
     $cash=APPLIED_DOCUMENT_CASH;

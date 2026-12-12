@@ -34,7 +34,12 @@ try {
         SELECT ?::uuid,?::uuid,n,'Модель',CASE WHEN n=43 THEN '11' ELSE 'Q-'||n END,?::date,'digital','normal',0
         FROM generate_series(1,63) n RETURNING number,id",[$lab,$clinic,$day])->fetchAll(PDO::FETCH_KEY_PAIR);
     $rows=fn($params=[],$who=null)=>journalRows($db,$who??$owner,$params);
+    $jit=$db->query('SHOW jit')->fetchColumn();
     $first=$rows();
+    checked($db->inTransaction()&&$jit===$db->query('SHOW jit')->fetchColumn(),'Setting stays local to the read');
+    checked($rows(['filter'=>'today'])['count']===63&&$rows(['filter'=>'attention'])['count']===63,'Same day');
+    checked($rows(['filter'=>'all','q'=>'ТЕСТ ЖУРНАЛ'])['count']===63,'Cyrillic under C locale');
+    checked($rows(['filter'=>'all','q'=>'%'])['count']===0,'Literal search');
     checked($first['count']===63&&$first['page']===1&&count($first['rows'])===30,'First page');
     $last=$first['rows'][29];
     $next=$rows(['anchor'=>$last['next_id']]);

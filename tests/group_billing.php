@@ -116,6 +116,13 @@ try {
     journalPayment($db,$u,['id'=>$ids[2],'received_on'=>$day,'amount'=>'10','reference'=>'after issue']);
     addPayment($db,$u,['id'=>$id,'amount'=>'40','reference'=>'untagged']);
     checkGroup($balances()===[0,7000,9000,7500,8000],'assigned and unassigned cash');
+    // Narrowing the journal to one non-anchor order must not narrow the
+    // allocation window of this invoice or count other positions as matching.
+    $matched=journalRows($db,$u,['filter'=>'all','q'=>'бланк-2']);
+    checkGroup($matched['count']===1&&$matched['rows'][0]['id']===$ids[1]&&$matched['debt']===7000
+        &&$matched['rows'][0]['balance']===7000,'non-anchor search after group payment');
+    $allDue=journalRows($db,$u,['filter'=>'debt']);
+    checkGroup($allDue['count']===4&&$allDue['debt']===31500,'journal group debt');
     rejectGroup(fn()=>chargeFollowup($db,$u,$frozen));
     checkGroup($work(['state'=>'review'])['count']===1&&$work()['transit']===0&&$work(['doctor'=>$d2])['settled']===3000,
         'partial settlement supersedes old promise');

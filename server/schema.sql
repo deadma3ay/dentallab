@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS order_events (
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
 );
+CREATE INDEX IF NOT EXISTS journal_order_closed ON order_events(lab_id,order_id,created_at DESC) WHERE status='closed';
 CREATE TABLE IF NOT EXISTS messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

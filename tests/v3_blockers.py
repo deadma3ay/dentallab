@@ -106,11 +106,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
     parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument("--compare-journal", type=Path, help="server/journal.php from commit 9c6f8f0")
     args = parser.parse_args()
+    cases = args.case or list(CASES)
+    prior = args.compare_journal.resolve() if args.compare_journal else None
+    with temporary_cluster(args.pg_bin):
+        if prior:
+            import compare_journal
+            compare_journal.instrument(prior)
+        start = time.monotonic()
+        try:
+            for case in cases:
+                print("Checking", case, flush=True)
+                check(case)
+        finally:
+            if prior:
+                compare_journal.results()
+        print(f"PASS {len(cases)} suites in {time.monotonic()-start:.1f} s. Browser checks are separate.")
+
+
+@contextlib.contextmanager
+def temporary_cluster(pg):
     if not __debug__ or os.geteuid() == 0:
         raise RuntimeError("Run as an ordinary user with assertions enabled")
-    pg = args.pg_bin.resolve()
-    cases = args.case or list(CASES)
+    pg = pg.resolve()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, raise_exit)
     # No settings or data from server/private or the hosting environment.
@@ -133,11 +152,7 @@ def main():
                 run("createdb", "baseline")
                 configure("baseline")
                 run("php8.5", "server/admin.php", "migrate")
-                start = time.monotonic()
-                for case in cases:
-                    print("Checking", case, flush=True)
-                    check(case)
-                print(f"PASS {len(cases)} suites in {time.monotonic()-start:.1f} s. Browser checks are separate.")
+                yield work
             finally:
                 if Path("data/postmaster.pid").exists():
                     run(*ctl, "stop", "-m", "fast")
