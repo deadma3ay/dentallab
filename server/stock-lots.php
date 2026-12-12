@@ -27,12 +27,22 @@ function stockLotLinks(PDO $db,array $scope,int $movement,string $kind,int $quan
     }
 
     $lots=query($db,"SELECT id,quantity,remaining,unit_cost FROM stock_lots
-        WHERE lab_id=? AND material_id=? AND remaining>0
+        WHERE lab_id=? AND material_id=? AND remaining>0 AND NOT quarantined
         AND (NOT ?::boolean OR expires_on IS NULL OR expires_on>=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)
         ORDER BY expires_on NULLS LAST, opening_balance DESC,received_at,id FOR UPDATE",
         [...$scope,$row['block_expired']?'true':'false'])->fetchAll();
+    $usage=$details['usage']??null;
+    if ($usage!==null) {
+        $byId=array_column($lots,null,'id');
+        $lots=[];
+        foreach ($usage as $id=>$take) {
+            $lot=$byId[$id]??null;
+            requireValue($lot&&$take<=(int)$lot['remaining'],'Партия недоступна или её остаток изменился. Обновите задание и сверьте расход.',409);
+            $lots[]=$lot;
+        }
+    }
     foreach($lots as $lot) {
-        $take=min($quantity,(int)$lot['remaining']);
+        $take=$usage===null?min($quantity,(int)$lot['remaining']):$usage[$lot['id']];
         $used=(int)$lot['quantity']-(int)$lot['remaining'];
         $cost=$lot['unit_cost']===null?null:stockLotValue($used+$take,(int)$lot['unit_cost'])-stockLotValue($used,(int)$lot['unit_cost']);
         query($db,'UPDATE stock_lots SET remaining=remaining-? WHERE lab_id=? AND material_id=? AND id=?',

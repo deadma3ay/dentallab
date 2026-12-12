@@ -549,6 +549,20 @@ CREATE TABLE IF NOT EXISTS stock_lots (
     FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id)
 );
 CREATE INDEX IF NOT EXISTS stock_lots_available ON stock_lots(lab_id,material_id,expires_on,received_at,id) WHERE remaining>0;
+ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS quarantined boolean NOT NULL DEFAULT false;
+ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS review_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS stock_lot_reviews (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lot_id bigint NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    quarantined boolean NOT NULL,
+    reason text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,material_id,lot_id,revision),
+    FOREIGN KEY (lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id)
+);
 CREATE UNIQUE INDEX IF NOT EXISTS stock_lots_opening ON stock_lots(lab_id,material_id) WHERE opening_balance;
 CREATE TABLE IF NOT EXISTS stock_movement_lots (
     lab_id uuid NOT NULL,
@@ -837,6 +851,15 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAU
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
 CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab_id,order_id,id);
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS production_task_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_production_task') THEN
+        ALTER TABLE stock_movements ADD CONSTRAINT stock_production_task FOREIGN KEY(lab_id,order_id,production_task_id)
+            REFERENCES production_tasks(lab_id,order_id,id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS production_stock_order ON stock_movements(lab_id,order_id,production_task_id)
+    WHERE production_task_id IS NOT NULL;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS production_reserve_allowance smallint NOT NULL DEFAULT 0
     CHECK (production_reserve_allowance BETWEEN 0 AND 100);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS base_material_quantity bigint CHECK (base_material_quantity>=0);

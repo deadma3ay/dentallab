@@ -9,6 +9,7 @@ import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview } from './procurement'
 import { StockLotFields, WaybillFields } from './stock-lot-fields'
+import { PrintLabels, lotTag } from './labels'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
@@ -21,7 +22,7 @@ const movementDestinations={receipt:'На склад',reserve:'В резерв �
 const auditNames={count:'Инвентаризация',waste:'Списать брак',supplier_return:'Возврат поставщику',reverse:'Исправить обратным движением'}
 const auditHistoryNames={...auditNames,waste:'Списание брака',reverse:'Обратное движение'}
 const purchaseStates={draft:'Черновик',ordered:'Подтверждена',received:'Получена',canceled:'Отменена'}
-const available = row => Math.max(0,Number(row.stock)-row.reserved-(row.block_expired?row.expired_quantity:0))
+const available = row => Math.max(0,Number(row.stock)-row.reserved-Number(row.blocked_quantity||0))
 const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
 
 export function Stock({ csrf,role='owner' }) {
@@ -101,10 +102,14 @@ export function Material({ id, csrf,role='owner' }) {
     <Card className="mb-4 shadow-none"><CardContent className="grid gap-4 sm:grid-cols-3">
       {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',available(row)]].map(([label,value])=>
         <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{quantity(value)} {row.unit}</p></div>)}
+      {Number(row.blocked_quantity)>0&&<p className="text-sm text-muted-foreground sm:col-span-3">Заблокировано по сроку или на карантине · {quantity(row.blocked_quantity)} {row.unit}</p>}
     </CardContent></Card>
     {canReceive&&<><section className="panel mb-4">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
         <h2 className="font-[650]">Партии</h2>
+        <PrintLabels labels={row.lots.filter(lot=>Number(lot.remaining)>0).map(lot=>({
+          code:lotTag(lot.id),title:row.name,subtitle:lotName(lot)+(lot.expires_on?' · до '+date(lot.expires_on):''),
+        }))} />
         {role==='owner'&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
           mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
           {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
@@ -115,15 +120,19 @@ export function Material({ id, csrf,role='owner' }) {
         <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
           <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
-          <TableCell>{lotName(lot)}{lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупочный лист</a>}</TableCell>
+          <TableCell>{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
+            {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
+            {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупочный лист</a>}</TableCell>
           <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
           <TableCell>{quantity(lot.remaining)} {row.unit}</TableCell>
           <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
           <TableCell>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
           <TableCell><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
-            items={(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
+            items={[...(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
               text:auditNames[kind],onSelect:()=>setOperation({kind,lot}),
-            }))} /></TableCell>
+            })),...(!lot.quarantined||role==='owner'?[{
+              text:lot.quarantined?'Снять карантин':'На карантин',onSelect:()=>setOperation({kind:'hold',lot}),
+            }]:[])]} /></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Партий пока нет" />}
     </section>
@@ -134,23 +143,56 @@ export function Material({ id, csrf,role='owner' }) {
           <TableHead>Заказ</TableHead><TableHead>Основание и партии</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
           <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
-          <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}</TableCell>
+          <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
+            {item.item_name&&<div className="max-w-52 whitespace-normal text-sm">{[item.item_name,item.item_teeth,item.task_name].filter(Boolean).join(' · ')}</div>}</TableCell>
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
           <TableCell className="whitespace-normal">{item.note || '—'}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
-              {lotName(lot)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
+              {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
             </small>)}
           </TableCell>
           <TableCell>{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
     </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
-    {operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
+    {!!row.lot_reviews?.length&&<details className="panel mb-4 p-4 text-sm">
+      <summary className="cursor-pointer font-medium">История карантина</summary>
+      <ul className="divide-y">{row.lot_reviews.map((event,i)=><li key={i} className="py-2">
+        <p>{event.quarantined?'Карантин':'Карантин снят'} · {event.label} {lotTag(event.lot_id)} · {event.reason}</p>
+        <p className="text-muted-foreground">{event.author} · {date(event.created_at,true)}</p>
+      </li>)}</ul>
+    </details>}
+    {operation?.kind==='hold'?<LotHold material={row} lot={operation.lot} csrf={csrf}
+      close={()=>setOperation(null)} refresh={result.refresh} />:operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
       close={()=>setOperation(null)} refresh={result.refresh} />}</>}
     {role!=='storekeeper'&&<MaterialVendors material={row} csrf={csrf} refresh={result.refresh} role={role} />}
   </>}</Result>
+}
+
+function LotHold({material,lot,csrf,close,refresh}) {
+  const action=useMutation(csrf)
+  return <Dialog open onOpenChange={v=>{if(!v&&!action.pending)close()}}>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{lot.quarantined?'Снять карантин':'Отправить партию на карантин'}</DialogTitle>
+        <DialogDescription>{material.name} · {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.remaining)} {material.unit}</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        action.send('stock-lot-quarantine',{material:material.id,lot_id:lot.id,revision:lot.review_revision,
+          quarantined:!lot.quarantined,...fields(event.currentTarget)},()=>{close();refresh()})
+      }}>
+        <p className="text-sm">{lot.quarantined?'Пригодный остаток вернётся в распределение по заказам.':
+          'Расход из партии будет заблокирован. Если других партий не хватит, задания будут ждать материал.'}</p>
+        <Field name="reason" label="Причина решения" required maxLength={240} />
+        <Problem>{action.error}</Problem>
+        <DialogFooter><Button type="button" variant="outline" disabled={action.pending} onClick={close}>Отмена</Button>
+          <Button type="submit" disabled={action.pending}>Подтвердить</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
 }
 
 function LotAuditHistory({ material,openReverse }) {

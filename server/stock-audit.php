@@ -21,6 +21,49 @@ function stockAuditHistory(PDO $db,array $scope): array {
         WHERE a.lab_id=? AND a.material_id=? ORDER BY a.id DESC LIMIT 100",$scope)->fetchAll();
 }
 
+function reconcileUnavailableLots(PDO $db,array $user,string $material): void {
+    $lab=$user['lab_id'];
+    $row=stockMaterial($db,$lab,$material);
+    $missing=(int)$row['reserved']-usableStock($row);
+    if ($missing>0) {
+        // Keep started tasks first, then urgent orders and nearest deadlines.
+        $tasks=query($db,"SELECT t.id,t.order_id,t.reserved_quantity
+            FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+            WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.reserved_quantity>0
+                AND o.status IN ('accepted','modeling','production','quality')
+            ORDER BY (t.started_at IS NOT NULL),(o.priority='urgent'),o.due_on DESC,o.number DESC,t.item_id DESC,t.position DESC",
+            [$lab,$material])->fetchAll();
+        foreach ($tasks as $task) {
+            $release=min($missing,(int)$task['reserved_quantity']);
+            query($db,'UPDATE production_tasks SET reserved_quantity=reserved_quantity-? WHERE lab_id=? AND id=?',
+                [$release,$lab,$task['id']]);
+            stockMovement($db,$user,$material,$task['order_id'],'release',$release,'Партия недоступна для производства',null,$task['id']);
+            $missing-=$release;
+            if ($missing===0) break;
+        }
+    }
+    allocateProductionMaterial($db,$user,$material);
+}
+
+function stockLotQuarantine(PDO $db,array $user,array $data): array {
+    supplyAccess($user,'storekeeper');
+    $hold=$data['quarantined']??null;
+    requireValue(is_bool($hold),'Выберите решение по партии.');
+    if (!$hold) owner($user);
+    $scope=[$user['lab_id'],id($data['material']??null),stockAuditNumber($data['lot_id']??null,1)];
+    $revision=stockAuditNumber($data['revision']??null,0);
+    $reason=text($data,'reason','Причина решения',240,true);
+    $flag=$hold?'true':'false';
+    $changed=query($db,'UPDATE stock_lots SET quarantined=?,review_revision=review_revision+1
+        WHERE lab_id=? AND material_id=? AND id=? AND review_revision=? AND quarantined<>?
+        RETURNING review_revision',[$flag,...$scope,$revision,$flag])->fetchColumn();
+    requireValue((bool)$changed,'Состояние партии изменилось. Обновите карточку материала.',409);
+    query($db,'INSERT INTO stock_lot_reviews(lab_id,material_id,lot_id,revision,quarantined,reason,author_id)
+        VALUES (?,?,?,?,?,?,?)',[...$scope,$changed,$flag,$reason,$user['id']]);
+    reconcileUnavailableLots($db,$user,$scope[1]);
+    return ['ok'=>true,'revision'=>$changed];
+}
+
 function stockLotAudit(PDO $db,array $user,array $data): array {
     supplyAccess($user,'storekeeper');
     $lab=$user['lab_id'];
@@ -84,7 +127,7 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
     requireValue($after>=0,'Количество превышает остаток партии.',409);
     if ($delta<0) {
         $reserved=(int)$row['reserved'];
-        $usableDelta=$lot['expired']&&$row['block_expired']?0:$delta;
+        $usableDelta=$lot['quarantined']||($lot['expired']&&$row['block_expired'])?0:$delta;
         requireValue($stock>=$reserved&&($usableDelta===0||usableStock($row)+$usableDelta>=$reserved),
             'Операция затрагивает резерв заказов. Сначала пересмотрите резерв.',409);
     }

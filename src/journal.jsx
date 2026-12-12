@@ -15,6 +15,7 @@ import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
+import { UsedLots } from './production-lots'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
@@ -198,6 +199,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {item.material&&<span className={muted}>{item.material}</span>}
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
+        <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} × {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.quality_checked_at?'Контроль пройден':

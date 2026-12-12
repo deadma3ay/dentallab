@@ -11,8 +11,10 @@ import { Field, Problem } from './ui'
 const validTag=/^(?:DL-[A-F0-9]{12}(?:-I[1-9][0-9]{0,18})?|DLP-[A-F0-9]{32})$/
 export const placeTag=id=>'DLP-'+id.replaceAll('-','').toUpperCase()
 export const isTag=value=>validTag.test(value)
+export const isLotTag=value=>/^DLL-[1-9][0-9]{0,18}$/.test(value)
+export const lotTag=id=>'DLL-'+id
 export function LabelCode({value,size=104}) {
-  if (!isTag(value)) return null
+  if (!isTag(value)&&!isLotTag(value)) return null
   return <QRCodeSVG value={value} level="M" marginSize={4} size={size} title={'Бирка '+value} />
 }
 
@@ -83,7 +85,7 @@ async function decode(source,width,height) {
   return jsQR(data,canvas.width,canvas.height,{inversionAttempts:'dontInvert'})?.data
 }
 
-function Camera({accept}) {
+function Camera({accept,validate}) {
   const video=useRef(null)
   const [error,setError]=useState('')
   const [reading,setReading]=useState(false)
@@ -100,9 +102,9 @@ function Camera({accept}) {
         try {
           const value=await decode(player,player.videoWidth,player.videoHeight)
           if (stopped) return
-          if (!busy.current && value && isTag(value)) {accept(value);return}
-          if (value&&!isTag(value)) setError('Этот QR-код не относится к биркам Dental.')
-        } catch {setError('Не удалось прочитать изображение. Введите номер наряда.');release();return}
+          if (!busy.current && value && validate(value)) {accept(value);return}
+          if (value&&!validate(value)) setError('Этот QR-код не подходит. Проверьте тип бирки.')
+        } catch {setError('Не удалось прочитать изображение. Введите код вручную.');release();return}
       }
       if (!stopped) timer=setTimeout(read,300)
     }
@@ -115,7 +117,7 @@ function Camera({accept}) {
         read()
       } catch {
         release()
-        if (!stopped) setError('Камера недоступна. Выберите фото бирки или введите номер наряда.')
+        if (!stopped) setError('Камера недоступна. Выберите фото бирки или введите код вручную.')
       }
     }
     start()
@@ -133,7 +135,7 @@ function Camera({accept}) {
       frame=await createImageBitmap(file)
       const value=await decode(frame,frame.width,frame.height)
       if (!alive.current) return
-      if (isTag(value)) accept(value)
+      if (validate(value)) accept(value)
       else setError('Бирка не распознана. Попробуйте снять один QR-код крупнее.')
     } catch {if(alive.current) setError('Не удалось открыть фото. Попробуйте PNG или JPEG.')}
     finally {frame?.close();busy.current=false;if(alive.current)setReading(false)}
@@ -145,15 +147,15 @@ function Camera({accept}) {
   </div>
 }
 
-export function ScanTag({onRead}) {
+export function ScanTag({onRead,lot=false}) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />Сканировать</Button></DialogTrigger>
+    <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button></DialogTrigger>
     <DialogContent>
-      <DialogHeader><DialogTitle>Сканировать бирку</DialogTitle>
+      <DialogHeader><DialogTitle>{lot?'Сканировать партию':'Сканировать бирку'}</DialogTitle>
         <DialogDescription>Наведите камеру на один QR-код. Изображение обрабатывается на устройстве. Сервер получает только код бирки.</DialogDescription>
       </DialogHeader>
-      {open&&<Camera accept={value=>{onRead(value);setOpen(false)}} />}
+      {open&&<Camera validate={lot?isLotTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
       <DialogFooter><Button variant="outline" type="button" onClick={()=>setOpen(false)}>Ввести номер вручную</Button></DialogFooter>
     </DialogContent>
   </Dialog>

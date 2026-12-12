@@ -26,7 +26,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
             'alerts'=>$receiving?[]:query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
-                - CASE WHEN m.block_expired THEN '.STOCK_EXPIRED_QUANTITY.' ELSE 0 END AS available,a.opened_at,
+                - '.STOCK_UNAVAILABLE_QUANTITY.' AS available,a.opened_at,
                 COALESCE((SELECT sum(t.required_quantity-t.reserved_quantity) FROM production_tasks t
                     JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
                     WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND t.finished_at IS NULL

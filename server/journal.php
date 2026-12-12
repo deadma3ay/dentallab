@@ -489,6 +489,9 @@ function journalRows(PDO $db,array $user,array $params): array {
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+        $spent=productionLotHistory($db,$scope,$finance,'item_id');
+        foreach ($rows[0]['items'] as &$item) $item['used_lots']=$spent[$item['id']]??[];
+        unset($item);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
             WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();

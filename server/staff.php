@@ -93,7 +93,7 @@ function officeRoute(array $user,string $method,string $action): void {
     $notifications=['notification-read','notification-read-all','notification-settings'];
     $allowed=match ([$user['role'],$method]) {
         ['storekeeper','GET']=>[...$shared,'stock-units'],
-        ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','purchase-receive','purchase-check'],
+        ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf','supplier-invoice-pdf','supplier-invoice-inbox-pdf'],
         ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-mail-queue',
             'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-cancel'],

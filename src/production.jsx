@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
+import { useConsumption, UsedLots } from './production-lots'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -19,7 +20,7 @@ function taskBlocker(task) {
   if (task.order_paused) return 'Заказ на паузе'
   if (task.task_paused_at) return 'Задание на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
-  if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
+  if (task.expired_short&&!task.started_at) return 'Недостаточно доступных партий'
   if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
@@ -288,6 +289,7 @@ function TaskPause({task,pending,run}) {
 }
 
 function TaskWork({ task,pending,run }) {
+  const usage=useConsumption(task)
   const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={!!(task.order_paused||task.task_paused_at)} />
   if (task.order_paused) return timer
   if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -297,15 +299,15 @@ function TaskWork({ task,pending,run }) {
   if (task.finished_at||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
-    run('production-finish',task,{...fields(event.currentTarget),material_revision:Number(task.material_revision)})
+    if (usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,material_revision:Number(task.material_revision)})
   }}>
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
     {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
       onClick={()=>run('production-start',task,{material_revision:Number(task.material_revision)})}><Timer />Запустить таймер</Button>}
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
-    {task.material&&<Field label={'Фактический расход, '+task.unit} name="quantity" required inputMode="decimal" />}
-    <Button type="submit" disabled={pending}>Завершить операцию</Button>
+    {usage.input}
+    <Button type="submit" disabled={pending||!usage.ready}>Завершить операцию</Button>
   </form>
 }
 
@@ -404,6 +406,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           </li>)}</ul>
         </details>}
         <TaskDigitalSource task={task} />
+        <UsedLots lots={task.used_lots} />
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
           run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
         {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>

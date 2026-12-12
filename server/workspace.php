@@ -176,7 +176,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $states=query($db,"SELECT item_id,CASE
                 WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
                 WHEN bool_or(finished_at IS NULL AND (reserved_quantity<required_quantity
-                    OR (m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<required_quantity))) THEN 'blocked'
+                    OR (m.stock-".STOCK_UNAVAILABLE_QUANTITY."<required_quantity))) THEN 'blocked'
                 WHEN bool_or(started_at IS NOT NULL OR finished_at IS NOT NULL) THEN 'active'
                 ELSE 'queued' END AS state FROM production_tasks
                 LEFT JOIN materials m ON m.lab_id=production_tasks.lab_id AND m.id=production_tasks.material_id
@@ -525,6 +525,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='routing-publish') return publishRouteCalculation($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
+    if ($action==='stock-lot-quarantine') return stockLotQuarantine($db,$user,$data);
     if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);
     if (in_array($action,['order-cost-add','order-cost-void'],true)) return writeOrderCost($db,$user,$action,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
