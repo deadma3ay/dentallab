@@ -1901,6 +1901,48 @@ CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,
 
 -- A lead follows the entire case. Task assignment and pay are independent.
 CREATE UNIQUE INDEX IF NOT EXISTS users_lab_identity ON users(lab_id,id);
+
+-- A packing list does not transfer custody or create a receivable.
+CREATE TABLE IF NOT EXISTS packing_lists (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    number integer NOT NULL CHECK (number>0),
+    author_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (lab_id,id),
+    UNIQUE (lab_id,number),
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id)
+);
+CREATE TABLE IF NOT EXISTS packing_places (
+    lab_id uuid NOT NULL,
+    list_id uuid NOT NULL,
+    position integer NOT NULL CHECK (position>0),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    checked_at timestamptz NOT NULL,
+    request_id uuid,
+    removed_at timestamptz,
+    removed_by uuid,
+    PRIMARY KEY (lab_id,id),
+    UNIQUE (lab_id,list_id,position),
+    UNIQUE (lab_id,list_id,item_id),
+    FOREIGN KEY (lab_id,list_id) REFERENCES packing_lists(lab_id,id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,request_id,order_id) REFERENCES logistics_requests(lab_id,id,order_id),
+    FOREIGN KEY (lab_id,request_id,id) REFERENCES logistics_shipments(lab_id,request_id,id),
+    FOREIGN KEY (lab_id,removed_by) REFERENCES users(lab_id,id),
+    CHECK ((removed_at IS NULL)=(removed_by IS NULL) AND (removed_at IS NULL OR request_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS current_pickup_place ON packing_places(lab_id,item_id,checked_at)
+    WHERE removed_at IS NULL AND request_id IS NULL;
+CREATE INDEX IF NOT EXISTS packing_places_order ON packing_places(lab_id,order_id,item_id);
+CREATE OR REPLACE VIEW dental_pickup_places AS
+    SELECT p.* FROM packing_places p JOIN order_items i ON i.lab_id=p.lab_id AND i.order_id=p.order_id AND i.id=p.item_id
+    JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
+    WHERE p.request_id IS NULL AND p.removed_at IS NULL AND i.quality_checked_at=p.checked_at
+        AND i.canceled_at IS NULL AND o.status IN ('production','quality','ready') AND o.handover_mode='self'
+        AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=p.lab_id AND h.order_id=p.order_id AND h.item_id=p.item_id);
 CREATE TABLE IF NOT EXISTS order_lead_history (
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,

@@ -5,6 +5,7 @@ require_once __DIR__.'/journal-queue.php';
 require_once __DIR__.'/clarifications.php';
 require_once __DIR__.'/order-waits.php';
 require_once __DIR__.'/order-leads.php';
+require_once __DIR__.'/journal-packing.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
@@ -89,6 +90,8 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
         'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
+        'journal-batch'=>journalBatch($db,$user,explode(',',(string)($params['orders']??'')),($params['papers']??'')==='1'),
+        'journal-packing'=>readPacking($db,$user,$params),
         'journal-question-state'=>clarificationState($db,$user['lab_id'],$params),
         'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
@@ -111,6 +114,8 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-lead'=>assignOrderLead($db,$user,$data),
+        'journal-batch-review','journal-batch-create'=>preparePacking($db,$user,$data,$action==='journal-batch-create'),
+        'journal-unpack'=>unpackPickupPlace($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
         'journal-repeat'=>repeatJournalComposition($db,$user,$data),
@@ -379,6 +384,7 @@ function journalHandoff(PDO $db,array $user,array $data): array {
         'Сдать можно только проверенные изделия на самовывоз.',409);
     requireActiveProduction($order);
     requireReviewedCadForItems($db,$order,$data['item_ids']??null);
+    checkPickupPlaces($db,$order,$data);
     $receipt=recordHandoff($db,$user,$order,$data);
     if ($receipt['complete']) {
         query($db,"UPDATE orders SET status='delivered',delivery_draft=NULL WHERE lab_id=? AND id=?",[$user['lab_id'],$order['id']]);
@@ -584,6 +590,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             ".($owner?"price_snapshot->>'adjustment_reason' AS adjustment_reason,":"")."
             technical_note,input_kind,implant_system,material,sku,catalog_item_id,
             i.no_charge,price_snapshot->>'kind' AS kind,(price_snapshot->>'work_number')::integer AS work_number,
+            (SELECT jsonb_build_object('id',p.id,'list',p.list_id,'position',p.position,'number',b.number)
+                FROM dental_pickup_places p JOIN packing_lists b ON b.lab_id=p.lab_id AND b.id=p.list_id
+                WHERE p.lab_id=i.lab_id AND p.order_id=i.order_id AND p.item_id=i.id) AS pickup_place,
             input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) AS missing_sample,
             (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b
                 WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,
@@ -604,6 +613,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['first_charged_on']&&!$rows[0]['warranty'];
         $due=$showDebt?array_column(unpaidReceiptItems($db,[$lab,$rows[0]['clinic_id']],$scope[1]),'outstanding','item_id'):[];
         foreach ($rows[0]['items'] as &$item) {
+            $item['pickup_place']=json_decode($item['pickup_place']??'null',true,4,JSON_THROW_ON_ERROR);
             $item['used_lots']=$spent[$item['id']]??[];
             if ($showDebt&&($item['handoff_id']||$rows[0]['accrual_basis']==='ready')) $item['outstanding']=(int)($due[$item['id']]??0);
         }

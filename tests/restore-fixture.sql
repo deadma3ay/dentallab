@@ -261,3 +261,9 @@ INSERT INTO order_lead_history(lab_id,order_id,revision,technician_id,lead_name,
     JOIN users t ON t.lab_id=o.lab_id AND t.role='technician'
     JOIN users a ON a.lab_id=o.lab_id AND a.role='administrator'
     WHERE o.number=7;
+INSERT INTO packing_lists(lab_id,number,author_id)
+    SELECT lab_id,1,changed_by FROM order_lead_history WHERE revision=1;
+INSERT INTO packing_places(lab_id,list_id,position,order_id,item_id,checked_at)
+    SELECT o.lab_id,b.id,1,o.id,i.id,i.quality_checked_at FROM orders o
+    JOIN packing_lists b ON b.lab_id=o.lab_id JOIN order_items i ON i.lab_id=o.lab_id AND i.order_id=o.id
+    WHERE o.number=7 AND i.teeth='21';

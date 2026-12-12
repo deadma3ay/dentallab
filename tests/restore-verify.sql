@@ -3,6 +3,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM catalog_items WHERE tariff_revision=3)<>2
         OR (SELECT count(*) FROM clinic_price_history)<>4
         OR (SELECT count(*) FROM dental_order_leads WHERE revision=1 AND lead_name='Synthetic tech')<>2
+        OR (SELECT count(*) FROM packing_lists)<>2 OR (SELECT count(*) FROM packing_places)<>2
         OR (SELECT count(*) FROM clinic_price_history WHERE revision=2 AND new_price IS NULL)<>2
         OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000

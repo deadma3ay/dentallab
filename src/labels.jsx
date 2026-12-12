@@ -29,14 +29,14 @@ function TagBody({code,title,subtitle}) {
   </>
 }
 
-export function PrintLabels({labels}) {
+export function PrintLabels({labels,title='Бирки'}) {
   const [open,setOpen]=useState(false)
   const [omit,setOmit]=useState([])
   const selected=labels.filter(l=>!omit.includes(l.code))
   const count=selected.length
   if (!labels.length) return null
   return <Dialog open={open} onOpenChange={v=>{setOpen(v);setOmit([])}}>
-    <DialogTrigger asChild><Button type="button" size="sm" variant="outline"><Printer />Бирки</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" size="sm" variant="outline"><Printer />{title}</Button></DialogTrigger>
     <DialogContent className="tag-print max-h-[90dvh] overflow-y-auto">
       <DialogHeader className="no-print"><DialogTitle>Печать бирок</DialogTitle>
         <DialogDescription>Отметьте нужные бирки. При повторной печати коды сохраняются.</DialogDescription>
@@ -149,7 +149,7 @@ function Camera({accept,validate}) {
 
 const isLegacyTag=value=>typeof value==='string'&&/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/iu.test(value)
 
-export function ScanTag({onRead,lot=false,legacy=false}) {
+export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную'}) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button></DialogTrigger>
@@ -158,7 +158,7 @@ export function ScanTag({onRead,lot=false,legacy=false}) {
         <DialogDescription>Наведите камеру на один QR-код. Изображение обрабатывается на устройстве. Сервер получает только код бирки.</DialogDescription>
       </DialogHeader>
       {open&&<Camera validate={lot?isLotTag:legacy?isLegacyTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
-      <DialogFooter><Button variant="outline" type="button" onClick={()=>setOpen(false)}>Ввести номер вручную</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" type="button" onClick={()=>setOpen(false)}>{fallback}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

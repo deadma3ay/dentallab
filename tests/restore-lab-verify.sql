@@ -6,6 +6,10 @@ DO $$ BEGIN
             WHERE h.revision=2 AND h.previous_price=420000 AND h.new_price IS NULL AND i.tariff_revision=3)
         OR EXISTS(SELECT 1 FROM clinic_catalog_prices)
         OR (SELECT count(*) FROM order_lead_history)<>1
+        OR (SELECT count(*) FROM packing_lists)<>1 OR (SELECT count(*) FROM packing_places)<>1
+        OR NOT EXISTS(SELECT 1 FROM packing_places p JOIN packing_lists b ON b.id=p.list_id AND p.lab_id=b.lab_id
+            JOIN order_items i ON i.lab_id=p.lab_id AND i.id=p.item_id AND i.order_id=p.order_id
+            WHERE i.quality_checked_at=p.checked_at AND b.number=1 AND i.teeth='21')
         OR NOT EXISTS(SELECT 1 FROM dental_order_leads h
             JOIN users t ON t.id=h.technician_id AND t.lab_id=h.lab_id AND t.role='technician'
             JOIN users a ON a.id=h.changed_by AND a.lab_id=h.lab_id AND a.role='administrator'

@@ -16,6 +16,7 @@ import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
 import { LeadAssignment } from './order-leads'
+import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
@@ -33,6 +34,7 @@ const muted='block text-sm text-muted-foreground'
 
 export function Journal({id,params,user,csrf}) {
   const owner=user.role==='owner'
+  if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
   if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={owner} csrf={csrf} />
   return <Registry id={id} owner={owner} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
@@ -72,6 +74,7 @@ function RepeatWorks({order,csrf}) {
 }
 
 function Registry({id,owner,csrf,storage}) {
+  const selection=useAssembly()
   const options=filters.filter(([key])=>owner||key!=='debt')
   const [filter,setFilter]=useState(()=>{
     let saved
@@ -127,6 +130,7 @@ function Registry({id,owner,csrf,storage}) {
           {owner&&<span>Долг {rub(data.debt)}</span>}
           {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');navigate()}}>Искать во всём архиве</Button>}
           {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{navigate();setFilter('open');setTerm('')}}>Сбросить</Button>}
+          <AssemblyTools selection={selection} rows={data.rows} csrf={csrf}/>
         </div>
         {!id&&anchor&&current&&!cursor&&<p role="status" className="border-t bg-muted px-5 py-3 text-sm">
           Наряд не подходит под {query?'текущий поиск и ':''}фильтр «{options.find(([key])=>key===filter)[1]}».{' '}
@@ -135,7 +139,7 @@ function Registry({id,owner,csrf,storage}) {
         {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
           query={query} matches={data.archive} total={data.archive_count} size={data.archive_size}
           csrf={csrf} onUpdate={reg.refresh}/>}
-        {data.rows.length?<JournalList rows={data.rows} focus={focus} view={view} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {data.rows.length?<JournalList rows={data.rows} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
           {data.count>30&&<div className="flex items-center gap-3">
@@ -196,7 +200,7 @@ function Stage({row}) {
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
 
-function JournalList({rows,view,focus}) {
+function JournalList({rows,view,focus,selection}) {
   const {compact,columns}=view
   const bind=row=>({
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
@@ -211,7 +215,8 @@ function JournalList({rows,view,focus}) {
           <TableHead>Следующий шаг</TableHead>
         </TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
-          <TableCell className="max-w-60 whitespace-normal">
+          <TableCell className={'relative max-w-60 whitespace-normal '+(selection.active?'!pl-10':'')}>
+            {selection.active&&selection.box(row,'absolute left-3 top-1/2 -translate-y-1/2')}
             <a className="table-link" {...bind(row)} title={['№ '+row.number,row.clinic,row.doctor,row.case_code,row.prior_case,row.clinic_reference].filter(Boolean).join(' · ')}>
               № {row.number}{row.legacy_number&&' / '+row.legacy_number} · {row.clinic}</a>
             <span className={muted}>{[row.doctor,row.case_code,compact&&row.clinic_reference].filter(Boolean).join(' · ')}</span>
@@ -233,7 +238,8 @@ function JournalList({rows,view,focus}) {
         </TableRow>)}</TableBody>
       </Table>
     </div>
-    <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id}>
+    <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id} className={selection.active?'relative pl-7':''}>
+      {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}
       <a {...bind(row)} className="block space-y-2 break-words p-4 text-sm">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
@@ -399,6 +405,8 @@ function NextAction({row,csrf,refresh}) {
   const [picked,setPicked]=useState([])
   const [mode,setMode]=useState('')
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
+  const [verified,verify]=useState([])
+  const places=selected.filter(i=>i.pickup_place)
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
   if (['clarify','await-answer'].includes(row.command)) return null
@@ -440,7 +448,8 @@ function NextAction({row,csrf,refresh}) {
       source:['production-source',{order_id:id,reference:input.reference}],
       quality:['production-quality',{order_id:id,checked,...reviewProof(row.items)}],
       'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(row.items)}],
-      handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on}],
+      handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on,
+        place_ids:places.map(i=>i.pickup_place.id).filter(place=>verified.includes(place))}],
     }[row.command]
     action.send(name,body,refresh)
   }
@@ -457,17 +466,18 @@ function NextAction({row,csrf,refresh}) {
       <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
       {available.map(i=><Label key={i.id} className="leading-normal">
         {choose&&<Checkbox checked={picked.includes(i.id)} onCheckedChange={v=>{
-          setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false)
+          setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false);verify([])
         }} />}
         {[i.name,i.teeth,i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
       </Label>)}
       {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>}
+      <PickupChecks key={places.map(i=>i.pickup_place.id).join()} items={places} verified={verified} onChange={values=>{verify(values);setChecked(false)}}/>
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}
     <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={checked} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
     <Problem>{action.error}</Problem>
-    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&!selected.length)}>{row.next_action}</Button>
+    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&(!selected.length||places.some(i=>!verified.includes(i.pickup_place.id))))}>{row.next_action}</Button>
   </form>
 }
 

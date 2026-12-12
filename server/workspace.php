@@ -534,9 +534,9 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
-            if (!str_starts_with($action,'notification-')) syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'notification-')&&$action!=='journal-batch-review') syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+            if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }

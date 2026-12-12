@@ -32,6 +32,7 @@ CASES = {
     "clarifications.py": "U02 (doctor clarification)",
     "order_waits.php": "03 (order waits)",
     "order_leads.py": "08 (lead technician)",
+    "journal_packing.py": "08 (batch print and packing)",
     "piecework.php": "08 (production and pay)",
     "branch_revision.py": "CR04",
     "branch_visits.php": "CR04 (route)",
