@@ -16,6 +16,7 @@ require __DIR__ . '/parties.php';
 require __DIR__ . '/document-edit.php';
 require __DIR__ . '/work-order.php';
 require __DIR__ . '/procurement.php';
+require __DIR__ . '/inbound-purchase.php';
 require __DIR__ . '/production.php';
 require __DIR__ . '/production-pause.php';
 require __DIR__ . '/order-costs.php';
@@ -117,6 +118,7 @@ try {
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
             if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
             if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
+            if ($action === 'supplier-invoice-inbox-pdf') downloadIncomingPurchaseInvoice($db,$user,$_GET);
             if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
             if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);

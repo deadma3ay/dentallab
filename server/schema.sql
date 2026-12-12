@@ -455,6 +455,18 @@ CREATE TABLE IF NOT EXISTS purchase_mail (
     UNIQUE (lab_id, batch_id),
     FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id)
 );
+CREATE TABLE IF NOT EXISTS purchase_invoice_inbox (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    sender text NOT NULL,
+    original_name text NOT NULL,
+    sha256 text NOT NULL CHECK (length(sha256)=64),
+    contents bytea NOT NULL CHECK (octet_length(contents) BETWEEN 1 AND 4194304),
+    received_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,batch_id,sha256),
+    FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id)
+);
 CREATE TABLE IF NOT EXISTS purchase_receipts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

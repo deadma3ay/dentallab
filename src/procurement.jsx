@@ -144,6 +144,7 @@ export function ProcurementOverview({ role='owner' }) {
           <TableCell>{batch.supplier_name}</TableCell>{!receiving&&<TableCell className="fin-value">{rub(batch.amount)}</TableCell>}
           <TableCell><Badge variant="outline">{stages[batch.status]}</Badge>
             {['sending','failed'].includes(batch.mail_state)&&<span className="mt-1 block text-xs text-muted-foreground">{mailStates[batch.mail_state]}</span>}
+            {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
           </TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
@@ -156,6 +157,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
   const mutation=useMutation(csrf)
   const [copied,setCopied]=useState('')
   const [reading,setReading]=useState(false)
+  const [inboxId,setInboxId]=useState('upload')
   const receiving=role==='storekeeper'
   function submit(action,event,extra={}) {
     event.preventDefault()
@@ -262,13 +264,26 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         </CardContent></Card>}
       {batch.status==='sent'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать входящий счёт</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>submitInvoice('supplier-invoice',event)}>
+          {batch.invoice_inbox?.length>0&&<div className="space-y-2">
+            <Choice label="Оригинал счёта" value={inboxId} onValueChange={setInboxId}
+              options={[[ 'upload','Загрузить вручную' ],...batch.invoice_inbox.map(file=>
+                [file.id,file.original_name+' · '+date(file.received_at,true)])]} />
+            {inboxId!=='upload'&&<><input type="hidden" name="inbox_id" value={inboxId} />
+              <Button variant="outline" asChild><a href={'/api.php?action=supplier-invoice-inbox-pdf&id='+encodeURIComponent(inboxId)}>
+                <Download />Скачать PDF из письма</a></Button>
+              <p className="text-sm text-muted-foreground">
+                Сверьте отправителя {batch.invoice_inbox.find(file=>file.id===inboxId)?.sender} и реквизиты в PDF.
+              </p></>}
+          </div>}
           <div className="form-grid">
             <Field label="Номер входящего счёта" name="invoice_number" required maxLength={80} />
             <Field label="Дата счёта" name="invoice_date" type="date" required />
-            <Field label="Сумма счёта, ₽" name="invoice_amount" required inputMode="decimal" defaultValue={(batch.amount/100).toFixed(2)} />
-            <Field label="Источник счёта" name="invoice_source" placeholder="Например, письмо поставщика от 12.12" maxLength={240} />
+            <Field key={inboxId} label="Сумма счёта, ₽" name="invoice_amount" required inputMode="decimal"
+              defaultValue={inboxId==='upload'?(batch.amount/100).toFixed(2):''} />
+            {inboxId==='upload'&&<Field label="Источник счёта" name="invoice_source"
+              placeholder="Например, письмо поставщика от 12.12" maxLength={240} />}
           </div>
-          <Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" />
+          {inboxId==='upload'&&<Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" />}
           <Button type="submit" disabled={reading||mutation.pending}>Сохранить входящий счёт</Button>
         </form></CardContent></Card>}
       {role==='owner'&&batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>

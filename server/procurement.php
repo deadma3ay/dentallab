@@ -19,9 +19,11 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         $batches=$receiving
             ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches
                 WHERE lab_id=? AND status IN ('paid','partial','received','short_closed') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
-            : query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
+            : query($db,"SELECT b.*,pm.state AS mail_state,
+                (b.status='sent' AND EXISTS(SELECT 1 FROM purchase_invoice_inbox i
+                    WHERE i.lab_id=b.lab_id AND i.batch_id=b.id)) AS has_incoming_invoice FROM purchase_batches b
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
-                WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100',[$lab])->fetchAll();
+                WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
             'alerts'=>$receiving?[]:query($db,'SELECT m.id,m.name,m.unit,m.minimum,m.stock-m.reserved
                 - CASE WHEN m.block_expired THEN '.STOCK_EXPIRED_QUANTITY.' ELSE 0 END AS available,a.opened_at,
@@ -72,6 +74,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         }
     }
     if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts']));
+    if ($batch['status']==='sent') $batch['invoice_inbox']=query($db,'SELECT id,sender,original_name,received_at
+        FROM purchase_invoice_inbox WHERE lab_id=? AND batch_id=? ORDER BY received_at DESC,id',[$lab,$batch['id']])->fetchAll();
     $batch['invoice_file']=query($db,'SELECT original_name,created_at FROM supplier_invoice_files
         WHERE lab_id=? AND batch_id=?',[$lab,$batch['id']])->fetch()?:null;
     if ($batch['status']==='short_closed') {
@@ -85,7 +89,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     return $batch;
 }
 
-function attachSupplierInvoice(PDO $db,array $user,string $batch,mixed $file): void {
+function supplierInvoiceAttachment(mixed $file): array {
     requireValue(is_array($file),'Выберите PDF счёта.');
     $encoded=$file['base64']??null;
     requireValue(is_string($encoded),'Выберите PDF счёта.');
@@ -94,7 +98,11 @@ function attachSupplierInvoice(PDO $db,array $user,string $batch,mixed $file): v
     requireValue(is_string($pdf)&&str_starts_with($pdf,'%PDF-')
         && str_ends_with(rtrim($pdf,"\x00\x09\x0A\x0C\x0D\x20"),'%%EOF'),'Приложите исходный файл PDF.',415);
     requireValue(strlen($pdf)<=SUPPLIER_INVOICE_MAX_BYTES,'Максимальный размер PDF — 4 МБ.',413);
-    $name=text($file,'name','Имя PDF',160,true);
+    return [text($file,'name','Имя PDF',160,true),$pdf];
+}
+
+function attachSupplierInvoice(PDO $db,array $user,string $batch,mixed $file): void {
+    [$name,$pdf]=supplierInvoiceAttachment($file);
     $added=query($db,"INSERT INTO supplier_invoice_files(lab_id,batch_id,original_name,contents,author_id)
         VALUES (?,?,?,decode(?,'base64'),?) ON CONFLICT(lab_id,batch_id) DO NOTHING RETURNING batch_id",
         [$user['lab_id'],$batch,$name,base64_encode($pdf),$user['id']])->fetchColumn();
@@ -107,10 +115,13 @@ function downloadSupplierInvoice(PDO $db,array $user,array $params): never {
         FROM supplier_invoice_files f JOIN purchase_batches b ON b.lab_id=f.lab_id AND b.id=f.batch_id
         WHERE f.lab_id=? AND f.batch_id=?",[$user['lab_id'],id($params['id']??null)])->fetch();
     requireValue((bool)$file,'Оригинал счёта не найден.',404);
-    $pdf=base64_decode($file['contents'],true);
+    outputSupplierInvoicePdf(base64_decode($file['contents'],true),'dental-supplier-invoice-'.$file['number'].'-'.$file['invoice_date'].'.pdf');
+}
+
+function outputSupplierInvoicePdf(string $pdf,string $filename): never {
     header('Content-Type: application/pdf');
     header("Content-Security-Policy: sandbox; default-src 'none'");
-    header('Content-Disposition: attachment; filename="dental-supplier-invoice-'.$file['number'].'-'.$file['invoice_date'].'.pdf"');
+    header('Content-Disposition: attachment; filename="'.$filename.'"');
     header('Content-Length: '.strlen($pdf));
     echo $pdf;
     exit;
@@ -159,13 +170,13 @@ function purchaseCost(int $quantity,int $unitPrice): int {
 }
 
 function purchaseLetter(array $batch,array $lines): array {
-    $subject='Запрос счёта по закупочному листу № ' . $batch['number'];
+    $subject='Запрос счёта по закупочному листу № ' . $batch['number'] . ' [DL-' . $batch['id'] . ']';
     $body="Здравствуйте!\n\nПросим выставить счёт и указать срок поставки:\n";
     foreach($lines as $line) {
         $item=$line['item'];
         $body.='• ' . $item['name'] . ' (' . $item['supplier_sku'] . ') — ' . purchaseQuantity((int)$line['quantity']) . ' ' . $item['unit'] . "\n";
     }
-    return [$subject,$body . "\nУкажите, пожалуйста, номер закупочного листа № " . $batch['number'] . " в ответе."];
+    return [$subject,$body . "\nПриложите счёт в PDF к ответу на это письмо."];
 }
 
 function purchaseDiscrepancy(array $batch,array $lines): ?array {
@@ -318,9 +329,16 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         requireValue($batch['status']==='sent','Сначала отметьте отправку закупочного листа.',409);
         $date=optionalDate($data,'invoice_date','Дата счёта');
         requireValue($date!==null,'Укажите дату входящего счёта.');
+        $inbox=$data['inbox_id']??'';
+        requireValue(is_string($inbox)&&($inbox===''||!isset($data['attachment'])),'Выберите один источник PDF.');
+        $source=text($data,'invoice_source','Источник счёта',240);
+        if ($inbox!=='') {
+            $incoming=confirmIncomingPurchaseInvoice($db,$user,$id,id($inbox));
+            $source='Почта закупок · '.$incoming;
+        }
         query($db,"UPDATE purchase_batches SET status='invoiced',invoice_number=?,invoice_date=?,invoice_amount=?,invoice_source=?
             WHERE lab_id=? AND id=?",[text($data,'invoice_number','Номер входящего счёта',80,true),$date,money($data['invoice_amount']??null),
-                text($data,'invoice_source','Источник счёта',240),$lab,$id]);
+                $source,$lab,$id]);
         if (isset($data['attachment'])) attachSupplierInvoice($db,$user,$id,$data['attachment']);
     } elseif ($action==='supplier-invoice-attachment') {
         requireValue($batch['invoice_date']!==null,'Сначала зарегистрируйте входящий счёт.',409);

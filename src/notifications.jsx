@@ -15,6 +15,7 @@ const descriptions={
   task_material_changed:'Изменён план материала в задании',
   stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',
+  purchase_invoice_received:'Пришёл счёт поставщика на проверку',
   purchase_short_closed:'Недопоставка согласована и закрыта',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
