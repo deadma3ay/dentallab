@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // Run with PHP CLI from the application root. All test rows are rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','parties','work-order','operation-billing','notifications'] as $module) require_once 'server/'.$module.'.php';
+foreach (['core','parties','work-order','operation-billing','notifications','journal','receipt-allocation'] as $module) require_once 'server/'.$module.'.php';
 require_once __DIR__.'/../server/billing.php';
 require_once __DIR__.'/../server/workspace.php';
 
@@ -13,6 +13,7 @@ function checkLookup(bool $ok,string $label): void {
 $db=db();
 $db->beginTransaction();
 try {
+    if (getenv('DENTAL_CHECK_SCHEMA')) $db->exec(file_get_contents(__DIR__.'/../server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name) VALUES ('QA поиск начислений') RETURNING id",[])->fetchColumn();
     $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA архив') RETURNING id",[$lab])->fetchColumn();
     $user=['lab_id'=>$lab,'clinic_id'=>null,'role'=>'owner'];
@@ -76,6 +77,19 @@ try {
     checkLookup(count($batch['documents'])===3&&!$prep(['mode'=>'monthly','q'=>'№207'])['rows'],'monthly issue');
     $other=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA соседняя') RETURNING id",[$lab])->fetchColumn();
     checkLookup(!$pick(['clinic'=>$other,'target'=>$id])['rows'],'link cannot override clinic');
+    query($db,"UPDATE labs SET journal_enabled=true WHERE id=?",[$lab]);
+    $charges=fn($p=[])=>receivables($db,$user,$p+['clinic'=>$clinic,'from'=>'2026-01-01','to'=>'2026-02-28']);
+    $last=$charges(['page'=>9]);
+    checkLookup($last['count']===206&&count($last['rows'])===6&&$last['rows'][5]['number']===1&&$last['settled']===250000
+        &&$last['outstanding']===206*450000-250000&&count($last['doctors'])===2,'current item statuses on page nine, totals for all');
+    $nikitin=$charges(['doctor'=>'name-'.md5('Никитин')]);
+    $searched=$charges(['q'=>'№ 1']);
+    $details=chargeHistory($db,$user,['clinic'=>$clinic,'order'=>$id,'item_id'=>$searched['rows'][0]['item_id']]);
+    checkLookup($searched['count']===1&&$details['direct'][0]['reference']==='FIRST'&&$details['direct'][0]['amount']===150000
+        &&$details['share']===250000,'old order number and original payment across invoice issue');
+    checkLookup($nikitin['count']===103&&$nikitin['settled']===250000&&$charges(['clinic'=>$other])['count']===0
+        &&$charges(['q'=>'%_'])['count']===0,'doctor, clinic and literal search isolation');
+    echo "206 charges, 9 pages, 103 works per doctor, no legacy invoice double count.\n";
     echo "OK FN11 · 206 handoffs + 206 monthly orders, page 7, exact number, literal query, scoped link, act, invoice, repeat, monthly preview and issue\n";
 } finally {
     $db->rollBack();

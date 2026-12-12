@@ -1891,6 +1891,29 @@ CREATE TABLE IF NOT EXISTS order_payment_allocations (
 );
 CREATE INDEX IF NOT EXISTS receipt_by_charge ON order_payment_allocations(lab_id,order_id,item_id);
 CREATE INDEX IF NOT EXISTS receipt_by_advance ON order_payment_allocations(lab_id,clinic_id,advance_id);
+-- Internal collection history, deliberately separate from receipts and ledger events.
+CREATE TABLE IF NOT EXISTS charge_followups (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    disputed boolean NOT NULL,
+    expectation text NOT NULL CHECK (expectation IN ('none','promised','transit')),
+    expected_on date,
+    expected_amount bigint,
+    outstanding bigint NOT NULL CHECK (outstanding>=0),
+    effective bigint NOT NULL CHECK (effective>=0),
+    note text NOT NULL CHECK (length(trim(note)) BETWEEN 1 AND 600),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,order_id,item_id,revision),
+    FOREIGN KEY (lab_id,clinic_id,order_id) REFERENCES orders(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_charges(lab_id,order_id,item_id),
+    CHECK ((expectation='none' AND expected_on IS NULL AND expected_amount IS NULL)
+        OR (expectation<>'none' AND expected_on IS NOT NULL AND expected_amount IS NOT NULL
+            AND expected_amount BETWEEN 1 AND outstanding))
+);
 CREATE TABLE IF NOT EXISTS order_allocation_reversals (
     lab_id uuid NOT NULL,
     clinic_id uuid NOT NULL,

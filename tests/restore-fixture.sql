@@ -218,3 +218,7 @@ INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id)
     SELECT lab_id,id,'QA','2025-02-01',quality_checked_by FROM orders WHERE number=7;
 INSERT INTO ready_handoff_items(lab_id,order_id,item_id,handoff_id,amount)
     SELECT c.lab_id,c.order_id,c.item_id,h.id,c.amount FROM order_charges c JOIN order_handoffs h USING(lab_id,order_id);
+INSERT INTO charge_followups(lab_id,clinic_id,order_id,item_id,revision,disputed,expectation,
+    expected_on,expected_amount,outstanding,effective,note,author_id)
+    SELECT c.lab_id,o.clinic_id,c.order_id,c.item_id,1,true,'promised','2025-02-15',250000,
+        c.amount,c.amount,'QA note',c.ready_by FROM order_charges c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id;

@@ -50,13 +50,13 @@ function WorkPicker({ clinic,order,lines,choose }) {
   </div>
 }
 
-export function ReceiptForm({ clinic,credit,order,csrf,onSave }) {
+export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   const mutation=useMutation(csrf)
   const [preview,setPreview]=useState(null)
   const [lines,setLines]=useState({})
   const [auto,setAuto]=useState(Boolean(order))
-  const [showPicker,setShowPicker]=useState(!order)
-  const [amount,setAmount]=useState(order?amountText(order.balance):'')
+  const [showPicker,setShowPicker]=useState(!order&&!charge)
+  const [amount,setAmount]=useState(charge?amountText(charge.outstanding):order?amountText(order.balance):'')
   const changeLine=(row,value)=>{
     const next={...lines}
     if (value===null) delete next[row.item_id]
@@ -75,6 +75,11 @@ export function ReceiptForm({ clinic,credit,order,csrf,onSave }) {
     event.preventDefault()
     const body={clinic,...(credit?{advance:credit.id}:fields(event.currentTarget)),auto,
       ...(order?{order:order.id}:{}),lines:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
+    if(charge) {
+      body.order=charge.order_id
+      body.lines=[{item_id:charge.item_id,amount:Number(amount.replace(',','.'))>charge.outstanding/100?
+        amountText(charge.outstanding):amount}]
+    }
     mutation.send('receipt-plan',body,plan=>setPreview({body,plan}))
   }
   const plan=preview?.plan
@@ -82,6 +87,7 @@ export function ReceiptForm({ clinic,credit,order,csrf,onSave }) {
     <form hidden={Boolean(plan)} onSubmit={review}>
       <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
         {!credit&&<>
+          {charge&&<p className="text-sm text-muted-foreground">По работе осталось {rub(charge.outstanding)}. Излишек останется на балансе клиники.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />
             <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today()} max={today()} required />

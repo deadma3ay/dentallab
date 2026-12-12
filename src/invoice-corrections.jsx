@@ -72,6 +72,9 @@ function IssueCorrection({ invoice,csrf,onSave }) {
         </div>}
         <Field label="Основание" name="reason" maxLength={500} required />
         <Problem>{mutation.error}</Problem>
+        {draft.direction==='decrease'&&invoice.order_allocations?.length>0&&
+          <p className="text-sm text-muted-foreground">Есть оплаты отдельных работ. Если новая сумма ниже зачтённой,
+            сначала отмените нужный зачёт в <a className="table-link" href={'#/finance/advances?clinic='+invoice.clinic_id}>поступлениях клиники</a>.</p>}
         <DialogFooter><DialogClose asChild><Button variant="outline">Отмена</Button></DialogClose>
           <Button type="submit" disabled={mutation.pending}>Выпустить корректировку</Button></DialogFooter>
       </form>

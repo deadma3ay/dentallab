@@ -23,6 +23,18 @@ function issueInvoiceCorrection(PDO $db,array $user,array $data): array {
     $invoiceBefore=(int)$invoice['total']+(int)$adjustments['invoice_delta'];
     requireValue($orderBefore+$delta>=0&&$invoiceBefore+$delta>=0&&$invoiceBefore+$delta<=10000000000,
         'Итог заказа и счёта должен быть неотрицательным и в пределах допустимой суммы.',409);
+    if ($delta<0) {
+        // A grouped bill must not silently move an earmarked receipt to another
+        // order. Extra charges sit on the last item in receiptItemBalancesSql.
+        $floor=(int)query($db,"WITH lines AS (
+            SELECT c.item_id,c.amount,COALESCE(sum(a.amount),0) AS assigned
+            FROM order_charges c LEFT JOIN dental_open_allocations a USING(lab_id,order_id,item_id)
+            WHERE c.lab_id=? AND c.order_id=? GROUP BY c.item_id,c.amount
+        ) SELECT GREATEST(COALESCE(sum(assigned),0),CASE WHEN max(assigned-amount)>0
+            THEN sum(amount)+max(assigned-amount) ELSE 0 END) FROM lines",[$lab,$orderId])->fetchColumn();
+        requireValue($orderBefore+$delta>=$floor,'К работам уже привязана оплата. Сначала отмените нужный зачёт в поступлениях клиники. '.
+            'Без этого можно уменьшить итог до '.number_format($floor/100,2,',',' ').' ₽.',409);
+    }
     $reason=text($data,'reason','Основание корректировки',500,true);
     $source=json_decode($invoice['snapshot'],true,16,JSON_THROW_ON_ERROR);
     $snapshot=['seller'=>$source['seller'],'client'=>$source['client'],'period'=>$source['period']??null,

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/pilot-observations.php';
 require_once __DIR__.'/accrual.php';
+require_once __DIR__.'/receivables.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -59,6 +60,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user,$params);
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
+    if ($action==='receivables') return receivables($db,$user,$params);
+    if ($action==='charge-history') return chargeHistory($db,$user,$params);
     if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if ($action==='clinic-advances') return clinicAdvances($db,$user,$params);
@@ -69,7 +72,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
     if ($action==='finance-clinics') {
         financeAccess($user);
-        return query($db,'SELECT id,name FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
+        return query($db,'SELECT c.id,c.name,l.journal_enabled FROM clinics c JOIN labs l ON l.id=c.lab_id
+            WHERE c.lab_id=? ORDER BY c.name,c.id',[$lab])->fetchAll();
     }
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
@@ -635,6 +639,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='invoice-cancel') return cancelInvoice($db,$user,$data);
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);
+    if ($action==='charge-followup') return chargeFollowup($db,$user,$data);
     if ($action==='receipt-plan'||$action==='receipt-confirm') return planReceipt($db,$user,$data,$action==='receipt-confirm');
     if ($action==='finance-period-close'||$action==='finance-period-reopen')
         return changeFinancePeriod($db,$user,$data,$action==='finance-period-reopen');

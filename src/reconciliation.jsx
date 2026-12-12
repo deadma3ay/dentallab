@@ -1,9 +1,12 @@
+import { useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
 import { clinicPath } from './clinic-sections'
 import { FinancePeriod } from './finance-period'
+import { Receivables } from './receivables'
 import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
 
 const route='#/finance/reconciliation'
@@ -16,21 +19,40 @@ export function Reconciliation({ params, csrf, financeOnly=false }) {
   const to=params.get('to')??''
   const end=today()
   const start=end.slice(0,7)+'-01'
+  const form=useRef(null)
+  const [revision,setRevision]=useState(0)
+  const works=params.get('view')==='items'
+  function show(items) {
+    if (!form.current.reportValidity()) return
+    const values=fields(form.current)
+    if(items) values.view='items'
+    const target=route+'?'+new URLSearchParams(values)
+    if(target===window.location.hash) setRevision(n=>n+1)
+    else window.location.hash=target
+  }
   return <>
     <Heading title="Сверка расчётов" description="Начисления, корректировки и движения оплат"
       back={selected&&!financeOnly?clinicPath(selected,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
-      <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
+      <section className="panel mb-4">
+      {rows[0].journal_enabled&&<Tabs value={works?'items':'statement'} onValueChange={v=>show(v==='items')}>
+        <TabsList className="line-tabs !h-12" aria-label="Вид расчётов">
+          <TabsTrigger value="statement">Сверка клиники</TabsTrigger>
+          <TabsTrigger value="items">По работам</TabsTrigger>
+        </TabsList>
+      </Tabs>}
+      <form ref={form} className="flex flex-wrap items-end gap-3 px-5 py-4" onSubmit={event=>{
         event.preventDefault()
-        window.location.hash=route+'?'+new URLSearchParams(fields(event.currentTarget))
+        show(works&&rows[0].journal_enabled)
       }}>
-        <Choice label="Клиника" name="clinic" defaultValue={selected||undefined} required
+        <Choice label="Клиника" name="clinic" className="min-w-0 max-w-full" defaultValue={selected||rows[0].id} required
           options={rows.map(clinic=>[clinic.id,clinic.name])} />
-        <Field label="С" name="from" type="date" defaultValue={from||start} max={end} required />
+        <Field label={works?'Начисления с':'С'} name="from" type="date" defaultValue={from||start} max={end} required />
         <Field label="По" name="to" type="date" defaultValue={to||end} max={end} required />
         <Button type="submit">Сформировать</Button>
-      </form>:<Empty title="Добавьте клинику для сверки расчётов" />}</Result>
-    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} csrf={csrf}
+      </form></section>:<Empty title="Добавьте клинику для сверки расчётов" />}</Result>
+    {selected&&from&&to&&works&&<Receivables key={revision} params={params} csrf={csrf} />}
+    {selected&&from&&to&&!works&&<ReconciliationReport key={revision} selected={selected} from={from} to={to} csrf={csrf}
       page={Math.max(1,Number(params.get('page'))||1)} />}
   </>
 }

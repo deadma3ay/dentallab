@@ -57,16 +57,16 @@ function journalInvoiceShares(bool $oneClinic): string {
     FROM rooms";
 }
 
-// Apply item-specific credits first. Untagged invoice/legacy cash settles the earliest
-// remaining positions, capped by both the individual charge and the order balance.
-function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
+// Compute shares before applying any date, doctor or display filter. Earmarked
+// credits stay on their item. Untagged payments cover the earliest open work.
+function receiptItemBalancesSql(bool $single): string {
     $bills=journalInvoiceShares(true);
-    $filter=$order?' AND o.id=?':'';
-    $args=[...$scope,...$scope];
-    if ($order) $args[]=$order;
-    $rows=query($db,"WITH invoices AS ($bills), charges AS (
-        SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
-            c.amount-COALESCE(tagged.amount,0) AS unassigned,c.charged_on,c.kind AS charge_kind,h.handed_on,
+    $filter=$single?' AND o.id=?':'';
+    return "WITH invoices AS ($bills), charges AS (
+        SELECT o.lab_id,o.clinic_id,o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
+            o.doctor_id,o.doctor,c.amount AS charged,COALESCE(tagged.amount,0) AS assigned,
+            d.id AS invoice_id,d.pay_due_on,c.entered_at,c.author_id,
+            c.charged_on,c.kind AS charge_kind,h.handed_on,
             COALESCE(d.amount-o.total,adj.delta,0) AS adjustment,
             row_number() OVER (PARTITION BY o.id ORDER BY c.charged_on DESC,i.id DESC) AS reverse_position,
             COALESCE(d.pay_due_on,c.charged_on) AS due_on,d.invoice_number,d.due
@@ -79,19 +79,35 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         LEFT JOIN LATERAL (SELECT sum(x.amount) AS amount FROM dental_open_allocations x
             WHERE x.lab_id=c.lab_id AND x.order_id=c.order_id AND x.item_id=c.item_id) tagged ON true
         WHERE o.lab_id=? AND o.clinic_id=? AND o.handover_mode IS NOT NULL $filter
-    ), items AS (
-        SELECT *,unassigned+CASE WHEN reverse_position=1 THEN GREATEST(adjustment,0) ELSE 0 END AS remaining
+    ), prices AS (
+        SELECT *,charged+CASE WHEN reverse_position=1 THEN GREATEST(adjustment,0) ELSE 0 END AS price
         FROM charges
+    ), items AS (
+        SELECT *,GREATEST(price-assigned,0) AS remaining,LEAST(price,assigned) AS covered FROM prices
     ), balances AS (
-        SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)+LEAST(adjustment,0)-COALESCE(p.paid,0)) AS balance,
-            COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY charged_on,item_id
-                ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0) AS later
+        SELECT i.*,COALESCE(i.due,sum(price-assigned) OVER (PARTITION BY order_id)+LEAST(adjustment,0)-COALESCE(p.paid,0)) AS balance,
+            sum(i.remaining) OVER (PARTITION BY order_id)+LEAST(adjustment,0) AS uncredited,
+            COALESCE(sum(i.remaining) OVER subsequent,0) AS later,
+            COALESCE(sum(i.covered) OVER subsequent,0) AS covered_later
         FROM items i LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments
             WHERE lab_id=? AND document_id IS NULL GROUP BY order_id) p USING(order_id)
+        WINDOW subsequent AS (PARTITION BY order_id ORDER BY charged_on,item_id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
     )
-    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,charged_on,charge_kind,due_on,invoice_number,adjustment,
-        LEAST(remaining,balance-later)::bigint AS outstanding
-    FROM balances b WHERE remaining>0 AND balance>later ORDER BY due_on,number,b.item_id",
+    SELECT b.*,
+        -- A credit note can lower the net price below the amount already assigned.
+        -- Reduce open items first, then cap the paid share. Do not invent a refund.
+        (GREATEST(0,covered+LEAST(0,uncredited+covered_later))
+            +LEAST(remaining,GREATEST(0,uncredited-later)))::bigint AS effective,
+        GREATEST(0,LEAST(remaining,balance-later))::bigint AS outstanding
+    FROM balances b";
+}
+
+function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
+    $balances=receiptItemBalancesSql($order!==null);
+    $args=[...$scope,...$scope];
+    if ($order) $args[]=$order;
+    $rows=query($db,"SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,charged_on,charge_kind,due_on,
+        invoice_number,adjustment,outstanding FROM ($balances) b WHERE outstanding>0 ORDER BY due_on,number,b.item_id",
         [...$args,$scope[0]])->fetchAll();
     if ($order) return $rows;
     $prior=query($db,"SELECT NULL AS order_id,l.legacy_number AS number,l.external_key AS clinic_reference,

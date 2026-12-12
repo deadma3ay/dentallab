@@ -150,7 +150,8 @@ try {
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
                 'reconciliation','reconciliation-pdf','reconciliation-csv','correction-pdf','payment-transfer-targets',
-                'clinic-advances','advance-moves','advance-options','receipt-targets','notifications'],true),
+                'clinic-advances','advance-moves','advance-options','receipt-targets','notifications',
+                'receivables','receivables-csv','charge-history'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET),$db);
             if ($action === 'trial-pdf') {
@@ -163,6 +164,7 @@ try {
             if ($action === 'supplier-invoice-inbox-pdf') downloadIncomingPurchaseInvoice($db,$user,$_GET);
             if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET,true));
             if ($action === 'reconciliation-csv') reconciliationCsv(reconciliation($db,$user,$_GET,true));
+            if ($action === 'receivables-csv') receivablesCsv(receivables($db,$user,$_GET,true));
             if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
@@ -195,7 +197,7 @@ try {
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund',
-                    'advance-receive','advance-allocate','advance-release','advance-refund','receipt-plan','receipt-confirm'],true),
+                    'advance-receive','advance-allocate','advance-release','advance-refund','receipt-plan','receipt-confirm','charge-followup'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
             if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);

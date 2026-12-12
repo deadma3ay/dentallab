@@ -4,6 +4,8 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM orders)<>3 OR (SELECT count(*) FROM clinics)<>1
         OR (SELECT count(*) FROM clinic_accrual_rules)<>1
         OR (SELECT count(*) FROM dental_charge_events)<>1
+        OR (SELECT count(*) FROM charge_followups)<>1
+        OR NOT EXISTS(SELECT 1 FROM charge_followups WHERE disputed AND expected_amount=250000 AND outstanding=450000)
         OR (SELECT count(*) FROM ready_handoff_items)<>1
         OR NOT EXISTS(SELECT 1 FROM dental_charge_events c JOIN order_handoff_items i USING(lab_id,order_id,item_id)
             JOIN order_handoffs h ON h.lab_id=i.lab_id AND h.order_id=i.order_id AND h.id=i.handoff_id

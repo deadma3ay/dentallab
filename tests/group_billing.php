@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // Synthetic multi-order invoice and all related movements are rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','parties','document-edit','operation-billing','notifications'] as $name)
+foreach (['core','parties','document-edit','operation-billing','notifications','support','production-pause'] as $name)
     require_once 'server/'.$name.'.php';
 foreach (['invoice-cancellation','invoice-corrections','reconciliation','payment-transfers'] as $name)
     require_once __DIR__.'/../server/'.$name.'.php';
@@ -19,7 +19,7 @@ $db=db();
 $db->beginTransaction();
 try {
     if (getenv('DENTAL_CHECK_SCHEMA')) $db->exec(file_get_contents(__DIR__.'/../server/schema.sql'));
-    $lab=query($db,"INSERT INTO labs(name) VALUES ('QA общий счёт') RETURNING id")->fetchColumn();
+    $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('QA общий счёт',true) RETURNING id")->fetchColumn();
     $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA клиника') RETURNING id",[$lab])->fetchColumn();
     $other=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'Другая клиника') RETURNING id",[$lab])->fetchColumn();
     $uid=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
@@ -94,18 +94,60 @@ try {
             [$lab,$clinic])->fetchAll(PDO::FETCH_COLUMN));
     };
     checkGroup($balances()===[1000,10000,10000,7500,8000],'preserve both types of prepayments');
+    $work=fn($params=[])=>readWorkspace($db,$u,'receivables',$params+['clinic'=>$clinic,'from'=>'2026-02-01','to'=>'2026-02-28']);
+    $secondDoctor=$work(['doctor'=>$d2]);
+    checkGroup($secondDoctor['count']===2&&$secondDoctor['settled']===0&&$secondDoctor['outstanding']===10000
+        &&$secondDoctor['rows'][0]['invoice_id']===$id&&$secondDoctor['rows'][0]['pay_due_on']==='2027-01-02','filter after group shares');
+    $follow=['clinic'=>$clinic,'order'=>$ids[1],'item_id'=>$secondDoctor['rows'][0]['item_id']];
+    $history=fn()=>chargeHistory($db,$u,$follow);
+    $plan=$follow+['version'=>$history()['version'],'expectation'=>'promised','expected_amount'=>'50',
+        'expected_on'=>$day,'disputed'=>true,'note'=>'Ожидаем подтверждение'];
+    rejectGroup(fn()=>chargeFollowup($db,$doctor,$plan),403);
+    rejectGroup(fn()=>chargeFollowup($db,$u,['clinic'=>$other]+$plan),404);
+    rejectGroup(fn()=>chargeFollowup($db,$u,['expected_amount'=>'50.01']+$plan),422);
+    $untouched=$report();
+    applyChange($db,['role'=>'accountant']+$u,'charge-followup',$plan);
+    rejectGroup(fn()=>chargeFollowup($db,$u,$plan));
+    checkGroup($work(['state'=>'disputed'])['promised']===5000&&$report()===$untouched,'promise is not cash');
+    $next=['version'=>$history()['version'],'expectation'=>'transit','disputed'=>false,'note'=>'Уточнено']+$plan;
+    chargeFollowup($db,$u,$next);
+    $frozen=['version'=>$history()['version']]+$next;
+    checkGroup($work(['state'=>'transit'])['transit']===5000&&count($history()['history'])===2,'annotated history');
     journalPayment($db,$u,['id'=>$ids[2],'received_on'=>$day,'amount'=>'10','reference'=>'after issue']);
     addPayment($db,$u,['id'=>$id,'amount'=>'40','reference'=>'untagged']);
     checkGroup($balances()===[0,7000,9000,7500,8000],'assigned and unassigned cash');
+    rejectGroup(fn()=>chargeFollowup($db,$u,$frozen));
+    checkGroup($work(['state'=>'review'])['count']===1&&$work()['transit']===0&&$work(['doctor'=>$d2])['settled']===3000,
+        'partial settlement supersedes old promise');
+    chargeFollowup($db,$u,$follow+['version'=>$history()['version'],'expectation'=>'none','disputed'=>false,'note'=>'Получена часть суммы']);
     $changes=['id'=>$id,'order_id'=>$ids[2],'direction'=>'increase','amount'=>'5','reason'=>'QA'];
+    $db->exec('SAVEPOINT discount_test');
+    $discount=['order_id'=>$ids[4],'direction'=>'decrease','amount'=>'95']+$changes;
+    rejectGroup(fn()=>issueInvoiceCorrection($db,$u,$discount));
+    checkGroup($balances()===[0,7000,9000,7500,8000],'discount cannot move tagged money to a different doctor');
+    $assigned=query($db,'SELECT id FROM dental_open_allocations WHERE lab_id=? AND advance_id=? AND order_id=?',
+        [$lab,$credit['id'],$ids[4]])->fetchColumn();
+    reverseReceipt($db,$u,['clinic'=>$clinic,'advance'=>$credit['id'],'allocation'=>$assigned,'reason'=>'QA'],'allocation-reverse');
+    issueInvoiceCorrection($db,$u,$discount);
+    $discounted=array_filter($work()['rows'],fn($line)=>$line['order_id']===$ids[4]);
+    checkGroup(array_sum(array_column($discounted,'effective'))===500&&array_sum(array_column($discounted,'settled'))===0
+        &&$work()['effective']===40500&&$work()['settled']===16500&&$work()['outstanding']===24000
+        &&(int)$report()['closing']===22000&&$work(['doctor'=>$d2])['outstanding']===7000,
+        'negative correction after release retains free credit, other doctor and clinic cash');
+    $db->exec('ROLLBACK TO SAVEPOINT discount_test');
     issueInvoiceCorrection($db,$u,$changes);
     checkGroup($balances()===[0,7000,9500,7500,8000],'specific correction');
     $due=fn()=>array_sum(array_column(unpaidReceiptItems($db,[$lab,$clinic]),'outstanding'));
     checkGroup($due()===32000&&$due()===(int)$report()['closing']&&$due()===array_sum($balances()),'item, order, clinic agree');
     $free=['clinic'=>$clinic,'reference'=>'prepaid','amount'=>'320'];
     $adv=receiveClinicAdvance($db,$u,$free)['id'];
+    $firstDoctor=$work(['doctor'=>$d1]);
+    checkGroup($firstDoctor['correction']===500&&$firstDoctor['effective']===40500&&$firstDoctor['outstanding']===25000
+        &&$work(['doctor'=>$d2])['outstanding']===7000&&$work()['outstanding']===32000&&(int)$report()['closing']===0,
+        'unallocated clinic cash is not credited to either doctor');
     moveClinicAdvance($db,$u,'advance-allocate',['advance'=>$adv,'invoice'=>$id,'amount'=>'320']);
     checkGroup($due()===0&&array_sum($balances())===0&&(int)$report()['closing']===0,'settled');
+    checkGroup($work(['state'=>'paid'])['count']===10&&$work()['settled']===50500,'fully paid once assigned');
     checkGroup($paper($id)['snapshot']['paid_before_issue']===13500,'immutable snapshot');
     $cancelPlan=fn($invoice)=>invoiceCancellationPreview($db,$u,['id'=>$invoice]);
     $command=fn($invoice)=>['id'=>$invoice,'reason'=>'QA ошибочный счёт','version'=>$cancelPlan($invoice)['version']];
@@ -130,6 +172,8 @@ try {
     checkGroup($cashBefore['closing']===$now['closing']&&$cashBefore['paid']===$now['paid']&&$cashBefore['charged']===$now['charged'],
         'no extra credit, revenue or debt');
     checkGroup($itemsBefore==array_column(unpaidReceiptItems($db,[$lab,$clinic]),'outstanding','item_id'),'preserved per item');
+    checkGroup($work(['state'=>'unbilled'])['count']===10&&$work()['outstanding']===32000&&$work()['effective']===50500,
+        'cancelled bill released with original current balances');
     checkGroup((int)clinicAdvances($db,$u,['clinic'=>$clinic])['available']===32000,'unchanged free credit');
     rejectGroup(fn()=>addPayment($db,$u,['id'=>$id,'amount'=>'1','reference'=>'void']),404);
     rejectGroup(fn()=>issueInvoiceCorrection($db,$u,$changes),404);
@@ -179,6 +223,7 @@ try {
     query($db,"UPDATE document_pdf_files SET contents=decode('0000','hex') WHERE lab_id=? AND document_id=? AND revision=1",[$lab,$jobId]);
     rejectGroup(fn()=>issuedPdfBytes($db,$archived),500);
     echo "PDF OK. Invoice and work order bytes, version history and integrity check.\n";
+    echo "Receivables OK. Two doctors, shared invoice, unassigned advance, dispute, expected payment, partial cash, cancellation.\n";
     echo "Cancellation OK. Stale previews rejected, five works released, mixed credits, repeated issue, history, correction and actual refund.\n";
     echo "Group OK. 5 orders, 10 charges, two doctors, prepayments, both acts, permissions, correction, advance, no second debt.\n";
 } finally {

@@ -7,6 +7,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_work_transfers)<>2
         OR (SELECT count(*) FROM pilot_observations)<>3
         OR (SELECT count(*) FROM clinic_accrual_rules)<>2 OR (SELECT count(*) FROM ready_handoff_items)<>2
+        OR (SELECT count(*) FROM charge_followups WHERE disputed AND expected_amount=250000)<>2
         OR (SELECT count(*) FROM dental_charge_events WHERE charged_on='2025-01-31' AND kind='readiness')<>2
         OR (SELECT count(*) FROM trial_stock_imports)<>2
         OR (SELECT count(*) FROM clinic_openings)<>2 OR (SELECT count(*) FROM clinic_opening_lines)<>4
@@ -48,6 +49,7 @@ SELECT jsonb_build_object(
     'orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t),
     'rules',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id) FROM clinic_accrual_rules t),
     'charges',(SELECT jsonb_agg(to_jsonb(t) ORDER BY item_id) FROM order_charges t),
+    'followups',(SELECT jsonb_agg(to_jsonb(t) ORDER BY item_id,revision) FROM charge_followups t),
     'deliveries',(SELECT jsonb_agg(to_jsonb(t) ORDER BY item_id) FROM ready_handoff_items t),
     'trial_import_batches',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,number) FROM trial_import_batches t),
     'trial_archive_orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,batch_number,external_key) FROM trial_archive_orders t),
