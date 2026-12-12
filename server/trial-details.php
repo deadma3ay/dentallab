@@ -153,17 +153,32 @@ function trialValidateDetails(array $records,callable $fail,callable $unique): a
             case 'package': $audit['places']++; break;
         }
     }
+    $money=static fn(int $amount)=>number_format($amount/100,2,',',' ').' ₽';
     foreach ($byType['order']??[] as $key=>$line) {
         $order=$records[$line];
         $audit['orders']++;
-        if (($itemTotals[$key]??null)!==$order['price']||($byOrder[$key]??0)!==$order['quantity'])
-            $fail($line,'Сумма или количество изделий не совпадает с нарядом.');
+        if (!isset($itemTotals[$key])) $fail($line,'В файле нет изделий этого наряда.');
+        else {
+            if ($itemTotals[$key]!==$order['price'])
+                $fail($line,'По изделиям '.$money($itemTotals[$key]).', в наряде '.$money($order['price']).
+                    '. Разница '.$money(abs($itemTotals[$key]-$order['price'])).'.');
+            if ($byOrder[$key]!==$order['quantity'])
+                $fail($line,'Количество по изделиям '.$byOrder[$key].', в наряде '.$order['quantity'].'.');
+        }
         if (!$order['closed']&&!isset($operations[$key])) $fail($line,'Нет плана операций незакрытого наряда.');
-        if (($transfers[$key]['sum']??0)!==$order['charged']||($transfers[$key]['day']??'')!==$order['delivered'])
-            $fail($line,'Сумма или дата последней передачи не совпадает с нарядом.');
+        $sum=$transfers[$key]['sum']??0;
+        if ($sum!==$order['charged']) $fail($line,'По передачам '.$money($sum).', начислено '.$money($order['charged']).
+            '. Разница '.$money(abs($sum-$order['charged'])).'.');
+        if (($transfers[$key]['day']??'')!==$order['delivered'])
+            $fail($line,'Дата последней передачи не совпадает с нарядом.');
     }
-    foreach ($byType['statement']??[] as $key=>$line)
-        if (($statementTotals[$key]??null)!==$records[$line]['amount']) $fail($line,'Итог ведомости не совпал с суммой выполненных операций.');
+    foreach ($byType['statement']??[] as $key=>$line) {
+        $sum=$statementTotals[$key]??null;
+        $declared=$records[$line]['amount'];
+        if ($sum===null) $fail($line,'У ведомости нет выполненных операций в этом файле.');
+        elseif ($sum!==$declared) $fail($line,'Итог ведомости не совпал. В ведомости '.$money($declared).
+            ', по операциям '.$money($sum).'. Разница '.$money(abs($sum-$declared)).'.');
+    }
     $audit['workers']=array_values($workers);
     return $audit;
 }

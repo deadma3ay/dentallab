@@ -56,7 +56,9 @@ with tempfile.TemporaryDirectory(prefix="archive-check-",ignore_cleanup_errors=T
     audit=p.get_by_role("region",name="Сверка выработки")
     expect(audit).to_contain_text("Открытых операций 1")
     expect(audit).to_contain_text("Техник Б")
-    audit.screenshot(path=str(folder/"Dental-history-earnings.png"))
+    audit.evaluate("node=>node.scrollIntoView({block:'center',behavior:'instant'})")
+    p.evaluate("()=>document.fonts.ready")
+    audit.screenshot(path=str(folder/"Dental-history-earnings.png"),animations="disabled")
     button(p,"Сохранить пробную копию").click()
     expect(button(p,"Откатить копию")).to_be_visible()
     batch=history()[0]["number"]

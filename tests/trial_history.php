@@ -59,6 +59,9 @@ try {
         ensureArchive(!$failed['can_save']&&$failed['counts']['review']>0,$key.' '.json_encode($patch));
     }
     $save=$cmd+['version'=>$plan['version']];
+    $cents=$run('preview',$change('S-A',['amount'=>'849.99']));
+    $why=implode(' ',array_column($cents['rows'],'reason'));
+    ensureArchive(str_contains($why,'849,99 ₽')&&str_contains($why,'850,00 ₽')&&str_contains($why,'0,01 ₽'),'exact discrepancy');
     ensureArchive($run('confirm',$save)['number']===1,'first snapshot');
     $repeat=$run('preview',$xlsx);
     ensureArchive($repeat['counts']['skip']===19&&!$repeat['can_save']&&!$repeat['counts']['create'],'repeat');

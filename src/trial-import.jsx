@@ -32,10 +32,11 @@ function Sample({ format, onError, detail=false }) {
   return <Button variant="outline" type="button" onClick={download}><Download />{detail?'Расширенный':'Шаблон'} {format.toUpperCase()}</Button>
 }
 
-function Audit({ audit }) {
-  return <section aria-label="Сверка выработки" className="rounded-lg border text-sm">
+function Audit({ audit,saved }) {
+  const heading=saved?'Выработка в сохранённой копии':'Сверка выработки'
+  return <section aria-label={heading} className="rounded-lg border text-sm">
     <div className="space-y-1 px-4 py-3">
-      <h3 className="font-semibold">Сверка выработки · {rub(audit.work)}</h3>
+      <h3 className="font-semibold">{heading} · {rub(audit.work)}</h3>
       <p className="text-muted-foreground">Нарядов {audit.orders} · Открытых операций {audit.open} · Документов {audit.documents} · Мест {audit.places}</p>
     </div>
     <Table><TableHeader><TableRow><TableHead>Техник</TableHead><TableHead>Открыто</TableHead>
@@ -143,7 +144,7 @@ function Report({ plan,meta,links,onLink,disabled,csrf }) {
       {plan.counts.review===0&&<div className="text-sm">Сальдо на {date(plan.as_of)} · <strong>{rub(plan.balance)}</strong></div>}
     </div>
     {plan.counts.review>0&&<Problem>Есть расхождения. Исправьте строки в исходном файле и повторите проверку.</Problem>}
-    {plan.audit&&plan.counts.review===0&&<Audit audit={plan.audit} />}
+    {plan.audit&&plan.counts.review===0&&<Audit audit={plan.audit} saved={!onLink} />}
     {onLink&&plan.counts.skip===plan.rows.length&&<p role="status">Новых записей нет. Все строки совпали с пакетом № {plan.number}.</p>}
     <div className="overflow-hidden rounded-lg border">
       <Table className="trial-rows" aria-label="Строки импорта"><TableHeader><TableRow>
