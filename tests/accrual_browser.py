@@ -111,7 +111,32 @@ with tempfile.TemporaryDirectory(prefix="charge-check-",ignore_cleanup_errors=Tr
         expect(preview).to_contain_text("Изготовить коронку · "+tooth)
     expect(p.get_by_text("Выпустить акт",exact=True)).to_have_count(0)
     expect(p.get_by_text("Акты оформляются по фактическим выдачам в журнале.")).to_be_visible()
+    def check_lines(root):
+        table=root.locator('table[aria-label="Строки документа"]')
+        expect(table).to_be_visible()
+        p.evaluate("document.fonts.ready")
+        assert table.evaluate("""t=>t.parentElement.scrollWidth <= t.parentElement.clientWidth+1 &&
+            [...t.querySelectorAll('td')].every(c=>c.scrollWidth <= c.clientWidth+1)""")
+        if p.viewport_size["width"]>=1440:
+            assert table.evaluate("""t=>[...t.querySelectorAll('th')].every(h=>{
+                const r=document.createRange()
+                r.selectNodeContents(h)
+                return r.getClientRects().length===1
+            })""")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_lines(preview)
     p.screenshot(path=folder/"Dental-accrual-invoice.png")
+    p.set_viewport_size(dict(width=390,height=844))
+    button(p,"Предпросмотр").click()
+    proof=p.get_by_role("dialog")
+    proof.get_by_role("tab",name="Счёт",exact=True).click()
+    check_lines(proof)
+    proof.locator('table[aria-label="Строки документа"]').scroll_into_view_if_needed()
+    p.screenshot(path=folder/"Dental-accrual-phone-preview.png")
+    button(proof,"Вернуться к форме").click()
+    expect(proof).to_have_count(0)
+    p.set_viewport_size(dict(width=1700,height=1060))
+    check_lines(preview)
     button(preview,"Выпустить документ").click()
     p.wait_for_url(re.compile(r".*#/documents/[a-f0-9-]{36}.*"))
     billed=get("journal",id=order)

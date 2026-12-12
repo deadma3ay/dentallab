@@ -95,6 +95,28 @@
 .document-editor-layout { display: grid; align-items: start; gap: 20px; }
 .document-preview-panel { min-width: 0; position: sticky; top: 16px; }
 .document-preview-scroll { max-height: 65svh; overflow: auto; padding: 8px; border-radius: 8px; background: var(--muted); }
+.document-lines :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+@media screen {
+  .print-document [data-slot="table-container"] { container-type: inline-size; }
+  @container (max-width: 580px) {
+    .document-lines tr > :is(th,td)[data-slot] { padding-inline: 6px; }
+    .document-lines th { white-space: nowrap; }
+    .document-lines th:first-child { width: 32%; }
+    .document-lines th:last-child { width: 23%; }
+  }
+  @container (max-width: 395px) {
+    .document-lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .document-lines, .document-lines tbody { display: block; }
+    .document-lines tbody tr { display: grid; gap: 5px; padding-block: 12px; }
+    .document-lines tbody td[data-slot] { padding: 0; }
+    .document-lines td:first-child { font-weight: 600; }
+    .document-lines td:not(:first-child) { display: flex; justify-content: space-between; gap: 8px; text-align: right; }
+    .document-lines td::before { color: var(--muted-foreground); }
+    .document-lines td:nth-child(2)::before { content: "Количество"; }
+    .document-lines td:nth-child(3)::before { content: "Тариф"; }
+    .document-lines td:nth-child(4)::before { content: "Сумма"; }
+  }
+}
 @media (min-width: 1440px) {
   .document-editor-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }

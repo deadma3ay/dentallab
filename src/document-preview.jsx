@@ -37,7 +37,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         <PartySummary heading="Заказчик" party={client} />
       </div>
       {snapshot.conditions&&<p className="whitespace-pre-line text-sm"><strong>Условия поставки</strong><br />{snapshot.conditions}</p>}
-      <Table aria-label="Строки документа">
+      <Table className="document-lines" aria-label="Строки документа">
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
         <TableBody>
           {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}
