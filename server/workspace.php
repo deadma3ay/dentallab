@@ -98,7 +98,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['messages'] = decodeChatPhotos(query($db,'SELECT m.id,m.body,m.created_at,u.name AS author,'.chatPhotoSql(false).' FROM messages m
             JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll());
-        $order['operations'] = query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations
+        $operationId=$user['role']==='owner'?'id::text,':'';
+        $order['operations'] = query($db,'SELECT '.$operationId.'name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
         if ($order['production_paused_at']) $order['next']=array_values(array_intersect($order['next'],['canceled']));
@@ -160,6 +161,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             unset($item);
         }
         if ($user['role']==='owner') {
+            $order['operation_time_history']=readOperationTimeCorrections($db,$scope);
             $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
                 FROM order_price_events p JOIN order_items i ON i.id=p.item_id JOIN users u ON u.id=p.author_id
                 WHERE p.lab_id=? AND p.order_id=? ORDER BY p.id DESC LIMIT 100',$scope)->fetchAll();
@@ -444,6 +446,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
+    if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);
     if (in_array($action,['order-cost-add','order-cost-void'],true)) return writeOrderCost($db,$user,$action,$data);
     if (in_array($action, ['material','stock-receipt','stock-reserve','stock-release','stock-expiry-policy','purchase-order','purchase-receive'], true)) {
         return stockWrite($db,$user,$action,$data);

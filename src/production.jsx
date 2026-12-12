@@ -192,7 +192,7 @@ export function Technicians({ csrf }) {
   </>
 }
 
-export function OrderProduction({ order, csrf, refresh }) {
+export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
   const mutation=useMutation(csrf)
   const staff=useQuery('technicians')
   function send(action, data={}) { mutation.send(action,{order_id:order.id,...data},refresh) }
@@ -219,7 +219,16 @@ export function OrderProduction({ order, csrf, refresh }) {
       <p className="text-sm text-muted-foreground">Производство откроется после завершения забора и передачи слепка в лабораторию.</p>}
     {order.tasks.map(task=>{
       return <article key={task.id} className="space-y-3 rounded-lg border p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>{task.name} · {task.item_name}</strong><span className="text-sm">{taskState(task)}</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong>{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</strong>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm">{taskState(task)}</span>
+            {task.finished_at&&<Button size="sm" type="button" variant="outline"
+              onClick={()=>onCorrectTime({task_id:task.id,minutes:task.actual_minutes,
+                name:[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')})}>
+              Исправить время</Button>}
+          </div>
+        </div>
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {task.material&&(' · '+task.material+' ('+task.material_sku+') · '+(task.finished_at?'списано '+qty(task.actual_quantity):'резерв '+qty(task.reserved_quantity)+' из '+qty(task.required_quantity))+' '+task.unit)}

@@ -117,7 +117,8 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
         $scope[]=$user['id'];
     }
     $elapsed=ACTIVE_PRODUCTION_SECONDS;
-    $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,o.number,o.status AS order_status,o.due_on,o.priority,
+    $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,
+        o.number,o.status AS order_status,o.due_on,o.priority,
         o.production_paused_at IS NOT NULL AS order_paused,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN floor($elapsed)::bigint END AS elapsed_seconds,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
@@ -272,8 +273,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
     query($db,'UPDATE production_tasks SET finished_at=now(),actual_minutes=?,actual_quantity=?,reserved_quantity=0 WHERE lab_id=? AND id=?',
         [$minutes,$actual,$lab,$taskId]);
-    query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount)
-        VALUES (?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount]);
+    query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount,production_task_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount,$taskId]);
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$id]);
     if ($task['material_id']) {
         if ($actual>0) stockMovement($db,$user,$task['material_id'],$id,'consume',$actual,$task['name']);

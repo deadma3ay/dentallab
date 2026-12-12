@@ -4,6 +4,7 @@ ini_set('display_errors','0');
 require __DIR__ . '/core.php';
 require __DIR__ . '/photos.php';
 require __DIR__ . '/operation-billing.php';
+require __DIR__ . '/operation-corrections.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/logistics.php';
 require __DIR__ . '/position-delivery.php';

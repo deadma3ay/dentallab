@@ -44,6 +44,7 @@ export function Order({ id, params, user, csrf }) {
   const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPause, setShowPause] = useState(false)
+  const [timeEdit, setTimeEdit] = useState(null)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
@@ -53,6 +54,10 @@ export function Order({ id, params, user, csrf }) {
     await after?.(response)
     if (action !== 'issue') result.refresh()
   })
+  function correctTime(work) {
+    update.setError('')
+    setTimeEdit(work)
+  }
 
   return <Result state={result}>{order => <>
     <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
@@ -118,7 +123,7 @@ export function Order({ id, params, user, csrf }) {
       <TabsContent value="work">
         {isOwner&&order.warranty&&!order.has_cad_files&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
           <WarrantySourceForm order={order} csrf={csrf} onSave={result.refresh} />}
-        {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} />}
+        {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} onCorrectTime={correctTime} />}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <h2 className="font-[650]">Операции</h2>
           {isOwner && !order.planned_production && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
@@ -133,11 +138,16 @@ export function Order({ id, params, user, csrf }) {
           </div>}
         </div>
         {order.operations.length ? <Table aria-label="Операции">
-          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">К начислению</TableHead></TableRow></TableHeader>
-          <TableBody>{order.operations.map((work,index) => <TableRow key={index}>
+          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">К начислению</TableHead>
+            {isOwner&&!order.planned_production&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
+          <TableBody>{order.operations.map((work,index) => <TableRow key={work.id??index}>
             <TableCell>{work.name}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
             <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
             <TableCell className="text-right">{work.included ? 'Включено' : rub(operationAmount(work))}</TableCell>
+            {isOwner&&!order.planned_production&&<TableCell className="text-right">
+              <Button size="sm" type="button" variant="outline"
+                onClick={()=>correctTime({operation_id:work.id,minutes:work.minutes,name:work.name})}>Исправить время</Button>
+            </TableCell>}
           </TableRow>)}</TableBody>
         </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
       </TabsContent>
@@ -184,6 +194,19 @@ export function Order({ id, params, user, csrf }) {
             </TableRow>)}</TableBody>
           </Table>
         </section>}
+        {Boolean(order.operation_time_history?.length)&&<section className="border-t" aria-label="Исправления времени операций">
+          <h2 className="px-5 py-3 font-semibold">Исправления времени операций</h2>
+          <Table><TableHeader><TableRow><TableHead>Операция и причина</TableHead><TableHead>Время</TableHead>
+            <TableHead>Начисление</TableHead><TableHead>Автор и дата</TableHead></TableRow></TableHeader>
+            <TableBody>{order.operation_time_history.map(event=><TableRow key={event.id}>
+              <TableCell className="whitespace-normal">{[event.name,event.item_name,event.teeth].filter(Boolean).join(' · ')}
+                <small className="block text-muted-foreground">{event.reason}</small></TableCell>
+              <TableCell>{event.previous_minutes} → {event.new_minutes} мин.</TableCell>
+              <TableCell>{rub(event.previous_amount)} → {rub(event.new_amount)}</TableCell>
+              <TableCell>{event.author} · {date(event.created_at,true)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </section>}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
           <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
@@ -202,6 +225,22 @@ export function Order({ id, params, user, csrf }) {
           <Button variant="destructive" disabled={update.pending} onClick={() => save('status',{status:'canceled'},()=>setShowCancel(false))}>Отменить заказ</Button></DialogFooter>
         <Problem>{update.error}</Problem>
       </DialogContent>
+    </Dialog>
+    <Dialog open={Boolean(timeEdit)} onOpenChange={open=>{if(!open)setTimeEdit(null)}}>
+      {timeEdit&&<DialogContent>
+        <DialogHeader><DialogTitle>Исправить фактическое время</DialogTitle><DialogDescription>{timeEdit.name}</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          save('operation-time-correct',{task_id:timeEdit.task_id,operation_id:timeEdit.operation_id,
+            previous_minutes:timeEdit.minutes,...fields(event.currentTarget)},()=>setTimeEdit(null))
+        }}>
+          {order.invoice_id&&<p className="text-sm text-muted-foreground">Сумма выпущенного счёта сохранится.</p>}
+          <Field label="Фактическое время, мин." name="minutes" type="number" min={1} max={1440} required defaultValue={timeEdit.minutes} />
+          <Field label="Причина изменения времени" name="reason" maxLength={300} required />
+          <Problem>{update.error}</Problem>
+          <DialogFooter><Button type="submit" disabled={update.pending}>Сохранить исправление</Button></DialogFooter>
+        </form>
+      </DialogContent>}
     </Dialog>
     <Dialog open={showPause} onOpenChange={setShowPause}>
       <DialogContent>

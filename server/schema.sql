@@ -620,6 +620,31 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAU
     CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
+CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab_id,order_id,id);
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS production_task_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS operations_production_task ON operations(production_task_id) WHERE production_task_id IS NOT NULL;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='operations'::regclass AND conname='operations_production_task_scope') THEN
+        ALTER TABLE operations ADD CONSTRAINT operations_production_task_scope
+            FOREIGN KEY (lab_id,order_id,production_task_id) REFERENCES production_tasks(lab_id,order_id,id);
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS operations_order_scope ON operations(lab_id,order_id,id);
+CREATE TABLE IF NOT EXISTS operation_time_corrections (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    operation_id bigint NOT NULL,
+    previous_minutes integer NOT NULL CHECK (previous_minutes BETWEEN 1 AND 1440),
+    new_minutes integer NOT NULL CHECK (new_minutes BETWEEN 1 AND 1440),
+    previous_amount bigint NOT NULL CHECK (previous_amount>=0),
+    new_amount bigint NOT NULL CHECK (new_amount>=0),
+    reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,order_id,operation_id) REFERENCES operations(lab_id,order_id,id)
+);
+CREATE INDEX IF NOT EXISTS operation_time_corrections_order ON operation_time_corrections(lab_id,order_id,id DESC);
 CREATE INDEX IF NOT EXISTS production_tasks_technician ON production_tasks(lab_id,technician_id);
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS billing_mode text NOT NULL DEFAULT 'manual'
     CHECK (billing_mode IN ('manual','per_order','monthly'));
