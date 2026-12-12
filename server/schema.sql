@@ -342,6 +342,9 @@ CREATE TABLE IF NOT EXISTS purchase_batches (
     FOREIGN KEY (lab_id, supplier_id) REFERENCES suppliers(lab_id, id)
 );
 ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS party_snapshot jsonb;
+ALTER TABLE purchase_batches DROP CONSTRAINT IF EXISTS purchase_batches_status_check;
+ALTER TABLE purchase_batches ADD CONSTRAINT purchase_batches_status_check
+    CHECK (status IN ('prepared','sent','invoiced','paid','partial','received','canceled','short_closed'));
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS block_expired boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS stock_movement_scope ON stock_movements(lab_id,material_id,id);
 CREATE TABLE IF NOT EXISTS stock_lots (
@@ -432,6 +435,20 @@ CREATE TABLE IF NOT EXISTS purchase_receipts (
     note text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id)
+);
+CREATE TABLE IF NOT EXISTS purchase_short_settlements (
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    method text NOT NULL CHECK (method IN ('refund','credit','no_compensation')),
+    amount bigint NOT NULL CHECK (amount BETWEEN 0 AND 10000000000),
+    settled_on date NOT NULL,
+    reference text NOT NULL,
+    note text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id, batch_id),
+    FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id),
+    CHECK ((method='no_compensation')=(amount=0))
 );
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS issued_on date;
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;

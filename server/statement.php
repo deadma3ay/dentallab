@@ -113,6 +113,11 @@ function purchasePdf(array $batch,array $lines): never {
         }
         $parties.='</td>';
     }
+    $status=match($batch['status']) {
+        'canceled'=>'<p><strong>Закупка отменена</strong></p>',
+        'short_closed'=>'<p><strong>Закупка закрыта с недопоставкой</strong></p>',
+        default=>'<p>Просим выставить счёт и сообщить срок поставки.</p>',
+    };
     $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>' . $escape($title) . '</title><style>
         @page { margin: 40pt; }
         body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }
@@ -125,8 +130,7 @@ function purchasePdf(array $batch,array $lines): never {
         .lines td { border-bottom: 1px solid #dce4f0; }
         .lines th:nth-child(n+4), .lines td:nth-child(n+4), .total { text-align: right; }
         .total { font-weight: bold; margin-top: 14pt; }
-        </style><body><h1>' . $escape($title) . '</h1>' .
-        ($batch['status']==='canceled'?'<p><strong>Закупка отменена</strong></p>':'<p>Просим выставить счёт и сообщить срок поставки.</p>') .
+        </style><body><h1>' . $escape($title) . '</h1>' . $status .
         '<table class="parties"><tbody><tr>' . $parties . '</tr></tbody></table>
         <table class="lines"><thead><tr><th style="width:5%">№</th><th style="width:29%">Материал</th><th style="width:20%">Артикул</th>
         <th style="width:15%">Кол-во</th><th style="width:16%">Цена, руб.</th><th style="width:15%">Сумма, руб.</th>

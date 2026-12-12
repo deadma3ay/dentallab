@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
@@ -12,7 +13,8 @@ import { StockLotFields } from './stock-lot-fields'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
-  received:'Приёмка завершена',canceled:'Отменён'}
+  received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
+const settlementMethods={refund:'Возврат денег',credit:'Зачёт поставщиком',no_compensation:'Без компенсации'}
 const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Ошибка отправки'}
 const mailIssue=state=>state==='sending'?'Результат отправки неизвестен':mailStates[state]
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
@@ -172,7 +174,8 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{rub(batch.amount)}</strong>}</div>
         <Table className="min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
-            <TableHead>Заказано</TableHead><TableHead>Принято</TableHead><TableHead>Осталось</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
+            <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>
+            <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
           <TableBody>{batch.items.map(row=><TableRow key={row.id}>
             <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
             <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}</TableCell>
@@ -269,6 +272,17 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             {copied==='discrepancy'?'Скопировано':'Скопировать письмо'}</Button>
         </CardContent>
       </Card>}
+      {role==='owner'&&batch.status==='partial'&&<CloseShortage batch={batch} csrf={csrf} refresh={result.refresh} />}
+      {batch.settlement&&<Card className="shadow-none">
+        <CardHeader><CardTitle>Итог сверки</CardTitle></CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <p>{settlementMethods[batch.settlement.method]}{Number(batch.settlement.amount)>0?' · '+rub(batch.settlement.amount):''}
+            {' · '}{date(batch.settlement.settled_on)}</p>
+          <p>{batch.settlement.reference}</p>
+          {batch.settlement.note&&<p className="whitespace-pre-wrap">{batch.settlement.note}</p>}
+          <p className="text-muted-foreground">{batch.settlement.author} · {date(batch.settlement.created_at,true)}</p>
+        </CardContent>
+      </Card>}
       {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
         <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
           <p className="font-medium">{date(receipt.created_at,true)}</p>
@@ -279,4 +293,45 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         </div>)}</CardContent></Card>}
     </div>
   </>}</Result>
+}
+
+function CloseShortage({ batch,csrf,refresh }) {
+  const [open,setOpen]=useState(false)
+  const [method,setMethod]=useState('')
+  const mutation=useMutation(csrf)
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+  return <div className="flex justify-end"><Dialog open={open} onOpenChange={value=>{
+    setOpen(value)
+    if (!value) {
+      setMethod('')
+      mutation.setError('')
+    }
+  }}>
+    <DialogTrigger asChild><Button variant="outline">Закрыть недопоставку</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Закрытие недопоставки</DialogTitle>
+        <DialogDescription>Укажите согласованный с поставщиком результат. Dental перестанет ждать остаток по этому листу.</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('purchase-short-close',{id:batch.id,...fields(event.currentTarget)},()=>{
+          setOpen(false)
+          refresh()
+        })
+      }}>
+        <Choice label="Результат сверки" name="method" options={Object.entries(settlementMethods)}
+          value={method} onValueChange={setMethod} required />
+        {method&&method!=='no_compensation'&&<Field label="Сумма, ₽" name="amount" inputMode="decimal" required />}
+        <Field label="Дата сверки" name="settled_on" type="date" defaultValue={today} min={batch.paid_on} max={today} required />
+        <Field label="Основание" name="reference" placeholder="Например, номер письма или подтверждения возврата" maxLength={150} required />
+        <Field label="Комментарий" name="note" maxLength={500} />
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter>
+          <DialogClose asChild><Button variant="outline">Отмена</Button></DialogClose>
+          <Button type="submit" disabled={mutation.pending}>Зафиксировать и закрыть</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog></div>
 }

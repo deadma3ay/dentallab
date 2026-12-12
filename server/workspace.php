@@ -416,7 +416,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
-        'purchase-mail-reconcile','purchase-sent','supplier-invoice','purchase-paid','purchase-check','purchase-cancel'],true)) return procurementWrite($db,$user,$action,$data);
+        'purchase-mail-reconcile','purchase-sent','supplier-invoice','purchase-paid','purchase-check','purchase-cancel',
+        'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
     if ($action === 'clinic') {
         return saveParty($db,$user,'clinic',$data);
     }

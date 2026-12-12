@@ -15,7 +15,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     if ($action==='purchase-workspace') {
         $batches=$receiving
             ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches
-                WHERE lab_id=? AND status IN ('paid','partial','received') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
+                WHERE lab_id=? AND status IN ('paid','partial','received','short_closed') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
             : query($db,'SELECT b.*,pm.state AS mail_state FROM purchase_batches b
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100',[$lab])->fetchAll();
@@ -37,14 +37,16 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         ];
     }
     $batch=procurementBatch($db,$lab,id($params['id']??null));
-    if ($receiving) requireValue(in_array($batch['status'],['paid','partial','received'],true),'Поставка ещё не передана на приёмку.',404);
+    if ($receiving) requireValue(in_array($batch['status'],['paid','partial','received','short_closed'],true),
+        'Поставка ещё не передана на приёмку.',404);
     $batch['items']=purchaseLines($db,$lab,$batch['id']);
     $batch['waiting_orders']=query($db,"SELECT o.id,o.number,o.title,m.id AS material_id,m.name,m.unit,
         sum(t.required_quantity-t.reserved_quantity) AS missing
         FROM purchase_orders p JOIN production_tasks t ON t.lab_id=p.lab_id AND t.material_id=p.material_id
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
-        WHERE p.lab_id=? AND p.batch_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
+        WHERE p.lab_id=? AND p.batch_id=? AND p.status='ordered' AND p.received<p.quantity
+            AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','production','quality')
         GROUP BY o.id,m.id ORDER BY o.number,m.name",[$lab,$batch['id']])->fetchAll();
     $batch['receipts']=query($db,'SELECT id,lines,note,created_at FROM purchase_receipts
@@ -56,6 +58,11 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         }
     }
     if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts']));
+    if ($batch['status']==='short_closed') {
+        $batch['settlement']=query($db,'SELECT s.method,s.amount,s.settled_on,s.reference,s.note,s.created_at,u.name AS author
+            FROM purchase_short_settlements s JOIN users u ON u.lab_id=s.lab_id AND u.id=s.author_id
+            WHERE s.lab_id=? AND s.batch_id=?',[$lab,$batch['id']])->fetch();
+    }
     [$batch['subject'],$batch['message']]=purchaseLetter($batch,$batch['items']);
     $batch['discrepancy']=purchaseDiscrepancy($batch,$batch['items']);
     $batch['mail_ready']=purchaseMailSender()!==null;
@@ -203,7 +210,7 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
 
 function procurementWrite(PDO $db,array $user,string $action,array $data): array {
     $roles=match($action) {
-        'purchase-paid','supplier-auto'=>[],
+        'purchase-paid','supplier-auto','purchase-short-close'=>[],
         'purchase-check'=>['storekeeper'],
         default=>['purchaser'],
     };
@@ -276,6 +283,8 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         notify($db,$lab,'purchase_paid','purchase-paid:'.$id,'purchase',$id,'storekeepers');
     } elseif ($action==='purchase-check') {
         return checkPurchaseReceipt($db,$user,$batch,$data);
+    } elseif ($action==='purchase-short-close') {
+        return closePurchaseShortage($db,$user,$batch,$data);
     } elseif ($action==='purchase-cancel') {
         requireValue(in_array($batch['status'],['prepared','sent','invoiced'],true)&&$batch['mail_state']!=='sending',
             'После оплаты остаток закупки закрывается через приёмку и сверку.',409);
@@ -287,6 +296,33 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         }
     }
     return ['id'=>$id];
+}
+
+function closePurchaseShortage(PDO $db,array $user,array $batch,array $data): array {
+    owner($user);
+    requireValue($batch['status']==='partial','Закрыть можно только закупку с зафиксированной недопоставкой.',409);
+    $method=text($data,'method','Результат сверки',20,true);
+    requireValue(in_array($method,['refund','credit','no_compensation'],true),'Выберите результат сверки.');
+    $amount=money($data['amount']??'0');
+    requireValue(($method==='no_compensation'?$amount===0:$amount>0)&&$amount<=(int)$batch['invoice_amount'],
+        'Укажите сумму компенсации в пределах оплаченного счёта.');
+    $settled=optionalDate($data,'settled_on','Дата сверки');
+    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    requireValue($settled!==null&&$batch['paid_on']!==null&&$settled>=$batch['paid_on']&&$settled<=$today,
+        'Укажите дату сверки не раньше оплаты и не позже сегодняшнего дня.');
+    $reference=text($data,'reference','Основание сверки',150,true);
+    $note=text($data,'note','Комментарий к сверке',500);
+    $scope=[$user['lab_id'],$batch['id']];
+    $materials=query($db,"UPDATE purchase_orders SET status='canceled'
+        WHERE lab_id=? AND batch_id=? AND status='ordered' AND received<quantity RETURNING material_id",$scope)->fetchAll(PDO::FETCH_COLUMN);
+    requireValue($materials!==[],'У закупки нет открытой недопоставки.',409);
+    query($db,'INSERT INTO purchase_short_settlements(lab_id,batch_id,author_id,method,amount,settled_on,reference,note)
+        VALUES (?,?,?,?,?,?,?,?)',[...$scope,$user['id'],$method,$amount,$settled,$reference,$note]);
+    query($db,"UPDATE purchase_batches SET status='short_closed' WHERE lab_id=? AND id=?",$scope);
+    foreach(array_unique($materials) as $material) refreshPurchaseDraft($db,$scope[0],$material);
+    foreach(['purchasers','storekeepers'] as $audience)
+        notify($db,$scope[0],'purchase_short_closed','purchase-short-closed:'.$scope[1],'purchase',$scope[1],$audience);
+    return ['id'=>$scope[1]];
 }
 
 function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): array {
