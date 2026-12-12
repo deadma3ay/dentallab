@@ -66,6 +66,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   return <>
     {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
+      {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>

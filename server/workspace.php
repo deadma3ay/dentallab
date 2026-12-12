@@ -41,6 +41,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
+    if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
     if ($action==='finance-clinics') {

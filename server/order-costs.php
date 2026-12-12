@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+const ORDER_TASK_ACTUAL_COSTS = "sum(round(actual_minutes::numeric*labor_cost_hour/60)) AS labor_actual,
+    sum(round(actual_minutes::numeric*equipment_cost_hour/60)) AS equipment_actual,
+    count(*) FILTER (WHERE finished_at IS NOT NULL AND labor_cost_hour IS NULL) AS labor_actual_unpriced,
+    count(*) FILTER (WHERE finished_at IS NOT NULL AND equipment_cost_hour IS NULL) AS equipment_actual_unpriced";
+
 function optionalCost(array $data,string $key): ?int {
     $value=$data[$key]??'';
     return $value===''?null:money($value);
@@ -20,13 +25,10 @@ function orderCosts(PDO $db,string $lab,array $order): array {
         sum(round(required_quantity::numeric*material_cost_unit/1000)) AS material_planned,
         sum(round(planned_minutes::numeric*labor_cost_hour/60)) AS labor_planned,
         sum(round(planned_minutes::numeric*equipment_cost_hour/60)) AS equipment_planned,
-        sum(round(actual_minutes::numeric*labor_cost_hour/60)) AS labor_actual,
-        sum(round(actual_minutes::numeric*equipment_cost_hour/60)) AS equipment_actual,
+        ".ORDER_TASK_ACTUAL_COSTS.",
         count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced,
         count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
-        count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced,
-        count(*) FILTER (WHERE finished_at IS NOT NULL AND labor_cost_hour IS NULL) AS labor_actual_unpriced,
-        count(*) FILTER (WHERE finished_at IS NOT NULL AND equipment_cost_hour IS NULL) AS equipment_actual_unpriced
+        count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced
         FROM production_tasks WHERE lab_id=? AND order_id=?",$scope)->fetch();
     $manual=query($db,'SELECT e.id,e.category,e.name,e.planned,e.actual,e.created_at,e.voided_at,e.void_reason,
         u.name AS author,v.name AS void_author FROM order_cost_entries e

@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+const STOCK_MOVEMENT_LOT_COST_JOIN = "LEFT JOIN LATERAL (
+    SELECT sum(cost) AS cost,sum(quantity) FILTER (WHERE cost IS NOT NULL) AS valued_quantity
+    FROM stock_movement_lots WHERE lab_id=s.lab_id AND material_id=s.material_id AND movement_id=s.id
+) a ON true";
+
 function stockLotDetails(array $data,?int $price=null,?string $batch=null): array {
     return ['label'=>text($data,'lot','Партия',80),'expires_on'=>optionalDate($data,'expires_on','Годен до'),
         'unit_cost'=>($data['unit_cost']??'')!==''?money($data['unit_cost']):$price,'batch_id'=>$batch];
@@ -44,7 +49,6 @@ function orderStockCost(PDO $db,string $lab,string $order): array {
     return query($db,"SELECT m.id,m.name,m.unit,sum(s.quantity) AS quantity,
         COALESCE(sum(a.cost),0) AS known_cost, sum(s.quantity-COALESCE(a.valued_quantity,0)) AS unknown_quantity
         FROM stock_movements s JOIN materials m ON m.lab_id=s.lab_id AND m.id=s.material_id
-        LEFT JOIN LATERAL (SELECT sum(cost) AS cost,sum(quantity) FILTER (WHERE cost IS NOT NULL) AS valued_quantity
-            FROM stock_movement_lots WHERE lab_id=s.lab_id AND material_id=s.material_id AND movement_id=s.id) a ON true
+        ".STOCK_MOVEMENT_LOT_COST_JOIN."
         WHERE s.lab_id=? AND s.order_id=? AND s.kind='consume' GROUP BY m.id ORDER BY m.name,m.id",[$lab,$order])->fetchAll();
 }

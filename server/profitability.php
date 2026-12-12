@@ -1,0 +1,90 @@
+<?php
+declare(strict_types=1);
+
+function profitability(PDO $db,array $user,array $params): array {
+    owner($user);
+    $from=optionalDate($params,'from','Начало периода');
+    $to=optionalDate($params,'to','Конец периода');
+    requireValue($from!==null&&$to!==null&&$from<=$to,'Укажите период отчёта.');
+    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
+    $scope=[$user['lab_id'],$from,$to];
+    $clinicFilter='';
+    if (($params['clinic']??'')!=='') {
+        [, $clinic]=clinicScope($db,$user,$params['clinic']);
+        $clinicFilter='AND o.clinic_id=?';
+        $scope[]=$clinic;
+    }
+
+    $taskCosts=ORDER_TASK_ACTUAL_COSTS;
+    $stockCostJoin=STOCK_MOVEMENT_LOT_COST_JOIN;
+    $rows=query($db,"WITH invoices AS MATERIALIZED (
+        SELECT d.id,d.lab_id,d.order_id,o.clinic_id,d.total+COALESCE(correction.delta,0) AS revenue
+        FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        LEFT JOIN LATERAL (SELECT sum(delta) AS delta FROM invoice_corrections
+            WHERE lab_id=d.lab_id AND invoice_id=d.id) correction ON true
+        WHERE d.lab_id=? AND d.kind='invoice'
+        AND d.created_at>=(?::date::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
+        AND d.created_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg') $clinicFilter
+    ), billed_orders AS (
+        SELECT i.lab_id,i.clinic_id,COALESCE(p.order_id,i.order_id) AS order_id
+        FROM invoices i LEFT JOIN period_invoice_orders p ON p.lab_id=i.lab_id AND p.anchor_order_id=i.order_id
+    ), cost_orders AS (
+        SELECT b.lab_id,b.clinic_id,b.order_id,false AS warranty FROM billed_orders b
+        UNION ALL
+        SELECT b.lab_id,b.clinic_id,w.child_order_id,true FROM billed_orders b
+        JOIN warranty_claims w ON w.lab_id=b.lab_id AND w.original_order_id=b.order_id
+        WHERE w.child_order_id IS NOT NULL
+    ), order_actual AS (
+        SELECT c.clinic_id,c.warranty,
+            stock.material,
+            CASE WHEN t.labor_actual IS NOT NULL OR m.labor IS NOT NULL THEN COALESCE(t.labor_actual,0)+COALESCE(m.labor,0) END AS labor,
+            CASE WHEN t.equipment_actual IS NOT NULL OR m.equipment IS NOT NULL
+                THEN COALESCE(t.equipment_actual,0)+COALESCE(m.equipment,0) END AS equipment,
+            m.contractor,m.other,
+            (COALESCE(stock.unpriced,false) OR t.labor_actual_unpriced>0 OR t.equipment_actual_unpriced>0
+                OR (c.warranty AND o.status NOT IN ('ready','transferred','delivered','closed','canceled'))
+                OR (NOT o.planned_production AND EXISTS(SELECT 1 FROM operations
+                    WHERE lab_id=c.lab_id AND order_id=c.order_id))) AS incomplete
+        FROM cost_orders c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
+        CROSS JOIN LATERAL (SELECT $taskCosts FROM production_tasks WHERE lab_id=c.lab_id AND order_id=c.order_id) t
+        CROSS JOIN LATERAL (SELECT sum(a.cost) AS material,bool_or(s.quantity>COALESCE(a.valued_quantity,0)) AS unpriced
+            FROM stock_movements s $stockCostJoin
+            WHERE s.lab_id=c.lab_id AND s.order_id=c.order_id AND s.kind='consume') stock
+        CROSS JOIN LATERAL (SELECT sum(actual) FILTER (WHERE category='labor') AS labor,
+            sum(actual) FILTER (WHERE category='equipment') AS equipment,
+            sum(actual) FILTER (WHERE category='contractor') AS contractor,
+            sum(actual) FILTER (WHERE category='other') AS other
+            FROM order_cost_entries WHERE lab_id=c.lab_id AND order_id=c.order_id AND voided_at IS NULL) m
+    ), clinic_costs AS (
+        SELECT clinic_id,count(*) FILTER (WHERE NOT warranty) AS orders,count(*) FILTER (WHERE warranty) AS warranties,
+            sum(material) AS material,sum(labor) AS labor,sum(equipment) AS equipment,sum(contractor) AS contractor,sum(other) AS other,
+            count(*) FILTER (WHERE incomplete OR num_nonnulls(material,labor,equipment,contractor,other)=0) AS incomplete
+        FROM order_actual GROUP BY clinic_id
+    ), clinic_sales AS (
+        SELECT clinic_id,count(*) AS invoices,sum(revenue) AS revenue FROM invoices GROUP BY clinic_id
+    )
+    SELECT c.id,c.name,s.invoices,s.revenue,x.orders,x.warranties,x.incomplete,x.material,x.labor,x.equipment,x.contractor,x.other
+    FROM clinic_sales s JOIN clinics c ON c.id=s.clinic_id JOIN clinic_costs x ON x.clinic_id=s.clinic_id
+    ORDER BY s.revenue DESC,c.name,c.id",$scope)->fetchAll();
+    $money=['material','labor','equipment','contractor','other'];
+    $total=array_fill_keys($money,null)+array_fill_keys(['revenue','orders','invoices','warranties','incomplete'],0);
+    foreach($rows as &$row) {
+        $row=profitabilityTotals($row,$money);
+        foreach(array_keys($total) as $key) {
+            if ($row[$key]!==null) $total[$key]=($total[$key]??0)+$row[$key];
+        }
+    }
+    unset($row);
+    return ['from'=>$from,'to'=>$to,'rows'=>$rows,'totals'=>profitabilityTotals($total,$money)];
+}
+
+function profitabilityTotals(array $metrics,array $money): array {
+    $costs=array_intersect_key($metrics,array_flip($money));
+    $reported=array_filter($costs,static fn($amount)=>$amount!==null);
+    $metrics['actual']=$reported?array_sum($reported):null;
+    $metrics['profit']=$metrics['actual']===null?null:$metrics['revenue']-$metrics['actual'];
+    $metrics['margin']=$metrics['profit']!==null&&$metrics['revenue']>0?
+        round(100*$metrics['profit']/$metrics['revenue'],2):null;
+    return $metrics;
+}
