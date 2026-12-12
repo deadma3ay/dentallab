@@ -202,7 +202,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             'status',r.status,'decision_note',r.decision_note) AS request FROM production_reserve_requests r
             WHERE r.lab_id=t.lab_id AND r.task_id=t.id ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) reserve ON true
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,
-            least(o.due_on+time '23:59',ft.finish_by),o.number,t.item_id,t.position $limit",
+            least(o.due_on+time '23:59',t.agreed_due_on+time '23:59',ft.finish_by),o.number,t.item_id,t.position $limit",
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);

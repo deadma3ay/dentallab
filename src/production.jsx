@@ -177,8 +177,9 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               <small className="block text-muted-foreground">{task.case_code}</small>
               <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
-            <TableCell>{task.finish_by?date(task.finish_by,true):date(task.due_on)}
-              {task.finish_by&&<small className="block">К примерке · сдача {date(task.due_on)}</small>}
+            <TableCell>{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
+              {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
+              {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}

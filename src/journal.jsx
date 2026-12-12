@@ -109,7 +109,7 @@ function Registry({id,owner,csrf,storage}) {
           {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');setPage(1)}}>Искать во всём архиве</Button>}
           {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{setPage(1);setFilter('open');setTerm('')}}>Сбросить</Button>}
         </div>
-        {data.archive?.length>0&&<ArchiveMatches key={query} matches={data.archive}/>}
+        {data.archive?.length>0&&<ArchiveMatches key={query} matches={data.archive} csrf={csrf} onUpdate={reg.refresh}/>}
         {data.rows.length?<JournalList rows={data.rows} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>30&&<div className="flex items-center justify-between border-t p-3">
           <Button size="sm" variant="outline" disabled={page<=1} onClick={()=>setPage(page-1)}>Назад</Button>
@@ -208,6 +208,12 @@ function CardBody({id,csrf,owner,onUpdate}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+      {order.transfer&&<section aria-label="История до переноса" className="space-y-1 break-words rounded-lg border bg-muted/40 p-3 text-sm">
+        <h3 className="font-semibold">До переноса · № {order.transfer.legacy_number} · {order.transfer.prior_case}</h3>
+        <p className="text-muted-foreground">Пакет № {order.transfer.batch_number} на {date(order.transfer.as_of)} · {order.transfer.external_key}</p>
+        {order.transfer.history.map(h=><p key={h.type+h.key}>{h.name} · {h.type==='fitting'?'состоялась '+date(h.closed):h.type==='operation'?
+          'выполнено '+date(h.closed)+' · '+h.technician:'держатель на дату среза — '+h.holder}</p>)}
+      </section>}
       {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
       </p>}
@@ -222,7 +228,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':
-          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</>}</span>
+          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {order.transfer&&item.price_source==='legacy'?'Цена до переноса':priceSources[item.price_source]||'Цена наряда'}</>}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':

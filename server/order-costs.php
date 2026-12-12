@@ -60,6 +60,8 @@ function orderCosts(PDO $db,string $lab,array $order): array {
         ($order['status']==='canceled'?0:(int)$order['total']);
     $manualWork=!$order['planned_production']&&$order['operations']!==[];
     $gaps=[
+        'legacy_work'=>(bool)query($db,"SELECT 1 FROM trial_work_transfers WHERE lab_id=? AND order_id=?
+            AND plan->'history' @> '[{\"type\":\"operation\"}]'::jsonb",$scope)->fetchColumn(),
         'material_actual'=>array_sum(array_column($order['material_costs'],'unknown_quantity'))>0,
         'labor_actual'=>(int)$tasks['labor_actual_unpriced'],
         'equipment_actual'=>(int)$tasks['equipment_actual_unpriced'],

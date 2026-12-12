@@ -20,6 +20,7 @@ export function OrderCosts({ order, csrf, refresh }) {
     gaps.equipment_planned&&'тариф оборудования'].filter(Boolean)
   const actualGaps=[gaps.material_actual&&'цена списанных партий',gaps.labor_actual&&'тариф труда',
     gaps.equipment_actual&&'тариф оборудования',gaps.manual_operations&&'труд и оборудование по ручным операциям',
+    gaps.legacy_work&&'затраты на завершённые до переноса операции',
     ...(order.costs.missing_actuals||[]).map(key=>categories[key].toLowerCase()+' по плановым расходам')].filter(Boolean)
   function open(value) {
     mutation.setError('')

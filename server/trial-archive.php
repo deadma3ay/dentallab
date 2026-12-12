@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/resume-order.php';
 
 function indexTrialOrders(PDO $db,string $lab,int $number): void {
     query($db,"INSERT INTO trial_archive_orders(lab_id,batch_number,external_key,legacy_number,case_code,title)
@@ -24,7 +25,7 @@ function trialOrderCard(PDO $db,array $user,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     $batch=countValue($params['batch']??null,999999);
     $key=text($params,'key','Код наряда',80,true);
-    $saved=query($db,"SELECT b.source,b.as_of,b.number,b.report FROM trial_import_batches b
+    $saved=query($db,"SELECT b.source,b.organization,b.as_of,b.number,b.report FROM trial_import_batches b
         JOIN trial_archive_orders a ON a.lab_id=b.lab_id AND a.batch_number=b.number
         WHERE b.lab_id=? AND b.number=? AND a.external_key=? AND b.reverted_at IS NULL",
         [$user['lab_id'],$batch,$key])->fetch();
@@ -62,6 +63,17 @@ function trialOrderCard(PDO $db,array $user,array $params): array {
     }
     unset($row);
     if ($finance) $saved['files']=trialFileList($db,$user['lab_id'],$batch,$key);
+    $saved['live']=query($db,"SELECT o.id,o.number,t.batch_number,
+        (t.plan->'old'<>?::jsonb OR t.plan->'rows'<>?::jsonb) AS changed FROM trial_work_transfers t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        WHERE t.lab_id=? AND t.source=? AND t.organization=? AND t.external_key=?",
+        [json_encode($order,JSON_THROW_ON_ERROR),json_encode($rows,JSON_THROW_ON_ERROR),
+            $user['lab_id'],$saved['source'],$saved['organization'],$key])->fetch()?:null;
+    if (!$finance&&$saved['live']) unset($saved['live']['changed']);
+    if ($finance) {
+        $saved['clinic_id']=$records['clinic'][$order['payer']]['clinic_id']??null;
+        $saved['blocked']=resumeBlock($order,$rows);
+    } else unset($saved['organization']);
     return $saved+['order'=>$order,'rows'=>$rows,'clinic'=>$records['clinic'][$order['payer']]['name'],
         'staff'=>array_values($staff),'detailed'=>isset($report['audit'])];
 }

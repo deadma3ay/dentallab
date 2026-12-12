@@ -95,6 +95,8 @@ function trialPlan(PDO $db,string $lab,array $input): array {
     }
     $links=$input['links']??[];
     requireValue(is_array($links),'Проверьте связи клиник.');
+    $committed=array_column(query($db,'SELECT DISTINCT payer_key,clinic_id FROM trial_work_transfers
+        WHERE lab_id=? AND source=? AND organization=?',[$lab,$source,$org])->fetchAll(),'clinic_id','payer_key');
     $clinics=array_column(query($db,'SELECT id,name FROM clinics WHERE lab_id=?',[$lab])->fetchAll(),'name','id');
     $prior=query($db,'SELECT number,report,reverted_at FROM trial_import_batches WHERE lab_id=? ORDER BY number DESC LIMIT 1',[$lab])->fetch();
     $active=$prior&&!$prior['reverted_at']?json_decode($prior['report'],true,16,JSON_THROW_ON_ERROR):null;
@@ -120,6 +122,11 @@ function trialPlan(PDO $db,string $lab,array $input): array {
             $unique($r['type'].':'.$r['key'],$line,'Повтор внешнего кода.');
             if ($r['type']==='clinic') {
                 $link=$links['clinic:'.$r['key']]??'';
+                $priorClinic=$committed[$r['key']]??null;
+                if ($priorClinic) {
+                    if ($link!==''&&$link!==$priorClinic) $fail($line,'Код плательщика связан с другой клиникой в рабочем наряде.');
+                    $link=$priorClinic;
+                }
                 if ($link!=='') {
                     requireValue(is_string($link)&&isset($clinics[$link]),'Клиника Dental недоступна.',422);
                     $unique('target:'.$link,$line,'Клиника Dental выбрана дважды.');
@@ -185,6 +192,8 @@ function trialAction(PDO $db,array $user,string $action,array $input): array {
     trialAccess($db,$user);
     $lab=$user['lab_id'];
     if ($action==='trial-attach') return attachTrialFile($db,$user,$input);
+    if (in_array($action,['trial-resume-preview','trial-resume-confirm'],true))
+        return resumeWork($db,$user,$input,$action==='trial-resume-confirm');
     if ($action==='trial-columns') {
         [$headers,$sheet]=trialSheet($input);
         return ['headers'=>$headers,'count'=>count($sheet)];

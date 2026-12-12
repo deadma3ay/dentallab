@@ -45,6 +45,8 @@ function profitability(PDO $db,array $user,array $params): array {
             COALESCE(stock.unpriced,false) AS missing_material,
             t.labor_actual_unpriced>0 AS missing_labor,t.equipment_actual_unpriced>0 AS missing_equipment,
             COALESCE(m.planned_only,false) AS missing_entries,
+            EXISTS(SELECT 1 FROM trial_work_transfers tr WHERE tr.lab_id=c.lab_id AND tr.order_id=c.order_id
+                AND tr.plan->'history' @> '[{\"type\":\"operation\"}]'::jsonb) AS legacy_work,
             c.warranty AND o.status NOT IN ('ready','transferred','delivered','closed','canceled') AS open_warranty,
             NOT o.planned_production AND (m.labor IS NULL OR m.equipment IS NULL) AND EXISTS(SELECT 1 FROM operations
                 WHERE lab_id=c.lab_id AND order_id=c.order_id) AS missing_manual
@@ -65,15 +67,16 @@ function profitability(PDO $db,array $user,array $params): array {
             bool_or(missing_material) AS missing_material,bool_or(missing_labor) AS missing_labor,
             bool_or(missing_equipment) AS missing_equipment,bool_or(missing_entries) AS missing_entries,
             bool_or(open_warranty) AS open_warranty,bool_or(missing_manual) AS missing_manual,
+            bool_or(legacy_work) AS legacy_work,
             bool_or(num_nonnulls(material,labor,equipment,contractor,other)=0) AS missing_all,
             count(*) FILTER (WHERE missing_material OR missing_labor OR missing_equipment OR missing_entries
-                OR open_warranty OR missing_manual OR num_nonnulls(material,labor,equipment,contractor,other)=0) AS incomplete
+                OR legacy_work OR open_warranty OR missing_manual OR num_nonnulls(material,labor,equipment,contractor,other)=0) AS incomplete
         FROM order_actual GROUP BY clinic_id
     ), clinic_sales AS (
         SELECT clinic_id,count(*) AS invoices,sum(revenue) AS revenue FROM invoices GROUP BY clinic_id
     )
     SELECT c.id,c.name,s.invoices,s.revenue,x.orders,x.warranties,x.incomplete,x.material,x.labor,x.equipment,x.contractor,x.other,
-        x.missing_material,x.missing_labor,x.missing_equipment,x.missing_entries,x.open_warranty,x.missing_manual,x.missing_all
+        x.missing_material,x.missing_labor,x.missing_equipment,x.missing_entries,x.open_warranty,x.missing_manual,x.missing_all,x.legacy_work
     FROM clinic_sales s JOIN clinics c ON c.id=s.clinic_id JOIN clinic_costs x ON x.clinic_id=s.clinic_id
     ORDER BY s.revenue DESC,c.name,c.id",$scope)->fetchAll();
     $money=['material','labor','equipment','contractor','other'];

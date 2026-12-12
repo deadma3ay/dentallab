@@ -522,6 +522,8 @@ function journalRows(PDO $db,array $user,array $params): array {
             FROM production_tasks WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
         WHERE o.lab_id=? $extra AND (inp.term='' OR o.number::text=regexp_replace(inp.term,'^№ *','')
             OR strpos(lower(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
+            OR EXISTS (SELECT 1 FROM trial_work_transfers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
+                AND strpos(lower(concat_ws(' ',t.prior_case,t.external_key)),inp.term)>0)
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
         SELECT *,need_return OR awaiting_receipt OR active AND (control_date<today OR status IN ('new','waiting','quality','ready')
@@ -567,6 +569,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         }
         unset($item);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
+        $rows[0]['transfer']=resumeHistory($db,$scope);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
             WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();
         if ($rows[0]['warranty']) $rows[0]['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w

@@ -57,7 +57,7 @@ function RevertCopy({ number,action,onSave }) {
     <DialogTrigger asChild><Button variant="outline"><RotateCcw />Откатить копию</Button></DialogTrigger>
     <DialogContent><DialogHeader>
       <DialogTitle>Откатить пакет № {number}</DialogTitle>
-      <DialogDescription>Пробная копия станет неактивной. Отчёт и решения останутся в истории. Можно будет проверить новый пакет. Рабочие данные сохранятся.</DialogDescription>
+      <DialogDescription>Копия исчезнет из поиска. Отчёт и решения останутся в истории. Уже перенесённые в производство наряды, резервы и расчёты сохранятся.</DialogDescription>
     </DialogHeader>
     <Problem>{action.error}</Problem>
     <DialogFooter>

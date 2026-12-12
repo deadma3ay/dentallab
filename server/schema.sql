@@ -815,6 +815,7 @@ CREATE INDEX IF NOT EXISTS production_tasks_material ON production_tasks(lab_id,
 CREATE INDEX IF NOT EXISTS production_tasks_order ON production_tasks(lab_id,order_id);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS order_pause_offset interval NOT NULL DEFAULT interval '0 seconds';
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS technician_id uuid REFERENCES users(id);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS agreed_due_on date;
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAULT 'minute'
     CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_rate bigint NOT NULL DEFAULT 0
@@ -1700,7 +1701,7 @@ CREATE TABLE IF NOT EXISTS document_pdf_files (
     UNIQUE (lab_id,document_id,revision)
 );
 CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
--- Exactly one full trial snapshot per lab. No rows from here feed live balances or production.
+-- One active trial snapshot. Only an explicit, reviewed transfer can start live work.
 CREATE TABLE IF NOT EXISTS trial_import_batches (
     lab_id uuid NOT NULL REFERENCES labs(id),
     number integer NOT NULL CHECK (number>0),
@@ -1728,6 +1729,27 @@ CREATE TABLE IF NOT EXISTS trial_archive_orders (
     FOREIGN KEY (lab_id,batch_number) REFERENCES trial_import_batches(lab_id,number)
 );
 CREATE INDEX IF NOT EXISTS trial_archive_number ON trial_archive_orders(lab_id,batch_number,lower(legacy_number));
+-- A reverted trial batch must never detach a live case or make it importable again.
+CREATE TABLE IF NOT EXISTS trial_work_transfers (
+    lab_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    source text NOT NULL,
+    organization text NOT NULL,
+    external_key text NOT NULL,
+    payer_key text NOT NULL,
+    clinic_id uuid NOT NULL,
+    prior_case text NOT NULL,
+    order_id uuid NOT NULL,
+    approved_by uuid NOT NULL REFERENCES users(id),
+    approved_at timestamptz NOT NULL DEFAULT now(),
+    version text NOT NULL,
+    plan jsonb NOT NULL,
+    PRIMARY KEY (lab_id,source,organization,external_key),
+    UNIQUE (lab_id,order_id),
+    FOREIGN KEY (lab_id,batch_number,external_key) REFERENCES trial_archive_orders(lab_id,batch_number,external_key),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
 CREATE TABLE IF NOT EXISTS trial_document_files (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

@@ -4,13 +4,19 @@ import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useQuery } from './api'
 import { Result, date, rub } from './ui'
+import { ResumeOrder } from './resume-order'
 
 const headings={item:'Изделия',operation:'Операции',fitting:'Примерки',package:'Места',
   handoff:'Передачи',document:'Документы'}
 const sources={ztl12:'ЗТЛ 12',expert:'Expert Lab',manual:'Ручная ведомость'}
 
-export function ArchiveMatches({ matches }) {
+export function ArchiveMatches({ matches,csrf,onUpdate }) {
   const [picked,setPicked]=useState(null)
+  function showLive(id) {
+    setPicked(null)
+    window.location.hash='#/journal/'+id
+    onUpdate()
+  }
   return <section aria-label="Совпадения в пробной копии" className="border-t bg-muted/30">
     <div className="flex items-center gap-2 px-5 pt-3 text-sm text-muted-foreground">
       <Archive className="size-4" />Пробная копия № {matches[0].batch_number} · Найдено {matches.length}
@@ -27,15 +33,15 @@ export function ArchiveMatches({ matches }) {
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
         <SheetHeader>
           <SheetTitle>Старый наряд № {picked.legacy_number}</SheetTitle>
-          <SheetDescription>Пробная копия № {picked.batch_number} · Только для просмотра</SheetDescription>
+          <SheetDescription>Пробная копия № {picked.batch_number} · Исходные данные защищены от изменений</SheetDescription>
         </SheetHeader>
-        <ArchiveOrder order={picked} />
+        <ArchiveOrder order={picked} csrf={csrf} showLive={showLive} />
       </SheetContent>
     </Sheet>}
   </section>
 }
 
-function ArchiveOrder({ order }) {
+function ArchiveOrder({ order,csrf,showLive }) {
   const record=useQuery('journal-archive',{batch:order.batch_number,key:order.external_key},30000)
   return <div className="px-5 pb-5 text-sm">
     <Result state={record}>{({order:r,source,as_of,clinic,rows,staff,detailed,files})=><>
@@ -52,6 +58,7 @@ function ArchiveOrder({ order }) {
         {r.delivered&&<p>Последняя передача {date(r.delivered)}</p>}
         {r.paid_on&&<p>Последнее поступление {date(r.paid_on)}</p>}
       </div>
+      <ResumeOrder card={record.data} csrf={csrf} showLive={showLive} />
       {!detailed&&<p className="mt-4 text-muted-foreground">В файле сохранены только итоги наряда. Состав и операции не загружены.</p>}
       {Object.entries(headings).map(([type,title])=>{
         const lines=rows.filter(v=>v.type===type)
