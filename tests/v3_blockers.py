@@ -28,6 +28,7 @@ CASES = {
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",
+    "portal_pricing.py": "04 U02 OR13 (portal prices and units)",
     "clarifications.py": "U02 (doctor clarification)",
     "order_waits.php": "03 (order waits)",
     "branch_revision.py": "CR04",

@@ -28,7 +28,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     if ($order['handover_mode']||$order['warranty']||!in_array($order['status'],['new','waiting'],true)||
         !journalEnabled($db,$user)) return null;
     $scope=[$user['lab_id'],$order['id']];
-    $items=$order['items']??query($db,'SELECT id,quantity,unit_price,no_charge FROM order_items
+    $items=$order['items']??query($db,'SELECT id,quantity,unit_price,price_adjustment,no_charge FROM order_items
         WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
     $routes=query($db,"SELECT i.id,c.production_template FROM order_items i LEFT JOIN catalog_items c
         ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
@@ -44,7 +44,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
         if (in_array(false,array_column(json_decode($template,true,16,JSON_THROW_ON_ERROR),'billing_included'),true)) $extra=true;
         if ($template==='[]') $missing++;
         if ((int)$item['unit_price']<=0&&!$item['no_charge']) $priced=false;
-        $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],$item['no_charge'],$template];
+        $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],(int)$item['price_adjustment'],$item['no_charge'],$template];
     }
     $check=intakeCheck($db,$order,$scope);
     return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check],JSON_THROW_ON_ERROR)),

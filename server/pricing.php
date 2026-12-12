@@ -64,8 +64,11 @@ function noChargeReason(array $user,array $data,string $key): string {
 
 function priceDecision(PDO $db,array $user,string $order,string $item,int $prior,int $price,bool $free,string $reason,string $source='override'): void {
     $scope=[$user['lab_id'],$order,$item];
-    query($db,'UPDATE order_items SET unit_price=?,pricing_source=?,no_charge=? WHERE lab_id=? AND order_id=? AND id=?',
-        [$price,$source,(int)$free,...$scope]);
+    query($db,"UPDATE order_items SET unit_price=?,pricing_source=?,no_charge=?,price_adjustment=0,
+        price_snapshot=CASE WHEN price_snapshot->>'portal'='true' THEN
+            (price_snapshot-'applied_bp'-'adjustment')||jsonb_build_object('source',?::text,'price',?::bigint)
+            ELSE price_snapshot END WHERE lab_id=? AND order_id=? AND id=?",
+        [$price,$source,(int)$free,$source,$price,...$scope]);
     query($db,'INSERT INTO order_price_events(lab_id,order_id,item_id,author_id,previous_price,new_price,reason,no_charge)
         VALUES (?,?,?,?,?,?,?,?)',[...$scope,$user['id'],$prior,$price,$reason,(int)$free]);
 }
@@ -101,7 +104,9 @@ function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $ov
         priceDecision($db,$user,$order['id'],$line['id'],$prior,$price,$free,$reason?:'Первичная установка цены',
             $override||$prior>0?'override':'manual');
     }
-    requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
+    $current=portalExisting($db,$scope);
+    $total=portalAllocate($current);
+    portalSaveAdjustments($db,$scope,$current);
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,...$scope]);
     return ['ok'=>true];
 }

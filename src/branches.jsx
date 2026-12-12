@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -7,8 +7,11 @@ import { ClinicSections } from './clinic-sections'
 import { RouteCoordinates } from './routing-inputs'
 import { Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
-export function BranchChoice({ clinic, value, onChange }) {
+export function BranchChoice({ clinic, value, onChange, autoSingle=false }) {
   const result = useQuery(clinic ? 'clinic-branches' : 'session', clinic ? {clinic} : {})
+  useEffect(()=>{
+    if (autoSingle&&clinic&&!value&&result.data?.length===1) onChange(result.data[0])
+  },[autoSingle,clinic,result.data,value,onChange])
   if (!clinic) return null
   return <Result state={result}>{rows=>Array.isArray(rows)&&rows.length>0&&<Choice required label="Филиал" name="branch"
     value={value?.id??''} options={rows.map(branch=>[branch.id,branch.name+' · '+branch.address])}

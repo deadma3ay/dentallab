@@ -15,6 +15,7 @@ import { useMutation, useQuery } from './api'
 import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
+import { AppendWorks } from './portal-basket'
 import { IssueDocuments } from './document-preview'
 import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
@@ -37,7 +38,7 @@ const canIssue = ['ready','transferred','delivered','closed']
 const positionState = {unplanned:'Нужен план',queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
   ready:'Готова',delivery_scheduled:'Доставка назначена',transferred:'Передана в доставку',delivery_failed:'Проблема при доставке',
   delivered:'Доставлена',canceled:'Отменена'}
-const priceLabels={contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
+const priceLabels={doctor:'Тариф врача',contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
 
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
@@ -113,8 +114,10 @@ export function Order({ id, params, user, csrf }) {
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
-              onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />
+            {user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
+              disabled={update.pending||order.items.length>=20||order.clarification_pending} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
+              <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
+                onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />}
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
@@ -129,7 +132,7 @@ export function Order({ id, params, user, csrf }) {
             {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
             <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
               {!!item.price_adjustment?<small className="block text-muted-foreground">{item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
-                !item.no_charge&&priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
+                !item.no_charge&&priceLabels[item.price_source||item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.price_source||item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>

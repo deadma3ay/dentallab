@@ -120,6 +120,13 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
     requireValue(is_array($answers)&&array_is_list($answers)&&count($answers)===count($required),
         'Ответьте по каждой указанной позиции.');
     $updates=[];
+    $seen=[];
+    $kinds=[];
+    foreach (query($db,"SELECT id,teeth,price_snapshot->>'kind' AS kind FROM order_items
+        WHERE lab_id=? AND order_id=? AND price_snapshot->>'portal'='true' AND canceled_at IS NULL",$scope) as $existing) {
+        $kinds[$existing['id']]=$existing['kind'];
+        if (in_array($existing['kind'],['single','bridge'],true)) portalTeeth($existing['teeth'],$seen);
+    }
     foreach ($required as $i=>$line) {
         $values=$answers[$i]??null;
         $item=$line['item_id'];
@@ -139,6 +146,10 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
                 $numbers=preg_split('/[ ,]+/',$value);
                 requireValue(count($numbers)===count(array_unique($numbers)),
                     "Позиция $position. Номер зуба повторяется.");
+                if (in_array($kinds[$item]??null,['single','bridge'],true)) {
+                    portalTeeth($value,$seen);
+                    requireValue(count($numbers)===$line['quantity'],"Позиция $position. Число зубов не совпадает с тарифным количеством.");
+                }
                 requireValue($line['kind']==='bridge'?count($numbers)>=2:count($numbers)===$line['quantity'],
                     "Позиция $position. Проверьте количество зубов.");
                 $value=implode(' ',$numbers);

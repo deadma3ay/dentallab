@@ -137,7 +137,8 @@ try {
         }
         if ($user && canManageClinic($user)) $user['journal']=journalEnabled($db,$user);
         if ($user&&in_array($user['role'],['owner','technician'],true)) $user['piecework']=journalPilot($db,$user);
-        if (!empty($user['clinic_doctor_id'])) $user['standalone_pickup']=journalPilot($db,$user);
+        if ($user&&$user['role']==='clinic') $user['portal_pricing']=journalPilot($db,$user);
+        if (!empty($user['clinic_doctor_id'])) $user['standalone_pickup']=$user['portal_pricing'];
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
         if ($user) $result['subscription_state']=subscriptionState($db,$user['lab_id']);
         if ($user&&$user['role']==='clinic') $result['workspaces']=clinicWorkspaces($db,$user);

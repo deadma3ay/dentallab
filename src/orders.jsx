@@ -11,6 +11,7 @@ import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker } from './catalog'
+import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
@@ -164,6 +165,10 @@ export function NewOrder({ user, csrf, params }) {
   const [formVersion,resetForm]=useState(0)
   const [branch,setBranch]=useState(null)
   const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
+  const [pickedDoctor,setDoctor]=useState(null)
+  const portal=!!(user.journal||user.portal_pricing)
+  const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
+  const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
     const data=fields(formElement.current)
@@ -172,20 +177,22 @@ export function NewOrder({ user, csrf, params }) {
   function addCatalog(items) {
     const base=initialRowIsBlank()?[]:rows
     if (base.length+items.length>20) return false
-    setRows([...base,...items.map(catalog=>({key:crypto.randomUUID(),catalog}))])
+    setRows([...base,...items.map(portalRow)])
     return true
   }
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    const items = rows.map(({catalog}, index) => ({
+    if (quote.blocked) return
+    const items = rows.map(({catalog}, index) => portal&&catalog?portalFields(rows[index],index,form,quote):({
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
-      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items }, result => {
+      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
+      ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
     })
   }
@@ -203,25 +210,31 @@ export function NewOrder({ user, csrf, params }) {
                 if (!selectedClinic) setSelectedClinic(value)
                 else if (selectedClinic!==value) setNextClinic(value)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
-              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} />
+              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} autoSingle={portal}/>
             </>}
             <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
               <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
-            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic} />}
+            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
+              initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
             <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
           </CardContent>
         </Card>
         <Card className="gap-4 shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle>Позиции заказа</CardTitle>
-            <CatalogPicker owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic}
+            <CatalogPicker owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
-          <CardContent className="space-y-4">{rows.map(({key,catalog},index) => <div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
+          <CardContent className="space-y-4">{rows.map(({key,catalog},index) => portal&&catalog?
+            <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
+              <PortalLine row={rows[index]} index={index} quote={quote}
+                update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
+                remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
+            </div>:<div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
             {catalog&&<p className="mb-2 text-xs text-muted-foreground">{catalog.sku} · {catalog.unit}</p>}
             <div className="item-fields">
             <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={Boolean(catalog)} />
@@ -238,12 +251,13 @@ export function NewOrder({ user, csrf, params }) {
                 ...(['single','bridge'].includes(catalog.journal_kind)?['зубы FDI','оттенок']:[]),
                 ...(catalog.implant_required?['система импланта']:[])].join(', ')}.</p>}
           </div>)}
+          <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={()=>setRows([...rows,{key:crypto.randomUUID()}])}><Plus />Добавить вручную</Button></CardContent>
         </Card>
         <Problem>{mutation.error}</Problem>
         <div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
-          <Button type="submit" disabled={mutation.pending}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
+          <Button type="submit" disabled={mutation.pending||quote.blocked}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>
       </form>}
     </Result>}</Result>
@@ -256,6 +270,7 @@ export function NewOrder({ user, csrf, params }) {
           <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
           <Button onClick={()=>{
             setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows([{key:crypto.randomUUID()}])
+            setDoctor(null)
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>
         </DialogFooter>

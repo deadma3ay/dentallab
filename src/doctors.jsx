@@ -7,13 +7,16 @@ import { useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
-export function DoctorChoice({ clinic }) {
+export function DoctorChoice({ clinic,onChange,initial }) {
   const doctors=useQuery(clinic?'clinic-doctors':'session',clinic?{clinic}:{})
-  const [selected,setSelected]=useState('none')
+  const [selected,setSelected]=useState(initial||'none')
   if (!clinic) return null
   return <Result state={doctors}>{rows=>rows.length?
     <div className="space-y-2">
-      <Choice label="Врач" value={selected} onValueChange={setSelected} options={[
+      <Choice label="Врач" value={selected} onValueChange={value=>{
+        setSelected(value)
+        onChange?.(value==='manual'||value==='none'?'':value)
+      }} options={[
         ['none','Не указан'],...rows.map(row=>[row.id,[row.name,row.specialty].filter(Boolean).join(' · ')]),
         ['manual','Указать вручную'],
       ]} />

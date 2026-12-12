@@ -7,6 +7,18 @@ import { inputLabels } from './samples'
 const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
 const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов'}
 
+export function ToothGrid({teeth,toggle}) {
+  return <>
+      {arches.map((arch,index)=><div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4" key={arch}
+        role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
+        {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
+          {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="min-w-0 px-0" key={n}
+            aria-pressed={teeth.includes(n)} variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
+        </div>)}
+      </div>)}
+  </>
+}
+
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
@@ -118,13 +130,7 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
     </div>
     {kind!=='model'&&<fieldset className="min-w-0 space-y-2">
       <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
-      {arches.map((arch,index)=><div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4" key={arch}
-        role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
-        {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
-          {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="min-w-0 px-0" key={n}
-            aria-pressed={teeth.includes(n)} variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
-        </div>)}
-      </div>)}
+      <ToothGrid teeth={teeth} toggle={toggle}/>
       <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}

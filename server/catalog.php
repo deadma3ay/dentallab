@@ -1,8 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/portal-pricing.php';
 
-function catalogPriceQuery(bool $owner): string {
+function catalogPriceQuery(bool $owner,bool $portal=false): string {
     $internal=$owner?',i.price AS list_price,p.price AS clinic_price':'';
+    if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,c.pricing_revision,
+        d.price AS doctor_price,d.revision AS doctor_revision';
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,
         COALESCE(p.price,(i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000) AS price,
         CASE WHEN p.price IS NOT NULL THEN 'contract'
@@ -13,6 +16,12 @@ function catalogPriceQuery(bool $owner): string {
 
 function catalogRead(PDO $db, array $user, array $params): array {
     $clinic=pricingClinic($db,$user,$params);
+    $pilot=$clinic&&journalPilot($db,$user);
+    $doctor=$pilot?portalDoctor($db,$user,$clinic['id'],$params):null;
+    if (isset($params['basket'])) {
+        requireValue($pilot&&(canManageClinic($user)||$user['role']==='clinic'),'Расчёт недоступен.',403);
+        return portalPreview($db,$user,$clinic['id'],$doctor,$params);
+    }
     $priced=catalogPriceQuery($user['role']==='owner');
     if (isset($params['id'])) {
         owner($user);
@@ -33,16 +42,13 @@ function catalogRead(PDO $db, array $user, array $params): array {
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*30;
     $rows=query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll();
-    if (!empty($params['doctor_id'])) {
-        requireValue(journalEnabled($db,$user)&&$clinic,'Тарифы врача недоступны.',403);
-        [$doctor]=orderDoctor($db,$user['lab_id'],$clinic['id'],$params);
-        $today=journalToday();
-        $rates=query($db,'SELECT catalog_item_id,price FROM doctor_rates WHERE lab_id=? AND clinic_id=? AND doctor_id=?
-            AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)',
-            [$user['lab_id'],$clinic['id'],$doctor,$today,$today])->fetchAll(PDO::FETCH_KEY_PAIR);
+    if ($pilot&&$rows&&($doctor||isset($params['portal']))) {
+        $active=array_column(array_filter($rows,fn($r)=>$r['active']),'id');
+        $rates=portalRates($db,$user['lab_id'],$clinic['id'],$doctor,$active);
         foreach ($rows as &$row) if (isset($rates[$row['id']])) {
-            $row['price']=$rates[$row['id']];
-            $row['pricing_source']='doctor';
+            $r=$rates[$row['id']];
+            $row['price']=$r['display'];
+            if ($r['rate']['source']==='doctor') $row['pricing_source']='doctor';
         }
         unset($row);
     }
@@ -95,12 +101,12 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     return ['id'=>$item];
 }
 
-function orderLine(PDO $db, array $user, string $clinic, array $item): array {
+function orderLine(PDO $db, array $user, string $clinic, array $item,?array $catalog=null): array {
     $quantity = countValue($item['quantity'] ?? null,100);
-    $catalog = isset($item['catalog_id']) ? findCatalogItem($db,$user['lab_id'],$clinic,$item['catalog_id']) : null;
+    $catalog ??= isset($item['catalog_id']) ? findCatalogItem($db,$user['lab_id'],$clinic,$item['catalog_id']) : null;
     if ($catalog && isset($item['catalog_price'])) {
         requireValue((string)$item['catalog_price']===(string)$catalog['price'],
-            'Цена в каталоге изменилась. Выберите позицию заново.',409);
+            'Цена в каталоге изменилась. Обновите расчёт или выберите позицию заново.',409);
     }
     $price = $catalog ? (int)$catalog['price'] : ($user['clinic_id'] ? 0 : money($item['price'] ?? '0'));
     requireValue($price<=1000000000,'Уточните надбавку клиники. Цена превышает 10 000 000 ₽ за единицу.');

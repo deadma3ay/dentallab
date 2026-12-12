@@ -126,6 +126,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
         $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+            price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -675,6 +676,16 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=?',[$lab,$order['id']])->fetchColumn();
         requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)+$count<=20,
             'В заказе может быть до 20 позиций.');
+        if (journalPilot($db,$user)) {
+            requireValue(!$order['handover_mode'],'Состав наряда уже зафиксирован.',409);
+            $doctor=portalDoctor($db,$user,$order['clinic_id'],['doctor_id'=>$order['doctor_id']??'']);
+            $basket=portalBasket($db,$user,$order['clinic_id'],$doctor,$items,$order['id']);
+            checkPortalBasket($data,$basket);
+            insertPortalItems($db,$lab,$order['id'],$basket['lines']);
+            query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$basket['total'],$lab,$order['id']]);
+            return ['ok'=>true,'total'=>$basket['total']];
+        }
+        requireValue(!isset($data['basket_version']),'Порядок расчёта изменился. Обновите заявку.',409);
         $total = (int)$order['total'];
         foreach ($items as $item) {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
@@ -852,10 +863,18 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     requireValue($parsed && $parsed->format('Y-m-d')===$due && $due>='2000-01-01' && $due<='2100-12-31','Укажите дату в поле «Срок».');
     $items = $data['items'] ?? null;
     requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)<=20,'Добавьте от 1 до 20 позиций.');
+    $basket=null;
     $total = 0;
     $lines = [];
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
-    foreach ($items as $index=>$item) {
+    if (!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id')) {
+        $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
+        checkPortalBasket($data,$basket);
+        $total=$basket['total'];
+    } else {
+        requireValue(!isset($data['basket_version']),'Порядок расчёта изменился. Обновите заявку.',409);
+    }
+    foreach ($basket?[]:$items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
         $line = orderLine($db,$user,$clinic,$item);
         if ($acceptance) {
@@ -876,6 +895,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
             $doctorId,$doctor,text($data,'case_code','Код случая',48),$source,$priority,$total,
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
+    if ($basket) insertPortalItems($db,$lab,$order,$basket['lines']);
     foreach ($lines as $index=>$line) {
         $accepted=$acceptance['units'][$index]??null;
         $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100));

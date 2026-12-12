@@ -22,7 +22,7 @@ function useCatalogSearch(active,clinic,doctor) {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(doctor?{doctor_id:doctor}:{})})
+  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})})
   return {query,setQuery,page,setPage,state}
 }
 
@@ -181,7 +181,7 @@ function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
             <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer text-sm">
               <span className="block font-medium">{item.name}</span>
               <span className="block text-xs text-muted-foreground">{item.sku} · {item.pricing_source==='doctor'&&'Тариф врача · '}
-                {doctor&&!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit}</span>
+                {!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit}</span>
             </label>
           </li>
         })}
