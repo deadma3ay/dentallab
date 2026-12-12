@@ -11,46 +11,83 @@ function readJournalDraft(PDO $db,array $user): array {
     return $row;
 }
 
-// Copy only selected deliverables. All prices, dates, source files, custody,
-// production, messages and accounting belong exclusively to the original order.
-function repeatJournalComposition(PDO $db,array $user,array $data): array {
+// Read the same allowlist for the dialog and for the write inside the lab lock.
+// No case codes, free text notes, attachments or financial snapshots leave the source.
+function journalRepeatReview(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['id']??null);
-    requireValue(!empty($order['handover_mode']),'Повтор доступен для нарядов журнала.',409);
+    requireValue(!empty($order['handover_mode'])&&$order['status']!=='canceled',
+        'Повтор доступен для неотменённых нарядов журнала.',409);
+    $lab=$user['lab_id'];
+    $clinic=$order['clinic_id'];
+    $branch=json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
+    $review=['id'=>$order['id'],'clinic'=>$clinic,'clinic_name'=>$order['clinic']];
+    foreach (['branch'=>['clinic_branches',$branch['id']??null],'doctor'=>['clinic_doctors',$order['doctor_id']]] as $key=>[$table,$id]) {
+        $review[$key]=$id?(query($db,"SELECT id,name,active FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
+            [$lab,$clinic,$id])->fetch()?:null):null;
+    }
+    $rows=query($db,"SELECT i.id::text AS id,i.name,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,
+        i.price_snapshot->>'kind' AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active,
+        c.name AS current_name,c.material AS current_material,c.implant_required,c.unit,c.sku
+        FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+        WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id",[$lab,$order['id']])->fetchAll();
+    $review['items']=[];
+    foreach ($rows as $item) {
+        $kind=$item['kind'];
+        $item['reason']=match (true) {
+            !$item['active']=>'Работа в архиве или отсутствует в каталоге',
+            !in_array($kind,['single','model','bridge'],true)||!in_array($item['journal_kind'],['ask',$kind],true)
+                =>'Изменился вид конструкции',
+            !$item['input_kind']=>'Не указан вид исходника',
+            default=>null,
+        };
+        $review['items'][]=$item;
+    }
+    $review['version']=hash('sha256',json_encode([$lab,$user['id'],$review],JSON_THROW_ON_ERROR));
+    return $review;
+}
+
+function repeatJournalComposition(PDO $db,array $user,array $data): array {
+    $review=journalRepeatReview($db,$user,$data);
     $ids=draftList($data['item_ids']??null,20);
     requireValue($ids&&count(array_unique($ids))===count($ids),'Выберите изделия без повторов.');
     requireValue(!readJournalDraft($db,$user)['revision'],'У вас уже есть черновик. Завершите его или удалите перед повтором.',409);
-    $lab=$user['lab_id'];
-    $clinic=$order['clinic_id'];
-    $rows=query($db,"SELECT i.id::text AS id,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,
-        i.price_snapshot->>'kind' AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active
-        FROM order_items i JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
-        WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id",[$lab,$order['id']])->fetchAll();
+    $explicit=(bool)array_intersect(['version','parameters','keep_doctor'],array_keys($data));
+    if ($explicit) {
+        requireValue(is_string($data['version']??null)&&hash_equals($review['version'],$data['version']),
+            'Изменились наряд, врач, филиал или каталог. Обновите состав и проверьте выбор.',409);
+        requireValue(is_bool($data['keep_doctor']??null)&&is_array($data['parameters']??null)
+            &&count($data['parameters'])===count($ids),'Проверьте параметры повтора.');
+    }
     $works=[];
     $matched=0;
-    foreach ($rows as $item) {
+    foreach ($review['items'] as $item) {
         if (!in_array($item['id'],$ids,true)) continue;
         $matched++;
+        requireValue(!$item['reason'],'Работа недоступна. Обновите состав и выберите другую позицию.',409);
         $kind=$item['kind'];
-        requireValue($item['active']&&in_array($kind,['single','model','bridge'],true)
-            &&in_array($item['journal_kind'],['ask',$kind],true),'Работа в архиве или конструкция изменилась. Выберите другую позицию.',409);
-        $group=$item['work_number']??$item['catalog_item_id'];
+        $values=['shade'=>'','implant_system'=>'','material'=>''];
+        $available=array_keys(array_filter($values,fn($key)=>($item[$key]??'')!==''&&
+            ($key!=='material'||$item['current_material']===''),ARRAY_FILTER_USE_KEY));
+        // Older clients submit only item_ids. A reviewed selection always specifies every item.
+        $fields=$explicit?draftList($data['parameters'][$item['id']]??null,3):$available;
+        requireValue(!array_diff($fields,$available)&&count(array_unique($fields))===count($fields),
+            'Выберите доступные параметры изделия.');
+        foreach ($fields as $field) $values[$field]=$item[$field];
+        $group=json_encode([$item['catalog_item_id'],$kind,$item['work_number'],
+            $kind==='single'?null:$item['id'],$values],JSON_THROW_ON_ERROR);
         $input=$item['input_kind'];
         if (!isset($works[$group])) {
             $works[$group]=['key'=>query($db,'SELECT gen_random_uuid()')->fetchColumn(),
-                'item'=>['id'=>$item['catalog_item_id']],'kind'=>$kind,'teeth'=>[],'input'=>$input,'custom'=>[],
-                'shade'=>$item['shade'],'implant_system'=>$item['implant_system'],'material'=>$item['material']];
+                'item'=>['id'=>$item['catalog_item_id']],'kind'=>$kind,'teeth'=>[],'input'=>$input,'custom'=>[]]+$values;
         }
         if ($works[$group]['input']!==$input) $works[$group]['input']='custom';
         if ($kind==='single') $works[$group]['custom']['Зуб '.$item['teeth']]=$input;
         if ($item['teeth']!=='') array_push($works[$group]['teeth'],...explode(' ',$item['teeth']));
     }
     requireValue($matched===count($ids),'Состав наряда изменился. Проверьте выбранные изделия.',409);
-    $branch=json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
-    $body=['clinic'=>$clinic,'works'=>array_values($works)];
-    foreach (['branch'=>['clinic_branches',$branch['id']??null],'doctor'=>['clinic_doctors',$order['doctor_id']]] as $key=>[$table,$id]) {
-        if ($id&&query($db,"SELECT 1 FROM $table WHERE lab_id=? AND clinic_id=? AND id=? AND active",[$lab,$clinic,$id])->fetchColumn())
-            $body[$key]=$id;
-    }
+    $body=['clinic'=>$review['clinic'],'works'=>array_values($works)];
+    if (!empty($review['branch']['active'])) $body['branch']=$review['branch']['id'];
+    if (!empty($review['doctor']['active'])&&(!$explicit||$data['keep_doctor'])) $body['doctor']=$review['doctor']['id'];
     return saveJournalDraft($db,$user,['body'=>$body]);
 }
 

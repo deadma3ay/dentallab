@@ -37,9 +37,16 @@ function DoctorMatches({query,pick}) {
 
 function DoctorOptions({results,pick,searching=false}) {
   return <Result state={results}>{data=><div className="flex flex-wrap gap-2">
-      {!searching&&data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние клиники и врачи</p>}
+      {!searching&&data.clinics?.length>0&&<>
+        <p className="w-full text-sm text-muted-foreground">Недавние клиники</p>
+        {data.clinics.map(c=><Button variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]"
+          key={c.id} onClick={()=>pick({clinic_id:c.id,id:''})}>
+          {[c.name,c.inn&&'ИНН '+c.inn,data.clinics.some(x=>x.id!==c.id&&x.name===c.name)&&c.id.slice(0,6)].filter(Boolean).join(' · ')}
+        </Button>)}
+      </>}
+      {!searching&&data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние врачи</p>}
       {searching&&!data.doctors.length&&<p className="text-sm text-muted-foreground">Врач не найден. Уточните фамилию или выберите клинику.</p>}
-      {data.doctors.map(d=><Button variant="outline" type="button" className="h-auto max-w-full whitespace-normal text-left" key={d.id} onClick={()=>pick(d)}>
+      {data.doctors.map(d=><Button variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" key={d.id} onClick={()=>pick(d)}>
         {[d.name,d.specialty,d.clinic,d.inn&&'ИНН '+d.inn,data.doctors.some(x=>x.id!==d.id&&x.name===d.name&&x.clinic===d.clinic)&&d.id.slice(0,6)].filter(Boolean).join(' · ')}
       </Button>)}
     </div>}</Result>
@@ -180,6 +187,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead})})
   },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
+  const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
   const checked=checkWorks(works)
   const {units,rows}=checked
@@ -192,7 +200,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   return <>
     <div className="grid gap-4 sm:grid-cols-2">
       <Result state={doctors}>{rows=>rows.length?
-        <Choice label="Врач" value={doctor} onValueChange={v=>{
+        <Choice label="Врач" value={archived?'':doctor} onValueChange={v=>{
           setDoctor(v)
           if (plan.mode==='existing') setPlan({mode:'existing'})
         }} options={choices(rows)} />:
@@ -200,6 +208,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
       <Result state={branches}>{rows=>rows.length?
         <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({})}} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
+      {archived&&<div className="sm:col-span-2"><Problem>Врач из черновика недоступен. Выберите действующего врача для расчёта.</Problem></div>}
       {unavailable&&<div className="space-y-2 sm:col-span-2">
         <Problem>Сохранённый филиал недоступен. Проверьте адрес и условия получения образцов.</Problem>
         {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');setMode('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
@@ -218,7 +227,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
-    {ids&&doctor?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
+    {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
       details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,

@@ -28,6 +28,8 @@ CASES = {
     "doctor_archive.py": "02 (archive, history and personal access)",
     "clinic_access.py": "02 (clinic access and restoration)",
     "journal_draft.py": "UX17 (draft and pickup)",
+    "journal_works.py": "04 (multiple works and sources)",
+    "journal_repeat.py": "04 (repeat and reprice)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",

@@ -97,6 +97,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
             countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),
         'journal-draft'=>readJournalDraft($db,$user),
+        'journal-repeat-preview'=>journalRepeatReview($db,$user,$params),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
         'journal-reference'=>journalReference($db,$user,$params),
         'journal-quote'=>journalQuotes($db,$user,$params),
@@ -220,7 +221,9 @@ function journalSuggestions(PDO $db,array $user,array $params): array {
         FROM recent r JOIN order_items i ON i.order_id=r.id AND i.lab_id=? AND i.canceled_at IS NULL
         JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id AND c.active
         GROUP BY c.id ORDER BY max(r.number) DESC,c.name,c.id LIMIT 4",[$lab,$lab])->fetchAll();
-    return ['doctors'=>$doctors,'works'=>$works];
+    $clinics=query($db,"$recent SELECT c.id,c.name,c.inn FROM recent r JOIN clinics c ON c.id=r.clinic_id AND c.lab_id=?
+        GROUP BY c.id ORDER BY max(r.number) DESC LIMIT 4",[$lab,$lab])->fetchAll();
+    return ['doctors'=>$doctors,'works'=>$works,'clinics'=>$clinics];
 }
 
 function journalQuotes(PDO $db,array $user,array $params): array {
