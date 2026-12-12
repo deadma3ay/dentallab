@@ -29,6 +29,10 @@ export function ResumeOrder({card,csrf,showLive}) {
   return <section aria-label="Перенос в производство" className="border-b">
     {!open?<div className="space-y-3 py-4">
       <p>Открытый наряд без начислений. Сверьте исполнителей, этапы и сроки до запуска работ.</p>
+      {card.rows.some(row=>row.type==='item'&&row.price===0)&&<p className="rounded-lg border p-3">
+        В копии есть изделия с ценой 0 ₽. Для каждого укажите основание бесплатной работы.
+        Если цена потеряна, исправьте исходные данные до переноса.
+      </p>}
       <Button onClick={()=>setOpen(true)}>Подготовить перенос<ArrowRight /></Button>
     </div>:<TransferOptions card={card} csrf={csrf} onCancel={()=>setOpen(false)} showLive={showLive} />}
   </section>
@@ -54,6 +58,8 @@ function TransferForm({card,csrf,options,showLive,onCancel}) {
     visits:visits.map(r=>({key:r.key,visit_date:onDate(r.due,today)}))
   }))
   const change=delta=>setForm(previous=>({...previous,...delta}))
+  const changeParty=delta=>setForm(previous=>({...previous,...delta,
+    works:previous.works.map(work=>({...work,no_charge_reason:undefined}))}))
   const branches=members(options.branches,form.clinic)
   function review(next) {
     verify(false)
@@ -77,9 +83,10 @@ function TransferForm({card,csrf,options,showLive,onCancel}) {
         <p className="break-words text-muted-foreground">{card.organization} · {card.order.payer} · {card.clinic}</p>
         {!plan&&<>
           <Choice label="Клиника в Dental" options={named(options.clinics)} required value={form.clinic}
-            disabled={!!options.clinic_id} onValueChange={clinic=>change({clinic,branch:'',doctor_id:''})} />
+            disabled={!!options.clinic_id} onValueChange={clinic=>changeParty({clinic,branch:'',doctor_id:'',handover_mode:'',
+              visits:visits.map(r=>({key:r.key,visit_date:onDate(r.due,today)}))})} />
           {form.clinic&&<>
-            <Choice label="Врач" required options={named(members(options.doctors,form.clinic))} {...select(form,change,'doctor_id')} />
+            <Choice label="Врач" required options={named(members(options.doctors,form.clinic))} {...select(form,changeParty,'doctor_id')} />
             {!!branches.length&&<Choice required label="Филиал" options={named(branches)} {...select(form,change,'branch')} />}
           </>}
           <div className={pair}>
@@ -117,7 +124,7 @@ function Work({row,work,ops,options,change,due}) {
   const current=catalog.find(c=>c.id===work.catalog_id)
   function choose(id) {
     const item=catalog.find(c=>c.id===id)
-    change({catalog_id:id,steps:item.steps.map(()=>({})),kind:item.journal_kind==='ask'?'':item.journal_kind,teeth:''})
+    change({catalog_id:id,steps:item.steps.map(()=>({})),kind:item.journal_kind==='ask'?'':item.journal_kind,teeth:'',no_charge_reason:undefined})
   }
   return <section className={block}>
     <h3 className="font-semibold">{row.key} · {row.name}</h3>
@@ -128,15 +135,21 @@ function Work({row,work,ops,options,change,due}) {
     {current&&<>
       <div className={pair}>
         <Choice label="Конструкция" required disabled={current.journal_kind!=='ask'} options={kinds}
-          value={work.kind||''} onValueChange={kind=>change({kind,teeth:''})} />
+          value={work.kind||''} onValueChange={kind=>change({kind,teeth:'',no_charge_reason:undefined})} />
         <Choice label="Исходник" required options={sources} {...select(work,change,'source')} />
         {work.kind!=='model'&&<>
-          <Field label="Зубы FDI" placeholder="Через пробел" required {...input(work,change,'teeth')} />
+          <Field label="Зубы FDI" placeholder="Через пробел" required
+            {...input(work,delta=>change({...delta,no_charge_reason:undefined}),'teeth')} />
           <Field label="Оттенок" required maxLength={40} {...input(work,change,'shade')} />
         </>}
       </div>
       {current.implant_required&&<Field label="Система импланта" required maxLength={100} {...input(work,change,'implant_system')} />}
       <Field label="Комментарий для техника" maxLength={500} {...input(work,change,'note')} />
+      {row.price===0&&<div className="space-y-2 rounded-lg border p-3">
+        <Field label={'Основание бесплатной работы · '+row.key} required maxLength={300}
+          placeholder="Например, образец по соглашению с клиникой" {...input(work,change,'no_charge_reason')} />
+        <p className="text-muted-foreground">Цена в копии 0 ₽. Основание сохранится в истории владельца. Тариф каталога не изменится.</p>
+      </div>}
       {current.steps.map((name,n)=>{
         const step=work.steps[n]
         const selected=ops.find(o=>o.key===step.key)
@@ -183,11 +196,14 @@ function Review({plan,options,verified,verify}) {
       <p>{request.handover_mode==='delivery'?'Доставка в филиал':'Самовывоз'} · сдача {date(request.due_on)}</p>
       {plan.summary.map((r,i)=><div key={r.key} className="space-y-1">
         <p className="font-semibold">{r.catalog} · {r.teeth} · {sources.find(s=>s[0]===request.works[i].source)?.[1]}</p>
-        <p>{r.quantity} {r.unit} × {rub(r.price)} · текущий тариф {rub(r.current)}</p>
+        <p>{r.key} · {r.quantity} {r.unit} × {rub(r.price)} · {r.current?'текущий тариф '+rub(r.current):'текущий тариф не задан'}</p>
+        {r.no_charge_reason&&<p className="break-words font-medium">Без оплаты · {r.no_charge_reason}</p>}
         {plan.routes[i].map(s=><p key={s.origin}>{s.origin} · {s.name} · {s.assignee} · {s.minutes*r.quantity} мин · до {date(s.due_on)}</p>)}
       </div>)}
       <p className="font-semibold">Сохраняем цену наряда {rub(plan.total)}</p>
-      <p className="text-muted-foreground">По текущим тарифам {rub(plan.current)}. Начисление произойдёт при выдаче.</p>
+      <p className="text-muted-foreground">{plan.current===null?'Не для всех изделий есть текущий тариф.':'По текущим тарифам '+rub(plan.current)+'.'}</p>
+      <p>{!plan.total?'Весь наряд без оплаты. После выдачи можно оформить акт на 0 ₽.':
+        'Начислим '+rub(plan.total)+(plan.accrual_basis==='ready'?' после ОТК всего наряда.':' по мере выдачи платных изделий.')}</p>
     </section>
     {!!plan.history.length&&<section className={block}>
       <h3 className="font-semibold">Останутся в истории</h3>

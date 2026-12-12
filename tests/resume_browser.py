@@ -49,11 +49,15 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
         assert sheet.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
     def save(name):
         prefix="Dental-reserved-" if fixture.get("opening") else "Dental-transfer-"
+        if fixture.get("free"):
+            prefix="Dental-free-transfer-"
         sheet.screenshot(path=str(folder/(prefix+name+".png")))
     expect(sheet).to_contain_text("Участок CAD")
     if button(sheet,target).is_visible():
         button(sheet,target).click()
     else:
+        if fixture.get("free"):
+            expect(sheet).to_contain_text("Для каждого укажите основание")
         button(sheet,"Подготовить перенос").click()
         expect(field("Клиника в Dental")).to_be_disabled()
         pick("Врач","Смирнова")
@@ -76,9 +80,20 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
         field("Окончание").fill("11:00")
         field("Контакт").fill("Тестовый врач")
         field("Основание переноса").fill("Сверена ведомость В-32А")
+        if fixture.get("free"):
+            reason=field("Основание бесплатной работы · I-02")
+            expect(reason).to_have_attribute("required","")
+            reason.fill("Пробная сверка")
+            field("Зубы FDI").fill("14 15")
+            expect(reason).to_have_value("")
+            field("Зубы FDI").fill("14 15 16")
+            reason.fill("Согласован учебный образец")
         fits()
         button(sheet,"Проверить перенос").click()
         expect(sheet).to_contain_text("Сохраняем цену наряда")
+        if fixture.get("free"):
+            expect(sheet).to_contain_text("Без оплаты · Согласован учебный образец")
+            expect(sheet).to_contain_text("Весь наряд без оплаты")
         expect(sheet).to_contain_text("нужно 1,5 г")
         if fixture.get("opening"):
             expect(sheet).to_contain_text("резерв 1,5 г на T-04 ожидает переноса")
@@ -102,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="resume-check-",ignore_cleanup_errors=Tr
         save("review")
         button(sheet,"Перенести в журнал").click()
     expect(sheet.get_by_role("region",name="История до переноса")).to_contain_text("Участок CAD")
-    expect(sheet).to_contain_text("Цена до переноса")
+    expect(sheet).to_contain_text("Без оплаты" if fixture.get("free") else "Цена до переноса")
     expect(sheet).to_contain_text("Подготовка каркаса")
     expect(sheet).to_contain_text("Первая примерка · состоялась 10.04.2025")
     fits()

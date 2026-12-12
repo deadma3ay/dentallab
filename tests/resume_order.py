@@ -54,7 +54,7 @@ def load_batch(owner, cmd):
     return owner.request("trial-confirm", dict(cmd, version=plan["version"]))["number"]
 
 
-def prepare(f, opening=False):
+def prepare(f, opening=False, free=False):
     owner = sign_in(f["email"], f["password"])
     assert owner.session()["lab_id"] == f["lab"] and not owner.request("journal", filter="all")["count"]
     supply = owner.request("material", dict(name="Цирконий (тест)", sku="QA-ZR", unit="г", minimum="0", target="0"))["id"]
@@ -64,11 +64,54 @@ def prepare(f, opening=False):
     owner.request("production-template", dict(id=cat, steps=[
         dict(name="Подготовить каркас", minutes=10, material_id=supply, quantity="2"),
         dict(name="Моделирование", minutes=25, material_id=supply, quantity="1.5")]))
-    batch = load_batch(owner, sample(owner, f["clinic"]))
+    data = sample(owner, f["clinic"])
+    if free:
+        rows = list(csv.reader(io.StringIO(base64.b64decode(data["file"]).decode("utf-8-sig")), delimiter=";"))
+        for row in rows:
+            if row[1] in ("O-02","I-02"):
+                row[rows[0].index("Цена работ")]="0"
+        out=io.StringIO()
+        csv.writer(out,delimiter=";").writerows(rows)
+        data["file"]=base64.b64encode(out.getvalue().encode("utf-8-sig")).decode()
+        f["free"]=True
+    batch = load_batch(owner, data)
     today = datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
     day = lambda n: (today+timedelta(days=n)).isoformat()
     f.update(batch=batch, bridge=cat, supply=supply, due=day(4), step=day(1), fitting=day(2), opening=opening)
     return owner
+
+
+def finish_free(f):
+    """Finish the separately confirmed transfer from resume_browser in its disposable laboratory."""
+    assert f.get("free") and f["email"].endswith("@example.test")
+    owner,admin,tech=[sign_in(f[k],f["password"]) for k in ("email","administrator","technician")]
+    assert owner.session()["lab_id"]==f["lab"]
+    order=read(owner,"journal-archive",f["batch"])["live"]["id"]
+    staff=admin.request("journal",id=order)
+    reason="Согласован учебный образец"
+    assert reason not in json.dumps(staff,ensure_ascii=False)
+    assert owner.request("order",id=order)["price_history"][0]["reason"]==reason
+    line,=staff["items"]
+    assert line["no_charge"] and line["price_source"]=="legacy" and line["unit_price"]==0 and line["quantity"]==1
+    task,=tech.request("production-queue",order=order)
+    assert task["reserved_quantity"]==1500 and task["agreed_due_on"]==f["step"]
+    owner.request("production-source",dict(order_id=order,reference="QA-free-018"))
+    lot=next(row for row in task["available_lots"] if int(row["remaining"])>=1250)
+    tech.request("production-finish",dict(order_id=order,id=task["id"],minutes=23,quantity="1.25",
+        lot_usage=[dict(lot_id=lot["id"],quantity="1.25")]))
+    owner.request("production-quality",dict(order_id=order,checked=True),expect=409)
+    owner.request("fitting-cancel",dict(order_id=order,id=line["fitting_id"],revision=1,reason="Учебный образец"))
+    owner.request("production-quality",dict(order_id=order,checked=True))
+    handoff=dict(id=order,item_ids=[line["id"]],recipient="Представитель",handed_on=staff["today"])
+    assert admin.request("journal-handoff",handoff)["charged"]==0
+    admin.request("journal-handoff",handoff,expect=409)
+    live=owner.request("journal",id=order)
+    assert live["status"]=="delivered" and live["charged"]==live["balance"]==0 and not live["first_charged_on"]
+    owner.request("document-preview",id=order,kind="invoice",expect=409)
+    act=owner.request("document-preview",id=order,kind="act")
+    assert act["total"]==0 and reason not in json.dumps(act,ensure_ascii=False)
+    assert owner.request("issue",dict(id=order,kind="act",handoff_id=act["handoff_id"],preview_hash=act["preview_hash"]))["id"]
+    print("OK free archive transfer. One bridge, reserve 1.5 g, usage 1.25 g, fitting gate, QC, act, private reason, no duplicate, no debt.")
 
 
 def exercise(f):

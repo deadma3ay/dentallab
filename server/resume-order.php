@@ -7,7 +7,7 @@ function resumeBlock(array $order,array $rows): ?string {
     if ($order['closed']||$order['delivered']) return 'Наряд уже закрыт или передан. Он останется в архиве.';
     if ($order['charged']||$order['paid']||$order['paid_on']||array_intersect(['handoff','document'],array_column($rows,'type')))
         return 'Есть документы, передача или расчёты. Сначала нужна отдельная финансовая сверка.';
-    if (!$order['price']||!in_array('item',array_column($rows,'type'),true))
+    if (!is_int($order['price']??null)||!in_array('item',array_column($rows,'type'),true))
         return 'Нужна расширенная копия с изделиями и согласованной стоимостью.';
     $open=$visits=[];
     foreach ($rows as $row) {
@@ -179,11 +179,10 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
         $w=$works[$i];
         requireValue(is_array($w)&&($w['key']??null)===$item['key'],'Проверьте код изделия.');
         $rate=journalRate($db,$user,$scope+['catalog_id'=>$w['catalog_id']??null]);
-        requireValue($item['unit']===$rate['unit']&&$item['price']>0,'Сверьте единицу и ненулевую цену изделия '.$item['key'].'.');
         $composition[]=['catalog_id'=>$rate['catalog_id'],'version'=>$rate['version']]+
-            array_intersect_key($w,array_flip(['kind','teeth','source','shade','implant_system','note','material']));
+            array_intersect_key($w,array_flip(['kind','teeth','source','shade','implant_system','note','material','no_charge_reason']));
     }
-    [$first,$title,$lines,$units,$inputs]=journalComposition($db,$user,$scope+['works'=>$composition],$mode);
+    [$first,$title,$lines,$units,$inputs]=journalComposition($db,$user,$scope+['works'=>$composition],$mode,$items);
     requireValue(count($lines)===count($items),'Отдельные коронки должны иметь свои коды изделий. Разделите исходные строки.');
     $total=$current=0;
     $summary=[];
@@ -195,10 +194,10 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
             'Количество изделия '.$item['key'].' не совпадает с составом.');
         $lines[$i]['quantity']=$item['quantity'];
         $total+=$item['quantity']*$item['price'];
-        $current+=$item['quantity']*$quote['price'];
-        $units[$i]['rate']=['source'=>'legacy','price'=>$item['price'],'current_price'=>$quote['price'],
-            'current_source'=>$quote['source'],'legacy_key'=>$item['key']]+$quote;
-        $summary[]=['key'=>$item['key'],'catalog'=>$quote['name'],'current'=>$quote['price'],'price'=>$item['price'],
+        if (!$quote['current_price']) $current=null;
+        elseif ($current!==null) $current+=$item['quantity']*$quote['current_price'];
+        $summary[]=['key'=>$item['key'],'catalog'=>$quote['name'],'current'=>$quote['current_price'],'price'=>$quote['price'],
+            'no_charge_reason'=>$units[$i]['no_charge_reason'],
             'quantity'=>$item['quantity'],'unit'=>$item['unit'],'teeth'=>$lines[$i]['teeth']];
     }
     requireValue($total===$old['price']&&$total<=10000000000,'Сумма изделий не совпадает с нарядом или превышает лимит.');
@@ -214,7 +213,8 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
     $plan=compact('old','branch','doctorName','clinicName','reason','orderData','acceptance','inputs','routes','stock','visits','history','works','opening')
         +['batch'=>$card['number'],'source'=>$card['source'],'organization'=>$card['organization'],'rows'=>$card['rows']];
     $version=documentVersion($plan,$total);
-    if (!$confirm) return compact('version','summary','current','total','stock','history','visits','routes','doctorName','clinicName','opening');
+    if (!$confirm) return compact('version','summary','current','total','stock','history','visits','routes','doctorName','clinicName','opening')
+        +['accrual_basis'=>$first['accrual_basis']];
     requireValue(($data['verified']??null)===true,'Подтвердите сверку переноса, резервов и отсутствие старых начислений.');
     requireValue(hash_equals($version,text($data,'version','Версия сверки',64,true)),
         'Изменились условия переноса. Проверьте состав, сроки, тариф и доступный остаток заново.',409);

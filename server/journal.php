@@ -201,9 +201,13 @@ function journalQuotes(PDO $db,array $user,array $params): array {
 
 // A work is a catalog selection. Each independent crown is a separate deliverable.
 // A bridge remains one deliverable even when its charge and norms use several links.
-function journalComposition(PDO $db,array $user,array $data,string $mode): array {
+function journalComposition(PDO $db,array $user,array $data,string $mode,?array $archiveItems=null): array {
     $works=array_key_exists('works',$data)?$data['works']:[$data];
     requireValue(is_array($works)&&array_is_list($works)&&count($works)>0&&count($works)<=20,'Добавьте от 1 до 20 работ.');
+    if ($archiveItems!==null) {
+        owner($user);
+        requireValue(count($archiveItems)===count($works),'Проверьте состав прежнего наряда.');
+    }
     $items=$units=$inputs=$seen=$rates=[];
     $scope=['clinic'=>$data['clinic']??null,'doctor_id'=>$data['doctor_id']??null];
     foreach ($works as $index=>$work) {
@@ -213,13 +217,27 @@ function journalComposition(PDO $db,array $user,array $data,string $mode): array
         $rate=$rates[$catalog]??=journalRate($db,$user,$scope+['catalog_id'=>$catalog]);
         requireValue(hash_equals($rate['version'],text($work,'version','Версия цены',64,true)),
             "Работа № $position. Изменились врач, тариф, условия клиники или шаблон. Обновите расчёт.",409);
+        // Only resumeWork can supply records from the saved copy. Never trust a browser-supplied price.
+        if ($archiveItems!==null) {
+            $archived=$archiveItems[$index];
+            $key=$archived['key'];
+            requireValue($archived['unit']===$rate['unit']&&is_int($archived['price']??null)&&
+                $archived['price']>=0&&$archived['price']<=1000000000,"Сверьте единицу и цену изделия $key.");
+            requireValue(!$rate['reason']||($rate['price']===0&&$rate['can_waive']),
+                "Изделие $key. ".($rate['reason']??''),409);
+            requireValue(($archived['price']===0)===array_key_exists('no_charge_reason',$work),
+                $archived['price']===0?"Укажите основание бесплатной работы по изделию $key.":
+                    "В архиве у изделия $key есть цена. Проверьте копию до переноса.");
+            $rate=['source'=>'legacy','price'=>$archived['price'],'legacy_key'=>$key,
+                'current_price'=>$rate['price'],'current_source'=>$rate['source'],'reason'=>null]+$rate;
+        }
         $basis=null;
         if (array_key_exists('no_charge_reason',$work)) {
             $basis=noChargeReason($user,$work,'no_charge_reason');
             requireValue($rate['can_waive'],"Работа № $position. ".($rate['reason']??''),409);
             $rate['quoted_price']=$rate['price'];
             $rate['quoted_source']=$rate['source'];
-            $rate['source']='override';
+            if ($archiveItems===null) $rate['source']='override';
             $rate['price']=0;
         } else requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
         unset($rate['rate'],$rate['reason'],$rate['can_waive']);
