@@ -84,6 +84,18 @@
 .registry-tools { display: flex; gap: 8px; align-items: center; margin-block: 12px; }
 .registry-tools [data-slot="input-group"] { min-width: 0; width: 246px; background: var(--background); }
 .registry-results { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 4px 20px 12px; font-size: 14px; color: var(--muted-foreground); }
+.journal-list tr:focus-within { background: var(--accent); }
+.journal-list [data-journal-id]:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; border-radius: 3px; }
+.journal-compact { table-layout: fixed; font-size: 13px; }
+.journal-compact [data-slot="table-head"] { height: 34px; }
+.journal-compact [data-slot="table-cell"] { height: 37px; padding-block: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 15px; }
+.journal-compact td span, .journal-compact td strong, .journal-compact .table-link { display: block; font-size: inherit; line-height: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.journal-compact td span span { color: var(--muted-foreground); }
+.journal-compact td .text-muted-foreground { font-size: 12px; }
+.journal-compact td [data-slot="button"] { height: 28px; max-width: 100%; padding-inline: 8px; font-size: 12px; }
+.journal-compact td:nth-child(5) a { max-height: 30px; overflow: hidden; }
+.journal-compact td:nth-child(5) a:has(span + span) span:first-of-type { display: none; }
+.journal-compact td:nth-child(4) span + span { display: none; }
 .doc-kind-icon { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border-radius: 8px; background: #e8eeff; color: #2547c7; }
 .doc-kind-icon[data-kind="act"] { background: #e5f0f1; color: #145663; }
 .doc-kind-icon[data-kind="detail"] { background: var(--secondary); color: var(--secondary-foreground); }

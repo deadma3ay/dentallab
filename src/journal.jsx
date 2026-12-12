@@ -14,6 +14,7 @@ import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
+import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
@@ -69,10 +70,16 @@ function RepeatWorks({order,csrf}) {
 
 function Registry({id,owner,csrf,storage}) {
   const options=filters.filter(([key])=>owner||key!=='debt')
-  const [filter,setFilter]=useState(()=>options.find(([key])=>sessionStorage.getItem(storage)===key)?.[0]||'open')
+  const [filter,setFilter]=useState(()=>{
+    let saved
+    try { saved=localStorage.getItem(storage+'-filter') } catch { /* Optional preference */ }
+    return options.find(([key])=>(sessionStorage.getItem(storage)||saved)===key)?.[0]||'open'
+  })
   const [term,setTerm]=useState(()=>sessionStorage.getItem(storage+'-term')||'')
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
+  const [anchor,setAnchor]=useState(id)
+  function navigate(to=1) { setAnchor(null);setPage(to) }
   useEffect(()=>{
     const timer=setTimeout(()=>setQuery(term.trim()),200)
     return ()=>clearTimeout(timer)
@@ -81,47 +88,62 @@ function Registry({id,owner,csrf,storage}) {
     sessionStorage.setItem(storage,filter)
     sessionStorage.setItem(storage+'-term',term)
     sessionStorage.setItem(storage+'-page',String(page))
+    try { localStorage.setItem(storage+'-filter',filter) } catch { /* Session only */ }
   },[filter,page,term,storage])
-  const reg=useQuery('journal',{filter,page,q:query},30000)
+  const target=id||anchor
+  const params={filter,page,q:query,...(target?{anchor:target}:{})}
+  const reg=useQuery('journal',params,30000)
+  const current=reg.dataKey===JSON.stringify(params)?reg.data:null
+  const cursor=current?.rows.find(row=>row.id===target)
+  const focus=useJournalFocus(id,anchor,setAnchor,current?.page===page?current.rows:null)
+  const view=useJournalView(storage,owner||!!current?.rows.some(row=>Object.hasOwn(row,'balance')))
   useEffect(()=>{
-    if (reg.data&&page>1&&reg.data.count<=(page-1)*30) setPage(Math.max(1,Math.ceil(reg.data.count/30)))
-  },[reg.data,page])
+    if (current) setPage(Math.max(1,Math.min(current.page,Math.ceil(current.count/30))))
+  },[current])
   return <>
     <Heading title="Наряды" description="Работы лаборатории и выдача изделий">
       <Button variant="outline" asChild><a href="#/logistics">Заборы и доставка</a></Button>
       <Button asChild><a href="#/journal/new"><Plus />Новый наряд</a></Button>
     </Heading>
-    <section className="panel" aria-label="Журнал нарядов">
+    <section className="panel journal-list" aria-label="Журнал нарядов" ref={focus.root}>
       <div className="registry-toolbar">
-        <Tabs className="min-w-0 overflow-x-auto" value={filter} onValueChange={value=>{setFilter(value);setPage(1)}}>
+        <Tabs className="min-w-0 overflow-x-auto" value={filter} onValueChange={value=>{setFilter(value);navigate()}}>
           <TabsList className="line-tabs !max-w-none" aria-label="Фильтр нарядов">
             {options.map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
         </Tabs>
         <div className="registry-tools">
           <SearchBox label="Найти наряд" value={term} placeholder="Номер, код, клиника, врач, FDI"
-            onChange={event=>{setTerm(event.target.value);setPage(1)}} />
+            onChange={event=>{setTerm(event.target.value);navigate()}} />
+          {view.menu}
         </div>
       </div>
       <Result state={reg}>{data=><>
         <div className="registry-results" aria-live="polite">
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
           {owner&&<span>Долг {rub(data.debt)}</span>}
-          {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');setPage(1)}}>Искать во всём архиве</Button>}
-          {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{setPage(1);setFilter('open');setTerm('')}}>Сбросить</Button>}
+          {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');navigate()}}>Искать во всём архиве</Button>}
+          {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{navigate();setFilter('open');setTerm('')}}>Сбросить</Button>}
         </div>
+        {!id&&anchor&&current&&!cursor&&<p role="status" className="border-t bg-muted px-5 py-3 text-sm">
+          Наряд не подходит под {query?'текущий поиск и ':''}фильтр «{options.find(([key])=>key===filter)[1]}».{' '}
+          <a data-missing-order className="table-link text-primary" href={link(anchor)}>Открыть наряд</a>
+        </p>}
         {data.archive?.length>0&&<ArchiveMatches key={query} matches={data.archive} csrf={csrf} onUpdate={reg.refresh}/>}
-        {data.rows.length?<JournalList rows={data.rows} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
-        {data.count>30&&<div className="flex items-center justify-between border-t p-3">
-          <Button size="sm" variant="outline" disabled={page<=1} onClick={()=>setPage(page-1)}>Назад</Button>
-          <span>{page} из {Math.ceil(data.count/30)}</span>
-          <Button size="sm" variant="outline" disabled={page*30>=data.count} onClick={()=>setPage(page+1)}>Далее</Button>
+        {data.rows.length?<JournalList rows={data.rows} focus={focus} view={view} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
+          <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
+          {data.count>30&&<div className="flex items-center gap-3">
+            <Button size="sm" variant="outline" disabled={page<=1} onClick={()=>navigate(page-1)}>Назад</Button>
+            <span>{page} из {Math.ceil(data.count/30)}</span>
+            <Button size="sm" variant="outline" disabled={page*30>=data.count} onClick={()=>navigate(page+1)}>Далее</Button>
+          </div>}
         </div>}
       </>}</Result>
     </section>
     {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash='#/'}}>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
-        <CardBody key={id} id={id} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
+      <SheetContent key={id} onCloseAutoFocus={event=>event.preventDefault()} className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
+        <CardBody key={id} id={id} cursor={cursor} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
       </SheetContent>
     </Sheet>}
   </>
@@ -166,27 +188,47 @@ function Stage({row}) {
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
 
-function JournalList({rows}) {
+function JournalList({rows,view,focus}) {
+  const {compact,columns}=view
+  const bind=row=>({
+    'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
+  })
   return <>
     <div className="hidden lg:block">
-      <Table aria-label="Наряды">
-        <TableHeader><TableRow>{['Наряд и врач','Работа','Срок','Состояние','Сумма','Следующий шаг'].map(title=>
-          <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
+      <Table aria-label="Наряды" className={compact?'journal-compact':''}
+        style={{minWidth:1000+columns.length*158}}>
+        <TableHeader><TableRow>{['Наряд и врач','Работа','Срок','Состояние','Сумма'].map((title,i)=>
+          <TableHead key={title} style={compact?{width:[234,177,104,161,142][i]}:undefined}>{title}</TableHead>)}
+          {columns.map(col=><TableHead key={col.key} style={{width:158}}>{col.title}</TableHead>)}
+          <TableHead>Следующий шаг</TableHead>
+        </TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
-          <TableCell className="max-w-60 whitespace-normal"><a className="table-link" href={link(row.id)}>№ {row.number} · {row.clinic}</a>
-            <span className={muted}>{row.doctor}</span>
-            {row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
-          <TableCell className="max-w-56 whitespace-normal">{description(row)}</TableCell>
+          <TableCell className="max-w-60 whitespace-normal">
+            <a className="table-link" {...bind(row)} title={['№ '+row.number,row.clinic,row.doctor,row.case_code,row.prior_case,row.clinic_reference].filter(Boolean).join(' · ')}>
+              № {row.number}{row.legacy_number&&' / '+row.legacy_number} · {row.clinic}</a>
+            <span className={muted}>{[row.doctor,row.case_code,compact&&row.clinic_reference].filter(Boolean).join(' · ')}</span>
+            {!compact&&row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
+          <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
+            <span>{description(row)}</span>
+            {row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>}
+          </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
           <TableCell><Stage row={row} /></TableCell>
-          <TableCell><Amount row={row} /></TableCell>
-          <TableCell><Button asChild variant="outline" size="sm"><a href={link(row.id)}>{row.next_action}</a></Button></TableCell>
+          <TableCell>
+            <a className="block hover:text-primary" href={link(row.id)} onClick={event=>focus.remember(event,row)}
+              aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
+              <Amount row={row} />
+            </a>
+          </TableCell>
+          {columns.map(col=><TableCell key={col.key}><span title={col.format(row)}>{col.format(row)}</span></TableCell>)}
+          <TableCell><Button asChild variant="outline" size="sm"><a onClick={event=>focus.remember(event,row)} href={link(row.id)}>{row.next_action}</a></Button></TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </div>
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id}>
-      <a href={link(row.id)} className="block space-y-2 break-words p-4 text-sm">
+      <a {...bind(row)} className="block space-y-2 break-words p-4 text-sm">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
+        {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} /></div><ControlDate row={row}/></div>
@@ -197,13 +239,14 @@ function JournalList({rows}) {
   </>
 }
 
-function CardBody({id,csrf,owner,onUpdate}) {
+function CardBody({id,csrf,owner,onUpdate,cursor}) {
   const card=useQuery('journal',{id})
   const row=card.data
   return <>
     <SheetHeader className="border-b bg-card p-5">
       <SheetTitle className="pr-8 text-xl">{row?'Наряд № '+row.number:'Наряд'}</SheetTitle>
       <SheetDescription>{row?[row.clinic,row.branch,row.doctor].filter(Boolean).join(' · '):'Сведения о работе'}</SheetDescription>
+      {row&&<AdjacentOrders row={cursor} />}
     </SheetHeader>
     <Result state={card}>{order=><div className="space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap justify-between gap-3">

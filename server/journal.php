@@ -542,14 +542,23 @@ function journalRows(PDO $db,array $user,array $params): array {
     $args=array_slice($scope,0,2);
     if ($finance) array_push($args,$lab,$lab,$lab);
     array_push($args,...array_slice($scope,2));
+    // Locate the active order only inside the same filtered, authorised result.
+    // An order that has left the queue cannot reveal its neighbours.
+    $start=(string)$offset;
+    if (!$single&&isset($params['anchor'])) {
+        $args[]=id($params['anchor']);
+        $start="(SELECT COALESCE((SELECT ((row_no-1)/30)*30 FROM indexed WHERE id=?),$offset))";
+    }
     $result=query($db,"WITH input AS (SELECT ?::date AS today,dental_fold(?::text) AS term), base AS (
-        SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
+        SELECT o.lab_id AS scope_lab,o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
+            (o.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS created_on,
             o.due_on,o.handover_mode,o.warranty,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             fit.visit_date AS fitting_date,left(fit.window_from::text,5) AS fitting_time,fit.status AS fitting_status,
             fit.conflict AS fitting_conflict,fit.can_pack AS fitting_ready,least(o.due_on,fit.visit_date) AS control_date,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
-            CASE WHEN o.number::text=inp.term OR dental_fold(o.case_code)=inp.term AND inp.term<>'' THEN 2
+            CASE WHEN o.number::text=regexp_replace(inp.term,'^№ *','') THEN 3
+                WHEN dental_fold(o.case_code)=inp.term AND inp.term<>'' THEN 2
                 WHEN inp.term<>'' AND dental_fold(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
             o.allow_partial_handoff,o.accrual_basis,o.accrual_revision,h.handed_on,h.first_handed_on,
             charges.first_charged_on,
@@ -619,8 +628,10 @@ function journalRows(PDO $db,array $user,array $params): array {
             FROM dental_production_demands WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
         WHERE o.lab_id=? $extra AND (inp.term='' OR o.number::text=regexp_replace(inp.term,'^№ *','')
             OR strpos(dental_fold(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
-            OR EXISTS (SELECT 1 FROM trial_work_transfers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
-                AND strpos(dental_fold(concat_ws(' ',t.prior_case,t.external_key)),inp.term)>0)
+            OR EXISTS (SELECT 1 FROM trial_work_transfers t JOIN trial_archive_orders a
+                ON a.lab_id=t.lab_id AND a.batch_number=t.batch_number AND a.external_key=t.external_key
+                WHERE t.lab_id=o.lab_id AND t.order_id=o.id
+                AND strpos(dental_fold(concat_ws(' ',a.legacy_number,t.prior_case,t.external_key)),inp.term)>0)
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
         SELECT *,need_return OR awaiting_receipt OR active AND (control_date<today OR status IN ('new','waiting','quality','ready')
@@ -629,9 +640,25 @@ function journalRows(PDO $db,array $user,array $params): array {
             OR (allow_partial_handoff AND (checked_count>handed_count OR pending_quality))
             OR COALESCE(shortage,false) OR COALESCE(unassigned,false)) AS attention FROM base
     ), found AS (SELECT * FROM flagged WHERE $where),
-    page AS (SELECT * FROM found ORDER BY exact DESC,attention DESC,active DESC,control_date,number DESC LIMIT 30 OFFSET $offset)
+    indexed AS (SELECT id,row_number() OVER queue AS row_no,lag(id) OVER queue AS prev_id,lead(id) OVER queue AS next_id
+        FROM found WINDOW queue AS (ORDER BY exact DESC,attention DESC,active DESC,control_date,number DESC)),
+    selection AS (SELECT * FROM indexed ORDER BY row_no LIMIT 30 OFFSET $start),
+    page AS (SELECT f.*,s.row_no,s.prev_id,s.next_id,
+        CASE WHEN f.status='closed' THEN (SELECT (max(e.created_at) AT TIME ZONE 'Asia/Yekaterinburg')::date
+            FROM order_events e WHERE e.lab_id=f.scope_lab AND e.order_id=f.id AND e.status='closed') END AS closed_on,
+        (SELECT string_agg(DISTINCT NULLIF(t.assignee,''),', ' ORDER BY NULLIF(t.assignee,'')) FROM production_tasks t
+            WHERE t.lab_id=f.scope_lab AND t.order_id=f.id) AS technicians,
+        (SELECT jsonb_build_object('kind',l.kind,'status',l.status,'date',l.visit_date)
+            FROM logistics_requests l WHERE l.lab_id=f.scope_lab AND l.order_id=f.id AND l.status<>'canceled'
+            ORDER BY (l.status IN ('on_way','picked_up')) DESC,(l.status IN ('scheduled','new')) DESC,
+                CASE WHEN l.status IN ('scheduled','new') THEN l.visit_date END,l.visit_date DESC,l.window_from DESC,l.id LIMIT 1) AS movement,
+        tr.prior_case,archive.legacy_number
+        FROM selection s JOIN found f ON f.id=s.id
+        LEFT JOIN trial_work_transfers tr ON tr.lab_id=f.scope_lab AND tr.order_id=f.id
+        LEFT JOIN trial_archive_orders archive ON archive.lab_id=tr.lab_id AND archive.batch_number=tr.batch_number
+            AND archive.external_key=tr.external_key)
     SELECT count(*) AS count,COALESCE(sum(GREATEST(balance,0)),0) AS debt,
-        (SELECT jsonb_agg(to_jsonb(p) ORDER BY exact DESC,attention DESC,active DESC,control_date,number DESC) FROM page p) AS rows FROM found",
+        (SELECT jsonb_agg(to_jsonb(p)-'scope_lab' ORDER BY row_no) FROM page p) AS rows FROM found",
         $args)->fetch();
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     foreach ($rows as &$row) {
@@ -681,8 +708,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
         return $rows[0];
     }
-    $list=['rows'=>$rows,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
-    if ($term!==''&&$page===1) $list['archive']=searchTrialOrders($db,$user,$term);
+    $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;
+    $list=['rows'=>$rows,'page'=>$current,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
+    if ($term!==''&&$current===1) $list['archive']=searchTrialOrders($db,$user,$term);
     return $list;
 }
 

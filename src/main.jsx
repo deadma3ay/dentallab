@@ -309,7 +309,7 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <span className="max-w-[52%] truncate">{user.lab_name}{user.journal&&(owner?' · Владелец':' · Администратор')}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
         <NotificationLink unread={summary.data?.unread??0} /></header>
-      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
+      <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         {section!=='subscription'&&<SubscriptionNotice state={session.subscription_state} owner={owner} />}
         <Suspense fallback={<Loading />}>{page}</Suspense>
