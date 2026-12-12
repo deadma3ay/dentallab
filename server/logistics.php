@@ -129,7 +129,7 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
 }
 
-function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $replan=true): array {
+function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $replan=true,?string $pickupChannel=null): array {
     $lab = $user['lab_id'];
     $note = '';
     if ($action === 'logistics-new') {
@@ -169,9 +169,9 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         requireValue($contact!=='','Укажите контакт на точке.');
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
-        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
-                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false'])->fetchColumn();
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
+                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel])->fetchColumn();
         createLogisticsShipments($db,$lab,$request,$kind,$data);
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);

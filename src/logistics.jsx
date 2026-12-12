@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
@@ -20,14 +21,58 @@ const states={new:'Новая',scheduled:'Запланирована',on_way:'В
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
 const showWindow = row => row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
+const pickupChannels={telegram:'Telegram',max:'MAX'}
 
-export function Logistics({ user, params, inline=false }) {
+function PickupBotSettings({ csrf }) {
+  const settings=useQuery('pickup-bot-settings',{},10000)
+  const mutation=useMutation(csrf)
+  const [link,setLink]=useState(null)
+  return <div className="space-y-3">
+    <Problem>{mutation.error}</Problem>
+    <Result state={settings}>{channels=><ul className="divide-y">
+      {channels.map(({channel,enabled,linked})=><li key={channel} className="flex items-center justify-between gap-3 py-3">
+        <div>
+          <div className="font-medium">{pickupChannels[channel]}</div>
+          <div className="text-sm text-muted-foreground">{linked?'Привязан':enabled?'Доступен для подключения':'Бот пока недоступен'}</div>
+        </div>
+        {linked?<Button type="button" size="sm" variant="outline" disabled={mutation.pending}
+          onClick={()=>mutation.send('pickup-bot-disconnect',{channel},()=>{setLink(null);settings.refresh()})}>
+          Отключить
+        </Button>:enabled&&<Button type="button" size="sm" disabled={mutation.pending}
+          onClick={()=>mutation.send('pickup-bot-connect',{channel},response=>setLink({...response,channel}))}>
+          Привязать
+        </Button>}
+      </li>)}
+    </ul>}</Result>
+    {link&&!settings.data?.some(item=>item.channel===link.channel&&item.linked)&&
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+      <Button asChild size="sm"><a href={link.url} target="_blank" rel="noreferrer">Открыть {pickupChannels[link.channel]}</a></Button>
+      <p className="text-muted-foreground">Одноразовая ссылка действует {link.expires_minutes} минут.</p>
+    </div>}
+  </div>
+}
+
+function PickupBots({ csrf }) {
+  return <Dialog>
+    <DialogTrigger asChild><Button size="lg" variant="outline">Мессенджеры</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Вызов курьера из мессенджера</DialogTitle>
+        <DialogDescription>После привязки отправьте боту /pickup. Заявка появится в логистике Dental.</DialogDescription>
+      </DialogHeader>
+      <PickupBotSettings csrf={csrf} />
+    </DialogContent>
+  </Dialog>
+}
+
+export function Logistics({ user, params, csrf, inline=false }) {
   const order = params.get('order')
   const result = useQuery('logistics',order ? {order} : {})
   const create = '#/logistics/new'+(order?'?order='+encodeURIComponent(order):'')
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
       {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
+      {user.role==='clinic'&&<PickupBots csrf={csrf} />}
       <Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
@@ -39,7 +84,8 @@ export function Logistics({ user, params, inline=false }) {
           return <TableRow key={row.id}><TableCell>
             <a className="table-link" href={href}>{[kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
-            <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}</div>
+            <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}
+              {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
           </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
             <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge></TableCell>
             <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>

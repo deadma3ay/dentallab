@@ -929,6 +929,31 @@ SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или мо�
 FROM logistics_requests r WHERE NOT EXISTS(SELECT 1 FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id)
 ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS logistics_courier_day ON logistics_requests(lab_id,courier_id,visit_date,route_position);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS pickup_channel text CHECK (pickup_channel IN ('telegram','max'));
+CREATE TABLE IF NOT EXISTS pickup_bot_codes (
+    token_hash char(64) PRIMARY KEY,
+    channel text NOT NULL CHECK (channel IN ('telegram','max')),
+    root_id uuid NOT NULL REFERENCES users(id),
+    expires_at timestamptz NOT NULL DEFAULT (now()+interval '10 minutes')
+);
+CREATE INDEX IF NOT EXISTS pickup_bot_codes_account ON pickup_bot_codes(root_id,channel);
+CREATE TABLE IF NOT EXISTS pickup_bot_links (
+    channel text NOT NULL CHECK (channel IN ('telegram','max')),
+    external_id text NOT NULL,
+    root_id uuid NOT NULL REFERENCES users(id),
+    draft jsonb NOT NULL DEFAULT '{}',
+    draft_expires_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (channel,external_id),
+    UNIQUE(channel,root_id)
+);
+CREATE TABLE IF NOT EXISTS pickup_bot_updates (
+    channel text NOT NULL CHECK (channel IN ('telegram','max')),
+    event_key char(64) NOT NULL,
+    reply text,
+    reply_state text NOT NULL DEFAULT 'pending' CHECK (reply_state IN ('pending','sending','sent','unknown')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (channel,event_key)
+);
 CREATE TABLE IF NOT EXISTS courier_route_versions (
     lab_id uuid NOT NULL REFERENCES labs(id),
     courier_id uuid NOT NULL REFERENCES users(id),

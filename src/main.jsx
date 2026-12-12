@@ -222,10 +222,10 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='suppliers' && owner) {
     page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
   } else if (section==='logistics') {
-    page=id==='routes'?(owner?<CourierPlanner csrf={csrf} />:<Logistics user={user} params={params} />):
-      id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} />):
+    page=id==='routes'?(owner?<CourierPlanner csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
+      id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
-      : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} />
+      : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else page=<Dashboard />
   async function onLogout() {
     await logout.send('logout',{},async()=>{

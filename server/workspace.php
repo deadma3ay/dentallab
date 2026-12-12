@@ -24,6 +24,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '(COALESCE(paid.sum,0)+COALESCE(incoming.sum,0
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
+    if ($action==='pickup-bot-settings') return pickupBotSettings($db,$user);
     $lab = $user['lab_id'];
     $clinic = $user['clinic_id'];
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
@@ -395,6 +396,8 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     $digest = hash('sha256',$action . "\n" . $raw);
     $db->beginTransaction();
     try {
+        if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true))
+            lockPickupBotAccount($db,pickupBotRoot($db,$user));
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
         if (in_array($user['role'],OFFICE_ROLES,true)) account($db);
@@ -405,7 +408,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         } else {
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant','invite-staff'],true)) {
+            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -440,6 +443,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
     if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);

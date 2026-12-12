@@ -10,6 +10,8 @@ require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/logistics.php';
+require __DIR__ . '/pickup-bot.php';
+require __DIR__ . '/pickup-bot-transport.php';
 require __DIR__ . '/logistics-shipments.php';
 require __DIR__ . '/position-delivery.php';
 require __DIR__ . '/stock.php';
@@ -81,6 +83,10 @@ try {
         requireValue(is_array($data),'Неверный запрос.',400);
     }
     $db = db();
+    if ($action==='pickup-bot-webhook') {
+        echo json_encode(pickupBotWebhook($db,$method,$_GET,$data??[]),JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($method === 'GET' && $action === 'health') {
         query($db,'SELECT 1 FROM labs LIMIT 1');
         echo '{"ok":true}';
