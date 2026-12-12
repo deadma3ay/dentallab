@@ -21,6 +21,14 @@ INSERT INTO orders (id,lab_id,clinic_id,number,title,due_on,source,priority,stat
      '20000000-0000-4000-8000-000000000002',1,'Synthetic order B','2090-02-02','physical','normal','new',0),
     ('40000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',
      '20000000-0000-4000-8000-000000000001',2,'Synthetic order with stock reservation','2090-02-02','digital','normal','production',0);
+INSERT INTO pilot_observations(lab_id,observer_id,scenario,cohort,pair_no,step_no,participant,
+    system_code,active_ms,file_ms,human_ms,search_ms,fields,repeated,switches,assists,corrections,actions,outcome)
+    SELECT lab_id,id,'U03','regular',1,1,1,'baseline',100000,1200,500,13000,5,2,2,0,1,4,'ok'
+    FROM users WHERE id IN ('30000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002');
+INSERT INTO pilot_observations(lab_id,observer_id,scenario,cohort,pair_no,step_no,participant,
+    system_code,active_ms,file_ms,human_ms,search_ms,fields,repeated,switches,assists,corrections,actions,outcome)
+    SELECT lab_id,id,'U03','regular',1,2,1,'dental',70000,0,0,8000,2,0,0,0,0,2,'ok'
+    FROM users WHERE id='30000000-0000-4000-8000-000000000001';
 -- Identical legacy keys in separate labs. Reverting the trial keeps both the
 -- accepted live work and read-only originals in the selected lab's backup.
 INSERT INTO trial_import_batches(lab_id,number,source,organization,as_of,file_sha256,report,author_id,reverted_by,reverted_at)

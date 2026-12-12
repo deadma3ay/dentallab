@@ -5,6 +5,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1
         OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT count(*) FROM trial_work_transfers)<>2
+        OR (SELECT count(*) FROM pilot_observations)<>3
         OR (SELECT count(*) FROM trial_stock_imports)<>2
         OR (SELECT count(*) FROM clinic_openings)<>2 OR (SELECT count(*) FROM clinic_opening_lines)<>4
         OR (SELECT count(*) FROM clinic_opening_allocations)<>2
@@ -71,6 +72,7 @@ SELECT jsonb_build_object(
     'reservations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY material_id,order_id) FROM stock_reservations t),
     'lots',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lots t),
     'usage',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,revision) FROM production_usage_corrections t),
+    'observations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pilot_observations t),
     'supplies',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,ordinal) FROM production_task_supplies t),
     'supplement',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM production_reserve_requests t),
     'movements',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_movements t),

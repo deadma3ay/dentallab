@@ -91,6 +91,11 @@ export function Settings({ csrf, refreshSession, journal }) {
         <CardDescription>Загрузите обезличенные наряды и сверьте остатки клиник в отдельной копии.</CardDescription></CardHeader>
       <CardContent><Button variant="outline" asChild><a href="#/settings/import">Проверить выгрузку</a></Button></CardContent>
     </Card>}
+    {journal&&<Card className="mt-4 max-w-3xl shadow-none">
+      <CardHeader><CardTitle>Замеры смены</CardTitle>
+        <CardDescription>Сравните время и число действий в Dental и в привычной системе на одинаковых заданиях.</CardDescription></CardHeader>
+      <CardContent><Button variant="outline" asChild><a href="#/settings/observations">Открыть замеры</a></Button></CardContent>
+    </Card>}
     <Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Выгрузка данных</CardTitle>
         <CardDescription>Заказы, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>

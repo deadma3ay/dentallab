@@ -1913,6 +1913,41 @@ CREATE TABLE IF NOT EXISTS document_pdf_files (
     UNIQUE (lab_id,document_id,revision)
 );
 CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
+CREATE TABLE IF NOT EXISTS pilot_observations (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    observer_id uuid NOT NULL REFERENCES users(id),
+    scenario text NOT NULL CHECK (scenario IN ('U01','U02','U03','U04','U05','U06','U07')),
+    cohort text NOT NULL CHECK (cohort IN ('regular','exception')),
+    pair_no integer NOT NULL CHECK (pair_no>0),
+    step_no smallint NOT NULL CHECK (step_no IN (1,2)),
+    participant integer NOT NULL CHECK (participant BETWEEN 1 AND 9999),
+    system_code text NOT NULL CHECK (system_code IN ('baseline','dental')),
+    active_ms integer NOT NULL CHECK (active_ms BETWEEN 1 AND 86400000),
+    file_ms integer NOT NULL CHECK (file_ms BETWEEN 0 AND 86400000),
+    human_ms integer NOT NULL CHECK (human_ms BETWEEN 0 AND 86400000),
+    search_ms integer CHECK (search_ms BETWEEN 1 AND active_ms),
+    fields integer NOT NULL CHECK (fields BETWEEN 0 AND 999),
+    repeated integer NOT NULL CHECK (repeated BETWEEN 0 AND fields),
+    switches integer NOT NULL CHECK (switches BETWEEN 0 AND 999),
+    assists integer NOT NULL CHECK (assists BETWEEN 0 AND 999),
+    corrections integer NOT NULL CHECK (corrections BETWEEN 0 AND 999),
+    actions integer NOT NULL CHECK (actions BETWEEN 0 AND 999),
+    outcome text NOT NULL CHECK (outcome IN ('ok','incorrect','clinic')),
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    excluded_at timestamptz,
+    excluded_by uuid REFERENCES users(id),
+    exclusion text CHECK (exclusion IN ('timing','input','interrupted')),
+    CHECK ((excluded_at IS NULL)=(excluded_by IS NULL) AND (excluded_at IS NULL)=(exclusion IS NULL)),
+    CHECK ((scenario='U03')=(search_ms IS NOT NULL)),
+    PRIMARY KEY (lab_id,id),
+    UNIQUE (lab_id,scenario,cohort,pair_no,step_no),
+    UNIQUE (lab_id,scenario,cohort,pair_no,system_code)
+);
+-- Seeing the Dental form ends the first-attempt condition even if the stopwatch failed.
+CREATE UNIQUE INDEX IF NOT EXISTS pilot_first_attempt ON pilot_observations(lab_id,participant)
+    WHERE scenario='U01' AND system_code='dental';
+
 -- One active trial snapshot. Only an explicit, reviewed transfer can start live work.
 CREATE TABLE IF NOT EXISTS trial_import_batches (
     lab_id uuid NOT NULL REFERENCES labs(id),

@@ -30,6 +30,7 @@ const Clinics = lazyPage(records, 'Clinics')
 const Document = lazyPage(records, 'Document')
 const Settings = lazyPage(records, 'Settings')
 const TrialImport = lazyPage(() => import('./trial-import'), 'TrialImport')
+const PilotObservations = lazyPage(() => import('./pilot-observations'), 'PilotObservations')
 const ClinicWorkspaceJoin = lazyPage(() => import('./clinic-memberships'), 'ClinicWorkspaceJoin')
 const ClinicWorkspace = lazyPage(() => import('./clinic-workspace'), 'ClinicWorkspace')
 const Documents = lazyPage(() => import('./document-register'), 'Documents')
@@ -256,7 +257,9 @@ function Workspace({ session, route, refresh }) {
     else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} owner={owner} />
     else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='settings' && owner) {
-    page=user.journal&&id==='import'?<TrialImport csrf={csrf} />:<Settings csrf={csrf} refreshSession={refresh} journal={user.journal} />
+    page=user.journal&&id==='import'?<TrialImport csrf={csrf} />:
+      user.journal&&id==='observations'?<PilotObservations csrf={csrf} />:
+      <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} />
   } else if (section==='subscription' && owner) {
     page=<Subscription csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {

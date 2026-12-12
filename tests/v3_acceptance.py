@@ -54,7 +54,7 @@ def run():
 
     # Server tests use their own transactions and do not consume sign-in attempts.
     def cutover():
-        for name in ("cutover_month", "finance_period", "resume_scope", "stock_opening", "piecework"):
+        for name in ("cutover_month", "finance_period", "resume_scope", "stock_opening", "piecework", "pilot_observations"):
             php(name)
 
     verify("Г", cutover)

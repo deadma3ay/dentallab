@@ -70,6 +70,9 @@ DO $$ BEGIN
             WHERE u.email NOT LIKE '%@recovery.invalid')
         OR (SELECT body FROM support_messages) IS DISTINCT FROM 'Synthetic external operator reply'
         OR (SELECT count(*) FROM lab_subscriptions)<>1
+        OR (SELECT count(*) FROM pilot_observations)<>2
+        OR (SELECT sum(active_ms) FROM pilot_observations) IS DISTINCT FROM 170000
+        OR EXISTS(SELECT 1 FROM pilot_observations WHERE observer_id<>'30000000-0000-4000-8000-000000000001')
     THEN
         RAISE EXCEPTION 'Isolated recovery did not retain the expected tenant-only data';
     END IF;

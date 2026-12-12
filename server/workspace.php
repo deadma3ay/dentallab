@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
+require_once __DIR__.'/pilot-observations.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -26,6 +27,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
     if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));
     if ($action==='trial-import') return trialInfo($db,$user,$params);
@@ -546,6 +548,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (in_array($action,['pilot-observe','pilot-exclude'],true)) return recordPilotObservation($db,$user,$action,$data);
     if (str_starts_with($action,'piecework-')) return pieceworkWrite($db,$user,$action,$data);
     if (str_starts_with($action,'fitting-')) return fittingWrite($db,$user,$action,$data);
     if (str_starts_with($action,'trial-')) return trialAction($db,$user,$action,$data);
