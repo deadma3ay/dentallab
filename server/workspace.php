@@ -85,7 +85,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'settings') {
         owner($user);
-        return query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch();
+        return query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch();
     }
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
@@ -167,6 +167,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($user['role']==='owner') {
             $order['operation_time_history']=readOperationTimeCorrections($db,$scope);
             $order['material_change_history']=readProductionMaterialChanges($db,$scope);
+            $order['reserve_request_history']=productionReserveHistory($db,$scope);
             $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
                 FROM order_price_events p JOIN order_items i ON i.id=p.item_id JOIN users u ON u.id=p.author_id
                 WHERE p.lab_id=? AND p.order_id=? ORDER BY p.id DESC LIMIT 100',$scope)->fetchAll();
@@ -444,6 +445,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
+    if ($action==='production-reserve-allowance') return setProductionReserveAllowance($db,$user,$data);
     if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);
@@ -479,7 +481,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,['production-plan','production-plan-position','production-source','production-assign','production-start','production-finish',
-        'production-quality','production-material-change'],true))
+        'production-quality','production-material-change','production-reserve-request','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
@@ -577,6 +579,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
                 $materials=query($db,'SELECT DISTINCT material_id FROM production_tasks WHERE lab_id=? AND order_id=? AND material_id IS NOT NULL',
                     [$lab,$order['id']])->fetchAll(PDO::FETCH_COLUMN);
                 query($db,'UPDATE production_tasks SET reserved_quantity=0 WHERE lab_id=? AND order_id=?',[$lab,$order['id']]);
+                cancelPendingProductionReserve($db,$user,$order['id'],null,'Заказ отменён.');
                 foreach($materials as $material) allocateProductionMaterial($db,$user,$material);
             }
         }

@@ -146,7 +146,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         o.production_paused_at IS NOT NULL AS order_paused,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN floor($elapsed)::bigint END AS elapsed_seconds,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
-        m.name AS material,m.sku AS material_sku,m.unit,
+        m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
         COALESCE(m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<t.required_quantity,false) AS expired_short,
         CASE WHEN o.source='digital' THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
@@ -156,11 +156,15 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN order_items i ON i.id=t.item_id
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        LEFT JOIN LATERAL (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,
+            'status',r.status,'decision_note',r.decision_note) AS request FROM production_reserve_requests r
+            WHERE r.lab_id=t.lab_id AND r.task_id=t.id ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) reserve ON true
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position LIMIT 250",
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);
         if ($task['source_snapshot']!==null) $task['source_snapshot']=json_decode($task['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
+        if ($task['reserve_request']!==null) $task['reserve_request']=json_decode($task['reserve_request'],true,16,JSON_THROW_ON_ERROR);
     }
     unset($task);
     return $tasks;
@@ -275,7 +279,7 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
 }
 
 function productionWrite(PDO $db,array $user,string $action,array $data): array {
-    if (!in_array($action,['production-start','production-finish'],true)||$user['role']!=='technician') owner($user);
+    if (!in_array($action,['production-start','production-finish','production-reserve-request'],true)||$user['role']!=='technician') owner($user);
     $lab=$user['lab_id'];
     $order=visibleOrder($db,$user,$data['order_id']??null);
     $id=$order['id'];
@@ -316,6 +320,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($task!==null,'Задание не найдено.',404);
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
     if ($action==='production-material-change') return changeProductionMaterial($db,$user,$order,$task,$data);
+    if (in_array($action,['production-reserve-request','production-reserve-review'],true))
+        return changeProductionReserve($db,$user,$order,$task,$action,$data);
     if ($action==='production-assign') {
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
         $technician=null;
@@ -335,13 +341,15 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         'План материала изменился. Обновите задание перед работой.',409);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
-    requireValue((int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
+    requireValue(($action==='production-finish'&&$task['started_at'])||
+        (int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
     if ($action==='production-start') requireValue(!$task['expired_short'],'Доступного материала мало из-за срока годности партий.',409);
     requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);
         pinTaskDigitalSource($db,$order,$task);
-        query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),order_pause_offset=o.production_pause_total
+        query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),order_pause_offset=o.production_pause_total,
+            base_material_quantity=t.required_quantity
             FROM orders o WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.lab_id=? AND t.id=?',[$lab,$taskId]);
         if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
         return ['id'=>$taskId];
@@ -370,6 +378,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     pinTaskDigitalSource($db,$order,$task);
     query($db,'UPDATE production_tasks SET finished_at=now(),actual_minutes=?,actual_quantity=?,reserved_quantity=0 WHERE lab_id=? AND id=?',
         [$minutes,$actual,$lab,$taskId]);
+    cancelPendingProductionReserve($db,$user,$id,$taskId,'Операция завершена.');
     query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount,production_task_id)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount,$taskId]);
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$id]);

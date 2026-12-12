@@ -88,8 +88,8 @@ export function Settings({ csrf, refreshSession }) {
   const mutation = useMutation(csrf)
   const [saved, setSaved] = useState(false)
   return <>
-    <Heading title="Настройки" description="Реквизиты лаборатории для новых документов" />
-    <Result state={result}>{lab=><Card className="max-w-3xl shadow-none">
+    <Heading title="Настройки" />
+    <Result state={result}>{lab=><><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Реквизиты лаборатории</CardTitle></CardHeader>
       <CardContent>
         <PartyEditor party={lab} mutation={mutation} lab onSave={async()=>{
@@ -98,7 +98,7 @@ export function Settings({ csrf, refreshSession }) {
         }} />
         {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
       </CardContent>
-    </Card>}</Result>
+    </Card><ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} /></>}</Result>
     <Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Выгрузка данных</CardTitle>
         <CardDescription>Заказы, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>
@@ -106,6 +106,28 @@ export function Settings({ csrf, refreshSession }) {
       <CardContent><Button variant="outline" asChild><a href="/api.php?action=lab-export" download><Download />Скачать архив ZIP</a></Button></CardContent>
     </Card>
   </>
+}
+
+function ReserveAllowance({ csrf,initial }) {
+  const mutation=useMutation(csrf)
+  const [saved,setSaved]=useState(false)
+  return <Card className="mt-4 max-w-3xl shadow-none">
+    <CardHeader><CardTitle>Дополнительный материал</CardTitle>
+      <CardDescription>Допуск считается от нормы операции. При 0% каждый запрос согласует владелец.</CardDescription></CardHeader>
+    <CardContent><form className="space-y-3" onSubmit={event=>{
+      event.preventDefault()
+      setSaved(false)
+      mutation.send('production-reserve-allowance',fields(event.currentTarget),()=>setSaved(true))
+    }}>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Допуск автоматического резерва, %" type="number" name="allowance" min={0} max={100}
+          defaultValue={initial} required onChange={()=>setSaved(false)} />
+        <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить допуск</Button>
+      </div>
+      <Problem>{mutation.error}</Problem>
+      {saved&&<p role="status" className="text-sm text-muted-foreground">Допуск сохранён</p>}
+    </form></CardContent>
+  </Card>
 }
 
 export function Document({ id, user, csrf, params }) {

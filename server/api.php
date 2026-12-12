@@ -24,6 +24,7 @@ require __DIR__ . '/work-order.php';
 require __DIR__ . '/procurement.php';
 require __DIR__ . '/inbound-purchase.php';
 require __DIR__ . '/production.php';
+require __DIR__ . '/production-reserve.php';
 require __DIR__ . '/production-pause.php';
 require __DIR__ . '/order-costs.php';
 require __DIR__ . '/profitability.php';
@@ -163,7 +164,7 @@ try {
             if (!in_array($action,SUPPORT_WRITE_ACTIONS,true)) {
                 officeRoute($user,$method,$action);
                 $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
-                if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish'],true),
+                if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish','production-reserve-request'],true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer'],true),

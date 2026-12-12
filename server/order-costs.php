@@ -22,7 +22,8 @@ function plannedMaterialUnitCost(PDO $db,string $lab,string $material): ?int {
 function orderCosts(PDO $db,string $lab,array $order): array {
     $scope=[$lab,$order['id']];
     $tasks=query($db,"SELECT
-        sum(round(required_quantity::numeric*material_cost_unit/1000)) AS material_planned,
+        sum(round(COALESCE(base_material_quantity,required_quantity)::numeric*material_cost_unit/1000)) AS material_planned,
+        sum(round((required_quantity-COALESCE(base_material_quantity,required_quantity))::numeric*material_cost_unit/1000)) AS material_extra_planned,
         sum(round(planned_minutes::numeric*labor_cost_hour/60)) AS labor_planned,
         sum(round(planned_minutes::numeric*equipment_cost_hour/60)) AS equipment_planned,
         ".ORDER_TASK_ACTUAL_COSTS.",
@@ -57,6 +58,7 @@ function orderCosts(PDO $db,string $lab,array $order): array {
     $profit=$actualTotal===null?null:$commercial-$actualTotal;
     return [
         'categories'=>$totals,'entries'=>$manual,
+        'material_extra_planned'=>$tasks['material_extra_planned'],
         'commercial'=>$commercial,'commercial_source'=>$order['invoice_total']!==false?'invoice':'order',
         'planned_total'=>array_filter($planned,static fn($value)=>$value!==null)?array_sum($planned):null,
         'actual_total'=>$actualTotal,'profit'=>$profit,

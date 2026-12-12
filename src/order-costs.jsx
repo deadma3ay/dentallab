@@ -12,7 +12,7 @@ const cost=value=>value==null?'—':rub(value)
 const percent=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:2})
 
 export function OrderCosts({ order, csrf, refresh }) {
-  const { categories:totals,entries,commercial,commercial_source,planned_total,actual_total,profit,margin,gaps }=order.costs
+  const { categories:totals,entries,commercial,commercial_source,planned_total,actual_total,profit,margin,gaps,material_extra_planned }=order.costs
   const [dialog,setDialog]=useState(null)
   const mutation=useMutation(csrf)
   const row=dialog?.entry
@@ -53,6 +53,9 @@ export function OrderCosts({ order, csrf, refresh }) {
           <TableCell className="text-right">{cost(actual_total)}</TableCell></TableRow></TableBody>
       </Table>
     </div>
+    {Number(material_extra_planned)>0&&<p className="text-sm text-muted-foreground">
+      Оценка согласованного материала сверх нормы · {rub(material_extra_planned)}
+    </p>}
     {(planGaps.length>0||actualGaps.length>0||gaps.manual_operations)&&<div className="space-y-1 text-sm text-muted-foreground">
       {planGaps.length>0&&<p>В плане не указаны {planGaps.join(', ')}.</p>}
       {actualGaps.length>0&&<p>В фактическом расчёте не указаны {actualGaps.join(', ')}.</p>}

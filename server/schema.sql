@@ -700,6 +700,28 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAU
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
 CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab_id,order_id,id);
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS production_reserve_allowance smallint NOT NULL DEFAULT 0
+    CHECK (production_reserve_allowance BETWEEN 0 AND 100);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS base_material_quantity bigint CHECK (base_material_quantity>=0);
+CREATE TABLE IF NOT EXISTS production_reserve_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    quantity bigint NOT NULL CHECK (quantity>0),
+    reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
+    requested_by uuid NOT NULL REFERENCES users(id),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','canceled')),
+    automatic boolean NOT NULL DEFAULT false,
+    decided_by uuid REFERENCES users(id),
+    decided_at timestamptz,
+    decision_note text NOT NULL DEFAULT '',
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS production_reserve_one_pending ON production_reserve_requests(task_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS production_reserve_by_task ON production_reserve_requests(lab_id,task_id,requested_at DESC,id);
+CREATE INDEX IF NOT EXISTS production_reserve_by_order ON production_reserve_requests(lab_id,order_id,requested_at DESC,id);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS production_task_id uuid;
 CREATE UNIQUE INDEX IF NOT EXISTS operations_production_task ON operations(production_task_id) WHERE production_task_id IS NOT NULL;
 DO $$ BEGIN

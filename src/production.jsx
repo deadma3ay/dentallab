@@ -12,6 +12,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 
 const qty = amount => String(Number(amount)/1000)
 const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
+const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
 
 function taskBlocker(task) {
   if (task.order_paused) return 'Заказ на паузе'
@@ -117,7 +118,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
   const [assignee,setAssignee]=useState('')
   const [state,setState]=useState('all')
   function run(action,task,data={}) {
-    mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
+    return mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
@@ -147,6 +148,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
+              <ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />
               {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
           </TableRow>)}</TableBody>
         </Table>:<Empty title="Нет подходящих открытых заданий" />}
@@ -184,10 +186,55 @@ function UnplannedOrders({ csrf,onPlanned }) {
   </section>
 }
 
+function ReserveControl({ task,pending,error,run,reviewer }) {
+  const [open,setOpen]=useState(false)
+  const request=task.reserve_request
+  const review=request?.status==='pending'
+  const editable=task.started_at&&!task.finished_at&&!task.order_paused&&Boolean(task.material)
+  const quantityLabel='Количество, '+task.unit
+  return <div className="space-y-2 text-sm">
+    {request&&<p className="text-muted-foreground">{reserveStates[request.status]} · {qty(request.quantity)} {task.unit}
+      {request.status==='approved'&&!task.finished_at&&deficit(task)>0?' · Ожидается материал':''}
+      {request.decision_note?' · '+request.decision_note:''}</p>}
+    {review&&<p className="text-muted-foreground">{request.reason}</p>}
+    {editable&&(!review||reviewer)&&<Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={pending}>
+        {review?'Рассмотреть запрос':'Запросить материал'}
+      </Button></DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{review?'Дополнительный резерв':'Запросить дополнительный материал'}</DialogTitle>
+          <DialogDescription>{task.material}{review?' · '+qty(request.quantity)+' '+task.unit+' · '+request.reason:''}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={async event=>{
+          event.preventDefault()
+          const decision=event.nativeEvent.submitter?.value
+          const values=fields(event.currentTarget)
+          const result=await run(review?'production-reserve-review':'production-reserve-request',task,{
+            ...values,material_revision:Number(task.material_revision),
+            ...(review&&{request_id:request.id,decision}),
+          })
+          if (result) setOpen(false)
+        }}>
+          {review?<Field name="note" label="Комментарий к решению" maxLength={300} />:<>
+            <Field name="quantity" label={quantityLabel} inputMode="decimal" required />
+            <Field name="reason" label="Причина запроса" maxLength={300} required />
+          </>}
+          <Problem>{error}</Problem>
+          <DialogFooter>
+            {review&&<Button type="submit" variant="outline" value="rejected" disabled={pending}>Отклонить</Button>}
+            <Button type="submit" value="approved" disabled={pending}>{review?'Согласовать':'Отправить запрос'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>}
+  </div>
+}
+
 function TaskWork({ task,pending,run }) {
   const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={task.order_paused} />
   if (task.order_paused) return timer
-  if (task.finished_at||!task.source_ready||task.prior_open||deficit(task)!==0||!task.assignee) return null
+  if (task.finished_at||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
     run('production-finish',task,{...fields(event.currentTarget),material_revision:Number(task.material_revision)})
@@ -225,7 +272,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
   const staff=useQuery('technicians')
   const [planningItem,setPlanningItem]=useState(null)
   const [materialTask,setMaterialTask]=useState(null)
-  function send(action, data={}) { mutation.send(action,{order_id:order.id,...data},refresh) }
+  function send(action, data={}) { return mutation.send(action,{order_id:order.id,...data},refresh) }
   function submit(action,event,data={}) {
     event.preventDefault()
     send(action,{...fields(event.currentTarget),...data})
@@ -285,6 +332,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
         </p>
         <TaskDigitalSource task={task} />
+        {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
+          run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
         {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
           <Result state={staff}>{people=>people.length?<Choice label="Техник с доступом" name="technician_id" required
             defaultValue={task.technician_id??undefined} options={people.map(person=>[person.id,person.name])} />:
@@ -294,6 +343,17 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
       </article>
     })}
+    {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">
+      <summary className="cursor-pointer font-medium">История запросов материала</summary>
+      <ul className="mt-2 divide-y text-sm">{order.reserve_request_history.map(request=><li key={request.id} className="space-y-1 py-2">
+        <p>{request.item_name} · {request.operation} · {qty(request.quantity)} {request.unit} · {reserveStates[request.status]}</p>
+        <p className="text-muted-foreground">{request.requester} · {date(request.requested_at,true)} · {request.reason}</p>
+        {request.decided_at&&<p className="text-muted-foreground">
+          {request.automatic?'Автоматически':request.reviewer} · {date(request.decided_at,true)}
+          {request.decision_note?' · '+request.decision_note:''}
+        </p>}
+      </li>)}</ul>
+    </details>}
     {order.planned_production&&active&&order.items.some(item=>item.production_state==='finished'||item.quality_checked_at)&&<section className="rounded-lg border p-4">
       <h2 className="mb-2 font-semibold">Контроль качества</h2>
       <ul className="divide-y">

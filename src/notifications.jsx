@@ -13,6 +13,9 @@ const descriptions={
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
   task:'Назначено производственное задание',task_material_reserved:'Материал для задания зарезервирован',
   task_material_changed:'Изменён план материала в задании',
+  task_reserve_requested:'Запрошен дополнительный материал',
+  task_reserve_approved:'Дополнительный материал согласован',
+  task_reserve_rejected:'Запрос дополнительного материала отклонён',
   stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',
   purchase_invoice_received:'Пришёл счёт поставщика на проверку',
@@ -31,7 +34,8 @@ const descriptions={
 function target(row) {
   const ref=row.reference_id
   if (row.target==='order') {
-    const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':''
+    const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':
+      row.type==='task_reserve_requested'?'work':''
     return '#/orders/'+ref+(tab?'?tab='+tab:'')
   }
   if (row.target==='production') return '#/production?order='+ref
