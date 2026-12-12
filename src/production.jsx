@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { Coordination } from './order-leads'
 import { guided, TechnicianDecision } from './dispatch'
+import { ShiftControl, ShiftInbox } from './shift-handover'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { ReviewDetails, reviewProof } from './quality-review'
@@ -184,7 +185,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
   },[code,valid])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
   const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{})}
-  const result=useQuery('production-queue',params)
+  const result=useQuery('production-queue',params,technician?20000:0)
   function reload() {
     result.refresh()
     bump(v=>v+1)
@@ -193,7 +194,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
   function run(action,task,data={}) {
     setNotice(null)
     const scan=lookup&&action==='production-start'?{tag:effectiveTag}:{}
-    return mutation.send(action,{id:task.id,order_id:task.order_id,...scan,...data},saved=>{
+    return mutation.send(action,{id:task.id,order_id:task.order_id,shift_id:task.shift_id,...scan,...data},saved=>{
       if (saved.work) setNotice({...saved.work,name:task.name,number:task.number})
       reload()
     },reload)
@@ -203,6 +204,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
     <Button variant="outline" aria-label="Обновить задания" onClick={reload}><RefreshCw /></Button>
   </Heading>
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion}/>}
+    {technician&&<ShiftInbox key={refreshVersion} orderId={orderId} csrf={csrf} reload={reload}/>}
     <Problem>{mutation.error}</Problem>
     {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
       <a className="table-link" href="#/piecework">Моя выработка</a></p>}
@@ -254,6 +256,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
               {!technician&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task)}
+              <ShiftControl task={task} csrf={csrf} refresh={reload}/>
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
               {technician&&!expanded&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>
@@ -410,12 +413,12 @@ function TaskWork({ task,pending,run,technician=false }) {
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
     {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
       onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
-    {!claim&&(!quick||task.started_at)&&<>
+    {!claim&&!task.shift_pending&&(!quick||task.started_at)&&<>
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {usage.input}
     <Button type="submit" disabled={pending||!usage.ready}>{quick?'Готово':'Завершить операцию'}</Button>
     {task.crew?.length>0&&<details className="basis-full text-sm"><summary className="cursor-pointer">Разделить работу</summary>
-      <p className="my-2 text-muted-foreground">Остаток получит основной исполнитель. Доли проверит владелец.</p>
+      <p className="my-2 text-muted-foreground">{task.shift_allocated?'Распределено по сменам '+task.shift_allocated/100+' %. ':''}Остаток получит основной исполнитель. Доли проверит владелец.</p>
       {contributors.map((person,i)=><div key={i} className="mb-2 flex flex-wrap items-end gap-2">
         <Choice label="Соисполнитель" value={person.technician_id} options={task.crew.map(p=>[p.id,p.name])}
           onValueChange={v=>setCrew(rows=>rows.map((r,j)=>i===j?{...r,technician_id:v}:r))}/>
@@ -538,9 +541,10 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
+        <ShiftControl task={task} csrf={csrf} refresh={refresh}/>
         {task.finished_at&&order.usage_history&&<UsageHistory task={task} history={order.usage_history} />}
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
-          run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
+          run={(action,selected,data)=>send(action,{...data,id:selected.id,shift_id:selected.shift_id})} />}
         {active&&guided(task)&&<TechnicianDecision task={task} csrf={csrf} refresh={refresh}/>}
         {active&&!task.finished_at&&!task.started_at&&!(task.can_pause_task&&task.journal_order&&task.work_code_id)&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
           <Result state={staff}>{people=>people.length?<Choice label="Техник с доступом" name="technician_id" required
@@ -548,7 +552,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
             <Field label="Исполнитель" name="assignee" defaultValue={task.assignee} required maxLength={100} />}</Result>
           <Button type="submit" variant="outline" disabled={mutation.pending}>Назначить</Button>
         </form>}
-        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
+        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,{...data,id:selected.id,shift_id:selected.shift_id})} />}
       </article>
     })}
     {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
+require_once __DIR__.'/production-shifts.php';
 require_once __DIR__.'/task-supplies.php';
 require_once __DIR__.'/production-review.php';
 require_once __DIR__.'/piecework.php';
@@ -291,6 +292,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     unset($task);
     attachWorkCrew($db,$user,$tasks);
+    attachTaskShifts($db,$user,$tasks);
     attachTaskSupplies($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
     return $tasks;
@@ -468,6 +470,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return confirmProductionQuality($db,$user,$order,$data);
     }
     $taskId=id($data['id']??null);
+    if ($action==='production-shift') return productionShift($db,$user,$order,$taskId,$data);
     $task=null;
     $tag=$action==='production-start'&&$user['role']==='technician'?text($data,'tag','Код бирки',87):'';
     foreach(productionTasks($db,$user,$id,false,$tag) as $candidate) {
@@ -475,6 +478,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireValue($task!==null,'Задание не найдено.',404);
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
+    if (!empty($task['shift_id'])&&in_array($action,TECH_TASK_COMMANDS,true))
+        requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
     if (in_array($action,['production-task-pause','production-task-resume'],true))
         return writeTaskPause($db,$user,$order,$task,$action,$data);
     if ($action==='production-material-change') return changeProductionMaterial($db,$user,$order,$task,$data);
@@ -539,6 +544,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return ['id'=>$taskId];
     }
     requireValue($action==='production-finish','Действие недоступно.',404);
+    requireValue(empty($task['shift_pending']),'Передача смены ожидает ответа. Сначала отзовите запрос.',409);
     $work=$task['work_code_id']?pieceworkShares($db,$user,$order,$task,$data):null;
     $minutes=$data['minutes']??'';
     if ($minutes==='') {

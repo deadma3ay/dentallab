@@ -21,7 +21,7 @@ const TASK_PAUSE_JOIN="LEFT JOIN LATERAL (
     LEFT JOIN users v ON v.lab_id=a.lab_id AND v.id=a.ended_by
     WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
 ) p ON true";
-const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume'];
+const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift'];
 
 function closeTaskPauses(PDO $db,array $user,string $orderId,?string $taskId=null): int {
     return query($db,"UPDATE production_task_pauses a SET ended_at=statement_timestamp(),ended_by=?,outcome=?,

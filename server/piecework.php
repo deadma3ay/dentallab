@@ -87,12 +87,30 @@ function pieceworkShares(PDO $db,array $user,array $order,array $task,array $dat
     $parts=$data['contributors']??[];
     requireValue(is_array($parts)&&array_is_list($parts)&&count($parts)<=9,'Проверьте состав исполнителей.');
     $shares=[$tech=>['rate'=>$main,'bp'=>10000]];
+    // Keep the accepted shares of previous shifts. Returning to the same
+    // technician still produces one credit per person and one fee in total.
+    $remaining=10000;
+    if (!empty($task['shift_id'])) {
+        $history=query($db,"SELECT s.from_id,s.share_bp,r.id,r.amount FROM production_shift_requests s
+            JOIN piecework_rates r ON r.lab_id=s.lab_id AND r.technician_id=s.from_id AND r.id=s.rate_id
+            WHERE s.lab_id=? AND s.task_id=? AND s.outcome='accepted' ORDER BY s.revision",[$lab,$task['id']]);
+        foreach ($history as $shift) {
+            $id=$shift['from_id'];
+            $bp=(int)$shift['share_bp'];
+            $remaining-=$bp;
+            if ($id===$tech) continue;
+            $shares[$id]=['rate'=>['id'=>$shift['id'],'amount'=>$shift['amount']],'bp'=>($shares[$id]['bp']??0)+$bp];
+            $shares[$tech]['bp']-=$bp;
+        }
+        requireValue($remaining>0&&10000-$remaining===(int)$task['shift_allocated'],'Проверьте доли смен.',409);
+    }
     foreach ($parts as $part) {
         requireValue(is_array($part),'Укажите долю соисполнителя.');
         $id=id($part['technician_id']??null);
         $bp=money($part['percent']??null);
-        requireValue(!isset($shares[$id])&&$bp>0&&$bp<$shares[$tech]['bp'],
+        requireValue(!isset($shares[$id])&&$bp>0&&$bp<$remaining,
             'Не повторяйте техников. Суммарная доля соисполнителей должна быть меньше 100%.');
+        $remaining-=$bp;
         $shares[$id]=['rate'=>productionRate($db,$lab,$code,$id,$day),'bp'=>$bp];
         $shares[$tech]['bp']-=$bp;
     }
@@ -113,7 +131,7 @@ function pieceworkShares(PDO $db,array $user,array $order,array $task,array $dat
     $extra=intdiv(array_sum($remainders)+5000,10000);
     arsort($remainders);
     foreach (array_slice(array_keys($remainders),0,$extra) as $id) $shares[$id]['amount']++;
-    return ['units'=>$units,'shares'=>$shares,'review'=>(bool)($order['warranty']||$task['rework_of']||$parts),'day'=>$day];
+    return ['units'=>$units,'shares'=>$shares,'review'=>(bool)($order['warranty']||$task['rework_of']||$parts||!empty($task['shift_id'])),'day'=>$day];
 }
 
 function savePiecework(PDO $db,array $user,array $task,array $work): array {

@@ -50,6 +50,13 @@ function notificationsFilter(array $user): array {
     $scope=[$user['lab_id'],$user['id']];
     if ($user['role']==='technician') {
         $states=LEAD_OPEN_STATES;
+        $where.=" AND (type<>'shift_offer' OR EXISTS(SELECT 1 FROM production_shift_requests s
+            JOIN labs l ON l.id=s.lab_id JOIN orders o ON o.lab_id=s.lab_id AND o.id=s.order_id
+            JOIN order_items i ON i.lab_id=s.lab_id AND i.order_id=s.order_id
+            JOIN production_tasks t ON t.lab_id=s.lab_id AND t.id=s.task_id AND t.item_id=i.id
+            WHERE s.lab_id=notifications.lab_id AND s.to_id=notifications.user_id AND s.outcome='pending'
+            AND s.order_id=notifications.reference_id AND l.journal_enabled AND o.status IN ('accepted','production','quality')
+            AND t.finished_at IS NULL AND i.canceled_at IS NULL AND notifications.event_key='shift:'||s.id))";
         $where.=" AND (type<>'task' OR EXISTS(SELECT 1 FROM production_tasks t
             WHERE t.lab_id=notifications.lab_id AND t.order_id=notifications.reference_id
             AND t.technician_id=notifications.user_id AND notifications.event_key='task:'||t.id||

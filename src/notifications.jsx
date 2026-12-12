@@ -21,6 +21,7 @@ const descriptions={
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
+  shift_offer:'Вам предлагают принять смену',shift_declined:'Техник отклонил передачу смены',
   task:'Назначено производственное задание',task_material_reserved:'Материал для задания зарезервирован',
   task_material_changed:'Изменён план материала в задании',
   task_reserve_requested:'Запрошен дополнительный материал',

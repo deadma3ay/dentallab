@@ -33,6 +33,7 @@ CASES = {
     "readiness_slots.php": "04 (shift capacity and skill validity)",
     "readiness.py": "04 (readiness and handover)",
     "production_dispatch.py": "06 (technician suggestions and automatic assignment)",
+    "production_handover.py": "06 (shift handover, time and shared production)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",

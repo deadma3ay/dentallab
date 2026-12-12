@@ -1925,6 +1925,43 @@ CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,
 -- A lead follows the entire case. Task assignment and pay are independent.
 CREATE UNIQUE INDEX IF NOT EXISTS users_lab_identity ON users(lab_id,id);
 
+-- A shift ends only on acceptance. Each boundary stores the total active
+-- timer reading so adjacent intervals telescope even across overlapping pauses.
+CREATE TABLE IF NOT EXISTS production_shift_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    from_id uuid NOT NULL,
+    to_id uuid NOT NULL,
+    from_name text NOT NULL,
+    to_name text NOT NULL,
+    revision integer NOT NULL,
+    note text NOT NULL CHECK (length(note) BETWEEN 1 AND 300),
+    share_bp integer CHECK (share_bp BETWEEN 1 AND 9999),
+    rate_id bigint,
+    requested_by uuid NOT NULL,
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    outcome text NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','accepted','declined','withdrawn')),
+    resolved_by uuid,
+    resolved_at timestamptz,
+    response text NOT NULL DEFAULT '',
+    elapsed_seconds bigint CHECK (elapsed_seconds>=0),
+    CHECK (from_id<>to_id AND (share_bp IS NULL)=(rate_id IS NULL)),
+    CHECK ((outcome='pending')=(resolved_at IS NULL) AND (resolved_at IS NULL)=(resolved_by IS NULL)),
+    CHECK ((outcome='accepted')=(elapsed_seconds IS NOT NULL)),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,from_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY(lab_id,to_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY(lab_id,requested_by) REFERENCES users(lab_id,id),
+    FOREIGN KEY(lab_id,resolved_by) REFERENCES users(lab_id,id),
+    FOREIGN KEY(lab_id,from_id,rate_id) REFERENCES piecework_rates(lab_id,technician_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS production_shift_open ON production_shift_requests(lab_id,task_id) WHERE outcome='pending';
+CREATE UNIQUE INDEX IF NOT EXISTS production_shift_once ON production_shift_requests(lab_id,task_id,revision) WHERE outcome='accepted';
+CREATE INDEX IF NOT EXISTS production_shift_inbox ON production_shift_requests(lab_id,to_id) WHERE outcome='pending';
+CREATE INDEX IF NOT EXISTS production_shift_history ON production_shift_requests(lab_id,task_id,requested_at);
+
 -- A packing list does not transfer custody or create a receivable.
 CREATE TABLE IF NOT EXISTS packing_lists (
     lab_id uuid NOT NULL REFERENCES labs(id),

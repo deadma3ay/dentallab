@@ -57,6 +57,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
     }
     if ($action==='piecework-settings') return pieceworkSettings($db,$user);
+    if ($action==='production-shifts') return incomingShifts($db,$user,$params);
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true,
             text($params,'tag','Код бирки',87));
@@ -783,6 +784,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
                 if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);
                 endProductionPause($db,$user,$order,'canceled');
                 closeTaskPauses($db,$user,$order['id']);
+                query($db,"UPDATE production_shift_requests SET outcome='withdrawn',resolved_by=?,resolved_at=statement_timestamp(),
+                    response='Заказ отменён' WHERE lab_id=? AND order_id=? AND outcome='pending'",[$user['id'],$lab,$order['id']]);
                 cancelPendingOrderVisits($db,$user,$order['id']);
                 query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
             }
