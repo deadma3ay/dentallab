@@ -211,7 +211,7 @@ function Workspace({ session, route, refresh }) {
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (journal) {
-    page=<Journal id={id} user={user} csrf={csrf} draft={journalDraft} />
+    page=<Journal id={id} params={params} user={user} csrf={csrf} draft={journalDraft} />
   } else if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
   } else if (operations) {

@@ -914,6 +914,73 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DE
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS input_kind text CHECK (input_kind IN ('physical','digital','both'));
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS local_intake boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='logistics_requests'::regclass AND conname='pickup_requesting_doctor') THEN
+        ALTER TABLE logistics_requests ADD COLUMN requested_doctor_id uuid;
+        ALTER TABLE logistics_requests ADD CONSTRAINT pickup_requesting_doctor
+            FOREIGN KEY (lab_id,clinic_id,requested_doctor_id) REFERENCES clinic_doctors(lab_id,clinic_id,id);
+        ALTER TABLE logistics_requests ADD CHECK (requested_doctor_id IS NULL OR kind='pickup');
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS sample_assignments (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    shipment_id uuid NOT NULL,
+    linked_at timestamptz NOT NULL DEFAULT now(),
+    linked_by uuid NOT NULL REFERENCES users(id),
+    withdrawn_at timestamptz,
+    PRIMARY KEY (lab_id,shipment_id),
+    UNIQUE (lab_id,order_id,shipment_id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,request_id,shipment_id) REFERENCES logistics_shipments(lab_id,request_id,id)
+);
+CREATE INDEX IF NOT EXISTS sample_request ON sample_assignments(lab_id,request_id);
+CREATE TABLE IF NOT EXISTS sample_items (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    shipment_id uuid NOT NULL,
+    replaced_at timestamptz,
+    PRIMARY KEY (lab_id,order_id,item_id,shipment_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id,shipment_id) REFERENCES sample_assignments(lab_id,order_id,shipment_id)
+);
+CREATE TABLE IF NOT EXISTS sample_reviews (
+    lab_id uuid NOT NULL,
+    shipment_id uuid NOT NULL,
+    decision text NOT NULL CHECK (decision IN ('approved','rejected')),
+    reason text NOT NULL,
+    checked_at timestamptz NOT NULL DEFAULT now(),
+    checked_by uuid NOT NULL REFERENCES users(id),
+    PRIMARY KEY (lab_id,shipment_id),
+    FOREIGN KEY (lab_id,shipment_id) REFERENCES sample_assignments(lab_id,shipment_id),
+    CHECK (decision='approved' OR length(trim(reason))>0)
+);
+ALTER TABLE logistics_shipments ADD COLUMN IF NOT EXISTS return_sample_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='logistics_shipments'::regclass AND conname='returned_sample') THEN
+        ALTER TABLE logistics_shipments ADD CONSTRAINT returned_sample FOREIGN KEY (lab_id,return_sample_id)
+            REFERENCES sample_assignments(lab_id,shipment_id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS shipment_sample_return ON logistics_shipments(lab_id,return_sample_id) WHERE return_sample_id IS NOT NULL;
+CREATE OR REPLACE FUNCTION dental_sample_canceled(scope_lab uuid,target_order uuid,target_shipment uuid)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT COALESCE(bool_and(i.canceled_at IS NOT NULL),false)
+    FROM sample_items b JOIN order_items i ON i.lab_id=b.lab_id AND i.order_id=b.order_id AND i.id=b.item_id
+    WHERE b.lab_id=scope_lab AND b.order_id=target_order AND b.shipment_id=target_shipment
+$$;
+CREATE OR REPLACE FUNCTION dental_samples_ready(scope_lab uuid,target_order uuid,target_item bigint)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT COALESCE(bool_and(s.state='received' AND a.withdrawn_at IS NULL AND v.decision IS NOT DISTINCT FROM 'approved'),false)
+    FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
+    JOIN logistics_shipments s ON s.lab_id=a.lab_id AND s.id=a.shipment_id AND s.request_id=a.request_id
+    LEFT JOIN sample_reviews v ON v.lab_id=a.lab_id AND v.shipment_id=a.shipment_id
+    WHERE b.lab_id=scope_lab AND b.order_id=target_order AND b.item_id=target_item AND b.replaced_at IS NULL
+$$;
 CREATE UNIQUE INDEX IF NOT EXISTS journal_case_code ON orders(lab_id,case_code) WHERE handover_mode IS NOT NULL;
 CREATE TABLE IF NOT EXISTS doctor_rates (
     lab_id uuid NOT NULL,

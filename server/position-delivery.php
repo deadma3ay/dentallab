@@ -24,7 +24,7 @@ function orderDeliveryChoices(array $order,array $positions): array {
 
 function deliverySelection(PDO $db,array $order,array $data): array {
     requireValue(($order['handover_mode']??null)!=='self','Для наряда выбран самовывоз.',409);
-    if ($order['source']==='digital') requireReviewedCad($db,$order);
+    if ($order['source']==='digital') requireReviewedCadForItems($db,$order,$data['item_ids']??null);
     $available=array_column(orderDeliveryChoices($order,orderPositionDelivery($db,$order)),'id');
     if (($order['handover_mode']??null)==='delivery') requireActiveProduction($order);
     requireValue(in_array($order['status'],['production','quality','ready','transferred'],true),

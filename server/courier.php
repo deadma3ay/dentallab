@@ -52,7 +52,9 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
             FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) actual
         CROSS JOIN LATERAL (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'number',s.number,
             'contents',s.contents,'state',s.state,'holder_name',s.holder_name) ORDER BY s.number),'[]'::jsonb) AS items
-            FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id) shipment
+            FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id
+                AND NOT EXISTS(SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id
+                    AND a.withdrawn_at IS NOT NULL)) shipment
         WHERE r.lab_id=? AND r.courier_id=? AND r.visit_date=? AND r.status<>'canceled' $visible
         ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$queryKey)->fetchAll();
     $latest=query($db,'SELECT revision,created_at,points FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?

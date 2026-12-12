@@ -23,7 +23,7 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $params[] = $user['clinic_id'];
     }
     if ($doctor=$user['clinic_doctor_id']??null) {
-        $filter.=' AND o.doctor_id=?';
+        $filter.=' AND (CASE WHEN r.order_id IS NULL THEN r.requested_doctor_id ELSE o.doctor_id END)=?';
         $params[]=$doctor;
     }
     if ($user['role']==='courier') {
@@ -63,7 +63,8 @@ function recordLogisticsEvent(PDO $db,array $user,string $request,string $status
     $notice=in_array($status,['new','scheduled','picked_up','completed','failed','rescheduled'],true);
     $replan=in_array($status,['new','canceled','rescheduled','on_way','arrived','picked_up','completed','failed','routing_delay'],true);
     if ($notice||$replan) {
-        $visit=query($db,'SELECT clinic_id,visit_date FROM logistics_requests WHERE lab_id=? AND id=?',[$lab,$request])->fetch();
+        $visit=query($db,'SELECT clinic_id,visit_date,local_intake FROM logistics_requests WHERE lab_id=? AND id=?',[$lab,$request])->fetch();
+        if ($visit['local_intake']) return;
         if ($notice) notify($db,$lab,'logistics_'.$status,'visit:'.$event,'logistics',$request,'both',$visit['clinic_id'],$user['id']);
         if ($replan) queueRouteReplan($db,$lab,$visit['visit_date'],$status);
     }
@@ -110,6 +111,15 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
         $record['shipments']=logisticsShipments($db,$lab,$record['id']);
+        if ($record['kind']==='pickup'&&!canManageClinic($user)) {
+            $record['already_linked']=(bool)query($db,'SELECT 1 FROM sample_assignments WHERE lab_id=? AND request_id=? LIMIT 1',
+                [$lab,$record['id']])->fetchColumn();
+        }
+        if ($record['kind']==='pickup'&&canManageClinic($user)) {
+            $record['linked_samples']=query($db,"SELECT a.shipment_id,o.id,o.number FROM sample_assignments a
+                JOIN orders o ON o.lab_id=a.lab_id AND o.id=a.order_id
+                WHERE a.lab_id=? AND a.request_id=? AND a.withdrawn_at IS NULL ORDER BY o.number",[$lab,$record['id']])->fetchAll();
+        }
         $record['shipment_events']=query($db,'SELECT e.id,e.action,e.created_at,e.holder_name,s.number,u.name AS author
             FROM logistics_shipment_events e JOIN logistics_shipments s
             ON s.lab_id=e.lab_id AND s.request_id=e.request_id AND s.id=e.shipment_id
@@ -124,16 +134,20 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $values[] = $user['clinic_id'];
     }
     if ($doctor=$user['clinic_doctor_id']??null) {
-        $filter.=' AND o.doctor_id=?';
+        $filter.=' AND (CASE WHEN r.order_id IS NULL THEN r.requested_doctor_id ELSE o.doctor_id END)=?';
         $values[]=$doctor;
     }
     if (isset($params['order'])) {
         $order = visibleOrder($db,$user,$params['order']);
-        $filter .= ' AND r.order_id=?';
+        $filter .= ' AND (r.order_id=? OR EXISTS(SELECT 1 FROM sample_assignments a
+            WHERE a.lab_id=r.lab_id AND a.request_id=r.id AND a.order_id=?))';
+        $values[] = $order['id'];
         $values[] = $order['id'];
     }
     return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
-        (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id) AS shipment_count FROM logistics_requests r
+        (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id AND NOT EXISTS(
+            SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL))
+            AS shipment_count FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
@@ -145,7 +159,12 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     if ($action === 'logistics-new') {
         if ($pickupChannel!==null) requireSubscriptionWrite($db,$user,$action,$data);
         $orderId = ($data['order_id'] ?? '') === '' ? null : id($data['order_id']);
-        requireValue(empty($user['clinic_doctor_id'])||$orderId!==null,'Для забора выберите свой заказ.',403);
+        $requester=$orderId===null?($user['clinic_doctor_id']??null):null;
+        if ($requester) {
+            requireValue(journalPilot($db,$user),'Для забора выберите свой заказ.',403);
+            requireValue(($data['doctor_id']??$requester)===$requester,'Забор можно запросить только для себя.',403);
+            orderDoctor($db,$lab,$user['clinic_id'],['doctor_id'=>$requester]);
+        }
         $order = $orderId ? visibleOrder($db,$user,$orderId) : null;
         $clinic = $user['clinic_id'] ?? ($order['clinic_id'] ?? id($data['clinic'] ?? null));
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);
@@ -161,7 +180,14 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
         requireValue(($order['status']??null)!=='canceled'||$kind==='return','По отменённому заказу можно оформить возврат.',409);
-        if ($order&&$order['status']==='canceled') {
+        $returns=[];
+        if ($kind==='return'&&$order&&$order['handover_mode']&&($samples=orderSamples($db,$order))
+            &&($order['status']==='canceled'||array_filter($samples,fn($s)=>$s['only_canceled']))) {
+            $returns=pendingSampleReturns($db,$order);
+            requireValue($returns&&!array_filter($samples,fn($s)=>$s['state']==='courier'),
+                'Сначала примите все забранные места. Проверьте уже оформленные возвраты.',409);
+            $returns=array_slice($returns,0,20);
+        } elseif ($order&&$order['status']==='canceled') {
             requireValue((bool)query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='pickup'
                 AND status IN ('picked_up','completed') LIMIT 1",[$lab,$orderId])->fetchColumn(),'Забор по заказу ещё не подтверждён.',409);
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='return'
@@ -182,10 +208,14 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         requireValue($contact!=='','Укажите контакт на точке.');
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
-        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT journal_enabled FROM labs WHERE id=?)) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
-                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab])->fetchColumn();
-        if ($mapped) {
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff,requested_doctor_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT journal_enabled FROM labs WHERE id=?),?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
+                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab,$requester])->fetchColumn();
+        if ($returns) {
+            $data=['shipment_count'=>count($returns),'shipment_contents'=>array_map(
+                fn($s)=>'Возврат · '.strtoupper(substr($s['id'],0,8)),$returns)];
+            query($db,'UPDATE logistics_requests SET strict_handoff=true WHERE lab_id=? AND id=?',[$lab,$request]);
+        } elseif ($mapped) {
             // Never send work details, teeth or prices to the driver.
             $labels=[];
             foreach ($items as $item) $labels[]='Наряд № '.$order['number'].' · изделие '.$item;
@@ -193,6 +223,8 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
             query($db,'UPDATE logistics_requests SET strict_handoff=true WHERE lab_id=? AND id=?',[$lab,$request]);
         }
         createLogisticsShipments($db,$lab,$request,$kind,$data);
+        foreach ($returns as $index=>$sample) query($db,'UPDATE logistics_shipments SET return_sample_id=?
+            WHERE lab_id=? AND request_id=? AND number=?',[$sample['id'],$lab,$request,$index+1]);
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($positionDelivery) {

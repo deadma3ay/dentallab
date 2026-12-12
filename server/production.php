@@ -76,7 +76,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
                 $assigned[$candidate]=query($db,"SELECT id FROM users WHERE lab_id=? AND id=?
                     AND role='technician' AND disabled_at IS NULL",[$scope[0],$candidate])->fetchColumn()?:null;
             }
-            $technician=$assigned[$candidate]??null;
+            $technician=$candidate!==null?$assigned[$candidate]:null;
             $assignee=$candidate===null||$technician!==null?$step['assignee']:'';
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
                 material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit)
@@ -156,7 +156,12 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
         COALESCE(m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<t.required_quantity,false) AS expired_short,
-        CASE WHEN o.source='digital' THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
+        i.input_kind,CASE WHEN i.input_kind IN ('physical','both')
+            THEN dental_samples_ready(o.lab_id,o.id,t.item_id) ELSE true END AS samples_ready,
+        CASE WHEN i.input_kind IS NOT NULL THEN
+            (i.input_kind='digital' OR dental_samples_ready(o.lab_id,o.id,t.item_id)) AND
+            (i.input_kind='physical' OR t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref))
+        WHEN o.source='digital' THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.kind='pickup' AND l.status='completed') END AS source_ready,
         EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id
@@ -256,7 +261,6 @@ function prepareDeliveryDraft(PDO $db,array $order): void {
 function confirmProductionQuality(PDO $db,array $user,array $order,array $data): array {
     $scope=[$user['lab_id'],$order['id']];
     requireValue(($data['checked']??false)===true,'Подтвердите проверку качества.');
-    if ($order['source']==='digital') requireReviewedCad($db,$order);
     $itemFilter='';
     $itemScope=[];
     if (isset($data['item_id'])) {
@@ -268,6 +272,10 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
     } else {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
     }
+    if ($order['source']==='digital') requireReviewedCadForItems($db,$order,$itemScope);
+    requireValue(!query($db,"SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=? $itemFilter
+        AND i.input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) LIMIT 1",
+        [...$scope,...$itemScope])->fetchColumn(),'Примите и проверьте все требуемые образцы.',409);
     $checked=query($db,"UPDATE order_items i SET quality_checked_at=now(),quality_checked_by=?
         WHERE i.lab_id=? AND i.order_id=? $itemFilter AND i.quality_checked_at IS NULL
         AND EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
@@ -347,6 +355,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireActiveProduction($order);
     requireValue(($data['material_revision']??0)===(int)$task['material_revision'],
         'План материала изменился. Обновите задание перед работой.',409);
+    requireValue($task['samples_ready'],'Примите и проверьте все образцы для этого изделия.',409);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
     requireValue(($action==='production-finish'&&$task['started_at'])||

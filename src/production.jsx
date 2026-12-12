@@ -18,6 +18,7 @@ function taskBlocker(task) {
   if (task.order_paused) return 'Заказ на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
   if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
+  if (task.samples_ready===false) return 'Ожидает проверки слепка'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
   if (!task.assignee) return 'Нужен исполнитель'

@@ -100,10 +100,11 @@ function officeRoute(array $user,string $method,string $action): void {
         ['administrator','GET']=>['dashboard','orders','order','clinics','clinic-info','clinic-overview','clinic-branches','clinic-doctors',
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','chat-photo','notifications','logistics','logistics-item',
             'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',
-            'cad-files','cad-download','correction-pdf','journal','journal-quote'],
+            'cad-files','cad-download','correction-pdf','journal','journal-quote','journal-sample-options','journal-sample-orders'],
         ['administrator','POST']=>[...$notifications,'clinic','clinic-branch','clinic-branch-active','clinic-doctor','clinic-doctor-active',
             'new-order','order-catalog','status','message','clinic-chat-send','clinic-chat-read','logistics-new',
-            'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff'],
+            'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff',
+            'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link'],
         default=>null,
     };
     if ($allowed!==null) requireValue(in_array($action,$allowed,true),'Действие недоступно для вашей роли.',403);

@@ -34,6 +34,16 @@ function requireReviewedCad(PDO $db,array $order): void {
     requireValue(!hasCadFiles($db,$order)||digitalSourceReady($db,$order),'Согласуйте текущие версии на вкладке «Файлы».',409);
 }
 
+function requireReviewedCadForItems(PDO $db,array $order,mixed $ids): void {
+    if ($order['source']!=='digital') return;
+    if (is_array($ids)&&$ids&&count($ids)<=20) {
+        $physical=query($db,"SELECT id::text FROM order_items WHERE lab_id=? AND order_id=? AND input_kind='physical'",
+            [$order['lab_id'],$order['id']])->fetchAll(PDO::FETCH_COLUMN);
+        if ($physical&&array_filter($ids,fn($item)=>!in_array($item,$physical,true))===[]) return;
+    }
+    requireReviewedCad($db,$order);
+}
+
 function cadWorkStarted(PDO $db,array $order): bool {
     $scope=[$order['lab_id'],$order['id']];
     return (bool)query($db,'SELECT EXISTS(SELECT 1 FROM operations WHERE lab_id=? AND order_id=?)
@@ -49,12 +59,14 @@ function technicianCadIds(PDO $db,array $user,array $order): array {
             UNION ALL
             SELECT v.id::text FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v
                 WHERE t.source_snapshot IS NULL AND dental_item_source_ready(t.lab_id,t.order_id,t.item_id,?)
-        ) source WHERE t.lab_id=? AND t.order_id=? AND t.technician_id=? AND t.finished_at IS NULL",
+        ) source WHERE t.lab_id=? AND t.order_id=? AND t.technician_id=? AND t.finished_at IS NULL
+            AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=t.lab_id AND i.order_id=t.order_id
+                AND i.id=t.item_id AND i.input_kind='physical')",
         [$order['digital_source_ref'],$order['lab_id'],$order['id'],$user['id']])->fetchAll(PDO::FETCH_COLUMN);
 }
 
 function pinTaskDigitalSource(PDO $db,array $order,array $task): void {
-    if ($order['source']!=='digital'||$task['source_snapshot']!==null) return;
+    if ($order['source']!=='digital'||($task['input_kind']??null)==='physical'||$task['source_snapshot']!==null) return;
     $versions=query($db,'SELECT * FROM dental_item_cad_versions(?,?,?)',
         [$order['lab_id'],$order['id'],$task['item_id']])->fetchAll();
     $snapshot=['versions'=>$versions,'reference'=>$versions===[]?$order['digital_source_ref']:null];
@@ -67,7 +79,8 @@ function cadReviewPositions(PDO $db,array $order): array {
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
             AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM order_charges c
             WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) AS assigned_delivery
-        FROM order_items i WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
+        FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.input_kind IS DISTINCT FROM \'physical\'
+        ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
 }
 
 function cadAffectedItems(array $positions,mixed $selected,bool $required): array {

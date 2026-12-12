@@ -53,8 +53,8 @@ function notificationsFilter(array $user): array {
             OR (target='document' AND EXISTS (SELECT 1 FROM documents d WHERE d.lab_id=notifications.lab_id
                 AND d.id=notifications.reference_id AND ".doctorDocumentVisibility()."))
             OR (target='logistics' AND EXISTS (SELECT 1 FROM logistics_requests r
-                JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=notifications.lab_id
-                AND r.id=notifications.reference_id AND o.doctor_id=?)))";
+                LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id WHERE r.lab_id=notifications.lab_id
+                AND r.id=notifications.reference_id AND (CASE WHEN r.order_id IS NULL THEN r.requested_doctor_id ELSE o.doctor_id END)=?)))";
         array_push($scope,$doctor,$doctor,$doctor);
     }
     return [$where,$scope];

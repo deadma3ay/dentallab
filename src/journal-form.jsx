@@ -4,14 +4,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { CatalogPicker } from './catalog'
 import { useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
+import { inputLabels, SamplePlan, samplePayload } from './samples'
 
 export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
 const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
 const choices=rows=>rows.map(row=>[row.id,row.name])
 
-export function NewJournalOrder({owner,csrf,draft}) {
+export function NewJournalOrder({owner,csrf,draft,params}) {
   const clinics=useQuery('clinics')
-  const [clinic,setClinic]=useState(draft.current.clinic||'')
+  const pickup=params.get('pickup')
+  const [clinic,setClinic]=useState(pickup?params.get('clinic')||'':draft.current.clinic||'')
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
     const {item,kind,teeth}=draft.current
@@ -20,8 +22,8 @@ export function NewJournalOrder({owner,csrf,draft}) {
     setClinic(value)
   }
   return <>
-    <Heading title="Новый наряд" back="#/" description="Цифровой исходник">
-      <Button variant="outline" asChild><a href="#/orders/new">Заказ со слепком</a></Button>
+    <Heading title="Новый наряд" back={pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
+      <Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>
     </Heading>
     <div className="panel space-y-4 p-4 sm:p-5">
       <Result state={clinics}>{rows=>rows.length?
@@ -30,7 +32,8 @@ export function NewJournalOrder({owner,csrf,draft}) {
           else if (!clinic) changeClinic(value)
         }} />:
         <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
-      {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft} />}
+      {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft}
+        pickup={clinic===params.get('clinic')?pickup:null} presetBranch={params.get('branch')} presetDoctor={params.get('doctor')} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
@@ -47,23 +50,30 @@ export function NewJournalOrder({owner,csrf,draft}) {
   </>
 }
 
-function ClinicFields({clinic,owner,csrf,draft}) {
+function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}) {
   const branches=useQuery('clinic-branches',{clinic})
   const doctors=useQuery('clinic-doctors',{clinic})
-  const [doctor,setDoctor]=useState(draft.current.doctor||'')
-  const [branch,setBranch]=useState(draft.current.branch||'')
-  const [item,setItem]=useState(draft.current.item||null)
-  const [kind,setKind]=useState(draft.current.kind||'single')
-  const [teeth,setTeeth]=useState(draft.current.teeth||[])
-  const [shade,setShade]=useState(draft.current.shade||'')
-  const [due,setDue]=useState(draft.current.due||'')
-  const [note,setNote]=useState(draft.current.note||'')
-  const [mode,setMode]=useState(draft.current.mode||'self')
+  const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
+  const [doctor,setDoctor]=useState(saved.doctor||(pickup&&presetDoctor)||'')
+  const [branch,setBranch]=useState(saved.branch||(pickup&&presetBranch)||'')
+  const [item,setItem]=useState(saved.item||null)
+  const [kind,setKind]=useState(saved.kind||'single')
+  const [teeth,setTeeth]=useState(saved.teeth||[])
+  const [shade,setShade]=useState(saved.shade||'')
+  const [due,setDue]=useState(saved.due||'')
+  const [note,setNote]=useState(saved.note||'')
+  const [mode,setMode]=useState(saved.mode||'self')
+  const [input,setInput]=useState(saved.input||(pickup?'physical':'digital'))
+  const [custom,setCustom]=useState(saved.custom||{})
+  const [plan,setPlan]=useState(saved.plan||(pickup?{mode:'existing'}:{}))
   useEffect(()=>{
-    draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note,mode}
-  },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode])
+    draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup}
+  },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup])
   const site=branches.data?.length===1?branches.data[0].id:branch
-  const ready=!!branches.data&&(!branches.data.length||site)&&(mode==='self'||site)&&due&&(kind==='model'||
+  const units=kind==='single'?teeth.map(t=>'Зуб '+t):[kind==='bridge'?'Мост':'Модель']
+  const kinds=units.map(u=>input==='custom'?custom[u]||'digital':input)
+  const physical=kinds.some(k=>k!=='digital')||['physical','both'].includes(input)
+  const ready=!!branches.data&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&due&&(kind==='model'||
     (shade.trim()&&teeth.length>=(kind==='bridge'?2:1)&&!(kind==='single'&&teeth.length>20)))
   function toggle(value) {
     setTeeth(current=>current.includes(value)?current.filter(x=>x!==value):[...current,value])
@@ -71,10 +81,13 @@ function ClinicFields({clinic,owner,csrf,draft}) {
   return <>
     <div className="grid gap-4 sm:grid-cols-2">
       <Result state={doctors}>{rows=>rows.length?
-        <Choice label="Врач" value={doctor} onValueChange={setDoctor} options={choices(rows)} />:
+        <Choice label="Врач" value={doctor} onValueChange={v=>{
+          setDoctor(v)
+          if (plan.mode==='existing') setPlan({mode:'existing'})
+        }} options={choices(rows)} />:
         <a className="table-link" href={'#/clinics/'+clinic+'?mode=doctors'}>Добавить врача</a>}</Result>
       <Result state={branches}>{rows=>rows.length?
-        <Choice label="Филиал" value={site} onValueChange={setBranch} options={choices(rows)} />:
+        <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({})}} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
       <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
         options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
@@ -86,7 +99,7 @@ function ClinicFields({clinic,owner,csrf,draft}) {
         onAdd={rows=>{const {id,name,sku}=rows[0];setItem({id,name,sku});setTeeth([]);setShade('');setNote('')}} />
     </div>
     <div className="grid gap-4 sm:grid-cols-3">
-      <Choice label="Конструкция" value={kind} onValueChange={v=>{setKind(v);setTeeth([]);setShade('')}}
+      <Choice label="Конструкция" value={kind} onValueChange={v=>{setKind(v);setTeeth([]);setShade('');setCustom({});if(input==='custom')setInput('digital')}}
         options={[['single','Отдельные изделия'],['bridge','Мост'],['model','Модель без зубов']]} />
       {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>setShade(e.target.value)} />}
       <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
@@ -103,10 +116,21 @@ function ClinicFields({clinic,owner,csrf,draft}) {
       <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}
+    <Choice label="Исходник" value={input} onValueChange={setInput}
+      options={[...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
+    {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
+      <Choice key={u} label={u} options={Object.entries(inputLabels)} value={custom[u]||'digital'}
+        onValueChange={v=>setCustom({...custom,[u]:v})} />)}</div>}
+    {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
+      Выберите филиал, чтобы указать, как получить слепки и модели.</p>}
+    {physical&&branches.data&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
+      branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units} kinds={kinds}
+      pickup={pickup&&site===presetBranch?pickup:null} />}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>setNote(event.target.value)} />
     {item&&doctor?<Quote key={doctor+item.id} owner={owner} csrf={csrf} ready={ready} draft={draft}
       scope={{clinic,doctor_id:doctor,catalog_id:item.id}}
-      details={{branch:site,kind,teeth,shade,note,due_on:due,source:'digital',handover_mode:mode}} />:
+      details={{branch:site,kind,teeth,shade,note,due_on:due,input_kinds:kinds,
+        ...(physical?{samples:samplePayload(plan,units,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }

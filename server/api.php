@@ -11,6 +11,7 @@ require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/journal.php';
+require __DIR__ . '/samples.php';
 require __DIR__ . '/logistics.php';
 require __DIR__ . '/pickup-bot.php';
 require __DIR__ . '/pickup-bot-transport.php';
@@ -120,6 +121,7 @@ try {
             $user=null;
         }
         if ($user && canManageClinic($user)) $user['journal']=journalEnabled($db,$user);
+        if (!empty($user['clinic_doctor_id'])) $user['standalone_pickup']=journalPilot($db,$user);
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
         if ($user) $result['subscription_state']=subscriptionState($db,$user['lab_id']);
         if ($user&&$user['role']==='clinic') $result['workspaces']=clinicWorkspaces($db,$user);

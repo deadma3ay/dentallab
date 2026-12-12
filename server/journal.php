@@ -1,8 +1,12 @@
 <?php
 declare(strict_types=1);
 
+function journalPilot(PDO $db,array $user): bool {
+    return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
+}
+
 function journalEnabled(PDO $db,array $user): bool {
-    return canManageClinic($user) && (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
+    return canManageClinic($user) && journalPilot($db,$user);
 }
 
 function journalToday(): string {
@@ -14,6 +18,8 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
         'journal-quote'=>journalRate($db,$user,$params),
+        'journal-sample-options'=>sampleOptions($db,$user,$params),
+        'journal-sample-orders'=>awaitingSampleOrders($db,$user,$params),
         default=>throw new RequestError('Раздел не найден.',404),
     };
 }
@@ -24,6 +30,8 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
+        'journal-sample-link'=>linkPendingSamples($db,$user,$data),
+        'journal-sample-accept','journal-sample-review','journal-sample-replace'=>sampleAction($db,$user,$action,$data),
         'journal-handoff'=>journalHandoff($db,$user,$data),
         'journal-cancel-remainder'=>cancelJournalRemainder($db,$user,$data),
         'journal-payment'=>journalPayment($db,$user,$data),
@@ -112,14 +120,16 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $items=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
         [$base+['quantity'=>max(1,count($teeth)),'teeth'=>implode(' ',$teeth)]];
     $mode=$data['handover_mode']??null;
-    requireValue(in_array($mode,['self','delivery'],true)&&($data['source']??null)==='digital',
-        'Выберите цифровой исходник и способ выдачи.');
+    requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
+    $inputs=journalInputKinds($data,count($items));
+    $source=array_diff($inputs,['physical'])?'digital':'physical';
     if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
     $catalog=findCatalogItem($db,$user['lab_id'],$rate['clinic'],$rate['catalog_id']);
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$rate['clinic'],'doctor_id'=>$rate['doctor_id'],'branch'=>$data['branch']??null,
-        'title'=>$catalog['name'],'source'=>'digital','priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
+        'title'=>$catalog['name'],'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
         $rate+['kind'=>$kind,'handover_mode'=>$mode]);
+    configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
     $notes=text($data,'note','Комментарий для техника',500);
     if ($notes!=='') query($db,'UPDATE order_items SET technical_note=? WHERE lab_id=? AND order_id=?',
         [$notes,$user['lab_id'],$order['id']]);
@@ -132,7 +142,7 @@ function journalHandoff(PDO $db,array $user,array $data): array {
     requireValue($order['handover_mode']==='self'&&in_array($order['status'],['production','quality','ready'],true),
         'Сдать можно только проверенные изделия на самовывоз.',409);
     requireActiveProduction($order);
-    requireReviewedCad($db,$order);
+    requireReviewedCadForItems($db,$order,$data['item_ids']??null);
     $receipt=recordHandoff($db,$user,$order,$data);
     if ($receipt['complete']) {
         query($db,"UPDATE orders SET status='delivered',delivery_draft=NULL WHERE lab_id=? AND id=?",[$user['lab_id'],$order['id']]);
@@ -200,6 +210,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
         AND status IN ('on_way','picked_up') LIMIT 1",$scope)->fetchColumn(),
         'Сначала завершите визит и верните оставшиеся места в лабораторию.',409);
     if ($order['handover_mode']==='delivery') closeReturnedDeliveryRemainders($db,$user,$order);
+    withdrawUncollectedSamples($db,$user,$order['id']);
     cancelPendingOrderVisits($db,$user,$order['id']);
     endProductionPause($db,$user,$order,'canceled');
     query($db,'UPDATE order_items SET canceled_at=now(),canceled_by=?,cancel_reason=?
@@ -288,19 +299,24 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($finance) array_push($args,$lab,$lab);
     array_push($args,...array_slice($scope,2));
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
-        SELECT o.id,o.number,o.title,o.case_code,o.clinic_id,c.name AS clinic,o.doctor,o.status,o.source,
+        SELECT o.id,o.number,o.title,o.case_code,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
             o.due_on,o.handover_mode,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             o.number::text=regexp_replace(inp.term,'^№ *','') AS exact,
             o.allow_partial_handoff,h.handed_on,h.first_handed_on,charges.amount AS charged,$money AS balance,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,
-            i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,
-            EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
+            i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
+            COALESCE(i.missing_sample,false) AS missing_sample,sp.next_pickup,
+            COALESCE(i.missing_sample AND sp.unassigned_samples,false) AS unassigned_samples,
+            COALESCE(sp.awaiting_receipt,false) AS awaiting_receipt,COALESCE(sp.awaiting_review,false) AS awaiting_review,
+            COALESCE(sp.rejected,false) AS rejected_sample,COALESCE(sp.need_return,false) AS need_return,
+            COALESCE(sp.visit_today,false) OR EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.status<>'canceled' AND l.visit_date=inp.today) AS visit_today,
             EXISTS(SELECT 1 FROM cad_series s WHERE s.lab_id=o.lab_id AND s.order_id=o.id) AS has_files,
             CASE WHEN o.status IN ('accepted','production','modeling','quality') THEN
-                CASE WHEN o.source='digital' THEN NOT COALESCE(dental_source_ready(o.lab_id,o.id,o.digital_source_ref),false)
+                CASE WHEN i.has_samples AND o.source='physical' THEN false
+                WHEN o.source='digital' THEN NOT COALESCE(dental_source_ready(o.lab_id,o.id,o.digital_source_ref),false)
                 ELSE NOT EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                     AND l.kind='pickup' AND l.status='completed') END ELSE false END AS missing_source
         FROM orders o CROSS JOIN input inp JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
@@ -309,9 +325,29 @@ function journalRows(PDO $db,array $user,array $params): array {
         LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_charges
             WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
         $ledger
+        LEFT JOIN LATERAL (SELECT
+            count(*)=0 AS unassigned_samples,
+            (array_agg(jsonb_build_object('id',p.id,'date',p.visit_date,'start',left(p.window_from::text,5),
+                'end',left(p.window_to::text,5),'status',p.status,'assigned',p.courier<>'')
+                ORDER BY p.visit_date,p.window_from,p.id) FILTER (WHERE s.state='origin' AND p.status NOT IN ('canceled','completed')))[1] AS next_pickup,
+            bool_or(s.state='courier') AS awaiting_receipt,
+            bool_or(s.state='received' AND v.shipment_id IS NULL) AS awaiting_review,
+            bool_or((v.decision='rejected' OR p.status='canceled') AND EXISTS (SELECT 1 FROM sample_items b WHERE b.lab_id=a.lab_id
+                AND b.order_id=a.order_id AND b.shipment_id=s.id AND b.replaced_at IS NULL)) AS rejected,
+            bool_or((o.status='canceled' OR dental_sample_canceled(a.lab_id,a.order_id,s.id)) AND s.state='received' AND NOT EXISTS(
+                SELECT 1 FROM logistics_shipments ret JOIN logistics_requests r ON r.lab_id=ret.lab_id AND r.id=ret.request_id
+                WHERE ret.lab_id=a.lab_id AND ret.return_sample_id=s.id AND r.status<>'canceled')) AS need_return,
+            bool_or(NOT p.local_intake AND p.visit_date=inp.today AND p.status<>'canceled') AS visit_today
+            FROM sample_assignments a JOIN logistics_shipments s ON a.shipment_id=s.id AND s.lab_id=a.lab_id
+            JOIN logistics_requests p ON p.lab_id=a.lab_id AND p.id=a.request_id
+            LEFT JOIN sample_reviews v ON v.lab_id=a.lab_id AND v.shipment_id=s.id
+            WHERE a.lab_id=o.lab_id AND a.order_id=o.id AND a.withdrawn_at IS NULL) sp ON true
         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT name,', ') AS works,string_agg(sku,' ') AS codes,
             string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth,string_agg(DISTINCT NULLIF(shade,''),', ') AS shades,
             count(*) AS item_count,count(quality_checked_at) AS checked_count,count(canceled_at) AS canceled_count,
+            bool_or(input_kind IN ('physical','both')) AS has_samples,
+            bool_or(input_kind IN ('physical','both') AND canceled_at IS NULL AND
+                NOT dental_samples_ready(oi.lab_id,oi.order_id,oi.id)) AS missing_sample,
             bool_or(quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=oi.lab_id AND t.order_id=oi.order_id AND t.item_id=oi.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL))) AS pending_quality
@@ -324,7 +360,8 @@ function journalRows(PDO $db,array $user,array $params): array {
             OR strpos(lower(concat_ws(' ',o.case_code,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
-        SELECT *,active AND (due_on<today OR status IN ('new','waiting','quality','ready') OR paused OR missing_source
+        SELECT *,need_return OR awaiting_receipt OR active AND (due_on<today OR status IN ('new','waiting','quality','ready')
+            OR paused OR missing_source OR missing_sample
             OR (allow_partial_handoff AND (checked_count>handed_count OR pending_quality))
             OR COALESCE(shortage,false) OR COALESCE(unassigned,false)) AS attention FROM base
     ), found AS (SELECT * FROM flagged WHERE $where),
@@ -341,13 +378,17 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($single) {
         requireValue(count($rows)===1,'Наряд не найден.',404);
         $scope=[$lab,$rows[0]['id']];
-        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit_price,technical_note,
+        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit_price,technical_note,input_kind,
+            input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) AS missing_sample,
+            (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b
+                WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,
             COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at,c.handoff_id,i.canceled_at,i.cancel_reason,
             quality_checked_at IS NULL AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+        $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
             WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();
         $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
@@ -362,16 +403,24 @@ function journalAction(array $row,bool $owner): array {
     $open=['open','Открыть',''];
     $responsible=['open','Открыть','Владелец'];
     return match (true) {
+        !$row['active']&&$row['awaiting_receipt']=>['samples','Принять место','Администратор'],
+        $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
         !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата','Владелец']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
-        $row['handover_mode']==='delivery'&&$row['draft_ready']&&!$row['missing_source']=>
+        $row['handover_mode']==='delivery'&&$row['draft_ready']=>
             ['delivery','Оформить доставку','Администратор'],
         $row['status']==='ready'=>$self?['handoff','Сдать','Администратор']:['open','Открыть','Доставка'],
+        $self&&$row['allow_partial_handoff']&&$row['checked_count']>$row['handed_count']=>['handoff','Сдать','Администратор'],
+        $owner&&$row['allow_partial_handoff']&&$row['pending_quality']=>['check-item','Проверить изделие','Владелец'],
+        $row['awaiting_receipt']=>['samples','Принять место','Администратор'],
+        $row['awaiting_review']=>['samples','Проверить слепок','Администратор'],
+        $row['rejected_sample']=>['samples','Заменить слепок','Администратор'],
+        $row['unassigned_samples']=>['samples','Связать с забором','Администратор'],
+        $row['allow_partial_handoff']&&$row['pending_quality']=>$responsible,
         $row['missing_source']&&$row['source']==='physical'=>['open','Уточнить забор','Диспетчер'],
         $row['missing_source']=>!$owner?$responsible:($row['has_files']?['files','Проверить файлы','Владелец']:
             ['source','Проверить исходник','Владелец']),
-        $self&&$row['allow_partial_handoff']&&$row['checked_count']>$row['handed_count']=>['handoff','Сдать','Администратор'],
-        $row['allow_partial_handoff']&&$row['pending_quality']=>$owner?['check-item','Проверить изделие','Владелец']:$responsible,
+        $row['missing_sample']=>['samples','Проверить забор','Диспетчер'],
         $row['status']==='quality'=>$owner?['quality','Проверить качество','Владелец']:$responsible,
         $row['shortage']=>['open','Открыть','Дефицит · склад'],
         $row['unassigned']=>$owner?['assign','Назначить техника','Владелец']:$responsible,

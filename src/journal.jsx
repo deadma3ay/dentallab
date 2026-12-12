@@ -11,15 +11,16 @@ import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLab
 import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { NewJournalOrder, priceSources } from './journal-form'
+import { inputLabels, OrderSamples } from './samples'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
 const description=row=>[row.works||row.title,row.teeth,row.shades].filter(Boolean).join(' · ')
 const muted='block text-sm text-muted-foreground'
 
-export function Journal({id,user,csrf,draft}) {
+export function Journal({id,params,user,csrf,draft}) {
   const owner=user.role==='owner'
-  if (id==='new') return <NewJournalOrder owner={owner} csrf={csrf} draft={draft} />
+  if (id==='new') return <NewJournalOrder key={params.get('pickup')||'new'} params={params} owner={owner} csrf={csrf} draft={draft} />
   return <Registry id={id} owner={owner} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 
@@ -92,11 +93,17 @@ function Amount({row}) {
 }
 
 function Stage({row}) {
-  const label=row.canceled_count>0?'Сдано '+row.handed_count+' · отменено '+row.canceled_count:
+  const label=row.awaiting_receipt?'Слепок у курьера':row.need_return?'Ждёт возврата':
+    row.canceled_count>0?'Сдано '+row.handed_count+' · отменено '+row.canceled_count:
+    row.active&&row.unassigned_samples?'Связать с забором':
+    row.active&&row.awaiting_review?'Проверить слепок':row.active&&row.rejected_sample?'Нужна замена':
+    row.active&&row.missing_sample?'Ждём слепок':
     row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
     row.shortage?'Дефицит материала':statusLabels[row.status]
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
-    <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':row.responsible}</span></>
+    <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':row.responsible}</span>
+    {row.next_pickup&&<span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
+      {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
 
 function JournalList({rows}) {
@@ -145,11 +152,22 @@ function CardBody({id,csrf,owner,onUpdate}) {
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
+        {item.input_kind&&<span className={muted}>{inputLabels[item.input_kind]}</span>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <span className={muted}>{item.quantity} × {rub(item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
-          item.quality_checked_at?'Контроль пройден':item.needs_check?'Ожидает проверки':'В работе'}</span>}
+          order.status==='canceled'?'Отменено':item.quality_checked_at?'Контроль пройден':
+          item.missing_sample?'Ожидает приёмки и проверки образцов':
+          order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
+          item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
       </div>)}</div>
+      <OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      {owner&&order.active&&!order.paused&&order.source==='digital'&&order.missing_source&&
+        !['source','files'].includes(order.command)&&<details>
+          <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить цифровой исходник</summary>
+          <NextAction row={{...order,command:order.has_files?'files':'source',next_action:order.has_files?'Проверить файлы':'Проверить исходник'}}
+            csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+        </details>}
       {order.handoffs.map(receipt=>{
         const items=order.items.filter(i=>i.handoff_id===receipt.id)
         const act=order.documents.find(d=>d.handoff_id===receipt.id)
@@ -168,7 +186,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
           <NextAction row={{...order,command:'check-item',next_action:'Проверить изделие'}} csrf={csrf}
             refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
-      {owner&&order.active&&order.handover_mode&&order.balance>0&&<details>
+      {owner&&order.command!=='payment'&&order.handover_mode&&order.balance>0&&<details>
         <summary className="mb-2 cursor-pointer font-semibold text-primary">Учесть оплату за выданные изделия</summary>
         <NextAction key={order.balance} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </details>}
@@ -226,6 +244,8 @@ function NextAction({row,csrf,refresh}) {
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (row.command==='samples') return <Button variant="outline" onClick={refresh}>Обновить</Button>
+  if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
   if (row.command==='assign') return <Assign id={id} action={action} refresh={refresh} />
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>

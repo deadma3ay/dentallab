@@ -12,8 +12,10 @@ function createLogisticsShipments(PDO $db,string $lab,string $request,string $ki
 }
 
 function logisticsShipments(PDO $db,string $lab,string $request): array {
-    return query($db,'SELECT id,number,contents,state,holder_id,holder_name FROM logistics_shipments
-        WHERE lab_id=? AND request_id=? ORDER BY number',[$lab,$request])->fetchAll();
+    return query($db,'SELECT id,number,contents,state,holder_id,holder_name,return_sample_id FROM logistics_shipments s
+        WHERE lab_id=? AND request_id=? AND NOT EXISTS(SELECT 1 FROM sample_assignments a
+            WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL)
+        ORDER BY number',[$lab,$request])->fetchAll();
 }
 
 function moveLogisticsShipments(PDO $db,array $user,array $visit,string $action,mixed $selected=null): bool {

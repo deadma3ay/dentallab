@@ -128,6 +128,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                     AND r.kind='return' AND r.status<>'canceled')
                 ORDER BY p.created_at DESC LIMIT 1",$scope)->fetch()?:null;
         }
+        if (!$clinic&&$order['handover_mode']&&in_array($order['status'],['canceled','delivered','closed'],true)) {
+            $samples=orderSamples($db,$order);
+            if ($samples) $order['return_draft']=null;
+            if ($samples&&!array_filter($samples,fn($s)=>$s['state']==='courier')&&($returns=pendingSampleReturns($db,$order))) {
+                $order['return_draft']=['address'=>$returns[0]['local_intake']?'':$returns[0]['address'],
+                    'contact'=>$returns[0]['local_intake']?'':$returns[0]['contact'],
+                    'sample_ids'=>array_slice(array_column($returns,'id'),0,20)];
+            }
+        }
         $included=query($db,"SELECT d.id,b.amount,COALESCE((SELECT sum(c.delta) FROM invoice_corrections c
             WHERE c.lab_id=b.lab_id AND c.order_id=b.order_id),0) AS delta
             FROM period_invoice_orders b JOIN documents d ON d.lab_id=b.lab_id AND d.order_id=b.anchor_order_id
@@ -630,6 +639,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             else finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
             if ($next==='canceled') {
+                if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);
                 endProductionPause($db,$user,$order,'canceled');
                 cancelPendingOrderVisits($db,$user,$order['id']);
                 query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
@@ -705,6 +715,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
     $lab = $user['lab_id'];
     $pickup=($data['pickup']??'')===''?null:logisticsRecord($db,$user,id($data['pickup']));
     if ($pickup) {
+        requireValue(!query($db,'SELECT 1 FROM sample_assignments WHERE lab_id=? AND request_id=? LIMIT 1',
+            [$lab,$pickup['id']])->fetchColumn(),'Места этой заявки уже связаны с нарядами. Используйте журнал.',409);
         requireValue($pickup['kind']==='pickup'&&!$pickup['order_id']&&!in_array($pickup['status'],['failed','canceled'],true),
             'Эта заявка недоступна для нового заказа.',409);
     }
@@ -719,6 +731,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=nul
         $data['doctor_id']=$assigned;
     }
     [$doctorId,$doctor]=orderDoctor($db,$lab,$clinic,$data);
+    requireValue(empty($pickup['requested_doctor_id'])||$pickup['requested_doctor_id']===$doctorId,
+        'Заявка на забор относится к другому врачу.',409);
     $priority = text($data,'priority','Приоритет',20,true);
     requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),
         'Выберите источник и приоритет.');

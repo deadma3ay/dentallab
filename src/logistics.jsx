@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
+import { LinkPickup } from './samples'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
@@ -20,7 +21,7 @@ const states={new:'Новая',scheduled:'Запланирована',on_way:'В
   routing_delay:'Сообщил о задержке'}
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
-const showWindow = row => row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
+const showWindow = row => row.local_intake?'Принято без курьера':row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
 const pickupChannels={telegram:'Telegram',max:'MAX'}
 
 function PickupBotSettings({ csrf }) {
@@ -73,7 +74,7 @@ export function Logistics({ user, params, csrf, inline=false }) {
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
       {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
       {user.role==='clinic'&&!user.clinic_doctor_id&&<PickupBots csrf={csrf} />}
-      {(!user.clinic_doctor_id||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
+      {(!user.clinic_doctor_id||user.standalone_pickup||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
     <section className={inline?'':'panel'} aria-label="Логистические заявки">
@@ -82,7 +83,7 @@ export function Logistics({ user, params, csrf, inline=false }) {
         <TableBody>{rows.map(row=>{
           const href = '#/logistics/'+row.id
           return <TableRow key={row.id}><TableCell>
-            <a className="table-link" href={href}>{[kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
+            <a className="table-link" href={href}>{[row.local_intake?'Приём в лаборатории':kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
             <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}
               {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
@@ -113,6 +114,7 @@ export function NewLogistics({ user, csrf, params }) {
       const prefilled=kind==='return'?source.return_draft:kind==='delivery'?source.delivery_draft:null
       const positionDelivery=kind==='delivery'&&source.planned_production
       const byItem=positionDelivery&&source.handover_mode==='delivery'
+      const sampleReturns=kind==='return'&&source.return_draft?.sample_ids
       const positions=source.delivery_positions??[]
       return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
@@ -156,7 +158,8 @@ export function NewLogistics({ user, csrf, params }) {
             <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
             <Field label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
           </div>
-          {byItem?<p className="text-sm text-muted-foreground">Для каждого выбранного изделия будет создано отдельное место.
+          {sampleReturns?<p className="text-sm">К возврату · {sampleReturns.map(id=>id.slice(0,8).toUpperCase()).join(', ')}</p>:
+            byItem?<p className="text-sm text-muted-foreground">Для каждого выбранного изделия будет создано отдельное место.
             {source.allow_partial_handoff?'':' Клиника принимает только полный комплект.'}</p>:<ShipmentFields />}
           <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
             <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
@@ -177,6 +180,8 @@ export function LogisticsItem({ id, csrf, user }) {
     const action=next??row.next[0]
     const held=row.shipments.filter(item=>item.state==='courier')
     const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
+    const available=row.kind==='pickup'&&!row.order_id&&!row.local_intake&&!row.already_linked&&!['failed','canceled'].includes(row.status)&&
+      row.shipments.length>(row.linked_samples?.length||0)
     const loading=user.role==='owner'&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
       (row.order_status!=='canceled'||row.kind==='return')&&collecting.length>0
     const choices=action==='completed'?held:action==='picked_up'?collecting:[]
@@ -186,20 +191,26 @@ export function LogisticsItem({ id, csrf, user }) {
     const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
       (['failed','canceled','scheduled'].includes(row.status)||(row.status==='on_way'&&row.order_status==='canceled'))
     return <>
-    <Heading title={kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
+    <Heading title={row.local_intake?'Приём в лаборатории':kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
       <Badge variant="outline">{states[row.status]}</Badge>
-      {row.kind==='pickup'&&!row.order_id&&!['failed','canceled'].includes(row.status)&&<Button asChild>
-        <a href={'#/orders/new?pickup='+row.id}>Создать заказ</a></Button>}
+      {available&&user.journal&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
+      {available&&<Button asChild>
+        {user.journal?<a href={'#/journal/new?'+new URLSearchParams({pickup:row.id,clinic:row.clinic_id,
+          branch:row.branch?.id||'',doctor:row.requested_doctor_id||''})}>
+          Создать по заявке</a>:<a href={'#/orders/new?pickup='+row.id}>Создать заказ</a>}</Button>}
     </Heading>
     <Card className="mb-4 shadow-none">
-      <CardHeader><CardTitle>Визит</CardTitle></CardHeader>
+      <CardHeader><CardTitle>{row.local_intake?'Приём без курьера':'Визит'} · {row.id.slice(0,8).toUpperCase()}</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <dl className="grid gap-4 text-sm sm:grid-cols-3">
-          {[['Адрес',row.address],['Контакт',row.contact],['Окно',showWindow(row)],['Курьер',row.courier||'—'],['Комментарий',row.comment||'—']].map(([label,value])=>
+          {(row.local_intake?[['Кто передал',row.contact],['Дата',date(row.visit_date)]]:
+            [['Адрес',row.address],['Контакт',row.contact],['Окно',showWindow(row)],['Курьер',row.courier||'—'],['Комментарий',row.comment||'—']]).map(([label,value])=>
             <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1">{value}</dd></div>)}
           {row.order_id&&<div><dt className="text-xs text-muted-foreground">Заказ</dt><dd className="mt-1"><a className="text-primary underline" href={'#/orders/'+row.order_id}>Открыть заказ</a></dd></div>}
         </dl>
         <ShipmentList items={row.shipments} kind={row.kind} />
+        {row.linked_samples?.map(s=><a key={s.shipment_id} className="table-link block text-sm"
+          href={(user.journal?'#/journal/':'#/orders/')+s.id}>Место {s.shipment_id.slice(0,8).toUpperCase()} · Наряд № {s.number}</a>)}
         {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
           <h2 className="text-sm font-semibold">Позиции в доставке</h2>
           <ul className="space-y-1 text-sm">{row.positions.map((item,index)=><li key={index}>
