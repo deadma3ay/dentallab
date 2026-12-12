@@ -196,9 +196,14 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     owner.request("purchase-check",receipt)
     partial=owner.request("purchase-batch",id=batch)
     assert partial["status"]=="partial" and int(partial["waiting_orders"][0]["missing"])==1000
+    allocation={"id":order,"number":int(snapshot["number"]),"quantity":1000}
+    assert partial["receipts"][0]["lines"][0]["allocations"]==[allocation]
     owner.request("production-start",dict(order_id=order,id=second["id"]),expect=409)
     owner.request("purchase-check",receipt)
-    assert owner.request("purchase-batch",id=batch)["waiting_orders"]==[]
+    completed=owner.request("purchase-batch",id=batch)
+    assert completed["waiting_orders"]==[]
+    assert len(completed["receipts"])==2
+    assert all(part["lines"][0]["allocations"]==[allocation] for part in completed["receipts"])
     owner.request("production-start",dict(order_id=order,id=second["id"]))
     owner.request("production-finish",dict(order_id=order,id=second["id"],minutes=11,quantity="2"))
     assert owner.request("order",id=order)["status"]=="quality"

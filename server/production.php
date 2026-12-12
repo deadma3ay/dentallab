@@ -89,23 +89,28 @@ function unplannedProductionOrders(PDO $db,array $user): array {
         GROUP BY o.id ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
-function allocateProductionMaterial(PDO $db,array $user,string $material): void {
+function allocateProductionMaterial(PDO $db,array $user,string $material): array {
     $lab=$user['lab_id'];
     $row=stockMaterial($db,$lab,$material);
     $available=max(0,usableStock($row)-(int)$row['reserved']);
-    $tasks=query($db,"SELECT t.id,t.order_id,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
+    $tasks=query($db,"SELECT t.id,t.order_id,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','modeling','production','quality')
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position",[$lab,$material])->fetchAll();
+    $allocated=[];
     foreach($tasks as $task) {
         $amount=min($available,(int)$task['missing']);
         if ($amount===0) break;
         query($db,'UPDATE production_tasks SET reserved_quantity=reserved_quantity+? WHERE lab_id=? AND id=?',[$amount,$lab,$task['id']]);
         stockMovement($db,$user,$material,$task['order_id'],'reserve',$amount,'Резерв по производственному заданию');
+        $order=$task['order_id'];
+        $allocated[$order]??=['id'=>$order,'number'=>(int)$task['number'],'quantity'=>0];
+        $allocated[$order]['quantity']+=$amount;
         $available-=$amount;
     }
     refreshPurchaseDraft($db,$lab,$material);
+    return array_values($allocated);
 }
 
 function productionTasks(PDO $db,array $user,?string $order=null): array {

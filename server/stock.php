@@ -67,7 +67,7 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     }
 }
 
-function stockMovement(PDO $db, array $user, string $material, ?string $order, string $kind, int $quantity, string $note,?array $lot=null): void {
+function stockMovement(PDO $db, array $user, string $material, ?string $order, string $kind, int $quantity, string $note,?array $lot=null): array {
     $lab = $user['lab_id'];
     $row = stockMaterial($db,$lab,$material);
     $stock = (int)$row['stock'];
@@ -97,8 +97,9 @@ function stockMovement(PDO $db, array $user, string $material, ?string $order, s
     $movement=(int)query($db,'INSERT INTO stock_movements(lab_id,material_id,order_id,author_id,kind,quantity,note)
         VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$material,$order,$user['id'],$kind,$quantity,$note])->fetchColumn();
     if ($receipt||$kind==='consume') stockLotLinks($db,[$lab,$material],$movement,$kind,$quantity,$row,$lot??stockLotDetails([]));
-    if ($receipt) allocateProductionMaterial($db,$user,$material);
-    else refreshPurchaseDraft($db,$lab,$material);
+    if ($receipt) return allocateProductionMaterial($db,$user,$material);
+    refreshPurchaseDraft($db,$lab,$material);
+    return [];
 }
 
 function releaseOrderStock(PDO $db, array $user, string $order): void {

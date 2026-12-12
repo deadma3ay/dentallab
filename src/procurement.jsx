@@ -323,9 +323,18 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
       {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
         <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
           <p className="font-medium">{date(receipt.created_at,true)}</p>
-          {receipt.lines.map((line,index)=><p key={index}>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
-            {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
-          </p>)}
+          {receipt.lines.map((line,index)=><div key={index} className="mt-1">
+            <p>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
+              {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
+            </p>
+            {line.allocations?.length>0&&<ul className="ml-4 list-disc text-muted-foreground">
+              {line.allocations.map(allocation=><li key={allocation.number}>
+                {allocation.id?<a className="table-link" href={'#/orders/'+allocation.id+'?tab=work'}>Заказ № {allocation.number}</a>:
+                  <span>Заказ № {allocation.number}</span>}
+                {' · В резерв '+qty(allocation.quantity)+' '+line.unit}
+              </li>)}
+            </ul>}
+          </div>)}
           {receipt.note&&<p className="text-muted-foreground">{receipt.note}</p>}
         </div>)}</CardContent></Card>}
     </div>

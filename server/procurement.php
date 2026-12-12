@@ -50,12 +50,23 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         WHERE p.lab_id=? AND p.batch_id=? AND p.status='ordered' AND p.received<p.quantity
             AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
-            AND o.status IN ('accepted','production','quality')
-        GROUP BY o.id,m.id ORDER BY o.number,m.name",[$lab,$batch['id']])->fetchAll();
+            AND o.status IN ('accepted','modeling','production','quality')
+        GROUP BY o.id,m.id ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,m.name",[$lab,$batch['id']])->fetchAll();
     $batch['receipts']=query($db,'SELECT id,lines,note,created_at FROM purchase_receipts
         WHERE lab_id=? AND batch_id=? ORDER BY created_at DESC,id',[$lab,$batch['id']])->fetchAll();
-    foreach($batch['receipts'] as &$receipt) $receipt['lines']=json_decode($receipt['lines'],true,16,JSON_THROW_ON_ERROR);
-    if ($user['role']!=='owner') {
+    $includeOrderLinks=$user['role']==='owner';
+    foreach($batch['receipts'] as &$receipt) {
+        $receipt['lines']=json_decode($receipt['lines'],true,16,JSON_THROW_ON_ERROR);
+        if ($includeOrderLinks) continue;
+        foreach($receipt['lines'] as &$line) {
+            if (!isset($line['allocations'])) continue;
+            foreach($line['allocations'] as &$allocation) unset($allocation['id']);
+            unset($allocation);
+        }
+        unset($line);
+    }
+    unset($receipt);
+    if (!$includeOrderLinks) {
         foreach (array_keys($batch['waiting_orders']) as $index) {
             unset($batch['waiting_orders'][$index]['id'],$batch['waiting_orders'][$index]['title']);
         }
@@ -393,9 +404,10 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
         $details=$lots[$line['id']]??[];
         requireValue(is_array($details),'Проверьте данные партии.');
         $lot=stockLotDetails($details,(int)$line['item']['unit_price'],$batch['id']);
-        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'unit_cost'=>$lot['unit_cost']];
-        stockMovement($db,$user,$line['material_id'],null,'purchase',$actual,
+        $allocations=stockMovement($db,$user,$line['material_id'],null,'purchase',$actual,
             'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name'],$lot);
+        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],
+            'unit_cost'=>$lot['unit_cost'],'allocations'=>$allocations];
     }
     requireValue($verified!==[],'Все позиции уже приняты.',409);
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);
