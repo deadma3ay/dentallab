@@ -9,6 +9,7 @@ import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 const descriptions={
   order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
+  order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
   task:'Назначено производственное задание',stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',

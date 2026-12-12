@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import { ArrowRight, ClipboardList, FileText, MessageSquare, Plus, RefreshCw, Timer } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, ClipboardList, FileText, MessageSquare, Pause, Play, Plus, RefreshCw, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -14,6 +15,7 @@ import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
 import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
+import { ProductionTimer } from './production-timer'
 import { OrderCosts } from './order-costs'
 import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
@@ -41,6 +43,7 @@ export function Order({ id, params, user, csrf }) {
   const availableTabs=['chat','work','files','docs',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
   const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
+  const [showPause, setShowPause] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
@@ -54,6 +57,10 @@ export function Order({ id, params, user, csrf }) {
   return <Result state={result}>{order => <>
     <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
       <Status value={order.status} />
+      {order.production_paused_at&&<Badge variant="outline">Производство на паузе</Badge>}
+      {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
+        <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>save('production-resume',{})}><Play />Возобновить</Button>:
+        <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
       {order.warranty&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
@@ -116,11 +123,13 @@ export function Order({ id, params, user, csrf }) {
           <h2 className="font-[650]">Операции</h2>
           {isOwner && !order.planned_production && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
             {order.timer ? <>
-              <TimerDisplay timer={order.timer} />
-              <Button variant="ghost" size="sm" disabled={update.pending} onClick={()=>save('timer-cancel',{})}>Сбросить</Button>
-            </> : <Button variant="outline" size="sm" disabled={update.pending} onClick={()=>save('timer-start',{})}><Timer />Запустить таймер</Button>}
-            <OperationForm pending={update.pending} error={update.error} timer={order.timer}
-              reserved={order.reserves} onSave={data=>save('operation',data)} />
+              <ProductionTimer seconds={order.timer.seconds} paused={order.timer.paused} />
+              {!order.production_paused_at&&<Button variant="ghost" size="sm" disabled={update.pending}
+                onClick={()=>save('timer-cancel',{})}>Сбросить</Button>}
+            </> : !order.production_paused_at&&<Button variant="outline" size="sm" disabled={update.pending}
+              onClick={()=>save('timer-start',{})}><Timer />Запустить таймер</Button>}
+            {!order.production_paused_at&&<OperationForm pending={update.pending} error={update.error} timer={order.timer}
+              reserved={order.reserves} onSave={data=>save('operation',data)} />}
           </div>}
         </div>
         {order.operations.length ? <Table aria-label="Операции">
@@ -165,6 +174,16 @@ export function Order({ id, params, user, csrf }) {
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
           <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} /></TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
         </Table>
+        {Boolean(order.pause_history?.length)&&<section className="border-t" aria-label="Паузы производства">
+          <h2 className="px-5 py-3 font-semibold">Паузы производства</h2>
+          <Table><TableHeader><TableRow><TableHead>Действие</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
+            <TableBody>{order.pause_history.map(event=><TableRow key={event.id}>
+              <TableCell>{({paused:'Пауза',resumed:'Возобновлено',canceled:'Заказ отменён'})[event.action]}
+                {event.reason&&<small className="block whitespace-normal text-muted-foreground">{event.reason}</small>}</TableCell>
+              <TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </section>}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
           <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
@@ -182,6 +201,20 @@ export function Order({ id, params, user, csrf }) {
         <DialogFooter><DialogClose asChild><Button variant="outline">Вернуться</Button></DialogClose>
           <Button variant="destructive" disabled={update.pending} onClick={() => save('status',{status:'canceled'},()=>setShowCancel(false))}>Отменить заказ</Button></DialogFooter>
         <Problem>{update.error}</Problem>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={showPause} onOpenChange={setShowPause}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Пауза производства</DialogTitle>
+          <DialogDescription>Таймеры остановятся. Материалы останутся в резерве.</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          save('production-pause',fields(event.currentTarget),()=>setShowPause(false))
+        }}>
+          <Field label="Причина паузы" name="reason" maxLength={300} required />
+          <Problem>{update.error}</Problem>
+          <DialogFooter><Button type="submit" disabled={update.pending}>Поставить на паузу</Button></DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
     <Dialog open={showPricing} onOpenChange={setShowPricing}>
@@ -224,18 +257,6 @@ function OrderTotals({ order }) {
   </dl>
 }
 
-function TimerDisplay({ timer }) {
-  const [seconds,setSeconds]=useState(Number(timer.seconds))
-  useEffect(()=>{
-    const started=performance.now()
-    setSeconds(Number(timer.seconds))
-    const tick=setInterval(()=>setSeconds(Number(timer.seconds)+Math.floor((performance.now()-started)/1000)),1000)
-    return ()=>clearInterval(tick)
-  },[timer])
-  const label = [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
-  return <div className="flex items-center gap-2 px-2 text-sm tabular-nums" aria-label="Время с начала операции"><Timer size={16}/>{label}</div>
-}
-
 function OperationForm({ onSave, pending, error, reserved, timer }) {
   const [open, setOpen] = useState(false)
   const [included, setIncluded] = useState(false)
@@ -250,7 +271,8 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
         if (await onSave({ ...fields(event.currentTarget),included,use_timer:Boolean(timer) })) setOpen(false)
       }}>
         <Field label="Название работы" name="name" required maxLength={120} />
-        <div className="form-grid">{timer ? <div className="field"><Label>Фактическое время</Label><TimerDisplay timer={timer} /></div>
+        <div className="form-grid">{timer ? <div className="field"><Label>Фактическое время</Label>
+          <ProductionTimer seconds={timer.seconds} paused={timer.paused} /></div>
           : <Field label="Длительность, мин" name="minutes" type="number" min="1" max="1440" required />}
           <Choice label="Единица тарифа" name="billing_unit" value={unit} onValueChange={setUnit} options={operationUnitOptions} />
           {['piece','gram','ml'].includes(unit)&&<Field label="Количество для начисления" name="billing_quantity" inputMode="decimal" required />}

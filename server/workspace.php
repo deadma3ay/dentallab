@@ -86,6 +86,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         $scope = [$lab,$order['id']];
+        unset($order['production_pause_total']);
+        if ($user['role']==='owner') $order['pause_history']=query($db,'SELECT e.id,e.action,e.reason,e.created_at,u.name AS author
+            FROM order_pause_events e JOIN users u ON u.id=e.author_id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
@@ -98,6 +101,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['operations'] = query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
+        if ($order['production_paused_at']) $order['next']=array_values(array_intersect($order['next'],['canceled']));
         if ($order['warranty']) {
             $order['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
                 JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
@@ -282,7 +286,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     return [
-        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,c.name AS clinic
+        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
+            o.production_paused_at,c.name AS clinic
             $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
         'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
     ];
@@ -416,8 +421,11 @@ function addEvent(PDO $db, array $user, string $order, string $status): void {
 }
 
 function activeTimer(PDO $db, string $lab, string $order): array|false {
-    return query($db,'SELECT id,started_at,extract(epoch FROM clock_timestamp()-started_at)::int AS seconds
-        FROM operation_timers WHERE lab_id=? AND order_id=? AND ended_at IS NULL',[$lab,$order])->fetch();
+    $elapsed=ACTIVE_PRODUCTION_SECONDS;
+    return query($db,"SELECT t.id,t.started_at,floor($elapsed)::bigint AS seconds,ceil($elapsed/60)::bigint AS minutes,
+        o.production_paused_at IS NOT NULL AS paused
+        FROM operation_timers t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        WHERE t.lab_id=? AND t.order_id=? AND t.ended_at IS NULL",[$lab,$order])->fetch();
 }
 
 function finishTimer(PDO $db, string $lab, string $order, string $result): void {
@@ -442,6 +450,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     }
     if (in_array($action,['catalog-item','catalog-active'],true)) return catalogWrite($db,$user,$action,$data);
     if ($action==='production-template') return saveProductionTemplate($db,$user,$data);
+    if (in_array($action,['production-pause','production-resume'],true)) return writeProductionPause($db,$user,$action,$data);
     if ($action==='clinic-billing') return saveBillingMode($db,$user,$data);
     if ($action==='clinic-branch') return saveClinicBranch($db,$user,$data);
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
@@ -516,6 +525,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         if ($user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
             'Этот переход доступен ответственному за этап.',403);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
+        if ($next!=='canceled') requireActiveProduction($order);
         if ($next==='canceled'&&$order['planned_production']) requireValue(!array_intersect(
             array_column(orderPositionDelivery($db,$order),'delivery_status'),['on_way','completed','failed']),
             'Часть заказа уже передана в доставку. Сначала разберите связанные визиты.',409);
@@ -541,6 +551,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             else finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
             if ($next==='canceled') {
+                endProductionPause($db,$user,$order,'canceled');
                 cancelPendingOrderVisits($db,$user,$order['id']);
                 query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
             }
@@ -556,17 +567,20 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
+        requireActiveProduction($order);
         requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);
         if ($order['warranty']&&$action==='timer-start') requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
         if ($order['source']==='digital'&&$action==='timer-start') requireReviewedCad($db,$order);
         requireValue(in_array($order['status'],['accepted','modeling','production','quality'],true),'Таймер доступен во время производства.',409);
         if ($action==='timer-start') {
-            query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id) VALUES (?,?,?)
-                ON CONFLICT(lab_id,order_id) WHERE ended_at IS NULL DO NOTHING",[$lab,$order['id'],$user['id']]);
+            query($db,"INSERT INTO operation_timers(lab_id,order_id,author_id,order_pause_offset)
+                SELECT lab_id,id,?,production_pause_total FROM orders WHERE lab_id=? AND id=?
+                ON CONFLICT(lab_id,order_id) WHERE ended_at IS NULL DO NOTHING",[$user['id'],$lab,$order['id']]);
         } else {
             finishTimer($db,$lab,$order['id'],'canceled');
         }
     } elseif ($action === 'operation') {
+        requireActiveProduction($order);
         requireValue(!$order['planned_production'],'Используйте производственные задания заказа.',409);
         if ($order['warranty']) requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
         if ($order['source']==='digital') requireReviewedCad($db,$order);
@@ -576,7 +590,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         if (($data['use_timer'] ?? false)===true) {
             $timer = activeTimer($db,$lab,$order['id']);
             requireValue((bool)$timer,'Таймер уже завершён.',409);
-            $minutes = max(1,(int)ceil((int)$timer['seconds']/60));
+            $minutes = max(1,(int)$timer['minutes']);
             requireValue($minutes<=1440,'Таймер превысил 24 часа. Сбросьте его и укажите фактические минуты.',409);
             finishTimer($db,$lab,$order['id'],'completed');
         } else {

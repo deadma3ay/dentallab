@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Plus, Timer, Trash2 } from 'lucide-react'
+import { Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
+import { ProductionTimer } from './production-timer'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const qty = amount => String(Number(amount)/1000)
@@ -14,6 +15,7 @@ const deficit = task => Number(task.required_quantity)-Number(task.reserved_quan
 function taskState(task) {
   if (task.finished_at) return 'Завершено'
   if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
+  if (task.order_paused) return 'Заказ на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
   if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
   if (!task.source_ready) return 'Ожидает исходных данных'
@@ -100,7 +102,9 @@ export function ProductionQueue({ technician=false, csrf }) {
   function run(action,task,data={}) {
     mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
   }
-  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'} />
+  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
+    <Button variant="outline" aria-label="Обновить задания" onClick={result.refresh}><RefreshCw /></Button>
+  </Heading>
     <Problem>{mutation.error}</Problem>
     <Result state={result}>{tasks=>{
       const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
@@ -154,11 +158,14 @@ function UnplannedOrders({ csrf,onPlanned }) {
 }
 
 function TaskWork({ task,pending,run }) {
+  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={task.order_paused} />
+  if (task.order_paused) return timer
   if (task.finished_at||!task.source_ready||task.prior_open||deficit(task)!==0||!task.assignee) return null
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
     run('production-finish',task,fields(event.currentTarget))
   }}>
+    {timer}
     {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short} onClick={()=>run('production-start',task)}><Timer />Запустить таймер</Button>}
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {task.material&&<Field label={'Фактический расход, '+task.unit} name="quantity" required inputMode="decimal" />}
@@ -233,7 +240,7 @@ export function OrderProduction({ order, csrf, refresh }) {
       <ul className="divide-y">
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
           <span>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
-          {item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending}
+          {item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending||Boolean(order.production_paused_at)}
             onClick={()=>send('production-quality',{checked:true,item_id:String(item.id)})}>Подтвердить качество</Button>:
             <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':'Операции не завершены'}</span>}
         </li>)}

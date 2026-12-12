@@ -520,6 +520,20 @@ ALTER TABLE invitations ADD CONSTRAINT invitations_scope_check CHECK (
 );
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_template jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS planned_production boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS production_paused_at timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS production_pause_total interval NOT NULL DEFAULT interval '0 seconds';
+ALTER TABLE operation_timers ADD COLUMN IF NOT EXISTS order_pause_offset interval NOT NULL DEFAULT interval '0 seconds';
+CREATE TABLE IF NOT EXISTS order_pause_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    action text NOT NULL CHECK (action IN ('paused','resumed','canceled')),
+    reason text NOT NULL DEFAULT '',
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_pause_events_order ON order_pause_events(lab_id,order_id,id DESC);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS digital_source_ref text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
@@ -575,6 +589,7 @@ CREATE TABLE IF NOT EXISTS production_tasks (
 );
 CREATE INDEX IF NOT EXISTS production_tasks_material ON production_tasks(lab_id,material_id,order_id) WHERE finished_at IS NULL;
 CREATE INDEX IF NOT EXISTS production_tasks_order ON production_tasks(lab_id,order_id);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS order_pause_offset interval NOT NULL DEFAULT interval '0 seconds';
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS technician_id uuid REFERENCES users(id);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAULT 'minute'
     CHECK (billing_unit IN ('minute','hour','piece','gram','ml','fixed'));

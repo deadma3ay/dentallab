@@ -116,7 +116,11 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
         $where.=' AND t.technician_id=?';
         $scope[]=$user['id'];
     }
-    return query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,o.number,o.status AS order_status,o.due_on,o.priority,
+    $elapsed=ACTIVE_PRODUCTION_SECONDS;
+    $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,o.number,o.status AS order_status,o.due_on,o.priority,
+        o.production_paused_at IS NOT NULL AS order_paused,
+        CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN floor($elapsed)::bigint END AS elapsed_seconds,
+        CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,
         COALESCE(m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<t.required_quantity,false) AS expired_short,
         CASE WHEN o.source='digital' THEN dental_source_ready(o.lab_id,o.id,o.digital_source_ref)
@@ -129,6 +133,9 @@ function productionTasks(PDO $db,array $user,?string $order=null): array {
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position LIMIT 250",
         $scope)->fetchAll();
+    foreach($tasks as &$task) unset($task['order_pause_offset']);
+    unset($task);
+    return $tasks;
 }
 
 function productionStatus(PDO $db,array $user,array $order,string $next): void {
@@ -204,7 +211,10 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
         'У заказа нет активного производственного плана.',409);
-    if ($action==='production-quality') return confirmProductionQuality($db,$user,$order,$data);
+    if ($action==='production-quality') {
+        requireActiveProduction($order);
+        return confirmProductionQuality($db,$user,$order,$data);
+    }
     $taskId=id($data['id']??null);
     $task=null;
     foreach(productionTasks($db,$user,$id) as $candidate) {
@@ -226,6 +236,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
             notify($db,$lab,'task','task:'.$taskId,'production',$order['id'],'account',$technician['id']);
         return ['id'=>$taskId];
     }
+    requireActiveProduction($order);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
     requireValue((int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);
@@ -233,7 +244,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);
-        query($db,'UPDATE production_tasks SET started_at=now() WHERE lab_id=? AND id=?',[$lab,$taskId]);
+        query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),order_pause_offset=o.production_pause_total
+            FROM orders o WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.lab_id=? AND t.id=?',[$lab,$taskId]);
         if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
         return ['id'=>$taskId];
     }
@@ -241,9 +253,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $minutes=$data['minutes']??'';
     if ($minutes==='') {
         requireValue((bool)$task['started_at'],'Введите фактическое время или запустите таймер.');
-        $elapsed=(int)query($db,'SELECT ceil(extract(epoch FROM now()-started_at)/60)
-            FROM production_tasks WHERE lab_id=? AND id=?',[$lab,$taskId])->fetchColumn();
-        $minutes=max(1,$elapsed);
+        $minutes=max(1,(int)$task['elapsed_minutes']);
     }
     $minutes=countValue($minutes,1440);
     $actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;

@@ -61,7 +61,8 @@ function OrdersTable({ rows, from, sort, onSort }) {
         <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
         <div className="mt-1 text-xs text-muted-foreground">{sourceLabels[row.source]}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
-      <TableCell>{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell><TableCell><Status value={row.status} /></TableCell>
+      <TableCell>{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
+      <TableCell><Status value={row.status} />{row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}</TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
       <TableCell className="fin-value text-right">{rub(row.total)}</TableCell>
       <TableCell className="text-right"><Actions label={'Действия заказа № ' + row.number} items={[{ text: 'Открыть заказ', icon: Eye, href: route(row.id, from) }]} /></TableCell>
