@@ -248,3 +248,11 @@ INSERT INTO charge_followups(lab_id,clinic_id,order_id,item_id,revision,disputed
     expected_on,expected_amount,outstanding,effective,note,author_id)
     SELECT c.lab_id,o.clinic_id,c.order_id,c.item_id,1,true,'promised','2025-02-15',250000,
         c.amount,c.amount,'QA note',c.ready_by FROM order_charges c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id;
+-- The clinic has reverted to the general price. Its next edit must use revision 2.
+INSERT INTO catalog_items(lab_id,name,sku,unit,price,tariff_revision)
+    SELECT id,'Crown','RESTORE-ZR','шт.',450000,3 FROM labs;
+INSERT INTO clinic_price_history(lab_id,clinic_id,catalog_item_id,revision,previous_price,new_price,changed_by)
+    SELECT i.lab_id,o.clinic_id,i.id,v.rev,v.before_price,v.after_price,o.quality_checked_by
+    FROM catalog_items i JOIN orders o USING(lab_id)
+    CROSS JOIN (VALUES (1,NULL,420000),(2,420000,NULL)) AS v(rev,before_price,after_price)
+    WHERE i.sku='RESTORE-ZR' AND o.number=7;

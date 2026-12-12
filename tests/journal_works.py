@@ -59,7 +59,12 @@ def exercise(f):
     free=quotes(first)[model]
     assert free["reason"] and free["price"]==0
     invalid(2,version=free["version"],expect=409)
-    owner.request("clinic-catalog-price",dict(clinic=clinic,item=model,remove=True))
+    owner.request("clinic-catalog-price",dict(clinic=clinic,item=model,contract_revision=1,remove=True))
+    # Returning to the original amount must not revive the initial quote.
+    admin.request("journal-create",create,expect=409)
+    restored=quotes(first)[model]
+    assert restored["price"]==q[model]["price"] and restored["version"]!=q[model]["version"]
+    works[2]["version"]=restored["version"]
     saved=[dict(item=dict(id=w["catalog_id"]),key=str(uuid.uuid4()),kind=w["kind"],teeth=w["teeth"],
                 note=w["note"],implant_system=w.get("implant_system","")) for w in works]
     draft=admin.request("journal-draft-save",dict(body=dict(clinic=clinic,works=saved)))

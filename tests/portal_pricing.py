@@ -81,6 +81,8 @@ def exercise(f):
     owner.request("clinic-discount",dict(clinic=clinic,discount="10"))
     est=preview(doctor,veneer,2)
     assert est["total"]==18009 and est["rows"][0]["adjustment"]==-2001
+    assert quoteRate(second,veneer)["price"]==9004==est["rows"][0]["price"]
+    assert owner.request("catalog",id=veneer,clinic=clinic)["price"]==9004
     base=doctor.request("new-order",create(veneer,"11",1))["id"]
     assert view(base)["total"]==9004
     extra=preview(doctor,veneer,extend=base)
@@ -120,6 +122,27 @@ def exercise(f):
     owner.request("payment",dict(id=bill,amount="90.04",reference="QA-PORTAL-1"))
     assert card()["balance"]==9005
     print("Portal to invoice OK. Two QC items, delivered separately, invoice 180.09, payment 90.04, balance 90.05.")
+    stale=preview(doctor,crown,2)
+    old=owner.request("catalog",id=crown,clinic=clinic)
+    terms=dict(clinic=clinic,item=crown,price="4100",tariff_revision=old["tariff_revision"],
+               pricing_revision=old["pricing_revision"],contract_revision=old["contract_revision"])
+    owner.request("clinic-catalog-price",terms)
+    owner.request("clinic-catalog-price",dict(terms,price="4444"),expect=409)
+    owner.request("clinic-catalog-price",dict(terms,remove=True),expect=409)
+    assert preview(doctor,crown,2)["total"]==820000
+    owner.request("clinic-catalog-price",dict(terms,contract_revision=2,remove=True))
+    assert preview(doctor,crown,2)["total"]==810000
+    owner.request("clinic-catalog-price",dict(terms,contract_revision=3,price="4400"))
+    assert preview(doctor,crown,2)["total"]==stale["total"]
+    doctor.request("new-order",create(crown,basket_version=stale["version"]),expect=409)
+    change=dict(id=veneer,name="Винир",price="250",sku="P-VE",unit="шт.",tariff_revision=0)
+    owner.request("catalog-item",change)
+    owner.request("catalog-item",dict(change,price="300"),expect=409)
+    owner.request("catalog-active",dict(id=veneer,active=False,tariff_revision=0),expect=409)
+    owner.request("catalog-item",dict(change,tariff_revision=1,price="100.05"))
+    doctor.request("new-order",create(veneer,basket_version=est["version"]),expect=409)
+    assert card()["balance"]==9005 and view(pair)["total"]==18009
+    print("OR13 price revisions OK. Price change, removal and reinstatement, stale edit and archive, equal-price revisions, invoice unchanged.")
 
 
 if __name__=="__main__":

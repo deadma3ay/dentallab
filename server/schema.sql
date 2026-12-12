@@ -1502,6 +1502,22 @@ CREATE TABLE IF NOT EXISTS clinic_catalog_prices (
     FOREIGN KEY (lab_id,catalog_item_id) REFERENCES catalog_items(lab_id,id),
     PRIMARY KEY (lab_id,clinic_id,catalog_item_id)
 );
+-- The clinic entry can be removed and reintroduced at exactly the same price.
+-- Retain a revision even while the general tariff applies.
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS tariff_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS clinic_price_history (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    catalog_item_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    previous_price bigint,
+    new_price bigint CHECK (new_price BETWEEN 0 AND 1000000000),
+    changed_by uuid NOT NULL REFERENCES users(id),
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,catalog_item_id) REFERENCES catalog_items(lab_id,id),
+    PRIMARY KEY (lab_id,clinic_id,catalog_item_id,revision)
+);
 CREATE TABLE IF NOT EXISTS order_price_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

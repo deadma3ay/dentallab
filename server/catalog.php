@@ -3,11 +3,15 @@ declare(strict_types=1);
 require_once __DIR__.'/portal-pricing.php';
 
 function catalogPriceQuery(bool $owner,bool $portal=false): string {
-    $internal=$owner?',i.price AS list_price,p.price AS clinic_price':'';
-    if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,c.pricing_revision,
+    $internal=$owner?',i.price AS list_price,p.price AS clinic_price,i.tariff_revision,c.pricing_revision,
+        COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
+            AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
+    if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
         d.price AS doctor_price,d.revision AS doctor_revision';
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,
-        COALESCE(p.price,(i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000) AS price,
+        COALESCE(p.price,CASE WHEN c.catalog_discount>0 AND EXISTS (SELECT 1 FROM labs l WHERE l.id=i.lab_id AND l.journal_enabled)
+            THEN i.price-(i.price*c.catalog_discount+5000)/10000
+            ELSE (i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000 END) AS price,
         CASE WHEN p.price IS NOT NULL THEN 'contract'
             WHEN c.catalog_discount>0 THEN 'discount' ELSE 'catalog' END AS pricing_source $internal
         FROM catalog_items i LEFT JOIN clinics c ON c.lab_id=i.lab_id AND c.id=?
@@ -68,9 +72,16 @@ function findCatalogItem(PDO $db, string $lab, string $clinic, mixed $item): arr
 function catalogWrite(PDO $db, array $user, string $action, array $data): array {
     owner($user);
     $lab = $user['lab_id'];
+    if (isset($data['id'])) {
+        $revision=query($db,'SELECT tariff_revision FROM catalog_items WHERE lab_id=? AND id=? FOR UPDATE',
+            [$lab,id($data['id'])])->fetchColumn();
+        requireValue($revision!==false,'Позиция каталога не найдена.',404);
+        if (array_key_exists('tariff_revision',$data)||journalPilot($db,$user))
+            requireValue(($data['tariff_revision']??0)===$revision,'Позиция каталога изменилась. Сравните текущие данные.',409);
+    }
     if ($action==='catalog-active') {
         $active = ($data['active'] ?? null) === true;
-        $item = query($db,'UPDATE catalog_items SET active=? WHERE lab_id=? AND id=? RETURNING id',
+        $item = query($db,'UPDATE catalog_items SET active=?,tariff_revision=tariff_revision+1 WHERE lab_id=? AND id=? RETURNING id',
             [$active?'true':'false',$lab,id($data['id'] ?? null)])->fetchColumn();
         requireValue(is_string($item),'Позиция каталога не найдена.',404);
         return ['id'=>$item];
@@ -86,7 +97,7 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
         text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$lab];
     try {
         if (isset($data['id'])) {
-            $item = query($db,'UPDATE catalog_items SET name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
+            $item = query($db,'UPDATE catalog_items SET tariff_revision=tariff_revision+1,name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
                 implant_required=COALESCE(?,implant_required) WHERE lab_id=? AND id=? RETURNING id',
                 [...$values,id($data['id'])])->fetchColumn();
             requireValue(is_string($item),'Позиция каталога не найдена.',404);

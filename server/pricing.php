@@ -42,8 +42,16 @@ function clinicPricing(PDO $db,array $user,string $action,array $data): array {
         return ['id'=>$clinic['id'],'revision'=>$next];
     }
     $item=id($data['item']??null);
-    requireValue((bool)query($db,'SELECT 1 FROM catalog_items WHERE lab_id=? AND id=?',[$lab,$item])->fetchColumn(),
-        'Позиция каталога не найдена.',404);
+    $current=query($db,catalogPriceQuery(true).' WHERE i.lab_id=? AND i.id=? FOR UPDATE OF i',
+        [$clinic['id'],$lab,$item])->fetch();
+    requireValue((bool)$current,'Позиция каталога не найдена.',404);
+    if (isset($data['contract_revision'])||journalPilot($db,$user)) {
+        requireValue(($data['contract_revision']??0)===$current['contract_revision']
+            &&($data['tariff_revision']??0)===$current['tariff_revision']
+            &&(!isset($data['pricing_revision'])||$data['pricing_revision']===$current['pricing_revision']),
+            'Цена уже изменилась. Сравните актуальный прайс с введённой суммой.',409);
+    }
+    $price=null;
     if (($data['remove']??false)===true) {
         query($db,'DELETE FROM clinic_catalog_prices WHERE lab_id=? AND clinic_id=? AND catalog_item_id=?',[$lab,$clinic['id'],$item]);
     } else {
@@ -52,7 +60,9 @@ function clinicPricing(PDO $db,array $user,string $action,array $data): array {
         query($db,'INSERT INTO clinic_catalog_prices(lab_id,clinic_id,catalog_item_id,price) VALUES (?,?,?,?)
             ON CONFLICT(lab_id,clinic_id,catalog_item_id) DO UPDATE SET price=excluded.price',[$lab,$clinic['id'],$item,$price]);
     }
-    return ['id'=>$item];
+    query($db,'INSERT INTO clinic_price_history(lab_id,clinic_id,catalog_item_id,revision,previous_price,new_price,changed_by)
+        VALUES (?,?,?,?,?,?,?)',[$lab,$clinic['id'],$item,$current['contract_revision']+1,$current['clinic_price'],$price,$user['id']]);
+    return ['id'=>$item,'revision'=>$current['contract_revision']+1];
 }
 
 function noChargeReason(array $user,array $data,string $key): string {

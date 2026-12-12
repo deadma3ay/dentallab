@@ -30,10 +30,11 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
         $source=$c['doctor_price']!==null?'doctor':($c['clinic_price']!==null?'contract':'catalog');
         $price=(int)($c['doctor_price']??$c['clinic_price']??$c['list_price']);
         $bp=$source==='catalog'?(int)$c['clinic_bp']:0;
-        $amount=$price+($bp<0?-1:1)*intdiv($price*abs($bp)+5000,10000);
+        $amount=$source==='doctor'?$price:(int)$c['price'];
         $rate=['portal'=>true,'catalog_id'=>$id,'clinic'=>$clinic,'doctor_id'=>$doctor,'as_of'=>$day,
             'currency'=>'RUB','source'=>$source,'revision'=>(int)($c['doctor_revision']??0),
             'pricing_revision'=>(int)$c['pricing_revision'],'price'=>$price,'clinic_bp'=>$bp,
+            'tariff_revision'=>$c['tariff_revision'],'contract_revision'=>$c['contract_revision'],
             'kind'=>$c['journal_kind']]+array_intersect_key($c,array_flip(['name','sku','unit','material','implant_required']));
         $rates[$id]=['rate'=>$rate,'display'=>$amount,'item'=>$c];
     }

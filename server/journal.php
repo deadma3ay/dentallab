@@ -164,8 +164,10 @@ function journalRate(PDO $db,array $user,array $data): array {
     $rate=query($db,'SELECT price,valid_from,valid_to,revision FROM doctor_rates
         WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=?',$scope)->fetch();
     $active=$rate && $rate['valid_from']<=$today && (!$rate['valid_to']||$rate['valid_to']>=$today);
-    $definition=query($db,'SELECT production_template,price FROM catalog_items WHERE lab_id=? AND id=?',
-        [$scope[0],$scope[3]])->fetch();
+    $definition=query($db,'SELECT production_template,price,tariff_revision,
+        COALESCE((SELECT max(revision) FROM clinic_price_history v WHERE v.lab_id=c.lab_id
+            AND v.clinic_id=? AND v.catalog_item_id=c.id),0) AS contract_revision
+        FROM catalog_items c WHERE lab_id=? AND id=?',[$scope[1],$scope[0],$scope[3]])->fetch();
     $template=json_decode($definition['production_template']?:'[]',true,8,JSON_THROW_ON_ERROR);
     $policy=journalAdjustmentPolicy($db,$scope,$user);
     $price=(int)($active?$rate['price']:$item['price']);
@@ -173,6 +175,8 @@ function journalRate(PDO $db,array $user,array $data): array {
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
     $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
     $quote['currency']='RUB';
+    $quote['tariff_revision']=$definition['tariff_revision'];
+    $quote['contract_revision']=$definition['contract_revision'];
     $quote['clinic_bp']=$policy['clinic_bp'];
     $quote['pricing_revision']=$policy['pricing_revision'];
     $quote['eligible']=!$active&&$item['pricing_source']!=='contract';

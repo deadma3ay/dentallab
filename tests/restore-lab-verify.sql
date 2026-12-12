@@ -1,5 +1,10 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
+        OR (SELECT count(*) FROM catalog_items)<>1 OR (SELECT count(*) FROM clinic_price_history)<>2
+        OR NOT EXISTS(SELECT 1 FROM clinic_price_history h JOIN catalog_items i ON i.id=h.catalog_item_id AND i.lab_id=h.lab_id
+            JOIN users u ON u.id=h.changed_by AND u.lab_id=h.lab_id
+            WHERE h.revision=2 AND h.previous_price=420000 AND h.new_price IS NULL AND i.tariff_revision=3)
+        OR EXISTS(SELECT 1 FROM clinic_catalog_prices)
         OR (SELECT count(*) FROM order_clarifications)<>1
         OR (SELECT count(*) FROM order_wait_rules)<>1 OR (SELECT count(*) FROM order_waits)<>1
         OR NOT EXISTS(SELECT 1 FROM order_waits w JOIN order_wait_rules r USING(lab_id,kind,revision)

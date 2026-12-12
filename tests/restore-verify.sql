@@ -1,5 +1,8 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>2 OR (SELECT count(*) FROM orders WHERE number=1)<>2
+        OR (SELECT count(*) FROM catalog_items WHERE tariff_revision=3)<>2
+        OR (SELECT count(*) FROM clinic_price_history)<>4
+        OR (SELECT count(*) FROM clinic_price_history WHERE revision=2 AND new_price IS NULL)<>2
         OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1

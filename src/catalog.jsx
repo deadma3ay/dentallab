@@ -65,7 +65,7 @@ export function Catalog({ csrf }) {
             <TableCell className="text-right"><Actions label={'Действия '+item.sku} disabled={mutation.pending} items={[
               {text:'Редактировать',href:'#/catalog/'+item.id,icon:Pencil},
               {text:item.active?'В архив':'Восстановить',icon:item.active?Archive:ArchiveRestore,
-                onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active},search.state.refresh)},
+                onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)},
             ]} /></TableCell>
           </TableRow>)}</TableBody>
         </Table>:<Empty icon={Package} title={search.query?'Ничего не найдено':'Каталог пуст'} />}
@@ -86,19 +86,61 @@ export function CatalogEditor({ id, csrf }) {
   </>
 }
 
-function CatalogForm({ item, csrf, onSave }) {
+const tariffFields={name:'Наименование',sku:'Артикул',unit:'Единица',price:'Цена, ₽',material:'Материал',
+  journal_kind:'Конструкция',implant_required:'Система импланта'}
+const tariffValues=item=>({...item,material:item.material??'',price:(item.price/100).toFixed(2),implant_required:item.implant_required?'1':'0'})
+const tariffText=(key,value)=>key==='journal_kind'?({model:'Модель',bridge:'Мост',single:'Отдельные изделия',ask:'Выбор в наряде'})[value]:
+  key==='implant_required'?(value==='1'?'Обязательна':'Необязательна'):value||'—'
+
+function CatalogConflict({before,latest,accept}) {
+  const prior=tariffValues(before)
+  const current=tariffValues(latest)
+  return <section aria-label="Сверка каталога" className="space-y-3 rounded-lg border p-4 text-sm">
+    <strong>Актуальная версия № {latest.tariff_revision}{!latest.active&&' · В архиве'}</strong>
+    <p>Поля, которые вы не меняли, обновятся из каталога. Ваши правки останутся в форме до повторного сохранения.</p>
+    {Object.keys(tariffFields).filter(k=>current[k]!==prior[k]).map(k=><p key={k} className="break-words">
+      {tariffFields[k]} · {tariffText(k,prior[k])} → <strong>{tariffText(k,current[k])}</strong>
+    </p>)}
+    <Button type="button" variant="outline" size="sm" onClick={accept}>Сверить и обновить форму</Button>
+  </section>
+}
+
+function CatalogForm({ item:initial, csrf, onSave }) {
   const units=useQuery('stock-units')
   const mutation=useMutation(csrf)
-  return <Result state={units}>{options=><form className="space-y-4" onSubmit={event=>{
+  const [basis,setBasis]=useState(initial)
+  const [item,setItem]=useState(initial)
+  const [conflict,setConflict]=useState(null)
+  async function compare(error) {
+    if (error.status!==409||!item?.id) return
+    try {
+      const current=await api('catalog',{id:item.id})
+      if (current.tariff_revision!==basis.tariff_revision) setConflict(current)
+    }
+    catch (failure) { mutation.setError(failure.message) }
+  }
+  function reconcile(form) {
+    const current=tariffValues(basis)
+    const edited=fields(form)
+    const merged={...conflict}
+    for (const k of Object.keys(tariffFields)) if (edited[k]!==current[k]) {
+      merged[k]=k==='implant_required'?edited[k]==='1':edited[k]
+    }
+    setItem({...merged,typedPrice:edited.price===current.price?null:edited.price})
+    setBasis(conflict)
+    setConflict(null)
+    mutation.setError('')
+  }
+  return <Result state={units}>{options=><form key={basis?.tariff_revision} className="space-y-4" onSubmit={event=>{
     event.preventDefault()
     event.stopPropagation()
-    mutation.send('catalog-item',{...fields(event.currentTarget),id:item?.id},onSave)
+    if (!conflict) mutation.send('catalog-item',{...fields(event.currentTarget),id:item?.id,tariff_revision:basis?.tariff_revision},onSave,compare)
   }}>
     <Field label="Наименование" name="name" defaultValue={item?.name} required maxLength={120} />
     <div className="grid gap-4 sm:grid-cols-3">
       <Field label="Артикул" name="sku" defaultValue={item?.sku} required maxLength={48} />
       <Choice label="Единица учёта" name="unit" options={options} defaultValue={item?.unit ?? 'шт.'} required />
-      <Field label="Цена, ₽" name="price" defaultValue={item ? (item.price/100).toFixed(2) : ''} inputMode="decimal" required />
+      <Field label="Цена, ₽" name="price" defaultValue={item ? item.typedPrice??(item.price/100).toFixed(2) : ''} inputMode="decimal" required />
     </div>
     <Field label="Материал" name="material" defaultValue={item?.material} maxLength={80} />
     <div className="form-grid">
@@ -108,7 +150,8 @@ function CatalogForm({ item, csrf, onSave }) {
         options={[['0','Необязательна'],['1','Обязательна']]} />
     </div>
     <Problem>{mutation.error}</Problem>
-    <div className="flex justify-end"><Button type="submit" disabled={mutation.pending}>Сохранить</Button></div>
+    {conflict&&<CatalogConflict before={basis} latest={conflict} accept={e=>reconcile(e.currentTarget.form)}/>}
+    <div className="flex justify-end"><Button type="submit" disabled={mutation.pending||!!conflict}>Сохранить</Button></div>
   </form>}</Result>
 }
 
@@ -220,6 +263,19 @@ export function ClinicPricing({ id,csrf }) {
   const mutation=useMutation(csrf)
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
+  const [comparison,setComparison]=useState(null)
+  function savePrice(input) {
+    if (comparison) return
+    const {tariff_revision,contract_revision,pricing_revision}=editing
+    mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,tariff_revision,contract_revision,pricing_revision,...input},
+      refresh,async error=>{
+        if (error.status!==409) return
+        try {
+          const current=await api('catalog',{clinic:id,id:editing.id})
+          setComparison(current)
+        } catch (failure) { mutation.setError(failure.message) }
+      })
+  }
   function refresh() {
     setEditing(null)
     setSaved('Прайс сохранён')
@@ -240,25 +296,30 @@ export function ClinicPricing({ id,csrf }) {
           <TableCell>{item.name}<small className="block text-muted-foreground">{item.sku}{!item.active&&' · В архиве'}</small></TableCell>
           <TableCell>{rub(item.list_price)}</TableCell><TableCell>{item.clinic_price===null?'—':rub(item.clinic_price)}</TableCell>
           <TableCell className="font-medium">{rub(item.price)}</TableCell>
-          <TableCell><Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');mutation.setError('');setEditing(item)}}>Изменить</Button></TableCell>
+          <TableCell><Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');setComparison(null);mutation.setError('');setEditing(item)}}>Изменить</Button></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Package} title="Позиции не найдены" />}</Result>
       <CatalogPages search={search} count={search.state.data?.count??0} />
     </section>
-    <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open)setEditing(null)}}>
+    <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open&&!mutation.pending){setEditing(null);mutation.setError('');search.state.refresh()}}}>
       {editing&&<DialogContent>
         <DialogHeader><DialogTitle>Индивидуальная цена</DialogTitle><DialogDescription>{editing.name}</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
-          mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,...fields(event.currentTarget)},refresh)
+          savePrice(fields(event.currentTarget))
         }}>
           <Field label="Цена за единицу, ₽" name="price" required inputMode="decimal" defaultValue={(editing.price/100).toFixed(2)} />
           <Problem>{mutation.error}</Problem>
+          {comparison&&<section aria-label="Сверка прайса" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p>{comparison.name} · {comparison.sku} · {comparison.unit}</p>
+            <p>Было {rub(editing.price)} · сейчас <strong>{rub(comparison.price)}</strong></p>
+            <p>{comparison.clinic_price===null?'Сейчас действует общий прайс с условиями клиники.':'Сейчас действует индивидуальная цена.'} Введённая сумма сохранена в форме.</p>
+            <Button type="button" variant="outline" onClick={()=>{setEditing(comparison);setComparison(null);mutation.setError('')}}>Сверить и продолжить</Button>
+          </section>}
           <div className="flex flex-wrap justify-end gap-2">
-            {editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{
-              mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,remove:true},refresh)
-            }}>Убрать индивидуальную цену</Button>}
-            <Button type="submit" disabled={mutation.pending}>Сохранить</Button>
+            {editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending||!!comparison}
+              onClick={()=>savePrice({remove:true})}>Убрать индивидуальную цену</Button>}
+            <Button type="submit" disabled={mutation.pending||!!comparison}>Сохранить</Button>
           </div>
         </form>
       </DialogContent>}
