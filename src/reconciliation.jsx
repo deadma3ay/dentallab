@@ -16,7 +16,7 @@ export function Reconciliation({ params, financeOnly=false }) {
   const end=today()
   const start=end.slice(0,7)+'-01'
   return <>
-    <Heading title="Сверка расчётов" description="Счета, корректировки и оплаты по датам регистрации"
+    <Heading title="Сверка расчётов" description="Счета, корректировки и движения оплат по датам регистрации"
       back={selected&&!financeOnly?clinicPath(selected,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
       <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
@@ -61,10 +61,12 @@ function ReconciliationReport({ selected,from,to }) {
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
           {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
+          {entry.kind==='transfer'&&('Перенос '+rub(entry.transferred)+' со счёта ')}
           <a className="table-link" href={'#/documents/'+entry.invoice_id}>
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>
+          {entry.kind==='transfer'&&(' на счёт № '+entry.reference)}
         </TableCell>
-        <TableCell className="text-right">{entry.kind==='payment'?'—':rub(entry.charged)}</TableCell>
+        <TableCell className="text-right">{['payment','transfer'].includes(entry.kind)?'—':rub(entry.charged)}</TableCell>
         <TableCell className="text-right">{entry.kind==='payment'?rub(entry.paid):'—'}</TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title="За период операций не было" />}

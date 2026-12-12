@@ -174,13 +174,22 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
 function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note): void {
     $lab=$user['lab_id'];
     query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
-    if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed'],true)) {
+    if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
         $order=visibleOrder($db,$user,$current['order_id']);
         if ($order['planned_production']||$order['warranty']) {
-            $next=$status==='on_way'?'transferred':'delivered';
-            if ($order['status']!==$next) {
-                requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
-                productionStatus($db,$user,$order,$next);
+            if ($status==='canceled') {
+                if (in_array($order['status'],['ready','transferred'],true)) {
+                    $draft=['address'=>$current['address'],'contact'=>$current['contact']];
+                    if ($current['branch']) $draft['branch']=$current['branch']['name'];
+                    query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',
+                        [json_encode($draft,JSON_THROW_ON_ERROR),$lab,$order['id']]);
+                }
+            } else {
+                $next=$status==='on_way'?'transferred':'delivered';
+                if ($order['status']!==$next) {
+                    requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
+                    productionStatus($db,$user,$order,$next);
+                }
             }
         }
     }

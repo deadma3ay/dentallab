@@ -26,8 +26,12 @@ function getFilters(params) {
 
 export function InvoiceTotals({ totals }) {
   const hasOverpayment=Number(totals.overpaid)>0
-  return <Card className="mb-6 shadow-none"><CardContent className={'grid gap-3 '+(hasOverpayment?'sm:grid-cols-2 lg:grid-cols-4':'sm:grid-cols-3')}>
-    {[['Начислено',totals.total],['Получено',totals.paid],['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
+  const appliedDiffers=Number(totals.applied)!==Number(totals.paid)
+  const items=[['Начислено',totals.total],['Получено',totals.paid],...(appliedDiffers?[['Учтено по счетам',totals.applied]]:[]),
+    ['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
+  const columns=items.length===3?'sm:grid-cols-3':items.length===4?'sm:grid-cols-2 lg:grid-cols-4':'sm:grid-cols-2 xl:grid-cols-5'
+  return <Card className="mb-6 shadow-none"><CardContent className={'grid gap-3 '+columns}>
+    {items
       .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
   </CardContent></Card>
 }

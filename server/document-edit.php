@@ -77,9 +77,8 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     $snapshot['items']=$positions;
     $snapshot['conditions']=$conditions;
     $snapshot['billing']=['base'=>$base,'discount_rate'=>$rate,'discount'=>$discount,'delivery'=>$delivery];
-    $paid=(int)query($db,"SELECT COALESCE(sum(p.amount),0) FROM payments p
-        JOIN documents d ON d.id=p.document_id AND d.lab_id=p.lab_id WHERE d.lab_id=? AND d.order_id=? AND d.kind='invoice'",
-        [$lab,$document['order_id']])->fetchColumn();
+    $base=documentScopeSql(" AND d.order_id=? AND d.kind='invoice'");
+    $paid=(int)query($db,'SELECT '.APPLIED_DOCUMENT_PAYMENTS.' '.$base,[$lab,$document['order_id']])->fetchColumn();
     requireValue($total>=$paid,'Сумма редакции не может быть меньше уже учтённых оплат.',409);
     return saveDocumentRevision($db,$user,$document,$snapshot,$total,$date,$due);
 }

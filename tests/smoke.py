@@ -675,10 +675,22 @@ def main():
     assert ready["items"][0]["production_state"] == "ready"
     assert "delivery_draft" not in clinic_user.request("order", id=planned)
     delivery = owner.request("logistics-new", dict(pickup, kind="delivery", order_id=planned))["id"]
+    assert owner.request("order", id=planned)["delivery_draft"] is None
+    owner.request("logistics-status", dict(id=delivery,status="canceled"))
+    restored=owner.request("order", id=planned)
+    assert restored["status"]=="ready" and restored["delivery_draft"]["address"]==pickup["address"]
+    delivery = owner.request("logistics-new", dict(pickup, kind="delivery", order_id=planned))["id"]
     owner.request("logistics-status", dict(id=delivery,status="scheduled",courier="Тестовый курьер"))
     owner.request("logistics-status", dict(id=delivery,status="on_way"))
     transferred=owner.request("order", id=planned)
     assert transferred["status"] == "transferred" and transferred["items"][0]["production_state"] == "transferred"
+    owner.request("logistics-status", dict(id=delivery,status="failed",note="Клиника попросила перенести визит"))
+    owner.request("logistics-status", dict(id=delivery,status="canceled"))
+    restored=owner.request("order", id=planned)
+    assert restored["status"]=="transferred" and restored["delivery_draft"]["contact"]==pickup["contact"]
+    delivery = owner.request("logistics-new", dict(pickup, kind="delivery", order_id=planned))["id"]
+    owner.request("logistics-status", dict(id=delivery,status="scheduled",courier="Тестовый курьер"))
+    owner.request("logistics-status", dict(id=delivery,status="on_way"))
     owner.request("logistics-status", dict(id=delivery,status="completed"))
     delivered=clinic_user.request("order", id=planned)
     assert delivered["status"] == "delivered" and delivered["items"][0]["production_state"] == "delivered"

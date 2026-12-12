@@ -20,6 +20,7 @@ const ADMIN_ORDER_STAGES = [
     'delivered'=>['closed'],
 ];
 const EFFECTIVE_DOCUMENT_TOTAL = '(d.total+COALESCE(correction.delta,0))';
+const APPLIED_DOCUMENT_PAYMENTS = '(COALESCE(paid.sum,0)+COALESCE(incoming.sum,0)-COALESCE(outgoing.sum,0))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -39,6 +40,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-unplanned') return unplannedProductionOrders($db,$user);
     if ($action==='billing-preparations') return billingPreparations($db,$user);
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
+    if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
     if ($action==='finance-clinics') {
         financeAccess($user);
@@ -176,6 +178,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
+        if ($doc['kind']==='invoice'&&empty($doc['archived'])) {
+            $doc['payment_transfers']=invoicePaymentTransfers($db,$lab,$doc['id']);
+            $doc['applied_paid']=array_sum(array_column($doc['payments'],'amount'))+
+                array_sum(array_column($doc['payment_transfers'],'delta'));
+        }
         $doc['related'] = $accountant?[]:query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
             WHERE lab_id=? AND order_id=? AND id<>? ORDER BY kind DESC',[$lab,$doc['order_id'],$doc['id']])->fetchAll();
         if ($accountant) {
@@ -282,15 +289,18 @@ function orderCounts(PDO $db,array $scope,string $filter): array {
 function documentScopeSql(string $filter): string {
     return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
         LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
+        LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.target_id=d.id) incoming ON true
+        LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.source_id=d.id) outgoing ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
         WHERE d.lab_id=? $filter";
 }
 
 function invoiceTotals(PDO $db,string $base,array $scope): array {
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
+    $applied=APPLIED_DOCUMENT_PAYMENTS;
     return query($db,"SELECT COALESCE(sum($effective),0) AS total,COALESCE(sum(paid.sum),0) AS paid,
-        COALESCE(sum(GREATEST(0,$effective-COALESCE(paid.sum,0))),0) AS due,
-        COALESCE(sum(GREATEST(0,COALESCE(paid.sum,0)-$effective)),0) AS overpaid $base",$scope)->fetch();
+        COALESCE(sum($applied),0) AS applied,COALESCE(sum(GREATEST(0,$effective-$applied)),0) AS due,
+        COALESCE(sum(GREATEST(0,$applied-$effective)),0) AS overpaid $base",$scope)->fetch();
 }
 
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
@@ -302,7 +312,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     }
     $today = "(now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
     $created = "(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date";
-    $paid = 'COALESCE(paid.sum,0)';
+    $paid = APPLIED_DOCUMENT_PAYMENTS;
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
     $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
         WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
@@ -455,6 +465,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'warranty-decision') return warrantyDecision($db,$user,$data);
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
+    if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
     if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
@@ -701,7 +712,7 @@ function addPayment(PDO $db, array $user, array $data): array {
     $lab = $user['lab_id'];
     $doc = id($data['id'] ?? null);
     $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
-    $balance=query($db,'SELECT '.EFFECTIVE_DOCUMENT_TOTAL.'-COALESCE(paid.sum,0) '.$base,[$lab,$doc])->fetchColumn();
+    $balance=query($db,'SELECT '.EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS.' '.$base,[$lab,$doc])->fetchColumn();
     requireValue($balance!==false,'Счёт не найден.',404);
     $amount = money($data['amount'] ?? null);
     $reference = text($data,'reference','Номер платежа',100,true);

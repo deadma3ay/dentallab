@@ -1,0 +1,49 @@
+<?php
+declare(strict_types=1);
+
+function transferableInvoice(PDO $db,array $user,string $invoiceId): array {
+    $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
+    $balance=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
+    $invoice=query($db,"SELECT d.id,d.number,o.clinic_id,$balance AS balance $base",[$user['lab_id'],$invoiceId])->fetch();
+    requireValue((bool)$invoice,'Счёт не найден.',404);
+    return $invoice;
+}
+
+function paymentTransferTargets(PDO $db,array $user,array $params): array {
+    financeAccess($user);
+    $source=transferableInvoice($db,$user,id($params['id']??null));
+    if ($source['balance']>=0) return [];
+    $term=text($params,'q','Номер счёта',20);
+    $balance=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
+    $base=documentScopeSql(" AND d.kind='invoice' AND o.clinic_id=? AND d.id<>?
+        AND strpos(d.number::text,?)>0 AND ($balance)>0");
+    return query($db,"SELECT d.id,d.number,d.created_at,d.issued_on,$balance AS balance $base
+        ORDER BY COALESCE(d.pay_due_on,d.issued_on,d.created_at::date),d.number LIMIT 100",
+        [$user['lab_id'],$source['clinic_id'],$source['id'],$term])->fetchAll();
+}
+
+function transferInvoicePayment(PDO $db,array $user,array $data): array {
+    financeAccess($user);
+    $source=transferableInvoice($db,$user,id($data['id']??null));
+    $target=transferableInvoice($db,$user,id($data['target_id']??null));
+    requireValue($source['id']!==$target['id']&&$source['clinic_id']===$target['clinic_id'],
+        'Выберите другой счёт этой же клиники.',409);
+    $amount=money($data['amount']??null);
+    requireValue($amount>0,'Укажите положительную сумму переноса.');
+    requireValue($amount<=-(int)$source['balance'],'Сумма превышает доступную переплату.',409);
+    requireValue($amount<=(int)$target['balance'],'Сумма превышает остаток счёта, на который переносится оплата.',409);
+    $reason=text($data,'reason','Основание переноса',400,true);
+    $id=query($db,'INSERT INTO payment_transfers(lab_id,clinic_id,source_id,target_id,amount,reason,author_id)
+        VALUES (?,?,?,?,?,?,?) RETURNING id',[$user['lab_id'],$source['clinic_id'],$source['id'],$target['id'],$amount,$reason,$user['id']])->fetchColumn();
+    notify($db,$user['lab_id'],'payment_transfer','payment-transfer:'.$id,'document',$target['id'],'clinic',$source['clinic_id']);
+    return ['id'=>(string)$id];
+}
+
+function invoicePaymentTransfers(PDO $db,string $lab,string $invoice): array {
+    return query($db,"SELECT t.id::text AS id, t.reason,t.created_at,d.id AS other_id,d.number AS other_number,
+        CASE WHEN t.source_id=? THEN -t.amount ELSE t.amount END AS delta
+        FROM payment_transfers t JOIN documents d ON d.lab_id=t.lab_id
+        AND d.id=CASE WHEN t.source_id=? THEN t.target_id ELSE t.source_id END
+        WHERE t.lab_id=? AND (t.source_id=? OR t.target_id=?) ORDER BY t.id DESC",
+        [$invoice,$invoice,$lab,$invoice,$invoice])->fetchAll();
+}

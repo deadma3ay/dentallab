@@ -124,6 +124,23 @@ CREATE TABLE IF NOT EXISTS payments (
     UNIQUE (lab_id, document_id, reference),
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
+CREATE TABLE IF NOT EXISTS payment_transfers (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    target_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 10000000000),
+    reason text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (source_id<>target_id),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,source_id) REFERENCES documents(lab_id,id),
+    FOREIGN KEY (lab_id,target_id) REFERENCES documents(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS payment_transfers_source ON payment_transfers(lab_id,source_id);
+CREATE INDEX IF NOT EXISTS payment_transfers_target ON payment_transfers(lab_id,target_id);
 CREATE TABLE IF NOT EXISTS requests (
     user_id uuid NOT NULL REFERENCES users(id),
     key uuid NOT NULL,

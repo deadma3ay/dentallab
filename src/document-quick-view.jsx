@@ -24,7 +24,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
       const {snapshot}=doc
       const billing=snapshot.billing
       const client=snapshot.client
-      const paid=doc.payments.reduce((sum,pay)=>sum+Number(pay.amount),0)
+      const paid=Number(doc.applied_paid??doc.payments.reduce((sum,pay)=>sum+Number(pay.amount),0))
       const effective=Number(doc.effective_total??doc.total)
       return <>
         <div className="flex flex-wrap items-center gap-2"><strong className="text-2xl tabular-nums">{rub(doc.total)}</strong>

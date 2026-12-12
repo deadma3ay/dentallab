@@ -18,7 +18,7 @@ const descriptions={
   logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',
   document_invoice:'Выставлен счёт',document_act:'Выпущен акт',document_detail:'Выпущена детализация',
   invoice_correction:'Выпущена корректировка начисления',
-  payment:'Оплата зарегистрирована',warranty:'Получена рекламация',
+  payment:'Оплата зарегистрирована',payment_transfer:'Переплата перенесена на счёт',warranty:'Получена рекламация',
   cad_uploaded:'Загружена новая версия исходника',cad_approved:'Исходник согласован',cad_rejected:'Исходник отклонён',
 }
 

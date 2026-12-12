@@ -10,6 +10,7 @@ import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
+import { PaymentTransfer } from './payment-transfer'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
@@ -106,7 +107,8 @@ export function Document({ id, user, csrf, params }) {
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot
-    const balance = Number(doc.effective_total??doc.total) - doc.payments.reduce((sum,p)=>sum+Number(p.amount),0)
+    const paid=Number(doc.applied_paid??doc.payments.reduce((sum,p)=>sum+Number(p.amount),0))
+    const balance = Number(doc.effective_total??doc.total) - paid
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
       <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
@@ -151,11 +153,27 @@ export function Document({ id, user, csrf, params }) {
         </ul></CardContent>
       </Card>}
       {!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
-        <CardHeader><CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle></CardHeader>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
+          {balance<0&&['owner','accountant'].includes(user.role)&&
+            <PaymentTransfer invoiceId={doc.id} overpayment={-balance} csrf={csrf} refresh={result.refresh} />}
+        </CardHeader>
         <CardContent>
           {doc.corrections?.length>0&&<p className="mb-2 text-sm text-muted-foreground">Начислено с корректировками {rub(doc.effective_total)}</p>}
           {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
-          {doc.payments.length ? <ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul> : <p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
+          {doc.payments.length>0&&<ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul>}
+          {doc.payment_transfers?.length>0&&<ul className="divide-y border-t text-sm">
+            {doc.payment_transfers.map(transfer=><li key={transfer.id} className="flex flex-wrap justify-between gap-3 py-2">
+              <div>
+                <p>{transfer.delta>0?'Перенос со счёта ':'Перенос на счёт '}
+                  <a className="table-link" href={'#/documents/'+transfer.other_id+'?from='+encodeURIComponent(back)}>№ {transfer.other_number}</a>
+                  {' · '}{date(transfer.created_at)}</p>
+                <p className="text-muted-foreground">{transfer.reason}</p>
+              </div>
+              <strong>{transfer.delta>0?'+':''}{rub(transfer.delta)}</strong>
+            </li>)}
+          </ul>}
+          {!doc.payments.length&&!doc.payment_transfers?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
       {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={user.role==='owner'} refresh={result.refresh} />}
