@@ -38,6 +38,7 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
             author_id=excluded.author_id,updated_at=now()',
             [$lab,$courier['id'],$day,$from,$to,$start['lat']??null,$start['lon']??null,
                 $finish['lat']??null,$finish['lon']??null,$user['id']]);
+        queueRouteReplan($db,$lab,$day,'shift_changed');
     } else {
         $visit=logisticsRecord($db,$user,id($data['id']??null));
         requireValue(in_array($visit['status'],['new','scheduled','failed'],true),'Точка уже обслуживается или завершена.',409);
@@ -48,6 +49,7 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
         query($db,'UPDATE logistics_requests SET route_latitude=?,route_longitude=?,route_service_minutes=?,route_urgent=?,
             route_confirmed_at=now(),route_confirmed_by=? WHERE lab_id=? AND id=?',
             [$point['lat']??null,$point['lon']??null,$minutes,$urgent?'true':'false',$user['id'],$lab,$visit['id']]);
+        queueRouteReplan($db,$lab,$visit['visit_date'],$urgent&&!$visit['route_urgent']?'urgent':'visit_changed');
     }
     return ['ok'=>true];
 }
@@ -106,7 +108,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $profile=query($db,'SELECT latitude,longitude,service_minutes FROM lab_routing_inputs WHERE lab_id=?',[$lab])->fetch()?:null;
     $depot=$profile?storedRoutePoint($profile['latitude'],$profile['longitude']):null;
     $visits=query($db,"SELECT r.id,r.kind,r.status,r.courier_id,r.address,r.window_from,r.window_to,r.route_position,r.route_stop_id,
-        r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,
+        r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
         (r.route_urgent OR COALESCE(o.priority='urgent',false)) AS urgent,
         r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon
@@ -124,6 +126,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $fixed=[];
     $frozen=courierFrozenStops($visits);
     $lastConfirmed=[];
+    $delayUntil=[];
     foreach($visits as $visit) {
         $item=['id'=>$visit['id'],'kind'=>$visit['kind'],'status'=>$visit['status'],'courier_id'=>$visit['courier_id'],
             'position'=>$visit['route_position']===null?null:(int)$visit['route_position'],
@@ -139,6 +142,8 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
             $courier=$visit['courier_id'];
             if ($courier&&$item['point']&&$visit['arrived_at']&&$visit['arrived_at']>($lastConfirmed[$courier]['at']??''))
                 $lastConfirmed[$courier]=['point'=>$item['point'],'at'=>$visit['arrived_at'],'visit_id'=>$item['id']];
+            if ($courier&&$visit['status']==='on_way'&&$visit['route_delay_until']&&$visit['route_delay_until']>($delayUntil[$courier]??''))
+                $delayUntil[$courier]=$visit['route_delay_until'];
         }
     }
     $vehicles=[];
@@ -156,7 +161,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
         $last=$lastConfirmed[$identity]??null;
         $vehicles[]=['id'=>$identity,'name'=>$shift['name'],'window'=>[$shift['window_from'],$shift['window_to']],
             'shift_start'=>$start,'shift_finish'=>$finish,'start'=>$last['point']??$start??$depot,'finish'=>$finish??$depot,
-            'last_confirmed'=>$last];
+            'last_confirmed'=>$last,'delay_until'=>$delayUntil[$identity]??null];
     }
     if ($vehicles===[]) $issues[]=['code'=>'no_active_shift'];
     if ($pending===[]) $issues[]=['code'=>'no_pending_visits'];

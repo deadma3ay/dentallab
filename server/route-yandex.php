@@ -37,8 +37,8 @@ function yandexRoutingPlan(array $snapshot): array {
     foreach($snapshot['vehicles'] as $vehicle) {
         $code=$couriers[$vehicle['id']];
         $start=$vehicle['window'][0];
-        if ($vehicle['last_confirmed']) {
-            $at=(new DateTimeImmutable($vehicle['last_confirmed']['at']))->setTimezone(new DateTimeZone($snapshot['time_zone']));
+        foreach(array_filter([$vehicle['last_confirmed']['at']??null,$vehicle['delay_until']??null]) as $time) {
+            $at=(new DateTimeImmutable($time))->setTimezone(new DateTimeZone($snapshot['time_zone']));
             if ($at->format('Y-m-d')===$snapshot['date']) $start=max($start,$at->format('H:i:s'));
         }
         requireValue($start<$vehicle['window'][1],'Смена курьера уже закончилась.');

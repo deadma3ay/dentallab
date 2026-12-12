@@ -27,6 +27,14 @@ const calculationLabels={
   provider_waiting:'Задача принята сервисом. Ожидается получение результата.',
   submission_unknown:'Сервис не подтвердил приём. Проверьте отправку перед повторным запуском.',
   stale:'Данные изменились. Запросите новый расчёт.',
+  needs_input:'Перерасчёт ожидает уточнения данных.',
+}
+
+const replanLabels={
+  new:'новый визит', canceled:'отмена визита', rescheduled:'перенос визита', on_way:'выезд',
+  arrived:'прибытие', picked_up:'забор', completed:'завершение визита', failed:'проблема на точке',
+  routing_delay:'задержка', shift_changed:'изменение смены', urgent:'срочная заявка',
+  visit_changed:'изменение данных визита', scheduled:'назначение курьера',
 }
 
 const exclusionReasons={
@@ -40,17 +48,23 @@ export function routeEta(seconds) {
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60].map(value=>String(value).padStart(2,'0')).join(':')
 }
 
-function RouteCalculation({ day,courier,csrf,ready,onPublished }) {
+function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
   const params={date:day,...(courier&&{courier})}
-  const state=useQuery('routing-calculation',params)
+  const state=useQuery('routing-calculation',params,15000)
   const mutation=useMutation(csrf)
   const publish=useMutation(csrf)
   const [confirm,setConfirm]=useState(false)
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
     <Problem>{mutation.error}</Problem>
-    <Result state={state}>{({calculation})=><>
+    <Result state={state}>{({calculation,day_replan})=><>
+      {day_replan&&<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        Есть перерасчёт на весь день. <Button type="button" size="sm" variant="outline" onClick={showDay}>Открыть перерасчёт дня</Button>
+      </div>}
       {calculation&&<p className="text-sm text-muted-foreground" role="status">{calculationLabels[calculation.state]}</p>}
+      {calculation?.replan_reasons?.length>0&&<p className="text-sm text-muted-foreground">
+        {'Причины перерасчёта — '+calculation.replan_reasons.map(reason=>replanLabels[reason]??reason).join(', ')+'.'}
+      </p>}
       {calculation?.result&&<>
         <p className="text-sm text-muted-foreground">Время местное. Курьер увидит только опубликованный маршрут.</p>
         {calculation.result.routes.map(route=><div key={route.courier_id}>
@@ -96,10 +110,10 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished }) {
       </>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" onClick={()=>mutation.send('routing-calculate',params,state.refresh)}
-          disabled={!ready||mutation.pending||['queued','running','ready','provider_waiting','submission_unknown'].includes(calculation?.state)}>
+          disabled={!ready||mutation.pending||['queued','running','ready','needs_input','provider_waiting','submission_unknown'].includes(calculation?.state)}>
           Запросить расчёт
         </Button>
-        {calculation&&<Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>}
+        <Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>
       </div>
     </>}</Result>
   </section>
@@ -123,7 +137,7 @@ export function RouteCoordinates({ point, prefix='', label='', required=false })
   </div>
 }
 
-export function RoutingInputs({ day,courier,csrf,onPublished }) {
+export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
   const result=useQuery('routing-inputs',{date:day,...(courier&&{courier})})
   const mutation=useMutation(csrf)
   function save(action,event,extra={}) {
@@ -145,7 +159,7 @@ export function RoutingInputs({ day,courier,csrf,onPublished }) {
           </li>)}
         </ul>}
         <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
-          csrf={csrf} ready={data.ready} onPublished={()=>{result.refresh();onPublished?.()}} />
+          csrf={csrf} ready={data.ready} onPublished={()=>{result.refresh();onPublished?.()}} showDay={showDay} />
         <div className="grid gap-4 lg:grid-cols-2">
           <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
             <h3 className="text-sm font-semibold">Лаборатория</h3>

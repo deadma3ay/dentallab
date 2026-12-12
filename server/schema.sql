@@ -915,6 +915,10 @@ ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_id text;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_dispatches integer NOT NULL DEFAULT 0;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_next_poll_at timestamptz;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS published_revisions jsonb;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS replan_reasons jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS input_ready boolean NOT NULL DEFAULT true;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_delay_until timestamptz;
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name)
 SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или модель' WHEN 'return' THEN 'Образцы' ELSE 'Изделия' END,
     CASE WHEN r.status='completed' THEN 'received'

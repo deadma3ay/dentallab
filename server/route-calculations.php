@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const ROUTE_CALCULATION_IN_PROGRESS=['queued','running','ready','provider_waiting','submission_unknown'];
+
 function routeCalculationScope(array $snapshot,array $params): array {
     return [$snapshot['date'],$snapshot['mode']==='svrp'?id($params['courier']):null];
 }
@@ -21,13 +23,50 @@ function latestRouteCalculation(PDO $db,string $lab,string $day,?string $courier
         ORDER BY sequence DESC LIMIT 1",[$lab,$day,$courier])->fetch()?:null;
 }
 
+function supersedeRouteCalculation(PDO $db,string $lab,string $day,?string $courier): void {
+    query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL
+        WHERE lab_id=? AND route_date=? AND courier_id IS NOT DISTINCT FROM ?::uuid
+        AND state IN ('queued','running','ready') AND published_revisions IS NULL",[$lab,$day,$courier]);
+}
+
+function queueRouteReplan(PDO $db,string $lab,string $day,string $reason): void {
+    if ($day<(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d')) return;
+    $owner=query($db,"SELECT u.id,u.lab_id,u.role FROM users u WHERE u.lab_id=? AND u.role='owner'
+        AND u.disabled_at IS NULL AND EXISTS (SELECT 1 FROM courier_route_versions v WHERE v.lab_id=u.lab_id AND v.visit_date=?)
+        ORDER BY u.id LIMIT 1",[$lab,$day])->fetch();
+    if (!$owner) return;
+    $snapshot=routingInputSnapshot($db,$owner,['date'=>$day]);
+    $last=latestRouteCalculation($db,$lab,$day,null);
+    if ($last&&$last['fingerprint']===$snapshot['fingerprint']) return;
+    supersedeRouteCalculation($db,$lab,$day,null);
+    if ($snapshot['pending']===[]) return;
+    $reasons=$last&&$last['state']==='queued'?json_decode($last['replan_reasons'],true,16,JSON_THROW_ON_ERROR):[];
+    $reasons=array_values(array_unique([...$reasons,$reason]));
+    query($db,"INSERT INTO route_calculations(lab_id,route_date,author_id,fingerprint,replan_reasons,available_at,input_ready)
+        VALUES (?,?,?,?,?::jsonb,clock_timestamp()+interval '30 seconds',?)",
+        [$lab,$day,$owner['id'],$snapshot['fingerprint'],json_encode($reasons,JSON_THROW_ON_ERROR),$snapshot['ready']?'true':'false']);
+}
+
+function routeCalculationSummary(array $row,string $fingerprint,bool $inputReady): array {
+    $state=routeCalculationState($row,$fingerprint);
+    $reasons=json_decode($row['replan_reasons'],true,16,JSON_THROW_ON_ERROR);
+    if ($state==='queued'&&$reasons!==[]&&!$inputReady) $state='needs_input';
+    return ['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'replan_reasons'=>$reasons];
+}
+
 function readRouteCalculation(PDO $db,array $user,array $params): array {
     $snapshot=routingInputSnapshot($db,$user,$params);
     [$day,$courier]=routeCalculationScope($snapshot,$params);
+    $lab=$user['lab_id'];
     $row=latestRouteCalculation($db,$user['lab_id'],$day,$courier);
-    if (!$row) return ['calculation'=>null];
-    $state=routeCalculationState($row,$snapshot['fingerprint']);
-    $result=$state==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
+    $dayReplan=false;
+    if ($courier!==null) {
+        $dayJob=latestRouteCalculation($db,$lab,$day,null);
+        $dayReplan=$dayJob&&$dayJob['published_revisions']===null&&$dayJob['state']!=='stale'&&$dayJob['replan_reasons']!=='[]';
+    }
+    if (!$row) return ['calculation'=>null,'day_replan'=>$dayReplan];
+    $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
+    $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
         $addresses=array_column($snapshot['pending'],'address','id');
         $positions=array_column($snapshot['pending'],'position','id');
@@ -43,7 +82,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $result['published_exclusions']=array_values(array_filter($result['excluded'],
             static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
-    return ['calculation'=>['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'result'=>$result]];
+    return ['calculation'=>$calculation+['result'=>$result],'day_replan'=>$dayReplan];
 }
 
 function queueRouteCalculation(PDO $db,array $user,array $data): array {
@@ -56,12 +95,9 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     $snapshot=routingInputSnapshot($db,$user,$data);
     requireValue($snapshot['ready'],'Уточните данные для расчёта.',409);
     $last=latestRouteCalculation($db,$lab,$day,$courier);
-    if ($last&&in_array(routeCalculationState($last,$snapshot['fingerprint']),
-        ['queued','running','ready','provider_waiting','submission_unknown'],true))
+    if ($last&&in_array(routeCalculationState($last,$snapshot['fingerprint']),ROUTE_CALCULATION_IN_PROGRESS,true))
         return ['ok'=>true,'id'=>$last['id']];
-    query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL
-        WHERE lab_id=? AND route_date=? AND courier_id IS NOT DISTINCT FROM ?::uuid
-        AND state IN ('queued','running','ready')",[$lab,$day,$courier]);
+    supersedeRouteCalculation($db,$lab,$day,$courier);
     $id=query($db,"INSERT INTO route_calculations(lab_id,courier_id,route_date,author_id,fingerprint)
         VALUES (?,?,?,?,?) RETURNING id",[$lab,$courier,$day,$user['id'],$snapshot['fingerprint']])->fetchColumn();
     return ['ok'=>true,'id'=>$id];
@@ -106,7 +142,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
                     &&($visit['order_status']!=='canceled'||$visit['kind']==='return'),'Заявка больше недоступна для планирования.',409);
                 if ($visit['status']==='new') {
                     logisticsWrite($db,$user,'logistics-status',['id'=>$id,'status'=>'scheduled','courier_id'=>$courier,
-                        'note'=>'Назначено из предложения маршрута']);
+                        'note'=>'Назначено из предложения маршрута'],false);
                 } elseif ($visit['courier_id']===null) {
                     assignLogisticsCourier($db,$user,$visit,$courier,$names[$courier]);
                     recordLogisticsEvent($db,$user,$id,'scheduled','Назначено из предложения маршрута');
@@ -155,7 +191,8 @@ function claimRouteCalculation(PDO $db,?string $only=null,bool $resume=false): ?
         ?"state='queued' OR (state='running' AND provider_id IS NOT NULL AND COALESCE(lease_until<=now(),true))"
         :"state='queued'";
     $job=query($db,"WITH next AS (
-        SELECT id FROM route_calculations WHERE ($eligible) AND (?::uuid IS NULL OR id=?::uuid)
+        SELECT id FROM route_calculations WHERE ($eligible) AND input_ready AND available_at<=clock_timestamp()
+            AND (?::uuid IS NULL OR id=?::uuid)
         ORDER BY sequence FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE route_calculations j SET state='running',lease_until=now()+interval '10 minutes'
       FROM next WHERE j.id=next.id RETURNING j.*",[$only,$only])->fetch();

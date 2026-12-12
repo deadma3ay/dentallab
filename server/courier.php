@@ -11,8 +11,8 @@ function courierActions(array $point): array {
     $transitions=logisticsNext($point);
     if ($point['status']==='scheduled'&&in_array('on_way',$transitions,true)) return ['depart'];
     if ($point['status']!=='on_way'||!in_array('failed',$transitions,true)) return [];
-    if (!$point['arrived_at']) return ['arrive','problem'];
-    return [$point['kind']==='pickup'?'collect':'deliver','problem'];
+    if (!$point['arrived_at']) return ['arrive','delay','problem'];
+    return [$point['kind']==='pickup'?'collect':'deliver','delay','problem'];
 }
 
 function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null): array {
@@ -118,6 +118,13 @@ function courierAction(PDO $db,array $user,array $data): array {
     $action=text($data,'step','Действие',16,true);
     requireValue(($data['route_stop_id']??null)===$visit['route_stop_id'],'Состав визита изменился. Обновите маршрут.',409);
     requireValue(in_array($action,courierActions($visit),true),'Действие недоступно для этого визита.',409);
+    if ($action==='delay') {
+        $minutes=countValue($data['minutes']??null,240);
+        query($db,"UPDATE logistics_requests SET route_delay_until=now()+make_interval(mins=>?::int) WHERE lab_id=? AND id=?",
+            [$minutes,$user['lab_id'],$visit['id']]);
+        recordLogisticsEvent($db,$user,$visit['id'],'routing_delay','Ожидаемая задержка '.$minutes.' мин.');
+        return ['id'=>$visit['id'],'status'=>'on_way'];
+    }
     $requests=courierActionRequests($db,$user,$visit,$action);
     if ($action==='arrive') {
         foreach($requests as $request) {

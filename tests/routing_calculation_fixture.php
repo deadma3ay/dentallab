@@ -14,6 +14,17 @@ $jobId=id($argv[1]??null);
 $qa=query($db,"SELECT j.id FROM route_calculations j JOIN labs l ON l.id=j.lab_id
     WHERE j.id=? AND j.route_date='2038-12-01' AND l.name='QA маршрутизация'",[$jobId])->fetchColumn();
 if (!$qa) throw new RuntimeException('Expected an isolated QA calculation.');
+if (($argv[2]??'')==='claim-replan') {
+    $job=query($db,"SELECT *,available_at>=created_at+interval '30 seconds' AS debounced FROM route_calculations WHERE id=?",[$jobId])->fetch();
+    $count=(int)query($db,"SELECT count(*) FROM route_calculations
+        WHERE lab_id=? AND route_date=? AND courier_id IS NULL AND state='queued'",[$job['lab_id'],$job['route_date']])->fetchColumn();
+    if (!$job['debounced']||$job['replan_reasons']==='[]'||$count!==1)
+        throw new RuntimeException('Expected one coalesced, deferred replan.');
+    query($db,"UPDATE route_calculations SET available_at=clock_timestamp() WHERE id=?",[$jobId]);
+    if (!claimRouteCalculation($db,$jobId)||claimRouteCalculation($db,$jobId))
+        throw new RuntimeException('Expected exactly one claim after the debounce.');
+    exit;
+}
 if (($argv[2]??'')==='yandex') {
     $steps=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
     $permit=['job_id'=>$jobId,'expires_at'=>time()+60,'request_limit'=>$steps['cap'],

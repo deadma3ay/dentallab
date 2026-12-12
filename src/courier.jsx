@@ -12,7 +12,7 @@ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'})
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const states={scheduled:'Запланирован',on_way:'В пути',picked_up:'Забрано · ожидает приёмки',
   completed:'Выполнен',failed:'Проблема на точке'}
-const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',problem:'Сообщить о проблеме'}
+const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',delay:'Сообщить о задержке',problem:'Сообщить о проблеме'}
 const visitTime=point=>point.window_from.slice(0,5)+'–'+point.window_to.slice(0,5)
 const pointStatus=point=>point.status==='on_way'&&point.arrived_at?'На месте':states[point.status]
 const routeSheet=(plan,extra={})=>'/api.php?'+new URLSearchParams({action:'courier-route-pdf',date:plan.date,...extra})
@@ -63,7 +63,7 @@ export function CourierPlanner({ csrf }) {
         <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
       </div>
       {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf}
-        onPublished={()=>setPublication(value=>value+1)} />}
+        onPublished={()=>setPublication(value=>value+1)} showDay={()=>setCourier('')} />}
       {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf} />}
     </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>
   </>
@@ -310,6 +310,7 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
 
 function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   const [explaining,setExplaining]=useState(false)
+  const [delaying,setDelaying]=useState(false)
   const [handoff,setHandoff]=useState('')
   const phone=point.contact.match(/\+?\d[\d ()-]{7,}\d/)?.[0].replace(/[^+\d]/g,'')
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
@@ -319,6 +320,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
     ?['origin','unknown'].includes(item.state):item.state==='courier')
   function perform(step) {
     if (step==='problem') setExplaining(true)
+    else if (step==='delay') setDelaying(true)
     else if (['collect','deliver'].includes(step)&&(point.shipments?.length??0)>1) setHandoff(step)
     else submit({...payload,step})
   }
@@ -333,7 +335,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
         {phone&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
       </div>
       {!readOnly&&<div className="flex flex-wrap gap-2">
-        {actions.map(step=><Button size="sm" key={step} disabled={disabled} variant={step==='problem'?'outline':'default'}
+        {actions.map(step=><Button size="sm" key={step} disabled={disabled} variant={['problem','delay'].includes(step)?'outline':'default'}
           onClick={()=>perform(step)}>{steps[step]}</Button>)}
       </div>}
       {handoff&&actions.includes(handoff)&&<form className="space-y-2" onSubmit={event=>{
@@ -351,6 +353,14 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       }}>
         <Field label="Причина проблемы" name="note" maxLength={500} required />
         <Button size="sm" type="submit" disabled={disabled}>Отправить</Button>
+      </form>}
+      {delaying&&actions.includes('delay')&&<form className="space-y-2" onSubmit={event=>{
+        event.preventDefault()
+        submit({...payload,step:'delay',...fields(event.currentTarget)})
+        setDelaying(false)
+      }}>
+        <Field label="Ожидаемая задержка, мин." name="minutes" type="number" min={1} max={240} required />
+        <Button size="sm" type="submit" disabled={disabled}>Отправить задержку</Button>
       </form>}
   </div>
 }

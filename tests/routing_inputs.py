@@ -1,5 +1,6 @@
 import json
 import subprocess
+import uuid
 from urllib.parse import urlencode
 
 from smoke import Client, ORIGIN, owner_token
@@ -108,14 +109,23 @@ def main():
     courier.request("courier-action", dict(id=pickup, step="depart"))
     courier.request("courier-action", dict(id=pickup, step="arrive"))
     calculation_fixture(late, "finish", dict(answer, excluded=[]))
-    for query_scope in (scope, day_scope):
-        stale = owner.request("routing-calculation", **query_scope)["calculation"]
-        assert stale["state"] == "stale" and stale["result"] is None
+    status = owner.request("routing-calculation", **scope)
+    assert status["calculation"]["state"] == "stale" and status["calculation"]["result"] is None
+    assert status["day_replan"]
+    auto = owner.request("routing-calculation", **day_scope)["calculation"]
+    assert auto["state"] == "queued" and auto["id"] != retry
+    assert set(auto["replan_reasons"]) == {"on_way", "arrived"}
+    delay_key = str(uuid.uuid4())
+    for _ in range(2):
+        courier.request("courier-action", dict(id=pickup, step="delay", minutes=20), key=delay_key)
+    events = owner.request("logistics-item", id=pickup)["events"]
+    assert [event["status"] for event in events].count("routing_delay") == 1
     underway = owner.request("routing-inputs", date=date)
     assert [item["id"] for item in underway["fixed"]] == [pickup]
     assert [item["id"] for item in underway["pending"]] == [later]
     assert underway["vehicles"][0]["last_confirmed"]["visit_id"] == pickup
     assert underway["vehicles"][0]["start"] == {"lat": 56.85, "lon": 60.64}
+    assert underway["vehicles"][0]["delay_until"]
     owner.request("routing-visit", dict(id=pickup, latitude="", longitude="", minutes=10), expect=409)
     owner.request("routing-publish", dict(id=retry), expect=409)
     courier.request("routing-publish", dict(id=retry), expect=403)
@@ -127,10 +137,14 @@ def main():
     revised = dict(base, address="Другой адрес", window_from="15:00", window_to="17:00")
     extra = owner.request("logistics-new", dict(revised, kind="return"))["id"]
     excluded = owner.request("logistics-new", dict(revised, kind="pickup"))["id"]
+    assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "needs_input"
     for visit in (extra, excluded):
-        owner.request("routing-visit", dict(id=visit, latitude="56.84", longitude="60.63"))
+        owner.request("routing-visit", dict(id=visit, latitude="56.84", longitude="60.63", urgent=(visit == extra)))
+    replanned = owner.request("routing-calculation", **day_scope)["calculation"]
     next_job = owner.request("routing-calculate", day_scope)["id"]
-    calculation_fixture(next_job, "claim")
+    assert next_job == replanned["id"] and replanned["state"] == "queued"
+    assert {"new", "urgent", "routing_delay", "shift_changed"} <= set(replanned["replan_reasons"])
+    calculation_fixture(next_job, "claim-replan")
     next_answer = dict(routes=[
         dict(courier_id=driver["id"], stops=[dict(stop=later, arrival_seconds=55800)]),
         dict(courier_id=second_id, stops=[dict(stop=extra, arrival_seconds=57600)]),
@@ -163,7 +177,15 @@ def main():
     owner.request("routing-publish", dict(id=conflicting), expect=409)
     assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
     assert second.request("courier-route", **day_scope)["published"]["revision"] == 1
-    print("OK: queue, ETA, stale and conflicting calculations, multi-courier publication, stable active visit, archive and replay")
+    courier.request("courier-action", dict(id=pickup, step="collect"))
+    owner.request("logistics-shipment-accept", dict(id=pickup))
+    owner.request("logistics-reschedule", dict(id=excluded, visit_date=date, window_from="16:00", window_to="17:00", note="QA перенос"))
+    owner.request("logistics-status", dict(id=excluded, status="canceled"))
+    latest = owner.request("routing-calculation", **day_scope)["calculation"]
+    assert {"picked_up", "completed", "rescheduled", "canceled"} <= set(latest["replan_reasons"])
+    assert latest["state"] == "queued"
+    assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
+    print("OK: routing, multi-courier publication, automatic replan, debounce, delay replay, completion, reschedule and cancellation")
 
 
 if __name__ == "__main__":

@@ -33,19 +33,34 @@ export async function api(action = 'session', params = {}, options = {}) {
   return result
 }
 
-export function useQuery(action, params = {}) {
+export function useQuery(action, params = {}, pollMs = 0) {
   const key = JSON.stringify(params)
   const [version, setVersion] = useState(0)
   const [result, setResult] = useState({ loading: true })
   useEffect(() => {
     const controller = new AbortController()
+    let timer
     setResult({ loading: true })
-    api(action, JSON.parse(key), { signal: controller.signal }).then(
-      data => setResult({ data }),
-      error => { if (!controller.signal.aborted) setResult({ error: error.message, expired: error.status === 401, status: error.status }) }
-    )
-    return () => controller.abort()
-  }, [action, key, version])
+    function schedule() {
+      if (pollMs&&!controller.signal.aborted) timer=setTimeout(()=>{
+        if (document.visibilityState==='visible') load()
+        else schedule()
+      },pollMs)
+    }
+    async function load() {
+      try {
+        const data=await api(action, JSON.parse(key), { signal: controller.signal })
+        if (!controller.signal.aborted) setResult({ data })
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setResult({ error: error.message, expired: error.status === 401, status: error.status })
+        if ([401,403].includes(error.status)) return
+      }
+      schedule()
+    }
+    load()
+    return () => {controller.abort();clearTimeout(timer)}
+  }, [action, key, version, pollMs])
   return { ...result, refresh: () => setVersion(v => v + 1) }
 }
 

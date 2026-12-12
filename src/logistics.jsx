@@ -15,7 +15,8 @@ import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields }
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
-  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку'}
+  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку',
+  routing_delay:'Сообщил о задержке'}
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
 const showWindow = row => row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
