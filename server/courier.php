@@ -26,7 +26,7 @@ function courierRoute(PDO $db,array $user,array $params): array {
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
-        actual.last_event_at,actual.departed_at,actual.handed_at
+        actual.last_event_at,actual.departed_at,actual.handed_at,shipment.items AS shipments
         FROM logistics_requests r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         CROSS JOIN LATERAL (SELECT COALESCE(max(id),0) AS id FROM logistics_events
@@ -36,6 +36,9 @@ function courierRoute(PDO $db,array $user,array $params): array {
             max(e.created_at) FILTER (WHERE e.id>dispatch.id AND
                 e.status=CASE WHEN r.kind='pickup' THEN 'picked_up' ELSE 'completed' END) AS handed_at
             FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) actual
+        CROSS JOIN LATERAL (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'number',s.number,
+            'contents',s.contents,'state',s.state,'holder_name',s.holder_name) ORDER BY s.number),'[]'::jsonb) AS items
+            FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id) shipment
         WHERE r.lab_id=? AND r.courier_id=? AND r.visit_date=? AND r.status<>'canceled' $visible
         ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$key)->fetchAll();
     $latest=query($db,'SELECT revision,created_at FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
@@ -43,6 +46,7 @@ function courierRoute(PDO $db,array $user,array $params): array {
     $validator=hash('sha256',json_encode([$key,$latest,$points],JSON_THROW_ON_ERROR));
     foreach($points as &$point) {
         $point['actions']=courierActions($point);
+        $point['shipments']=json_decode($point['shipments'],true,8,JSON_THROW_ON_ERROR);
         unset($point['order_status']);
         if ($driver) unset($point['branch_id']);
     }
@@ -111,6 +115,10 @@ function courierAction(PDO $db,array $user,array $data): array {
     }
     $status=match($action) { 'depart'=>'on_way','collect'=>'picked_up','deliver'=>'completed','problem'=>'failed' };
     $note=text($data,'note','Причина',500,$status==='failed');
-    foreach($requests as $request) advanceLogistics($db,$user,$request,$status,$note);
-    return ['id'=>$visit['id'],'status'=>$status];
+    $currentStatus=$status;
+    foreach($requests as $request) {
+        $updated=advanceLogistics($db,$user,$request,$status,$note,$data['shipment_ids']??null);
+        if ($request['id']===$visit['id']) $currentStatus=$updated;
+    }
+    return ['id'=>$visit['id'],'status'=>$currentStatus];
 }

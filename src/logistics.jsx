@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
+import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -36,6 +37,7 @@ export function Logistics({ user, params, inline=false }) {
           return <TableRow key={row.id}><TableCell>
             <a className="table-link" href={href}>{[kinds[row.kind],row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
+            <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}</div>
           </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
             <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge></TableCell>
             <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
@@ -72,7 +74,9 @@ export function NewLogistics({ user, csrf, params }) {
           const form=new FormData(event.currentTarget)
           const values=Object.fromEntries(form.entries())
           delete values.delivery_item
+          delete values.shipment_contents
           mutation.send('logistics-new',{kind,...values,branch:point?.id,order_id:order??'',
+            shipment_contents:form.getAll('shipment_contents'),
             ...(positionDelivery&&{item_ids:form.getAll('delivery_item')})},r=>{
             window.location.hash='/logistics/'+r.id
           })
@@ -102,6 +106,7 @@ export function NewLogistics({ user, csrf, params }) {
             <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
             <Field label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
           </div>
+          <ShipmentFields />
           <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
             <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
           </div>
@@ -117,7 +122,17 @@ export function LogisticsItem({ id, csrf, user }) {
   const result=useQuery('logistics-item',{id})
   const mutation=useMutation(csrf)
   const [next,setNext]=useState(null)
-  return <Result state={result}>{row=><>
+  return <Result state={result}>{row=>{
+    const action=next??row.next[0]
+    const held=row.shipments.filter(item=>item.state==='courier')
+    const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
+    const choices=action==='completed'?held:action==='picked_up'?collecting:[]
+    const select=choices.length>0&&row.shipments.length>1
+    const accept=user.role==='owner'&&row.kind==='pickup'&&row.status!=='picked_up'&&
+      ['on_way','failed','scheduled'].includes(row.status)&&held.length>0
+    const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
+      (['failed','canceled','scheduled'].includes(row.status)||(row.status==='on_way'&&row.order_status==='canceled'))
+    return <>
     <Heading title={kinds[row.kind]} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
       <Badge variant="outline">{states[row.status]}</Badge>
       {row.kind==='pickup'&&!row.order_id&&!['failed','canceled'].includes(row.status)&&<Button asChild>
@@ -131,6 +146,7 @@ export function LogisticsItem({ id, csrf, user }) {
             <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1">{value}</dd></div>)}
           {row.order_id&&<div><dt className="text-xs text-muted-foreground">Заказ</dt><dd className="mt-1"><a className="text-primary underline" href={'#/orders/'+row.order_id}>Открыть заказ</a></dd></div>}
         </dl>
+        <ShipmentList items={row.shipments} kind={row.kind} />
         {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
           <h2 className="text-sm font-semibold">Позиции в доставке</h2>
           <ul className="space-y-1 text-sm">{row.positions.map((item,index)=><li key={index}>
@@ -139,27 +155,43 @@ export function LogisticsItem({ id, csrf, user }) {
         </div>}
         {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()
-          const values=fields(event.currentTarget)
-          mutation.send('logistics-status',{id,status:next??row.next[0],...values,
+          const form=new FormData(event.currentTarget)
+          const values=Object.fromEntries(form)
+          delete values.shipment_id
+          mutation.send('logistics-status',{id,status:action,...values,
+            ...(select&&{shipment_ids:form.getAll('shipment_id')}),
             courier_id:values.assignment==='manual'?undefined:values.assignment},()=>{
             setNext(null);result.refresh()
           })
         }}>
-          <Choice label="Действие" value={next??row.next[0]} onValueChange={setNext} options={row.next.map(value=>[value,statusNames[value]])} />
-          {(next??row.next[0])==='scheduled'&&<CourierAssignee row={row} />}
-          {(next??row.next[0])==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
+          <Choice label="Действие" value={action} onValueChange={setNext} options={row.next.map(value=>[value,statusNames[value]])} />
+          {action==='scheduled'&&<CourierAssignee row={row} />}
+          {action==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
+          {select&&<ShipmentChoices key={action} items={choices} />}
           <Problem>{mutation.error}</Problem>
-          <Button className="w-fit" type="submit" disabled={mutation.pending}>{statusNames[next??row.next[0]]}</Button>
+          <Button className="w-fit" type="submit" disabled={mutation.pending}>{statusNames[action]}</Button>
+        </form>}
+        {(accept||returned)&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
+          event.preventDefault()
+          mutation.send(accept?'logistics-shipment-accept':'logistics-shipment-return',
+            {id,shipment_ids:new FormData(event.currentTarget).getAll('shipment_id')},result.refresh)
+        }}>
+          <ShipmentChoices items={held} />
+          <Button className="w-fit" type="submit" variant="outline" disabled={mutation.pending}>
+            {accept?'Принять отправления в лаборатории':'Подтвердить возврат в лабораторию'}
+          </Button>
+          {!row.next.length&&<Problem>{mutation.error}</Problem>}
         </form>}
         {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&(row.order_status!=='canceled'||row.kind==='return')&&
           <RescheduleForm row={row} csrf={csrf} refresh={result.refresh} />}
       </CardContent>
     </Card>
+    <ShipmentHistory rows={row.shipment_events} />
     <section className="panel" aria-label="История заявки"><Table>
       <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
       <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>
     </Table></section>
-  </>}</Result>
+  </>}}</Result>
 }
 
 function CourierAssignee({ row }) {

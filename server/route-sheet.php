@@ -61,10 +61,13 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         $order=empty($point['order_number'])?'':'<br>Заказ № '.$escape($point['order_number']);
         $combined=$first&&($sizes[$stop]??0)>1
             ?'<strong>Совмещённый визит</strong><br>'.$escape(substr($point['route_stop_from'],0,5).'–'.substr($point['route_stop_to'],0,5)).'<br>':'';
+        $shipments='';
+        foreach($point['shipments']??[] as $shipment)
+            $shipments.='<br>'.$escape('Место '.$shipment['number'].' · '.strtoupper(substr($shipment['id'],0,8)).' · '.$shipment['contents']);
         $rows.='<tr><td>'.$stops[$stop].'</td>
             <td><strong>'.$escape($kinds[$point['kind']]??'Визит').'</strong><br>'.$escape($window).$order.'</td>
             <td>'.$combined.'<strong>'.$escape($point['clinic']).'</strong><br>'.$escape($point['address']).'<br>'.
-            $escape($point['contact']).$hint.'</td><td>'.$fact.'</td></tr>';
+            $escape($point['contact']).$hint.$shipments.'</td><td>'.$fact.'</td></tr>';
     }
     $published='Версия '.$sheet['version']['revision'].' · опубликована '.$local($sheet['version']['created_at'],'d.m.Y H:i');
     $facts=$sheet['archive']?'Сведения на момент публикации':'Отметки на '.$local('now','d.m.Y H:i');

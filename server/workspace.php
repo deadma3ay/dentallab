@@ -442,7 +442,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);
     $lab = $user['lab_id'];
-    if (in_array($action, ['logistics-new','logistics-status'], true)) return logisticsWrite($db,$user,$action,$data);
+    if (in_array($action, ['logistics-new','logistics-status','logistics-shipment-accept','logistics-shipment-return'], true))
+        return logisticsWrite($db,$user,$action,$data);
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
     if ($action==='courier-action') return courierAction($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);

@@ -38,6 +38,10 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
 
 function cancelPendingOrderVisits(PDO $db,array $user,string $order): void {
     $lab=$user['lab_id'];
+    requireValue(!query($db,"SELECT 1 FROM logistics_requests r JOIN logistics_shipments s
+        ON s.lab_id=r.lab_id AND s.request_id=r.id WHERE r.lab_id=? AND r.order_id=? AND r.kind<>'return'
+        AND r.status IN ('new','scheduled','failed') AND s.state IN ('received','courier') LIMIT 1",
+        [$lab,$order])->fetchColumn(),'Сначала разберите частично переданные отправления.',409);
     $canceled=query($db,"UPDATE logistics_requests SET status='canceled' WHERE lab_id=? AND order_id=? AND kind<>'return'
         AND status IN ('new','scheduled','failed') RETURNING id",[$lab,$order])->fetchAll(PDO::FETCH_COLUMN);
     foreach($canceled as $request) {
@@ -95,6 +99,12 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         if ($record['position_delivery']) $record['positions']=query($db,'SELECT i.name,i.quantity,i.unit,i.teeth
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
+        $record['shipments']=logisticsShipments($db,$lab,$record['id']);
+        $record['shipment_events']=query($db,'SELECT e.id,e.action,e.created_at,e.holder_name,s.number,u.name AS author
+            FROM logistics_shipment_events e JOIN logistics_shipments s
+            ON s.lab_id=e.lab_id AND s.request_id=e.request_id AND s.id=e.shipment_id
+            JOIN users u ON u.lab_id=e.lab_id AND u.id=e.author_id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',
+            [$lab,$record['id']])->fetchAll();
         return $record;
     }
     $filter = '';
@@ -108,7 +118,8 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $filter .= ' AND r.order_id=?';
         $values[] = $order['id'];
     }
-    return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number FROM logistics_requests r
+    return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
+        (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id) AS shipment_count FROM logistics_requests r
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         WHERE r.lab_id=? $filter ORDER BY visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
@@ -157,6 +168,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
         $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
                 $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false'])->fetchColumn();
+        createLogisticsShipments($db,$lab,$request,$kind,$data);
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($positionDelivery) {
@@ -173,22 +185,46 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
     owner($user);
     $request=id($data['id']??null);
     $current=logisticsRecord($db,$user,$request);
+    if ($action==='logistics-shipment-accept') {
+        requireValue($current['kind']==='pickup'&&in_array($current['status'],['on_way','picked_up','failed','scheduled'],true),
+            'Для этой заявки приёмка недоступна.',409);
+        $status=advanceLogistics($db,$user,$current,'completed','',$data['shipment_ids']??null);
+        return ['id'=>$request,'status'=>$status];
+    }
+    if ($action==='logistics-shipment-return') {
+        requireValue($current['kind']!=='pickup'&&(in_array($current['status'],['failed','canceled','scheduled'],true)||
+            ($current['status']==='on_way'&&$current['order_status']==='canceled')),
+            'Возврат отправлений в лабораторию недоступен.',409);
+        moveLogisticsShipments($db,$user,$current,'return_to_lab',$data['shipment_ids']??null);
+        return ['id'=>$request];
+    }
     $status=text($data,'status','Статус',20,true);
     $note=text($data,'note','Причина',500,$status==='failed');
     requireValue(in_array($status,logisticsNext($current),true),'Этот переход недоступен.',409);
     if ($status==='scheduled') {
         $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id']):null;
         $name=$courier['name']??text($data,'courier','Курьер',100,true);
+        checkShipmentCourier($db,$user,$current,$courier['id']??null,$name);
         query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL,
             route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL WHERE lab_id=? AND id=?',
             [$name,$courier['id']??null,$lab,$request]);
     }
-    advanceLogistics($db,$user,$current,$status,$note);
-    return ['id'=>$request];
+    $result=advanceLogistics($db,$user,$current,$status,$note,$data['shipment_ids']??null);
+    return ['id'=>$request,'status'=>$result];
 }
 
-function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note): void {
+function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note,mixed $selected=null): string {
     $lab=$user['lab_id'];
+    if ($status==='canceled') foreach(logisticsShipments($db,$lab,$current['id']) as $shipment)
+        requireValue(!in_array($shipment['state'],['received','courier'],true),
+            'Сначала разберите отправления, уже переданные по заявке.',409);
+    if ($status==='on_way'&&$current['kind']!=='pickup') {
+        checkShipmentCourier($db,$user,$current,$current['courier_id'],$current['courier']);
+        moveLogisticsShipments($db,$user,$current,'dispatch');
+    }
+    if ($status==='picked_up'&&!moveLogisticsShipments($db,$user,$current,'collect',$selected)) return $current['status'];
+    if ($status==='completed'&&!moveLogisticsShipments($db,$user,$current,$current['kind']==='pickup'?'accept':'deliver',$selected))
+        return $current['status'];
     query($db,'UPDATE logistics_requests SET status=? WHERE lab_id=? AND id=?',[$status,$lab,$current['id']]);
     if ($current['kind']==='delivery'&&$current['order_id']&&in_array($status,['on_way','completed','canceled'],true)) {
         $order=visibleOrder($db,$user,$current['order_id']);
@@ -212,4 +248,5 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
         }
     }
     recordLogisticsEvent($db,$user,$current['id'],$status,$note);
+    return $status;
 }

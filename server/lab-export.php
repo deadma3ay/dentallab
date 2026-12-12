@@ -8,7 +8,8 @@ const LAB_EXPORT_TABLES = [
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','payments','payment_transfers',
     'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits',
     'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_short_settlements',
-    'logistics_requests','logistics_events','delivery_items','courier_route_versions','warranty_claims',
+    'logistics_requests','logistics_events','logistics_shipments','logistics_shipment_events','delivery_items',
+    'courier_route_versions','warranty_claims',
     'messages','clinic_messages','cad_series',
 ];
 const LAB_EXPORT_ATTACHMENTS = [

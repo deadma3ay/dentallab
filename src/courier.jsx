@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, useMutation, useQuery } from './api'
 import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -301,13 +302,22 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
 
 function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   const [explaining,setExplaining]=useState(false)
+  const [handoff,setHandoff]=useState('')
   const phone=point.contact.match(/\+?\d[\d ()-]{7,}\d/)?.[0].replace(/[^+\d]/g,'')
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
   const actions=(point.actions??[]).filter(step=>!grouped||!['depart','arrive'].includes(step))
   const payload={id:point.id,route_stop_id:point.route_stop_id??null}
+  const candidates=(point.shipments??[]).filter(item=>point.kind==='pickup'
+    ?['origin','unknown'].includes(item.state):item.state==='courier')
+  function perform(step) {
+    if (step==='problem') setExplaining(true)
+    else if (['collect','deliver'].includes(step)&&(point.shipments?.length??0)>1) setHandoff(step)
+    else submit({...payload,step})
+  }
   return <div className="space-y-3">
       <p className="text-sm text-muted-foreground">{visitTime(point)} · {pointStatus(point)}</p>
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
+      <ShipmentList items={point.shipments} kind={point.kind} />
       {point.comment&&<p className="whitespace-pre-line text-sm text-muted-foreground">{point.comment}</p>}
       <div className="flex flex-wrap gap-2">
         {!grouped&&<Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
@@ -315,8 +325,16 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       </div>
       {!readOnly&&<div className="flex flex-wrap gap-2">
         {actions.map(step=><Button size="sm" key={step} disabled={disabled} variant={step==='problem'?'outline':'default'}
-          onClick={()=>step==='problem'?setExplaining(true):submit({...payload,step})}>{steps[step]}</Button>)}
+          onClick={()=>perform(step)}>{steps[step]}</Button>)}
       </div>}
+      {handoff&&actions.includes(handoff)&&<form className="space-y-2" onSubmit={event=>{
+        event.preventDefault()
+        submit({...payload,step:handoff,shipment_ids:new FormData(event.currentTarget).getAll('shipment_id')})
+        setHandoff('')
+      }}>
+        <ShipmentChoices items={candidates} />
+        <Button size="sm" type="submit" disabled={disabled}>Подтвердить передачу</Button>
+      </form>}
       {explaining&&actions.includes('problem')&&<form className="space-y-2" onSubmit={event=>{
         event.preventDefault()
         submit({...payload,step:'problem',...fields(event.currentTarget)})

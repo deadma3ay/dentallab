@@ -10,6 +10,7 @@ require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/logistics.php';
+require __DIR__ . '/logistics-shipments.php';
 require __DIR__ . '/position-delivery.php';
 require __DIR__ . '/stock.php';
 require __DIR__ . '/stock-lots.php';
