@@ -21,7 +21,7 @@ const kinds={pickup:'Забор',delivery:'Доставка',return:'Возвр�
 const visitTitle=row=>row.fitting_id?(row.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[row.kind]
 const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
   completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку',
-  routing_delay:'Сообщил о задержке'}
+  routing_delay:'Сообщил о задержке',branch_updated:'Обновлены данные визита',branch_confirmed:'Согласован прежний адрес'}
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
 const showWindow = row => row.local_intake?'Принято без курьера':row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
@@ -71,7 +71,8 @@ function PickupBots({ csrf }) {
 
 export function Logistics({ user, params, csrf, inline=false }) {
   const order = params.get('order')
-  const result = useQuery('logistics',order ? {order} : {})
+  const checkBranch=params.get('check_branch')
+  const result = useQuery('logistics',order ? {order} : checkBranch?{check_branch:checkBranch}:{})
   const create = '#/logistics/new'+(order?'?order='+encodeURIComponent(order):'')
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
@@ -80,6 +81,8 @@ export function Logistics({ user, params, csrf, inline=false }) {
       {(!user.clinic_doctor_id||user.standalone_pickup||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
+    {checkBranch&&!order&&<div className="mb-3 flex flex-wrap items-center gap-3 text-sm">Визиты филиала на сверке
+      <a className="table-link" href="#/logistics">Все заявки</a></div>}
     <section className={inline?'':'panel'} aria-label="Логистические заявки">
       <Result state={result}>{rows=>rows.length?<Table aria-label="Заявки" className="min-w-[670px]">
         <TableHeader><TableRow><TableHead>Заявка</TableHead><TableHead>Адрес</TableHead><TableHead>Визит</TableHead><TableHead>Курьер</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
@@ -92,10 +95,12 @@ export function Logistics({ user, params, csrf, inline=false }) {
               {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
           </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
             <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge>
+              {row.branch_check&&<a href={href} className="block text-xs font-medium text-amber-800">Сверить филиал</a>}
               {Number(row.open_incidents)>0&&<a href={href} className="block text-xs font-medium text-amber-800">На разборе · {row.open_incidents}</a>}</TableCell>
             <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
         })}</TableBody>
-      </Table>:<Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}</Result>
+      </Table>:checkBranch?<Empty icon={Truck} title="Все изменения филиала сверены" />:
+        <Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}</Result>
     </section>
   </>
 }
@@ -139,7 +144,7 @@ export function NewLogistics({ user, csrf, params }) {
           <div className="form-grid">
             {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} value={kind} onValueChange={setKind} />}
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
-              setClinic(value);setBranch(null)
+              setClinic(value);setBranch(null);mutation.setError('')
             }} options={clinics.map(c=>[c.id,c.name])} />}
             {source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
               <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} />}
@@ -152,7 +157,7 @@ export function NewLogistics({ user, csrf, params }) {
               <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
             </Label>):<p className="text-sm text-muted-foreground">Нет проверенных позиций без назначенной доставки.</p>}
           </fieldset>}
-          <div className="space-y-4" key={kind+':'+(point?.id??'manual')}>
+          <div className="space-y-4" key={[source.clinic_id??clinic,order,kind,point?.id??'manual'].join(':')}>
           <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
             defaultValue={point?.address??prefilled?.address} />
           <Field label="Контакт на точке" name="contact" required maxLength={200}
@@ -181,12 +186,12 @@ export function LogisticsItem({ id, csrf, user }) {
   const mutation=useMutation(csrf)
   const [next,setNext]=useState(null)
   return <Result state={result}>{row=>{
-    const action=next??row.next[0]
+    const action=row.next.includes(next)?next:row.next[0]
     const held=row.shipments.filter(item=>item.state==='courier'&&!item.incident)
     const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
     const available=row.kind==='pickup'&&!row.order_id&&!row.local_intake&&!row.already_linked&&!['failed','canceled'].includes(row.status)&&
       row.shipments.length>(row.linked_samples?.length||0)
-    const loading=user.role==='owner'&&(!row.fitting_id||row.fitting_status==='packed')&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
+    const loading=user.role==='owner'&&!row.branch_check&&(!row.fitting_id||row.fitting_status==='packed')&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
       (row.order_status!=='canceled'||row.kind==='return')&&collecting.length>0
     const choices=action==='completed'?held:action==='picked_up'?collecting:[]
     const select=choices.length>0&&(row.shipments.length>1||row.receipt_required)
@@ -208,6 +213,8 @@ export function LogisticsItem({ id, csrf, user }) {
           branch:row.branch?.id||'',doctor:row.requested_doctor_id||''})}>
           Создать по заявке</a>:<a href={'#/orders/new?pickup='+row.id}>Создать заказ</a>}</Button>}
     </Heading>
+    {row.branch_check&&<BranchVisitReview key={row.branch_change?.version} row={row} owner={user.role==='owner'}
+      csrf={csrf} refresh={()=>{setNext(null);result.refresh()}} />}
     <Card className="mb-4 shadow-none">
       <CardHeader><CardTitle>{row.local_intake?'Приём без курьера':'Визит'} · {row.id.slice(0,8).toUpperCase()}</CardTitle></CardHeader>
       <CardContent className="space-y-4">
@@ -299,6 +306,56 @@ export function LogisticsItem({ id, csrf, user }) {
       <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>
     </Table></section>
   </>}}</Result>
+}
+
+function BranchVisitReview({row,owner,csrf,refresh}) {
+  const action=useMutation(csrf)
+  const change=row.branch_change
+  const [decision,decide]=useState('')
+  const current=change?.current
+  const update=decision==='update'
+  return <Card className="mb-4 border-amber-300 shadow-none" aria-label="Сверка филиала">
+    <CardHeader><CardTitle>Изменились данные филиала</CardTitle></CardHeader>
+    <CardContent className="space-y-4 text-sm">
+      <p>До сверки приостановлены выезд и передача на точке. {owner?'Уточните место и контакт у клиники.':'Решение принимает владелец лаборатории.'}</p>
+      {change&&<>
+        <div className="form-grid">
+          <div className="space-y-1 break-words"><h3 className="font-semibold">В заявке</h3>
+            <p>{row.address}</p><p>{row.contact}</p>
+            <p>{showWindow(row)}</p><p className="text-muted-foreground">{row.comment}</p>
+          </div>
+          <div className="space-y-1 break-words"><h3 className="font-semibold">В карточке филиала{!current.active&&' · В архиве'}</h3>
+            <p>{current.address}</p><p>{change.contact||'Контакт не указан'}</p>
+            <p>{current.opens_at?current.opens_at.slice(0,5)+'–'+current.closes_at.slice(0,5):'Часы работы не указаны'}</p>
+            <p className="text-muted-foreground">{current.courier_note}</p>
+          </div>
+        </div>
+        {owner&&<form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          if (!decision) return
+          action.send('logistics-branch-review',{id:row.id,version:change.version,decision,...fields(event.currentTarget)},refresh)
+        }}>
+          {change.blocked&&<p className="text-amber-900">{change.blocked}</p>}
+          <Choice label="Решение по этому визиту" value={decision} onValueChange={value=>{decide(value);action.setError('')}}
+            options={[...(!change.blocked?[['update','Обновить по филиалу']]:[]),['keep','Оставить данные заявки']]} />
+          {update&&<div className="form-grid">
+            {row.fitting_id&&row.kind==='delivery'&&<p className="col-span-full text-muted-foreground">
+              Новые адрес и контакт попадут в карточку примерки и будущий обратный забор.</p>}
+            <Field label="Согласованный контакт" name="contact" defaultValue={change.contact} required maxLength={200} />
+            <Field label="Комментарий для курьера" name="comment" defaultValue={current.courier_note} maxLength={500} />
+          </div>}
+          {decision&&<>
+            <Field label="Основание решения" name="reason" placeholder="Кто подтвердил место и время визита" required maxLength={350} />
+            {change.published&&<p className="text-muted-foreground">Курьер получит версию № {change.published+1}. Порядок точек сохранится.
+              {update&&row.route_stop_id&&row.address!==current.address&&' Совмещённый визит будет разделён.'} Проверьте время в пути.</p>}
+            <Button disabled={action.pending} type="submit">{change.published?'Подтвердить и обновить маршрут':'Подтвердить сверку'}</Button>
+          </>}
+          <Problem>{action.error}</Problem>
+          {action.error&&<Button type="button" variant="outline" onClick={refresh}>Обновить заявку</Button>}
+        </form>}
+      </>}
+    </CardContent>
+  </Card>
 }
 
 function CourierAssignee({ row }) {

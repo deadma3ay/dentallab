@@ -2,6 +2,12 @@
 declare(strict_types=1);
 
 function logisticsNext(array $request): array {
+    if (!empty($request['branch_check'])) {
+        return match($request['status']) {
+            'on_way'=>($request['order_status']??null)==='canceled'&&$request['kind']!=='return'?['canceled']:['failed'],
+            default=>!empty($request['fitting_id'])?[]:['canceled'],
+        };
+    }
     if (!empty($request['fitting_id'])) {
         return match ($request['status']) {
             'new','failed'=>['scheduled'],'scheduled'=>['on_way'],
@@ -38,6 +44,7 @@ function logisticsRecord(PDO $db, array $user, string $requestId): array {
         $params[]=$user['id'];
     }
     $record = query($db,"SELECT r.*,c.name AS clinic,o.status AS order_status,
+        EXISTS(SELECT 1 FROM dental_branch_visit_checks v WHERE v.lab_id=r.lab_id AND v.request_id=r.id) AS branch_check,
         COALESCE(r.kind='delivery' AND (r.fitting_id IS NOT NULL OR o.handover_mode='delivery'),false) AS receipt_required,
         (SELECT f.status FROM order_fittings f WHERE f.lab_id=r.lab_id AND f.id=r.fitting_id) AS fitting_status
         FROM logistics_requests r
@@ -121,9 +128,14 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
     $lab = $user['lab_id'];
     if ($action === 'logistics-item') {
         $record = logisticsRecord($db,$user,id($params['id'] ?? null));
+        if ($record['branch_check']&&canManageClinic($user)) $record['branch_change']=visitBranchChange($db,$record);
+        unset($record['branch_confirmation']);
         $record['next'] = $user['role']==='owner' ? logisticsNext($record) : [];
         $record['events'] = query($db,'SELECT e.status,e.note,e.created_at,u.name AS author FROM logistics_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',[$lab,$record['id']])->fetchAll();
+        if (!canManageClinic($user)) foreach ($record['events'] as $index=>$event) {
+            if (in_array($event['status'],['branch_confirmed','branch_updated'],true)) $record['events'][$index]['note']='';
+        }
         if ($record['position_delivery']) $record['positions']=query($db,'SELECT i.name,i.quantity,i.unit,i.teeth,d.shipment_id
             FROM delivery_items d JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id
             WHERE d.lab_id=? AND d.request_id=? ORDER BY d.item_id',[$lab,$record['id']])->fetchAll();
@@ -178,14 +190,20 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
     }
     $incidents=canManageClinic($user)?'(SELECT count(*) FROM shipment_incidents x WHERE x.lab_id=r.lab_id
         AND x.request_id=r.id AND x.closed_at IS NULL)':'0::bigint';
-    return query($db,"SELECT r.*,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
+    if (isset($params['check_branch'])) {
+        manageClinic($user);
+        $filter.=' AND v.branch_id=?';
+        $values[]=id($params['check_branch']);
+    }
+    return query($db,"SELECT r.*,v.request_id IS NOT NULL AS branch_check,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
         $incidents AS open_incidents,
         (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id AND NOT EXISTS(
             SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL))
             AS shipment_count FROM logistics_requests r
+        LEFT JOIN dental_branch_visit_checks v ON v.lab_id=r.lab_id AND v.request_id=r.id
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
-        WHERE r.lab_id=? $filter ORDER BY open_incidents DESC,visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
+        WHERE r.lab_id=? $filter ORDER BY branch_check DESC,open_incidents DESC,visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
 }
 
 function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $replan=true,?string $pickupChannel=null): array {
@@ -278,6 +296,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     $request=id($data['id']??null);
     $current=logisticsRecord($db,$user,$request);
     if ($action==='logistics-shipment-dispatch') {
+        requireValue(!$current['branch_check'],'Перед погрузкой сверьте изменения филиала.',409);
         if ($current['fitting_id']) fittingDispatch($db,$user,$current);
         requireValue($current['strict_handoff'] && $current['kind']!=='pickup' && $current['status']==='scheduled'
             && ($current['order_status']!=='canceled'||$current['kind']==='return'),'Погрузка недоступна.',409);
@@ -324,6 +343,8 @@ function assignLogisticsCourier(PDO $db,array $user,array $visit,?string $courie
 
 function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note,mixed $selected=null,array $input=[]): string {
     $lab=$user['lab_id'];
+    requireValue(empty($current['branch_check'])||in_array($status,['canceled','failed'],true)||
+        ($status==='completed'&&$current['kind']==='pickup'),'Филиал изменился. Сначала сверьте данные визита.',409);
     if ($status==='canceled') foreach(logisticsShipments($db,$lab,$current['id']) as $shipment)
         requireValue(!in_array($shipment['state'],['received','courier'],true),
             'Сначала разберите отправления, уже переданные по заявке.',409);

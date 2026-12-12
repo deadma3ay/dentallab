@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -159,6 +160,8 @@ export function NewOrder({ user, csrf, params }) {
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??params.get('clinic')??'')
+  const [nextClinic,setNextClinic]=useState('')
+  const [formVersion,resetForm]=useState(0)
   const [branch,setBranch]=useState(null)
   const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
   function initialRowIsBlank() {
@@ -191,13 +194,14 @@ export function NewOrder({ user, csrf, params }) {
     <Result state={pickup}>{visit=><Result state={clinics}>{data => isLabStaff && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
-      : <form ref={formElement} onSubmit={submit} className="space-y-4">
+      : <form key={formVersion} ref={formElement} onSubmit={submit} className="space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
             {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
-              {isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={rows.some(row=>row.catalog)} onValueChange={value=>{
-                setSelectedClinic(value);setBranch(null)
+              {isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={mutation.pending} onValueChange={value=>{
+                if (!selectedClinic) setSelectedClinic(value)
+                else if (selectedClinic!==value) setNextClinic(value)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
               <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} />
             </>}
@@ -238,5 +242,19 @@ export function NewOrder({ user, csrf, params }) {
         </div>
       </form>}
     </Result>}</Result>
+    <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic('')}}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
+          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
+          <Button onClick={()=>{
+            setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows([{key:crypto.randomUUID()}])
+            resetForm(v=>v+1);mutation.setError('')
+          }}>Очистить форму</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </>
 }

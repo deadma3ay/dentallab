@@ -78,6 +78,7 @@ def exercise(f):
     paper=lambda: owner.request("document-preview",id=order,kind="work_order")
     initial=paper()
     assert not fit["conflict"] and visit(out)["fitting_id"]==fit["id"]
+    assert not visit(out)["branch_check"] and visit(out)["address"]==data["address"]
     owner.request("logistics-reschedule",dict(id=out),expect=409)
     launch(out)
     route = lambda n: owner.request("courier-route", date=day(n), courier=courier)
@@ -206,6 +207,52 @@ def exercise(f):
     assert redo()["status"]=="delivered" and redo()["balance"]==redo()["charged"]==0 and redo()["handed_count"]==1
     assert card()["balance"]==card()["charged"]==900000 and len(card()["handoffs"])==1
     print("Warranty after fittings, one of two replaced, own delivery and 125 RUB cost, zero new debt")
+
+    # A move before dispatch must flow into the fitting and its return. Keep
+    # the separate warranty and the original walk-in above untouched.
+    site=dict(clinic=f["clinic"],name="Переезд "+tag,address="Старый адрес",contact="Стойка")
+    point=owner.request("clinic-branch",site)
+    extra=admin.request("journal-create",dict(q,version=owner.request("journal-quote",**q)["version"],
+        branch=point["id"],kind="single",teeth=["21"],shade="A2",due_on=day(6),
+        handover_mode="self",input_kinds=["digital"]))["id"]
+    owner.request("production-source",dict(order_id=extra,reference="MOVE-"+tag))
+    operation,=owner.request("order",id=extra)["tasks"]
+    booked=owner.request("fitting-new",dict(data,order_id=extra,checkpoints=[operation["id"]],
+        address="Отдельный кабинет",visit_date=day(4)))
+    forward=booked["outbound"]
+    assert not visit(forward)["branch_check"]
+    shipping=launch(forward)
+    owner.request("clinic-branch",dict(site,**point,address="Новая точка",contact="Стойка Б"))
+    proposed=visit(forward)["branch_change"]
+    decision=dict(id=forward,version=proposed["version"],decision="update",reason="Врач подтвердил",
+        contact=proposed["contact"],comment="Этаж 2")
+    admin.request("logistics-branch-review",decision,expect=403)
+    k=key()
+    accepted=owner.request("logistics-branch-review",decision,key=k)
+    assert owner.request("logistics-branch-review",decision,key=k)==accepted
+    assert accepted["revision"]==2
+    moved=lambda:doctor.request("fittings",order_id=extra)["history"][0]
+    assert moved()["address"]=="Новая точка" and moved()["revision"]==2
+    oldref=dict(order_id=extra,id=booked["id"],revision=1)
+    tech.request("production-finish",dict(id=operation["id"],order_id=extra,minutes=7,quantity="1"))
+    owner.request("fitting-pack",dict(oldref,checked=True),expect=409)
+    owner.request("fitting-pack",dict(oldref,revision=2,checked=True))
+    owner.request("logistics-shipment-dispatch",shipping)
+    driver.request("courier-action",dict(id=forward,step="depart",route_revision=1),expect=409)
+    for step in ("depart","arrive","deliver"):
+        driver.request("courier-action",dict(id=forward,step=step,route_revision=2,
+            shipment_ids=shipping["shipment_ids"],recipient="Врач"))
+    inbound=doctor.request("fitting-feedback",dict(oldref,revision=moved()["revision"],decision="fits",
+        visit_date=day(5),window_from="14:00",window_to="15:00"))["pickup"]
+    actual=visit(inbound)
+    assert not actual["branch_check"] and actual["address"]==moved()["pickup_address"]=="Новая точка"
+    assert actual["contact"]==moved()["pickup_contact"]=="Стойка Б"
+    shipment=launch(inbound)
+    arrive(inbound)
+    driver.request("courier-action",dict(id=inbound,step="collect",shipment_ids=shipment["shipment_ids"]))
+    owner.request("logistics-status",dict(id=inbound,status="completed",shipment_ids=shipment["shipment_ids"]))
+    assert moved()["status"]=="completed" and not owner.request("journal",id=extra)["charged"]
+    print("Moved fitting OK. Custom address, confirmation, replay, stale route, doctor, delivery and return at new address, 0 charged")
     return order
 
 

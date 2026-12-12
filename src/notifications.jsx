@@ -9,6 +9,7 @@ import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 const descriptions={
   courier_review:'Нужно сверить отметку курьера',
   fitting_planned:'Назначена примерка',fitting_moved:'Примерка перенесена',fitting_canceled:'Примерка отменена',
+  fitting_location:'Изменилась точка примерки',
   fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
   fitting_feedback:'Получен результат примерки',fitting_received:'Примерка завершена',
   order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
@@ -25,6 +26,7 @@ const descriptions={
   purchase_invoice_received:'Пришёл счёт поставщика на проверку',
   purchase_short_closed:'Недопоставка согласована и закрыта',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
+  branch_check:'Изменился филиал. Сверьте визит',branch_hold:'До выезда уточните адрес у лаборатории',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
   logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',
   shipment_lost:'Утрата места в пути',shipment_damaged:'Повреждение места в пути',shipment_resolved:'Инцидент с отправлением закрыт',

@@ -19,6 +19,7 @@ function fittingDetail(PDO $db,array $user,array $order): array {
     $scope=[$user['lab_id'],$order['id']];
     $staff=canManageClinic($user);
     $history=query($db,"SELECT f.*,d.id AS outbound,d.status AS outbound_status,p.id AS pickup,p.status AS pickup_status,
+        p.address AS pickup_address,p.contact AS pickup_contact,
         COALESCE(s.state='courier',false) AS dispatched,COALESCE(b.state='courier',false) AS collected
         FROM order_fittings f
         LEFT JOIN logistics_requests d ON d.lab_id=f.lab_id AND d.fitting_id=f.id AND d.kind='delivery'
@@ -75,7 +76,7 @@ function fittingEvent(PDO $db,array $user,array $f,string $action,string $note='
         notify($db,$f['lab_id'],'fitting_conflict','fitting:'.$key,'order',$f['order_id'],'clinic_staff');
         $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$f['lab_id'],$f['order_id']])->fetchColumn();
         notify($db,$f['lab_id'],'fitting_'.$action,'fitting:'.$key,'order',$f['order_id'],'clinic',$clinic,$user['id']);
-    } elseif (in_array($action,['planned','moved','doctor','feedback','received','canceled'],true))
+    } elseif (in_array($action,['planned','moved','location','doctor','feedback','received','canceled'],true))
         notifyOrder($db,$user,$f['order_id'],'fitting_'.$action,'fitting:'.$key);
 }
 
@@ -105,10 +106,15 @@ function fittingTrip(PDO $db,array $user,array $order,array $f,bool $pickup,arra
     $lab=$user['lab_id'];
     $label=($pickup?'С примерки':'На примерку').' · наряд № '.$order['number'];
     $kind=$pickup?'pickup':'delivery';
+    // The return leg starts at the confirmed outbound destination, which may
+    // have changed since intake. A later branch edit will need a fresh review.
+    $snapshot=$pickup?query($db,"SELECT branch_snapshot FROM logistics_requests
+        WHERE lab_id=? AND order_id=? AND fitting_id=? AND kind='delivery'",[$lab,$order['id'],$f['id']])->fetchColumn()
+        :$order['branch_snapshot'];
     $request=query($db,"INSERT INTO logistics_requests(lab_id,clinic_id,order_id,fitting_id,kind,address,contact,
         visit_date,window_from,window_to,comment,branch_snapshot,strict_handoff,position_delivery)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,true,false) RETURNING id",[$lab,$order['clinic_id'],$order['id'],$f['id'],$kind,$f['address'],
-            $f['contact'],...$window,$label,$order['branch_snapshot']])->fetchColumn();
+            $f['contact'],...$window,$label,$snapshot?:null])->fetchColumn();
     $codes=query($db,"SELECT i.id::text FROM fitting_items a JOIN order_items i ON i.id=a.item_id
         WHERE a.lab_id=? AND a.fitting_id=? ORDER BY i.id",[$lab,$f['id']])->fetchAll(PDO::FETCH_COLUMN);
     // One sealed package. Its complete contents are listed by fitting_items, with no fractional handoff.

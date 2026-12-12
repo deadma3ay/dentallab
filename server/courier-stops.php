@@ -29,7 +29,7 @@ function courierStopSuggestions(array $points): array {
     $segments=[];
     $segment=0;
     foreach($points as $point) {
-        if ($point['status']!=='scheduled'||isset($frozen[$point['route_stop_id']])) {
+        if ($point['status']!=='scheduled'||!empty($point['branch_check'])||isset($frozen[$point['route_stop_id']??''])) {
             $segment++;
             continue;
         }
@@ -101,6 +101,7 @@ function courierActionRequests(PDO $db,array $user,array $visit,string $action):
             $visit['visit_date'],$visit['route_stop_id'],$visit['status']])->fetchAll(PDO::FETCH_COLUMN);
     foreach($matches as $id) {
         $member=logisticsRecord($db,$user,$id);
+        requireValue(!$member['branch_check'],'Нужно сверить адрес совмещённого визита.',409);
         if (in_array($action,courierActions($member),true)) $out[]=$member;
     }
     return $out;

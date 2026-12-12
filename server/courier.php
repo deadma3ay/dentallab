@@ -10,6 +10,7 @@ function courierAccount(PDO $db,string $lab,mixed $courier,bool $active=false): 
 }
 
 function courierActions(array $point): array {
+    if (!empty($point['branch_check'])) return $point['status']==='on_way'?['problem']:[];
     $transitions=logisticsNext($point);
     if ($point['status']==='scheduled'&&in_array('on_way',$transitions,true)) return ['depart'];
     if ($point['status']!=='on_way'||!in_array('failed',$transitions,true)) return [];
@@ -31,10 +32,12 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         $queryKey[]='{'.implode(',',array_map('id',$proposalIds)).'}';
     }
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
+        EXISTS(SELECT 1 FROM dental_branch_visit_checks v WHERE v.lab_id=r.lab_id AND v.request_id=r.id) AS branch_check,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.strict_handoff,r.clinic_id,r.route_latitude,r.route_longitude,
         r.fitting_id,COALESCE(r.kind='delivery' AND (r.fitting_id IS NOT NULL OR o.handover_mode='delivery'),false) AS receipt_required,
-        r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
+        CASE WHEN r.address=r.branch_snapshot->>'address' THEN r.branch_snapshot->>'latitude' END AS snapshot_lat,
+        CASE WHEN r.address=r.branch_snapshot->>'address' THEN r.branch_snapshot->>'longitude' END AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon,
         COALESCE(r.route_service_minutes,profile.service_minutes,10) AS service_minutes,
         r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
@@ -101,6 +104,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     requireValue(count(array_unique($order))===count($assigned)&&!array_diff($order,array_keys($byId)),
         'В маршруте есть повторяющиеся или недоступные точки.');
     foreach($assigned as $index=>$point) {
+        requireValue(!$point['branch_check'],'Есть изменения филиалов. Сверьте адреса визитов перед публикацией.',409);
         requireValue($point['status']==='scheduled'||$point['id']===$order[$index],
             'Текущие, завершённые и проблемные визиты нельзя переставлять.',409);
     }
@@ -140,6 +144,13 @@ function courierAction(PDO $db,array $user,array $data): array {
     $action=text($data,'step','Действие',16,true);
     requireValue(($data['route_stop_id']??null)===$visit['route_stop_id'],'Состав визита изменился. Обновите маршрут.',409);
     if ($action==='incident') return reportShipmentIncident($db,$user,$visit,$data);
+    if ($visit['branch_confirmation']!==null&&$action!=='problem') {
+        $revision=query($db,'SELECT max(revision) FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?',
+            [$user['lab_id'],$user['id'],$visit['visit_date']])->fetchColumn();
+        requireValue(($data['offline']['revision']??$data['route_revision']??null)===$revision,
+            'После сверки филиала откройте текущую версию маршрута.',409);
+    }
+    requireValue(!$visit['branch_check']||$action==='problem','Данные филиала изменились. Свяжитесь с лабораторией.',409);
     requireValue(in_array($action,courierActions($visit),true),'Действие недоступно для этого визита.',409);
     if ($action==='delay') {
         $minutes=countValue($data['minutes']??null,240);

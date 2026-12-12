@@ -131,7 +131,9 @@ function BranchEditor({ id, csrf,owner=true }) {
         <div><p className="font-semibold">{row.name}{!row.active&&<small className="ml-2 text-muted-foreground">В архиве</small>}</p>
           <p className="text-sm text-muted-foreground">{row.address}</p>
           <p className="text-sm text-muted-foreground">{[row.contact,row.phone,
-            row.opens_at&&row.opens_at.slice(0,5)+'–'+row.closes_at.slice(0,5)].filter(Boolean).join(' · ')}</p></div>
+            row.opens_at&&row.opens_at.slice(0,5)+'–'+row.closes_at.slice(0,5)].filter(Boolean).join(' · ')}</p>
+          {Number(row.visits_to_check)>0&&<a className="table-link text-sm" href={'#/logistics?check_branch='+row.id}>
+            Сверить визиты · {row.visits_to_check}</a>}</div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={!!editing||mutation.pending} onClick={()=>edit(row)}>Редактировать</Button>
           <Button size="sm" variant="ghost" disabled={!!editing||mutation.pending} onClick={()=>{

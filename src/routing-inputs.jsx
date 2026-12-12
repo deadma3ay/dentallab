@@ -13,6 +13,7 @@ const reasons={
   no_pending_visits:'Нет новых или запланированных заявок.',
   shift_missing:'Не задана смена',
   coordinates_missing:'Нужны координаты точки',
+  branch_check:'Сверьте изменения филиала в заявке',
   courier_unavailable:'Назначенный курьер недоступен',
   stop_coordinates_disagree:'Координаты заявок совмещённого визита различаются',
   outside_shift:'Окно и время обслуживания не помещаются в смену',

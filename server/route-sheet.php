@@ -17,6 +17,15 @@ function routeSheetData(PDO $db,array $user,array $params): array {
         $version=$stored;
     } else {
         $points=array_values(array_filter($plan['points'],static fn(array $point): bool=>$point['route_position']!==null));
+        // A live printout may be used for navigation without a data connection.
+        // Keep the rest of the day printable, but omit superseded directions.
+        foreach ($points as &$point) {
+            if (empty($point['branch_check'])) continue;
+            $point['address']='Выезд приостановлен. Сверьте филиал с лабораторией.';
+            $point['comment']=$point['contact']='';
+            $point['eta_seconds']=null;
+        }
+        unset($point);
         $name=$plan['courier']['name'];
         $version=$plan['published'];
     }
@@ -72,7 +81,7 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
             $escape($point['contact']).$hint.$shipments.'</td><td>'.$fact.'</td></tr>';
     }
     $published='Версия '.$sheet['version']['revision'].' · опубликована '.$local($sheet['version']['created_at'],'d.m.Y H:i');
-    $facts=$sheet['archive']?'Сведения на момент публикации':'Отметки на '.$local('now','d.m.Y H:i');
+    $facts=$sheet['archive']?'Архив. Сведения на момент публикации':'Отметки на '.$local('now','d.m.Y H:i');
     $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>'.$escape($title).'</title><style>
         @page { margin: 40pt; }
         body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }

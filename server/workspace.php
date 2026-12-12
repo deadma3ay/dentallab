@@ -570,6 +570,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action, ['logistics-new','logistics-status','logistics-shipment-accept','logistics-shipment-return','logistics-shipment-dispatch'], true))
         return logisticsWrite($db,$user,$action,$data);
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
+    if ($action==='logistics-branch-review') return confirmVisitBranch($db,$user,$data);
     if ($action==='shipment-incident') {
         manageClinic($user);
         return reportShipmentIncident($db,$user,logisticsRecord($db,$user,id($data['id']??null)),$data);

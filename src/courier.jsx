@@ -144,6 +144,7 @@ function PlannerRows({ plan,csrf,refresh }) {
             <a className="table-link font-medium" href={'#/logistics/'+point.id}>
               {stop.length===1&&(index+1)+'. '}{point.clinic} · {visitTitle(point)}</a>
             {stop.length===1&&<p className="text-sm">{point.address}</p>}
+            {point.branch_check&&<p className="text-sm font-medium text-amber-800">Сверьте филиал в заявке до выезда</p>}
             <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.contact} · {pointStatus(point)}</p>
             {point.last_event_at&&<p className="text-xs text-muted-foreground">Последняя отметка {date(point.last_event_at,true)}</p>}
           </div>)}
@@ -271,7 +272,7 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   const [savingOffline,setSavingOffline]=useState(false)
   const [offlineMessage,setOfflineMessage]=useState('')
   const offlineSave=useRef(null)
-  const result=useQuery('courier-route',{date:day||today()})
+  const result=useQuery('courier-route',{date:day||today()},60000)
   const queue=useCourierQueue(user.id,csrf,result.refresh)
   useEffect(()=>()=>offlineSave.current?.abort(),[])
   useEffect(()=>{
@@ -347,7 +348,8 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
     <CardHeader><CardTitle>{index+1}. {visitTitle(first)} · {first.clinic}</CardTitle></CardHeader>
     <CardContent><CourierPoint point={first} disabled={disabled} submit={submit} readOnly={readOnly} /></CardContent>
   </Card>
-  const mark=!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions?.includes(step))]).find(([,point])=>point)
+  const hold=stop.some(point=>point.branch_check)
+  const mark=!hold&&!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions?.includes(step))]).find(([,point])=>point)
   return <Card className="shadow-none">
     <CardHeader>
       <CardTitle>{index+1}. Совмещённый визит · {first.clinic}</CardTitle>
@@ -357,8 +359,8 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <Button asChild size="sm" variant="outline"><a href={'https://yandex.ru/maps/?text='+encodeURIComponent(first.address)}
-          target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>
+        {!hold&&<Button asChild size="sm" variant="outline"><a href={'https://yandex.ru/maps/?text='+encodeURIComponent(first.address)}
+          target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
         {mark&&<Button size="sm" disabled={disabled} onClick={()=>submit({
           id:mark[1].id,step:mark[0],route_stop_id:first.route_stop_id,
         })}>{steps[mark[0]]}</Button>}
@@ -392,6 +394,9 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.pending?.length?'На сервере · ':''}{pointStatus(point)}</p>
       {point.pending?.length>0&&<p className="text-sm font-medium text-amber-800">Ожидает отправки · {point.pending.map(step=>steps[step]).join(' → ')}</p>}
       {!grouped&&point.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(point.eta_seconds)}</p>}
+      {point.branch_check&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        Филиал изменился. До выезда или передачи свяжитесь с лабораторией и обновите маршрут.
+      </p>}
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
       <ShipmentList items={point.shipments} kind={point.kind} />
       {!readOnly&&<ReportIncident items={(point.shipments??[]).filter(item=>item.in_custody)} disabled={disabled}
@@ -401,8 +406,8 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
         <p className="text-sm font-medium">Ожидаем подтверждения погрузки в лаборатории</p>}
       {point.comment&&<p className="whitespace-pre-line text-sm text-muted-foreground">{point.comment}</p>}
       <div className="flex flex-wrap gap-2">
-        {!grouped&&<Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
-        {phone&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
+        {!grouped&&!point.branch_check&&<Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
+        {phone&&!point.branch_check&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
       </div>
       {!readOnly&&<div className="flex flex-wrap gap-2">
         {actions.map(step=><Button size="sm" key={step} disabled={disabled||(step==='deliver'&&(!candidates.length||

@@ -1416,6 +1416,24 @@ DO $$ BEGIN
     END IF;
 END $$;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+-- A manual exception applies only to the reviewed branch revision and visit window.
+-- Include visits made later from an order with an older branch snapshot.
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS branch_confirmation jsonb;
+CREATE OR REPLACE VIEW dental_branch_visit_checks AS
+    SELECT r.lab_id,r.clinic_id,r.id AS request_id,b.id AS branch_id,b.revision,
+        jsonb_build_array(b.revision,r.visit_date,r.window_from,r.window_to) AS confirmation
+    FROM logistics_requests r JOIN clinic_branches b ON b.lab_id=r.lab_id AND b.clinic_id=r.clinic_id
+        AND b.id::text=r.branch_snapshot->>'id'
+    WHERE NOT r.local_intake AND r.status IN ('new','scheduled','on_way','failed')
+        -- A fitting can be booked at its own agreed address. Detect a change
+        -- to the underlying branch, not a difference from that custom address.
+        AND (NOT b.active OR b.address<>COALESCE(r.branch_snapshot->>'address',r.address) OR
+            (r.branch_snapshot ? 'contact' AND b.contact IS DISTINCT FROM r.branch_snapshot->>'contact') OR
+            (r.branch_snapshot ? 'phone' AND b.phone IS DISTINCT FROM r.branch_snapshot->>'phone') OR
+            (r.branch_snapshot ? 'courier_note' AND b.courier_note IS DISTINCT FROM r.branch_snapshot->>'courier_note') OR
+            (r.branch_snapshot ? 'opens_at' AND left(b.opens_at::text,5) IS DISTINCT FROM left(r.branch_snapshot->>'opens_at',5)) OR
+            (r.branch_snapshot ? 'closes_at' AND left(b.closes_at::text,5) IS DISTINCT FROM left(r.branch_snapshot->>'closes_at',5)))
+        AND r.branch_confirmation IS DISTINCT FROM jsonb_build_array(b.revision,r.visit_date,r.window_from,r.window_to);
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS catalog_discount integer NOT NULL DEFAULT 0 CHECK (catalog_discount BETWEEN 0 AND 10000);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS pricing_source text NOT NULL DEFAULT 'legacy'
     CHECK (pricing_source IN ('legacy','catalog','discount','contract','manual','override'));

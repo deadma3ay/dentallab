@@ -62,6 +62,7 @@ def run():
     f = setup()  # No credentials are loaded from or saved to the owner's demo.
     try:
         def logistics():
+            php("branch_visits")
             php("shipment_incidents")
             sample_route.exercise(f)
 

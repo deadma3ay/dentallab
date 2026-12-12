@@ -240,7 +240,7 @@ function Workspace({ session, route, refresh }) {
       page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (section==='orders') {
-    if (id==='new') page=<NewOrder user={user} csrf={csrf} params={params} />
+    if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
@@ -284,7 +284,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='logistics') {
     page=id==='routes'?(owner?<CourierPlanner csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
-      id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
+      id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else page=<Dashboard />
   async function onLogout() {

@@ -41,6 +41,7 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
         queueRouteReplan($db,$lab,$day,'shift_changed');
     } else {
         $visit=logisticsRecord($db,$user,id($data['id']??null));
+        requireValue(!$visit['branch_check'],'Сначала сверьте изменения филиала в заявке.',409);
         requireValue(in_array($visit['status'],['new','scheduled','failed'],true),'Точка уже обслуживается или завершена.',409);
         $point=routeCoordinatePair($data);
         $minutes=($data['minutes']??'')===''?null:countValue($data['minutes'],120);
@@ -159,13 +160,15 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $profile=query($db,'SELECT latitude,longitude,service_minutes FROM lab_routing_inputs WHERE lab_id=?',[$lab])->fetch()?:null;
     $depot=$profile?storedRoutePoint($profile['latitude'],$profile['longitude']):null;
     $visits=query($db,"SELECT r.id,r.kind,r.status,r.courier_id,r.address,r.window_from,r.window_to,r.route_position,r.route_stop_id,
+        EXISTS(SELECT 1 FROM dental_branch_visit_checks v WHERE v.lab_id=r.lab_id AND v.request_id=r.id) AS branch_check,
         r.strict_handoff,r.clinic_id,
         CASE WHEN r.strict_handoff THEN (SELECT max(e.id) FROM logistics_shipment_events e
             WHERE e.lab_id=r.lab_id AND e.request_id=r.id) END AS shipment_revision,
         r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
         r.branch_snapshot->>'id' AS branch_id,o.number AS order_number,
         (r.route_urgent OR COALESCE(o.priority='urgent',false)) AS urgent,
-        r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
+        CASE WHEN r.address=r.branch_snapshot->>'address' THEN r.branch_snapshot->>'latitude' END AS snapshot_lat,
+        CASE WHEN r.address=r.branch_snapshot->>'address' THEN r.branch_snapshot->>'longitude' END AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon
         FROM logistics_requests r LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         LEFT JOIN clinic_branches b ON b.lab_id=r.lab_id AND b.clinic_id=r.clinic_id AND b.id::text=r.branch_snapshot->>'id'
@@ -183,6 +186,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $lastConfirmed=[];
     $delayUntil=[];
     foreach($visits as $visit) {
+        if ($visit['branch_check']) $issues[]=['code'=>'branch_check','visit_id'=>$visit['id'],'address'=>$visit['address']];
         $item=['id'=>$visit['id'],'kind'=>$visit['kind'],'status'=>$visit['status'],'courier_id'=>$visit['courier_id'],
             'branch_id'=>$visit['branch_id'],'order_number'=>$visit['order_number'],
             'position'=>$visit['route_position']===null?null:(int)$visit['route_position'],

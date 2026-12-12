@@ -10,7 +10,7 @@ import { Choice, Field, Problem, Result, date, fields } from './ui'
 
 const modes={delivery:'Курьер',self:'Самовывоз',digital:'По файлам'}
 const states={planned:'Запланирована',packed:'Упаковано',doctor:'У врача на примерке',returning:'Ждём возврат',completed:'Завершена',canceled:'Отменена'}
-const events={planned:'Назначена',moved:'Перенесена',packed:'Промежуточный контроль',doctor:'Передано врачу',
+const events={planned:'Назначена',moved:'Перенесена',location:'Изменена точка примерки',packed:'Промежуточный контроль',doctor:'Передано врачу',
   feedback:'Решение врача',received:'Завершение',canceled:'Отмена'}
 const actions={
   new:['Назначить примерку','Выберите изделия и последнюю операцию до примерки. Следующие этапы продолжатся после возврата.'],
@@ -134,6 +134,8 @@ function Appointment({f,ctx}) {
       <strong>{windowLabel(f)}</strong><Badge variant="secondary">{states[f.status]}</Badge>
     </div>
     <p className={hint}><MapPin className="mr-1 inline size-4" />{f.address} · {f.contact}</p>
+    {f.pickup&&(f.pickup_address!==f.address||f.pickup_contact!==f.contact)&&
+      <p className={hint}>Обратный забор · {f.pickup_address} · {f.pickup_contact}</p>}
     {f.conflict&&active&&<p className="font-medium text-amber-800">Проверьте сроки. До примерки может не хватить времени или она назначена после сдачи {date(ctx.data.final)}.</p>}
     <ul className="space-y-1">{f.items.map(item=><li key={item.item_id}>
       {label(item)}{item.step&&' · '+item.step}{item.correction?' · на корректировку':null}
