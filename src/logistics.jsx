@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
+import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -184,6 +185,8 @@ export function LogisticsItem({ id, csrf, user }) {
         </form>}
         {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&(row.order_status!=='canceled'||row.kind==='return')&&
           <RescheduleForm row={row} csrf={csrf} refresh={result.refresh} />}
+        {user.role==='owner'&&['new','scheduled','failed'].includes(row.status)&&
+          <VisitRoutingInputs row={row} csrf={csrf} refresh={result.refresh} />}
       </CardContent>
     </Card>
     <ShipmentHistory rows={row.shipment_events} />

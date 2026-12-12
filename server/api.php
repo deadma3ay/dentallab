@@ -33,6 +33,7 @@ require __DIR__ . '/pricing.php';
 require __DIR__ . '/warranty.php';
 require __DIR__ . '/courier.php';
 require __DIR__ . '/courier-stops.php';
+require __DIR__ . '/route-inputs.php';
 require __DIR__ . '/route-sheet.php';
 require __DIR__ . '/mesh.php';
 require __DIR__ . '/cad.php';

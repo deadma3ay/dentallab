@@ -65,6 +65,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' ORDER BY name,id",[$lab])->fetchAll();
     }
     if ($action==='courier-route') return courierRoute($db,$user,$params);
+    if ($action==='routing-inputs') return routingInputSnapshot($db,$user,$params);
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
     if ($action === 'clinics') {
@@ -447,6 +448,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
     if ($action==='courier-action') return courierAction($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
+    if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
     if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);

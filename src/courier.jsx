@@ -6,6 +6,7 @@ import { api, useMutation, useQuery } from './api'
 import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
+import { RoutingInputs } from './routing-inputs'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -49,7 +50,9 @@ export function CourierPlanner({ csrf }) {
   const people=useQuery('couriers')
   const [courier,setCourier]=useState('')
   const [day,setDay]=useState(today)
+  const [inputs,setInputs]=useState(false)
   return <><Heading title="Маршруты курьеров" back="#/logistics">
+    <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
     <Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>
   </Heading>
     <Result state={people}>{staff=>staff.length?<>
@@ -57,6 +60,7 @@ export function CourierPlanner({ csrf }) {
         <Choice label="Курьер" value={courier} onValueChange={setCourier} options={staff.map(person=>[person.id,person.name])} />
         <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
       </div>
+      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf} />}
       {courier&&day&&<PlanningDay key={courier+day} courier={courier} day={day} csrf={csrf} />}
     </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>
   </>

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
+import { RouteCoordinates } from './routing-inputs'
 import { Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
 export function BranchChoice({ clinic, value, onChange }) {
@@ -48,6 +49,7 @@ export function ClinicBranches({ id, csrf,owner=true }) {
             <Field label="Открывается" name="opens_at" type="time" defaultValue={editing.opens_at?.slice(0,5)} />
             <Field label="Закрывается" name="closes_at" type="time" defaultValue={editing.closes_at?.slice(0,5)} />
           </div>
+          <RouteCoordinates point={{lat:editing.latitude,lon:editing.longitude}} />
           <Field label="Комментарий курьеру" name="courier_note" maxLength={500} defaultValue={editing.courier_note} />
           <Problem>{mutation.error}</Problem>
           <div className="flex gap-2"><Button type="submit" disabled={mutation.pending}>Сохранить</Button>

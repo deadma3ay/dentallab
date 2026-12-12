@@ -753,6 +753,8 @@ CREATE TABLE IF NOT EXISTS clinic_branches (
         (opens_at IS NOT NULL AND closes_at IS NOT NULL AND opens_at<closes_at))
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+ALTER TABLE clinic_branches ADD COLUMN IF NOT EXISTS latitude numeric(10,7) CHECK (latitude BETWEEN -90 AND 90);
+ALTER TABLE clinic_branches ADD COLUMN IF NOT EXISTS longitude numeric(10,7) CHECK (longitude BETWEEN -180 AND 180);
 CREATE TABLE IF NOT EXISTS clinic_doctors (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
@@ -866,6 +868,34 @@ ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS arrived_at timestamptz;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_id uuid;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_from time;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_to time;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_latitude numeric(10,7) CHECK (route_latitude BETWEEN -90 AND 90);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_longitude numeric(10,7) CHECK (route_longitude BETWEEN -180 AND 180);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_service_minutes integer CHECK (route_service_minutes BETWEEN 1 AND 120);
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_urgent boolean NOT NULL DEFAULT false;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_confirmed_at timestamptz;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_confirmed_by uuid REFERENCES users(id);
+CREATE TABLE IF NOT EXISTS lab_routing_inputs (
+    lab_id uuid PRIMARY KEY REFERENCES labs(id),
+    latitude numeric(10,7) NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+    longitude numeric(10,7) NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+    service_minutes integer NOT NULL CHECK (service_minutes BETWEEN 1 AND 120),
+    author_id uuid NOT NULL REFERENCES users(id),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS courier_shift_inputs (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    courier_id uuid NOT NULL REFERENCES users(id),
+    route_date date NOT NULL,
+    window_from time NOT NULL,
+    window_to time NOT NULL CHECK (window_to>window_from),
+    start_latitude numeric(10,7) CHECK (start_latitude BETWEEN -90 AND 90),
+    start_longitude numeric(10,7) CHECK (start_longitude BETWEEN -180 AND 180),
+    finish_latitude numeric(10,7) CHECK (finish_latitude BETWEEN -90 AND 90),
+    finish_longitude numeric(10,7) CHECK (finish_longitude BETWEEN -180 AND 180),
+    author_id uuid NOT NULL REFERENCES users(id),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,courier_id,route_date)
+);
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name)
 SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или модель' WHEN 'return' THEN 'Образцы' ELSE 'Изделия' END,
     CASE WHEN r.status='completed' THEN 'received'
