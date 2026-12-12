@@ -86,7 +86,7 @@ export function Order({ id, params, user, csrf }) {
         <TabsTrigger value="logistics">Логистика</TabsTrigger>
         <TabsTrigger value="docs">Документы</TabsTrigger>
         <TabsTrigger value="history">История</TabsTrigger>
-        {canViewWarranty&&!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
+        {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
@@ -176,7 +176,7 @@ export function Order({ id, params, user, csrf }) {
         {order.warranty&&<p className="mb-4 text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>}
         <OrderDocuments order={order} canIssueDocuments={canManage} csrf={csrf} />
       </TabsContent>
-      {canViewWarranty&&!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsContent value="warranty">
+      {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsContent value="warranty">
         <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
       </TabsContent>}
       <TabsContent value="history">

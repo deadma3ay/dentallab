@@ -23,24 +23,32 @@ function visibleWarranty(PDO $db,array $user,mixed $claimId): array {
     return $claim;
 }
 
+function warrantyEligibleLines(array $order,array $lines): array {
+    if ($order['warranty']||$order['status']==='canceled') return [];
+    if (in_array($order['status'],['delivered','closed'],true)) return $lines;
+    return array_values(array_filter($lines,static fn(array $line): bool=>($line['delivery_status']??null)==='completed'));
+}
+
 function warrantyReport(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['order']??null);
     $scope=[$user['lab_id'],$order['id']];
-    requireValue(!$order['warranty']&&in_array($order['status'],['delivered','closed'],true),'Рекламация доступна после доставки исходного заказа.',409);
+    $available=warrantyEligibleLines($order,orderPositionDelivery($db,$order));
+    requireValue($available!==[],'Рекламация доступна по доставленным позициям исходного заказа.',409);
     requireValue(!query($db,"SELECT 1 FROM warranty_claims w LEFT JOIN orders child ON child.lab_id=w.lab_id AND child.id=w.child_order_id
         WHERE w.lab_id=? AND w.original_order_id=? AND (w.state='reported' OR child.status NOT IN ('closed','canceled','delivered')) LIMIT 1",
         $scope)->fetchColumn(),'По заказу уже есть открытая рекламация.',409);
-    $available=query($db,'SELECT id,name,quantity FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',$scope)
-        ->fetchAll();
     $byId=array_column($available,null,'id');
     $submitted=$data['items']??null;
     requireValue(is_array($submitted)&&array_is_list($submitted)&&count($submitted)>=1&&count($submitted)<=20,'Выберите позиции для переделки.');
     $items=[];
     foreach($submitted as $line) {
         $item=is_array($line)?($line['item_id']??null):null;
-        requireValue((is_int($item)||is_string($item))&&isset($byId[$item])&&!isset($items[$item]),'Позиция заказа недоступна.');
-        $items[$item]=['item_id'=>$byId[$item]['id'],'name'=>$byId[$item]['name'],
-            'quantity'=>countValue($line['quantity']??null,(int)$byId[$item]['quantity'])];
+        requireValue((is_int($item)||is_string($item))&&isset($byId[$item])&&!isset($items[$item]),
+            'Для переделки выберите доставленные позиции без повторов.');
+        $original=$byId[$item];
+        $items[$item]=['item_id'=>$original['id'],'name'=>$original['name'],'teeth'=>$original['teeth'],
+            'quantity'=>countValue($line['quantity']??null,(int)$original['quantity']),
+            'delivery_request_id'=>$original['delivery_request_id']];
     }
     $claim=query($db,'INSERT INTO warranty_claims(lab_id,original_order_id,reported_by,reason,items) VALUES (?,?,?,?,?) RETURNING id',
         [...$scope,$user['id'],text($data,'reason','Причина рекламации',1200,true),json_encode(array_values($items),JSON_THROW_ON_ERROR)])->fetchColumn();

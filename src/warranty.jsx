@@ -27,11 +27,12 @@ export function WarrantyPanel({ order,owner,csrf }) {
   const result=useQuery('warranty-claims',{order:order.id})
   const mutation=useMutation(csrf)
   const [report,setReport]=useState(false)
+  const eligible=order.items.filter(item=>order.warranty_item_ids.includes(String(item.id)))
   return <section className="space-y-4 p-5"><Result state={result}>{claims=>{
     const active=claims.some(claim=>claim.state==='reported'||claim.child_status&&!['canceled','delivered','closed'].includes(claim.child_status))
     return <>
-      {!active&&!report&&['delivered','closed'].includes(order.status)&&<Button onClick={()=>setReport(true)}>Подать рекламацию</Button>}
-      {report&&<ReportForm order={order} mutation={mutation} onCancel={()=>setReport(false)} onSave={()=>{
+      {!active&&!report&&eligible.length>0&&<Button onClick={()=>setReport(true)}>Подать рекламацию</Button>}
+      {report&&<ReportForm orderId={order.id} eligible={eligible} mutation={mutation} onCancel={()=>setReport(false)} onSave={()=>{
         setReport(false);result.refresh()
       }} />}
       {!claims.length&&!report&&<Empty title="Рекламаций по заказу пока нет" />}
@@ -40,7 +41,8 @@ export function WarrantyPanel({ order,owner,csrf }) {
           <p className="text-sm text-muted-foreground">{claim.reporter} · {date(claim.created_at,true)}</p></CardHeader>
         <CardContent className="space-y-4">
           <p className="whitespace-pre-line text-sm">{claim.reason}</p>
-          <ul className="space-y-1 text-sm">{claim.items.map(item=><li key={item.item_id}>{item.name} · {item.quantity}</li>)}</ul>
+          <ul className="space-y-1 text-sm">{claim.items.map(item=><li key={item.item_id}>{item.name}
+            {item.teeth&&' · '+item.teeth} · {item.quantity}</li>)}</ul>
           {claim.photos.length>0&&<div className="flex flex-wrap gap-3">
             {claim.photos.map((id,index)=>{
               const href='/api.php?action=warranty-photo&id='+id
@@ -63,18 +65,18 @@ export function WarrantyPanel({ order,owner,csrf }) {
   }}</Result></section>
 }
 
-function ReportForm({ order,mutation,onCancel,onSave }) {
+function ReportForm({ orderId,eligible,mutation,onCancel,onSave }) {
   const [selected,setSelected]=useState({})
   return <form className="max-w-2xl space-y-4" onSubmit={event=>{
     event.preventDefault()
     const values=fields(event.currentTarget)
-    const items=order.items.filter(item=>selected[item.id]).map(item=>({item_id:item.id,quantity:values['quantity-'+item.id]}))
-    mutation.send('warranty-report',{order:order.id,reason:values.reason,items},onSave)
+    const items=eligible.filter(item=>selected[item.id]).map(item=>({item_id:item.id,quantity:values['quantity-'+item.id]}))
+    mutation.send('warranty-report',{order:orderId,reason:values.reason,items},onSave)
   }}>
-    <div className="space-y-2">{order.items.map(item=><div key={item.id} className="flex flex-wrap items-end gap-3">
+    <div className="space-y-2">{eligible.map(item=><div key={item.id} className="flex flex-wrap items-end gap-3">
       <Label className="min-w-52">
         <Checkbox checked={Boolean(selected[item.id])} onCheckedChange={value=>setSelected(rows=>({...rows,[item.id]:value===true}))} />
-        {item.name} · {item.quantity} {item.unit}
+        {item.name}{item.teeth&&' · '+item.teeth} · {item.quantity} {item.unit}
       </Label>
       {selected[item.id]&&<Field label="Количество для переделки" name={'quantity-'+item.id} type="number" min={1}
         max={item.quantity} defaultValue={item.quantity} required />}

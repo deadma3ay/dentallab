@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 function orderPositionDelivery(PDO $db,array $order): array {
-    return query($db,'SELECT i.id::text AS id,i.name,i.quantity,i.unit,i.teeth,i.quality_checked_at,r.status AS delivery_status
+    return query($db,'SELECT i.id::text AS id,i.name,i.quantity,i.unit,i.teeth,i.quality_checked_at,
+        r.id AS delivery_request_id,r.status AS delivery_status
         FROM order_items i LEFT JOIN delivery_items d ON d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
             AND d.released_at IS NULL
         LEFT JOIN logistics_requests r ON r.lab_id=d.lab_id AND r.id=d.request_id

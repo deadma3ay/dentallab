@@ -142,6 +142,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
         }
         if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
+        $positions=$order['items'];
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
@@ -169,6 +170,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             }
             unset($item);
         }
+        if ($user['role']!=='administrator') $order['warranty_item_ids']=array_map('strval',
+            array_column(warrantyEligibleLines($order,$positions),'id'));
         if ($user['role']==='owner') {
             $order['operation_time_history']=readOperationTimeCorrections($db,$scope);
             $order['material_change_history']=readProductionMaterialChanges($db,$scope);
