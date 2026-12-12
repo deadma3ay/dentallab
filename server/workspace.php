@@ -418,6 +418,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);
     $lab = $user['lab_id'];

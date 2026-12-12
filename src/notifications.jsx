@@ -20,6 +20,7 @@ const descriptions={
   invoice_correction:'Выпущена корректировка начисления',
   payment:'Оплата зарегистрирована',payment_transfer:'Переплата перенесена на счёт',warranty:'Получена рекламация',
   cad_uploaded:'Загружена новая версия исходника',cad_approved:'Исходник согласован',cad_rejected:'Исходник отклонён',
+  support_reply:'Поддержка ответила на обращение',support_status:'Статус обращения изменён',
 }
 
 function target(row) {
@@ -35,6 +36,7 @@ function target(row) {
   if (row.target==='route') return '#/logistics?date='+row.route_date
   if (row.target==='document') return '#/documents/'+ref
   if (row.target==='clinic_chat') return '#/messages/clinic?clinic='+ref
+  if (row.target==='support') return '#/support/'+ref
   return '#/notifications'
 }
 

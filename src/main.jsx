@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Boxes, Building2, ChevronDown, ClipboardList, FileText, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
+import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
 import './index.css'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -20,6 +20,7 @@ import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
 import { Reconciliation } from './reconciliation'
 import { Profitability } from './profitability'
+import { Support } from './support'
 import { Staff } from './staff'
 import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, clearCourierStorage } from './courier'
@@ -48,6 +49,8 @@ const navigation = [
   ['finance','Финансы',Wallet,true],
   ['staff','Сотрудники',Wrench,true],
   ['settings','Настройки',Settings2,true],
+  ['support','Поддержка',Headset],
+  ['support-desk','Очередь поддержки',Headset,true],
 ]
 
 function locationState() {
@@ -105,13 +108,13 @@ function Navigation({ user, route, onLogout }) {
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
-      {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':
+      {navigation.filter(([key,,,restricted])=>key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
           user.role==='administrator'?['','orders','clinics','messages','documents','logistics'].includes(key):
-          (!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+          (!restricted||user.role==='owner'))).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
-          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'?'Мой маршрут':label}</span></a>
+          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
       </SidebarMenuItem>)}
     </SidebarMenu></SidebarContent>
@@ -148,11 +151,16 @@ function Workspace({ session, route, refresh }) {
     const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
     return ()=>clearInterval(timer)
   },[])
-  const crumbs = section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
+  const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
+  const crumbs = supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
+    section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
+  } else if (supportSection) {
+    page=<Support key={section+'/'+(id??'')} id={id} desk={section==='support-desk'} params={params}
+      csrf={csrf} refreshCount={summary.refresh} />
   } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
       <ProductionQueue technician csrf={csrf} />

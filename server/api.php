@@ -32,6 +32,7 @@ require __DIR__ . '/reconciliation.php';
 require __DIR__ . '/invoice-corrections.php';
 require __DIR__ . '/payment-transfers.php';
 require __DIR__ . '/staff.php';
+require __DIR__ . '/support.php';
 dentalHttps();
 
 header('Content-Type: application/json; charset=utf-8');
@@ -52,7 +53,7 @@ try {
     } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
         $limit=match($action) {
-            'message','clinic-chat-send'=>3020000,
+            'message','clinic-chat-send','support-create','support-reply'=>3020000,
             'warranty-photo-add'=>1010000,
             'supplier-invoice','supplier-invoice-attachment'=>SUPPLIER_INVOICE_REQUEST_BYTES,
             default=>65536,
@@ -98,22 +99,26 @@ try {
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
-        officeRoute($user,$method,$action);
-        if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
-            'Раздел недоступен технику.',403);
-        if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
-        if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
-            'reconciliation','reconciliation-pdf','correction-pdf','payment-transfer-targets','notifications'],true),
-            'Бухгалтеру доступны счета, оплаты и сверка.',403);
-        if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
-        if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
-        if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
-        if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
-        if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
-        if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
-        if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
-        if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
-        $result = readWorkspace($db,$user,$action,$_GET);
+        if (in_array($action,SUPPORT_READ_ACTIONS,true)) {
+            $result=readSupport($db,$user,$action,$_GET);
+        } else {
+            officeRoute($user,$method,$action);
+            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
+                'Раздел недоступен технику.',403);
+            if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
+            if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
+                'reconciliation','reconciliation-pdf','correction-pdf','payment-transfer-targets','notifications'],true),
+                'Бухгалтеру доступны счета, оплаты и сверка.',403);
+            if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
+            if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
+            if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
+            if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
+            if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
+            if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
+            if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
+            if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
+            $result = readWorkspace($db,$user,$action,$_GET);
+        }
     } else {
         requireValue(hash_equals($_SESSION['csrf'],$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''),'Обновите страницу и повторите действие.',403);
         if ($action === 'logout') {
@@ -126,13 +131,15 @@ try {
         } else {
             $user = account($db);
             session_write_close();
-            officeRoute($user,$method,$action);
-            $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
-            if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish'],true),
-                'Действие недоступно технику.',403);
-            if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
-            if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer'],true),
-                'Действие недоступно бухгалтеру.',403);
+            if (!in_array($action,SUPPORT_WRITE_ACTIONS,true)) {
+                officeRoute($user,$method,$action);
+                $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
+                if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish'],true),
+                    'Действие недоступно технику.',403);
+                if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
+                if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer'],true),
+                    'Действие недоступно бухгалтеру.',403);
+            }
             $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
         }
     }

@@ -91,7 +91,8 @@ function optionalDigits(array $data,string $key,string $label,array $lengths): s
 function account(PDO $db): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
-    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name
+    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name,
+        EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
         FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.disabled_at IS NULL AND u.auth_revision=?',
         [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);

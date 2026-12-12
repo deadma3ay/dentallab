@@ -65,6 +65,8 @@ function readNotifications(PDO $db,array $user,array $params): array {
                 WHEN 'route' THEN to_char(route_date,'DD.MM.YYYY')
                 WHEN 'logistics' THEN (SELECT to_char(r.visit_date,'DD.MM.YYYY') FROM logistics_requests r WHERE r.lab_id=notifications.lab_id AND r.id=reference_id)
                 WHEN 'clinic_chat' THEN (SELECT c.name FROM clinics c WHERE c.lab_id=notifications.lab_id AND c.id=reference_id)
+                WHEN 'support' THEN (SELECT t.subject FROM support_tickets t WHERE t.lab_id=notifications.lab_id
+                    AND t.requester_id=notifications.user_id AND t.id=reference_id)
             END AS reference_label FROM notifications $where ORDER BY deliver_at DESC,id DESC LIMIT 25 OFFSET $offset",$scope)->fetchAll()];
 }
 

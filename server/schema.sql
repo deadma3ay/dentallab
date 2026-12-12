@@ -779,6 +779,45 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(lab_id,user_id,deliver_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(lab_id,user_id,deliver_at) WHERE read_at IS NULL;
+CREATE TABLE IF NOT EXISTS support_operators (
+    user_id uuid PRIMARY KEY REFERENCES users(id),
+    granted_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    requester_id uuid NOT NULL REFERENCES users(id),
+    subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 160),
+    state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','closed')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS support_tickets_requester ON support_tickets(lab_id,requester_id,updated_at DESC,id);
+CREATE INDEX IF NOT EXISTS support_tickets_queue ON support_tickets(state,updated_at DESC,id);
+CREATE TABLE IF NOT EXISTS support_messages (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ticket_id uuid NOT NULL REFERENCES support_tickets(id),
+    author_id uuid NOT NULL REFERENCES users(id),
+    side text NOT NULL CHECK (side IN ('requester','operator')),
+    body text NOT NULL CHECK (length(body)<=3000),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS support_messages_ticket ON support_messages(ticket_id,id DESC);
+CREATE TABLE IF NOT EXISTS support_photos (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    message_id bigint NOT NULL REFERENCES support_messages(id),
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
+    jpeg_base64 text NOT NULL CHECK (length(jpeg_base64)<=1000000),
+    UNIQUE (message_id,position)
+);
+CREATE TABLE IF NOT EXISTS support_audit (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    operator_id uuid NOT NULL REFERENCES users(id),
+    ticket_id uuid REFERENCES support_tickets(id),
+    action text NOT NULL CHECK (action IN ('grant','revoke','queue','read','photo','reply','close','reopen')),
+    occurred_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE UNIQUE INDEX IF NOT EXISTS orders_clinic_scope ON orders(lab_id,clinic_id,id);
 CREATE TABLE IF NOT EXISTS clinic_messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

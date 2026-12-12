@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { resizedPhoto } from './photo'
 import { Field, Problem } from './ui'
 
-export function ChatComposer({ send,pending,error,allowOrderLink=false,className }) {
+export function ChatComposer({ send,pending,error,allowOrderLink=false,includeSubject=false,className }) {
   const bodyId=useId()
   const [images,setImages]=useState(0)
   const [preparing,setPreparing]=useState(false)
@@ -25,7 +25,8 @@ export function ChatComposer({ send,pending,error,allowOrderLink=false,className
     try {
       const photos=[]
       for (const file of files) photos.push(await resizedPhoto(file))
-      const result=await send({body:data.get('body'),photos,...(allowOrderLink&&{order_number:data.get('order_number')})})
+      const result=await send({body:data.get('body'),photos,...(allowOrderLink&&{order_number:data.get('order_number')}),
+        ...(includeSubject&&{subject:data.get('subject')})})
       if (result) {
         form.reset()
         setImages(0)
@@ -35,6 +36,7 @@ export function ChatComposer({ send,pending,error,allowOrderLink=false,className
     } finally { setPreparing(false) }
   }
   return <form className={'space-y-3 '+(className??'')} onSubmit={submit}>
+    {includeSubject&&<Field name="subject" label="Тема обращения" maxLength={160} required />}
     <Label htmlFor={bodyId}>Сообщение</Label>
     <Textarea id={bodyId} name="body" maxLength={3000} required={images===0} />
     <div className="flex flex-wrap items-end gap-3">
@@ -47,11 +49,11 @@ export function ChatComposer({ send,pending,error,allowOrderLink=false,className
   </form>
 }
 
-export function ChatPhotos({ ids }) {
+export function ChatPhotos({ ids, action='chat-photo', desk=false }) {
   if (!ids?.length) return null
   return <ul className="mt-2 flex flex-wrap gap-2" aria-label="Фото сообщения">
     {ids.map((id,index)=>{
-      const url='/api.php?action=chat-photo&id='+encodeURIComponent(id)
+      const url='/api.php?'+new URLSearchParams({action,id,...(desk&&{desk:'1'})})
       const label='Фото '+(index+1)
       return <li key={id}><a href={url} target="_blank" rel="noopener noreferrer" aria-label={'Открыть '+label.toLowerCase()}>
         <img src={url} alt={label} loading="lazy" className="max-h-40 max-w-48 rounded border object-contain" />
