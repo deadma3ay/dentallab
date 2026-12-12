@@ -17,6 +17,8 @@ import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-off
 import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
 import { NotificationLink, Notifications } from './notifications'
+import { CadWarning } from './cad-health'
+import { CadTransferProvider, TransferNotice } from './cad-transfer'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields, managesClinics } from './ui'
 
@@ -193,7 +195,7 @@ function Workspace({ session, route, refresh }) {
   const courier=user.role==='courier'
   const accountant=user.role==='accountant'
   const supply=['storekeeper','purchaser'].includes(user.role)
-  const summary=useQuery('notifications',{summary:'1'})
+  const summary=useQuery('notifications',owner?{summary:'1',cad:'1'}:{summary:'1'})
   useEffect(()=>{
     const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
     return ()=>clearInterval(timer)
@@ -252,7 +254,7 @@ function Workspace({ session, route, refresh }) {
     page=user.journal&&id==='import'?<TrialImport csrf={csrf} />:
       user.journal&&id==='calendar'?<ProductionCalendar csrf={csrf} />:
       user.journal&&id==='observations'?<PilotObservations csrf={csrf} />:
-      <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} />
+      <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} scanner={summary.data?.cad} />
   } else if (section==='subscription' && owner) {
     page=<Subscription csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {
@@ -295,7 +297,7 @@ function Workspace({ session, route, refresh }) {
       await refresh()
     })
   }
-  return <SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
+  return <CadTransferProvider key={csrf} csrf={csrf}><SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
     <Navigation user={user} route={route} workspaces={session.workspaces} staffWorkspaces={session.staff_workspaces}
       onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
@@ -305,11 +307,13 @@ function Workspace({ session, route, refresh }) {
         <NotificationLink unread={summary.data?.unread??0} /></header>
       <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
+        <TransferNotice route={route} />
+        {owner&&section!=='settings'&&<CadWarning health={summary.data?.cad} />}
         {section!=='subscription'&&<SubscriptionNotice state={session.subscription_state} owner={owner} />}
         <Suspense fallback={<Loading />}>{page}</Suspense>
       </div>
     </SidebarInset>
-  </SidebarProvider>
+  </SidebarProvider></CadTransferProvider>
 }
 
 function App() {

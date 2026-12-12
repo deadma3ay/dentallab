@@ -12,6 +12,7 @@ import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
 import { CancelInvoice, CancelledInvoice } from './invoice-cancellation'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { InvoiceAdvances } from './clinic-advances'
+import { CadHealth } from './cad-health'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
@@ -113,7 +114,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
   </>
 }
 
-export function Settings({ csrf, refreshSession, journal }) {
+export function Settings({ csrf, refreshSession, journal, scanner }) {
   const result = useQuery('settings')
   const mutation = useMutation(csrf)
   const [saved, setSaved] = useState(false)
@@ -121,6 +122,7 @@ export function Settings({ csrf, refreshSession, journal }) {
     <Heading title="Настройки">
       {journal&&<Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>}
     </Heading>
+    <CadHealth health={scanner} />
     <Result state={result}>{lab=><><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Реквизиты лаборатории</CardTitle></CardHeader>
       <CardContent>

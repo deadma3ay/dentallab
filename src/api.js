@@ -6,6 +6,33 @@ export function setActiveWorkspace(id) {
   activeWorkspace = id
 }
 
+export function transferMesh(data,csrf,signal,progress) {
+  return new Promise((resolve,reject)=>{
+    const request=new XMLHttpRequest()
+    request.open('POST','/api.php?action=cad-upload')
+    request.timeout=180000
+    request.responseType='json'
+    request.setRequestHeader('X-CSRF-Token',csrf)
+    request.setRequestHeader('X-Request-Id',crypto.randomUUID())
+    if (activeWorkspace) request.setRequestHeader('X-Dental-Workspace',activeWorkspace)
+    request.upload.onprogress=e=>{
+      if (e.lengthComputable&&e.total) progress(Math.min(99,Math.floor(100*e.loaded/e.total)))
+    }
+    request.upload.onload=()=>progress(100)
+    request.onload=()=>{
+      const {status,response}=request
+      if (status===200&&response?.id) return resolve(response)
+      if ([401,403,409].includes(status)) window.dispatchEvent(new Event('dental:check-access'))
+      const fallback=status===413?'Максимальный размер файла — 20 МБ.':'Сервер не подтвердил загрузку.'
+      reject(Object.assign(new Error(response?.error??fallback),{status:status===200?0:status}))
+    }
+    request.ontimeout=request.onerror=()=>reject(new Error('Связь прервалась. При повторе одинаковый файл не создаст новую версию.'))
+    request.onabort=()=>reject(new Error('Загрузка прервана.'))
+    signal.addEventListener('abort',()=>request.abort(),{once:true})
+    request.send(data)
+  })
+}
+
 export async function api(action = 'session', params = {}, options = {}) {
   const { data, csrf, requestId, signal } = options
   const query = new URLSearchParams({ action, ...params })

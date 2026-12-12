@@ -119,21 +119,7 @@ function cadPrivatePath(): string {
     return __DIR__.'/private/cad';
 }
 
-function cadScannerConfig(): ?array {
-    $path=__DIR__.'/private/cad-scanner.ini';
-    if (!is_file($path)||!function_exists('proc_open')||!is_executable('/usr/bin/timeout')) return null;
-    $settings=parse_ini_file($path);
-    if (!is_array($settings)||!is_executable($settings['binary']??'')||!is_dir($settings['certs']??'')
-        ||!is_dir($settings['library_path']??'')||!is_dir($settings['database']??'')) return null;
-    $database=rtrim($settings['database'],'/');
-    foreach(['main','daily'] as $name) {
-        $cvd=$database.'/'.$name.'.cvd';
-        $cld=$database.'/'.$name.'.cld';
-        $signature=is_file($cld)?$cld:$cvd;
-        if (!is_file($signature)||($name==='daily'&&filemtime($signature)<time()-14*86400)) return null;
-    }
-    return $settings;
-}
+require_once __DIR__.'/cad-health.php';
 
 function scanCadMesh(string $path,array $settings): void {
     $root=cadPrivatePath();
@@ -211,10 +197,11 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
     if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) return $existing;
     $settings=cadScannerConfig();
-    requireValue($settings!==null,'Загрузка недоступна до подключения антивирусной проверки.',503);
+    requireValue($settings!==null,'Проверка файлов временно недоступна. Сообщите владельцу лаборатории.',503);
     cadCheckCapacity($db,$lab,$order['id'],$size);
     validateMesh($path,$format,$size);
     scanCadMesh($path,$settings);
+    requireValue(cadScannerConfig()!==null,'Срок действия базы истёк. Повторите загрузку после обновления.',503);
     $stored=null;
     $db->beginTransaction();
     try {

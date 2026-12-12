@@ -44,8 +44,14 @@ export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
-  const availableTabs=['chat','work','files','docs','logistics','history',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
-  const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
+  const availableTabs=['chat','work','files','docs','logistics','history',...(user.role==='owner'?['stock','costs']:[]),...(canViewWarranty?['warranty']:[])]
+  const tab=availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main'
+  function setTab(value) {
+    const next=new URLSearchParams(params)
+    if (value==='main') next.delete('tab')
+    else next.set('tab',value)
+    window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
+  }
   const [showCancel, setShowCancel] = useState(false)
   const [showPause, setShowPause] = useState(false)
   const [timeEdit, setTimeEdit] = useState(null)

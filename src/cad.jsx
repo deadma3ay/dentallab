@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { api, useMutation, useQuery } from './api'
+import { useMutation, useQuery } from './api'
+import { TransferStatus, useCadTransfer } from './cad-transfer'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
@@ -18,24 +19,26 @@ const ScanView=lazy(()=>import('./scan-view').then(module=>({default:module.Scan
 
 export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   const result=useQuery('cad-files',{order:orderId})
-  const [uploading,setUploading]=useState(false)
+  const {jobs,send}=useCadTransfer()
+  const job=jobs[orderId]
+  const uploading=!!job?.pending
   const [selected,setSelected]=useState(null)
-  const [error,setError]=useState('')
-  async function upload(event) {
+  const latest=useRef(job?.id)
+  useEffect(()=>{
+    if (latest.current===job?.id) return
+    latest.current=job?.id
+    if (job?.id) { result.refresh();onChange?.() }
+  },[job?.id])
+  function upload(event) {
     event.preventDefault()
-    const form=event.currentTarget
-    const data=new FormData(form)
+    const data=new FormData(event.currentTarget)
     if (data.get('series')==='new') data.delete('series')
     data.set('order',orderId)
-    setUploading(true);setError('')
-    try {
-      await api('cad-upload',{},{data,csrf})
-      form.reset();result.refresh();onChange?.()
-    } catch (failure) { setError(failure.message) }
-    finally { setUploading(false) }
+    send(orderId,data,result.data.files.map(row=>row.version_id))
   }
   return <section className="space-y-4 p-5">
     {staff&&<Heading title="Исходники задания" back="#/production" />}
+    <TransferStatus order={orderId} />
     <Result state={result}>{data=>{
       const bySeries=new Map()
       for (const row of data.files) {
@@ -53,13 +56,12 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
         </Dialog>}
         {data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
           <div className="form-grid">
-            {current.length>0&&<Choice label="Исходник" name="series" defaultValue="new"
+            {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
               options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
-            <Field label="Файл STL, PLY или OBJ до 20 МБ" name="mesh" type="file" accept=".stl,.ply,.obj" required />
+            <Field label="Файл STL, PLY или OBJ до 20 МБ" name="mesh" type="file" disabled={uploading} accept=".stl,.ply,.obj" required />
           </div>
-          <Problem>{error}</Problem>
-          <Button type="submit" disabled={uploading}><Upload />{uploading?'Проверяем файл…':'Загрузить исходник'}</Button>
-        </form>:data.editable&&<p className="text-sm text-muted-foreground">Загрузка откроется после обновления антивирусных баз.</p>}
+          <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':'Загрузить исходник'}</Button>
+        </form>:data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. Сообщите владельцу лаборатории.</p>}
         {!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
         {groups.map(rows=>{
           const previous=rows[0].decision==='rejected'?rows.find(row=>row.decision==='approved'):null
@@ -97,15 +99,17 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
 
 function ReviewCad({ row,started,positions,csrf,onChange }) {
   const mutation=useMutation(csrf)
+  const {notes}=useCadTransfer()
   const [confirmed,setConfirmed]=useState(false)
   const [selected,setSelected]=useState([])
   return <form className="space-y-3" onSubmit={event=>{
     event.preventDefault()
     const decision=event.nativeEvent.submitter?.value??'approved'
     mutation.send('cad-decision',{id:row.version_id,decision,existing_work_confirmed:confirmed,
-      item_ids:selected,...fields(event.currentTarget)},onChange)
+      item_ids:selected,...fields(event.currentTarget)},()=>{notes.delete(row.version_id);onChange()})
   }}>
-    <Field label="Комментарий к решению" name="note" maxLength={600} />
+    <Field label="Комментарий к решению" name="note" maxLength={600} defaultValue={notes.get(row.version_id)??''}
+      onChange={event=>notes.set(row.version_id,event.target.value)} />
     {positions&&<fieldset className="space-y-2 rounded-lg border p-3">
       <legend className="px-1 text-sm font-medium">Позиции, которых касается новая версия</legend>
       {positions.map(item=><Label key={item.id} className="gap-2">

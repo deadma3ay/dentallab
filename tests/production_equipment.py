@@ -32,12 +32,13 @@ def prepare(f):
     return owner,a,b
 
 
-def exercise(f):
+def exercise(f, first_kind=None):
     owner,a,b=prepare(f)
-    def assigned():
-        return a.request("production-queue",tag=f["order_tag"])[0]
-    def by_tag():
-        return b.request("production-queue",tag=f["other_tag"])[0]
+    # Keep each query bound to its original account when the race winner changes.
+    def assigned(actor=a):
+        return actor.request("production-queue",tag=f["order_tag"])[0]
+    def by_tag(actor=b):
+        return actor.request("production-queue",tag=f["other_tag"])[0]
     x,y=assigned(),by_tag()
     assert x["equipment"]["name"]=="Фрезер 1" and y["equipment"]["name"]=="фрезер 1"
     assert not x["equipment"]["busy"] and not y["equipment"]["busy"]
@@ -58,8 +59,16 @@ def exercise(f):
             return False
         assert result==start(actor,t,key)
         return True
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        won=list(pool.map(race,[(a,x),(b,y)]))
+    if first_kind is None:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            won=list(pool.map(race,[(a,x),(b,y)]))
+    elif first_kind=="scan":
+        won=list(reversed([race((b,y)),race((a,x))]))
+        assert won==[False,True]
+    else:
+        assert first_kind=="assigned"
+        won=[race((a,x)),race((b,y))]
+        assert won==[True,False]
     assert sum(won)==1
     if not won[0]:
         a,b=b,a

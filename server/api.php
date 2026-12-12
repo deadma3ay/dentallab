@@ -221,6 +221,12 @@ try {
             };
         }
     }
+    if ($method==='GET'&&$action==='notifications'&&($_GET['summary']??null)==='1') {
+        try { cadScheduleCheck(); }
+        catch (Throwable $failure) { error_log('Dental CAD updater could not start'); }
+        if ($user['role']==='owner'&&($_GET['cad']??null)==='1')
+            $result['cad']=cadStatus();
+    }
     $encoded=json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     header('Server-Timing: app;dur='.number_format((hrtime(true)-$startedAt)/1000000,2,'.',''));
     echo $encoded;
