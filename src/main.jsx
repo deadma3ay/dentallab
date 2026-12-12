@@ -164,7 +164,7 @@ function Workspace({ session, route, refresh }) {
       csrf={csrf} refreshCount={summary.refresh} />
   } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
-      <ProductionQueue technician csrf={csrf} />
+      <ProductionQueue technician csrf={csrf} orderId={section==='production'?params.get('order'):null} />
   } else if (courier) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
   } else if (accountant) {
@@ -181,7 +181,7 @@ function Workspace({ session, route, refresh }) {
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
-    page=<ProductionQueue csrf={csrf} />
+    page=<ProductionQueue csrf={csrf} orderId={params.get('order')} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {
@@ -232,7 +232,7 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
         <NotificationLink unread={summary.data?.unread??0} /></header>
-      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')}>
+      <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         {page}
       </div>

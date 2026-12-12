@@ -59,6 +59,7 @@ function readNotifications(PDO $db,array $user,array $params): array {
         'rows'=>query($db,"SELECT id,type,target,reference_id,route_date,read_at,deliver_at,
             CASE target
                 WHEN 'order' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
+                WHEN 'production' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
                 WHEN 'document' THEN (SELECT 'Документ № '||d.number FROM documents d WHERE d.lab_id=notifications.lab_id AND d.id=reference_id)
                 WHEN 'material' THEN (SELECT m.name FROM materials m WHERE m.lab_id=notifications.lab_id AND m.id=reference_id)
                 WHEN 'purchase' THEN (SELECT 'Закупка № '||b.number FROM purchase_batches b WHERE b.lab_id=notifications.lab_id AND b.id=reference_id)

@@ -701,6 +701,8 @@ def main():
     technician.request("production-start", dict(order_id=planned,id=milling["id"]), expect=404)
     technician.request("production-start", dict(order_id=planned,id=design["id"]))
     technician.request("production-finish", dict(order_id=planned,id=design["id"]))
+    assert not technician.request("production-queue",order=planned)
+    owner.request("production-assign",dict(order_id=planned,id=milling["id"],technician_id=technician_id))
     owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
     owner.request("production-quality", dict(order_id=planned,item_id=plan["items"][0]["id"],checked=True), expect=409)
     owner.request("supplier-material", dict(supplier_id=supplier, material_id=planned_stock,
@@ -717,9 +719,20 @@ def main():
     owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
     owner.request("stock-receipt", dict(material=planned_stock,quantity="1.75",note="Проверочный приход",
                   lot="Поздняя",expires_on="2090-02-01",unit_cost="120"))
+    assert not has_notification(technician,"task_material_reserved",planned)
     owner.request("production-start", dict(order_id=planned,id=milling["id"]), expect=409)
-    owner.request("stock-receipt", dict(material=planned_stock,quantity="0.75",note="Проверочный приход",
-                  lot="Ближайшая",expires_on="2090-01-01",unit_cost="80"))
+    final_arrival=dict(material=planned_stock,quantity="0.75",note="Проверочный приход",
+                       lot="Ближайшая",expires_on="2090-01-01",unit_cost="80")
+    arrival_key=str(uuid.uuid4())
+    owner.request("stock-receipt",final_arrival,key=arrival_key)
+    owner.request("stock-receipt",final_arrival,key=arrival_key)
+    notices=[row for row in technician.request("notifications")["rows"]
+             if row["type"]=="task_material_reserved" and row["reference_id"]==planned]
+    assert len(notices)==1 and notices[0]["target"]=="production" and notices[0]["reference_label"]==f"Заказ № {plan['number']}"
+    assert not has_notification(clinic_user,"task_material_reserved",planned)
+    assert not technician.request("production-queue",order=legacy)
+    queue=technician.request("production-queue",order=planned)
+    assert len(queue)==1 and queue[0]["id"]==milling["id"] and int(queue[0]["reserved_quantity"])==2500
     assert owner.request("purchase-batch", id=shortage_batch)["waiting_orders"] == []
     owner.request("production-start", dict(order_id=planned,id=milling["id"]))
     finish=dict(order_id=planned,id=milling["id"],minutes=8,quantity="2.25")

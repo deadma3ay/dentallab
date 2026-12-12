@@ -81,7 +81,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
                 notify($db,$scope[0],'task','task:'.$task,'production',$order['id'],'account',$step['technician_id']);
         }
     }
-    foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material);
+    foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material,false);
 }
 
 function unplannedProductionOrders(PDO $db,array $user): array {
@@ -104,11 +104,11 @@ function unplannedProductionOrders(PDO $db,array $user): array {
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
-function allocateProductionMaterial(PDO $db,array $user,string $material): array {
+function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true): array {
     $lab=$user['lab_id'];
     $row=stockMaterial($db,$lab,$material);
     $available=max(0,usableStock($row)-(int)$row['reserved']);
-    $tasks=query($db,"SELECT t.id,t.order_id,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
+    $tasks=query($db,"SELECT t.id,t.order_id,t.technician_id,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','modeling','production','quality')
@@ -122,16 +122,20 @@ function allocateProductionMaterial(PDO $db,array $user,string $material): array
         $order=$task['order_id'];
         $allocated[$order]??=['id'=>$order,'number'=>(int)$task['number'],'quantity'=>0];
         $allocated[$order]['quantity']+=$amount;
+        if ($notifyTechnicians&&$task['technician_id']&&$amount===(int)$task['missing'])
+            notify($db,$lab,'task_material_reserved','task-material-reserved:'.$task['id'],'production',
+                $order,'account',$task['technician_id']);
         $available-=$amount;
     }
     refreshPurchaseDraft($db,$lab,$material);
     return array_values($allocated);
 }
 
-function productionTasks(PDO $db,array $user,?string $order=null): array {
+function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false): array {
     requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
-    $where=$order ? 'AND o.id=?' : "AND o.status IN ('accepted','modeling','production','quality')";
+    $where=$order?'AND o.id=?':'';
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
+    if ($queueOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality') AND t.finished_at IS NULL";
     if ($user['role']==='technician') {
         $where.=' AND t.technician_id=?';
         $scope[]=$user['id'];

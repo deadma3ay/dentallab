@@ -30,7 +30,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='production-queue') {
-        $tasks=productionTasks($db,$user);
+        $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true);
         if ($user['role']==='technician') {
             foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included'],
                 $task['labor_cost_hour'],$task['equipment_cost_hour'],$task['material_cost_unit']);

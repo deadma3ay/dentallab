@@ -11,7 +11,8 @@ const descriptions={
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',
   message:'Новое сообщение в заказе',clinic_message:'Новое сообщение в чате клиники',due:'Срок заказа приближается',overdue:'Заказ просрочен',
-  task:'Назначено производственное задание',stock:'Материал ниже минимального остатка',
+  task:'Назначено производственное задание',task_material_reserved:'Материал для задания зарезервирован',
+  stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',
   purchase_short_closed:'Недопоставка согласована и закрыта',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
@@ -31,7 +32,7 @@ function target(row) {
     const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':''
     return '#/orders/'+ref+(tab?'?tab='+tab:'')
   }
-  if (row.target==='production') return '#/production'
+  if (row.target==='production') return '#/production?order='+ref
   if (row.target==='material') return '#/stock/'+ref
   if (row.target==='purchase') return '#/purchases/'+ref
   if (row.target==='logistics') return '#/logistics/'+ref

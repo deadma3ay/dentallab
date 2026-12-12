@@ -12,16 +12,20 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 const qty = amount => String(Number(amount)/1000)
 const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
 
-function taskState(task) {
-  if (task.finished_at) return 'Завершено'
-  if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
+function taskBlocker(task) {
   if (task.order_paused) return 'Заказ на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
   if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
   if (!task.assignee) return 'Нужен исполнитель'
-  return task.started_at?'В работе':'Можно начать'
+  return ''
+}
+
+function taskState(task) {
+  if (task.finished_at) return 'Завершено'
+  if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
+  return taskBlocker(task)||(task.started_at?'В работе':'Можно начать')
 }
 
 export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
@@ -96,23 +100,31 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, csrf }) {
-  const result=useQuery('production-queue')
+export function ProductionQueue({ technician=false, csrf, orderId }) {
+  const result=useQuery('production-queue',orderId?{order:orderId}:{})
   const mutation=useMutation(csrf)
   const [assignee,setAssignee]=useState('')
+  const [state,setState]=useState('all')
   function run(action,task,data={}) {
     mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
+    {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
     <Button variant="outline" aria-label="Обновить задания" onClick={result.refresh}><RefreshCw /></Button>
   </Heading>
     <Problem>{mutation.error}</Problem>
     <Result state={result}>{tasks=>{
       const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
-      const visible=tasks.filter(task=>assignee==='all'||!assignee||task.assignee===assignee)
+      const visible=tasks.filter(task=>(assignee==='all'||!assignee||task.assignee===assignee)&&
+        (state==='all'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
-        {!technician&&<div className="max-w-xs p-4"><Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
-          onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} /></div>}
+        <div className="flex flex-wrap gap-3 p-4">
+          {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
+            onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
+          <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
+            ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
+          ]} />
+        </div>
         {visible.length?<Table aria-label="Производственные задания">
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
@@ -125,10 +137,10 @@ export function ProductionQueue({ technician=false, csrf }) {
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
               {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
           </TableRow>)}</TableBody>
-        </Table>:<Empty title="Заданий пока нет" />}
+        </Table>:<Empty title="Нет подходящих открытых заданий" />}
       </section>
     }}</Result>
-    {!technician&&<UnplannedOrders csrf={csrf} onPlanned={result.refresh} />}
+    {!technician&&!orderId&&<UnplannedOrders csrf={csrf} onPlanned={result.refresh} />}
   </>
 }
 
