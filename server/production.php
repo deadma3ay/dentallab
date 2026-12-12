@@ -1,9 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function saveProductionTemplate(PDO $db,array $user,array $data): array {
-    owner($user);
-    $steps=$data['steps']??null;
+function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
     requireValue(is_array($steps)&&array_is_list($steps)&&count($steps)<=12,'Добавьте до 12 операций.');
     $template=[];
     foreach($steps as $step) {
@@ -30,33 +28,45 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
             'equipment_cost_hour'=>optionalCost($step,'equipment_cost_hour'),
             'billing_unit'=>$unit,'billing_included'=>$included,'billing_rate'=>$included?0:money($step['billing_rate']??null)];
     }
+    return $template;
+}
+
+function saveProductionTemplate(PDO $db,array $user,array $data): array {
+    owner($user);
+    $template=normalizeProductionSteps($db,$user,$data['steps']??null);
     $item=query($db,'UPDATE catalog_items SET production_template=? WHERE lab_id=? AND id=? RETURNING id',
         [json_encode($template,JSON_THROW_ON_ERROR),$user['lab_id'],id($data['id']??null)])->fetchColumn();
     requireValue(is_string($item),'Позиция каталога не найдена.',404);
     return ['id'=>$item];
 }
 
-function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false): void {
+function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[]): void {
     $scope=[$user['lab_id'],$order['id']];
     $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template FROM order_items i
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
-        WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',$scope)->fetchAll();
+        WHERE i.lab_id=? AND i.order_id=?
+        AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
+        ORDER BY i.id',$scope)->fetchAll();
+    if ($itemId!==null) {
+        $lines=array_values(array_filter($lines,static fn(array $line): bool=>(string)$line['id']===$itemId));
+        requireValue($lines!==[],'Позиция уже запланирована или недоступна.',409);
+    }
     $stepsByLine=[];
     foreach($lines as $line) {
-        $steps=json_decode($line['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
+        $steps=$itemId===null?json_decode($line['production_template']??'[]',true,8,JSON_THROW_ON_ERROR):$manualSteps;
         if ($steps!==[]) $stepsByLine[$line['id']]=$steps;
     }
-    if ($lines===[]||count($lines)!==count($stepsByLine)) {
-        requireValue(!$required,'У каждой позиции заказа должен быть шаблон производства в каталоге.',409);
+    if ($stepsByLine===[]) {
+        requireValue(!$required,'Нет незапланированных позиций с шаблоном производства.',409);
         return;
     }
-    requireValue(!(bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',$scope)->fetchColumn()
+    if (!$order['planned_production']) requireValue(!(bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',$scope)->fetchColumn()
         && !(bool)query($db,'SELECT 1 FROM stock_reservations WHERE lab_id=? AND order_id=? AND quantity>0 LIMIT 1',$scope)->fetchColumn()
         && !activeTimer($db,...$scope),'У заказа уже есть ручные операции или резерв.',409);
     query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=?',$scope);
     $materials=[];
     foreach($lines as $line) {
-        foreach($stepsByLine[$line['id']] as $position=>$step) {
+        foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
             $material=$step['material_id'];
             if ($material&&!array_key_exists($material,$materials))
                 $materials[$material]=plannedMaterialUnitCost($db,$scope[0],$material);
@@ -77,16 +87,21 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
 function unplannedProductionOrders(PDO $db,array $user): array {
     owner($user);
     return query($db,"SELECT o.id,o.number,o.title,o.due_on,o.priority,
-        count(i.id) AS item_count,count(i.id) FILTER (WHERE i.catalog_item_id IS NULL) AS manual_items,
-        count(i.id) FILTER (WHERE i.catalog_item_id IS NOT NULL AND COALESCE(c.production_template,'[]'::jsonb)='[]'::jsonb) AS missing_templates,
-        EXISTS(SELECT 1 FROM operations a WHERE a.lab_id=o.lab_id AND a.order_id=o.id)
+        count(i.id) AS item_count,count(i.id) FILTER (WHERE planned.item_id IS NULL) AS unplanned_count,
+        count(i.id) FILTER (WHERE planned.item_id IS NULL AND i.catalog_item_id IS NULL) AS manual_items,
+        count(i.id) FILTER (WHERE planned.item_id IS NULL AND i.catalog_item_id IS NOT NULL
+            AND COALESCE(c.production_template,'[]'::jsonb)='[]'::jsonb) AS missing_templates,
+        NOT o.planned_production AND (EXISTS(SELECT 1 FROM operations a WHERE a.lab_id=o.lab_id AND a.order_id=o.id)
             OR EXISTS(SELECT 1 FROM stock_reservations s WHERE s.lab_id=o.lab_id AND s.order_id=o.id AND s.quantity>0)
-            OR EXISTS(SELECT 1 FROM operation_timers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL) AS manual_work
+            OR EXISTS(SELECT 1 FROM operation_timers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL)) AS manual_work
         FROM orders o
         LEFT JOIN order_items i ON i.lab_id=o.lab_id AND i.order_id=o.id
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
-        WHERE o.lab_id=? AND o.status='accepted' AND NOT o.planned_production
-        GROUP BY o.id ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
+        LEFT JOIN LATERAL (SELECT t.item_id FROM production_tasks t
+            WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id LIMIT 1) planned ON true
+        WHERE o.lab_id=? AND (o.status='accepted' OR (o.planned_production AND o.status='production'))
+        GROUP BY o.id HAVING count(i.id)=0 OR count(i.id) FILTER (WHERE planned.item_id IS NULL)>0
+        ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
 function allocateProductionMaterial(PDO $db,array $user,string $material): array {
@@ -201,9 +216,17 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $order=visibleOrder($db,$user,$data['order_id']??null);
     $id=$order['id'];
     $scope=[$lab,$id];
-    if ($action==='production-plan') {
-        requireValue($order['status']==='accepted'&&!$order['planned_production'],'План можно создать для принятого заказа без плана.',409);
-        buildProductionPlan($db,$user,$order,true);
+    if (in_array($action,['production-plan','production-plan-position'],true)) {
+        requireValue($order['status']==='accepted'||($order['planned_production']&&$order['status']==='production'),
+            'План можно дополнить для принятого заказа или заказа в производстве.',409);
+        requireActiveProduction($order);
+        if ($action==='production-plan-position') {
+            $itemId=$data['item_id']??null;
+            requireValue(is_string($itemId)&&preg_match('/^[1-9][0-9]{0,18}$/D',$itemId)===1,'Выберите позицию заказа.');
+            $steps=normalizeProductionSteps($db,$user,$data['steps']??null);
+            requireValue($steps!==[],'Добавьте хотя бы одну операцию.');
+            buildProductionPlan($db,$user,$order,true,$itemId,$steps);
+        } else buildProductionPlan($db,$user,$order,true);
         return ['id'=>$id];
     }
     if ($action==='production-source') {
@@ -287,7 +310,10 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         allocateProductionMaterial($db,$user,$task['material_id']);
     }
     if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
-    if (!query($db,'SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=? AND finished_at IS NULL LIMIT 1',$scope)->fetchColumn())
+    if (!query($db,'SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=?
+        AND (NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
+        OR EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
+            AND t.finished_at IS NULL)) LIMIT 1',$scope)->fetchColumn())
         productionStatus($db,$user,$order,'quality');
     return ['id'=>$taskId];
 }

@@ -144,15 +144,15 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     legacy_visit=owner.request("logistics-new",visit)["id"]
     owner.request("status",dict(id=order,status="accepted"))
     unplanned=next(row for row in owner.request("production-unplanned") if row["id"]==order)
-    assert int(unplanned["missing_templates"])==1
+    assert int(unplanned["missing_templates"])==int(unplanned["unplanned_count"])==1
     owner.request("production-plan",dict(order_id=order),expect=409)
-    owner.request("production-template",dict(id=items[1]["catalog_id"],steps=[dict(operation,material_id=material,quantity="2")]))
-    owner.request("production-plan",dict(order_id=order))
     owner.request("production-source",dict(order_id=order,reference="QA-"+suffix))
     plan=owner.request("order",id=order)
-    first,second=plan["tasks"]
+    assert plan["planned_production"] and plan["items"][1]["production_state"]=="unplanned"
+    first,=plan["tasks"]
+    first_id,second_id=str(first["item_id"]),str(plan["items"][1]["id"])
     first_quality=dict(order_id=order,item_id=first["item_id"],checked=True)
-    second_quality=dict(order_id=order,item_id=second["item_id"],checked=True)
+    second_quality=dict(order_id=order,item_id=second_id,checked=True)
     owner.request("production-quality",first_quality,expect=409)
     owner.request("production-finish",dict(order_id=order,id=first["id"],minutes=8))
     owner.request("production-quality",first_quality)
@@ -160,8 +160,8 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     owner.request("production-quality",second_quality,expect=409)
     progress=clinic_user.request("order",id=order)
     assert progress["status"]=="production"
-    assert [item["production_state"] for item in progress["items"]]==["ready","blocked"]
-    first_id,second_id=str(first["item_id"]),str(second["item_id"])
+    assert [item["production_state"] for item in progress["items"]]==["ready","unplanned"]
+    assert order in {row["id"] for row in owner.request("production-unplanned")}
     snapshot=owner.request("order",id=order)
     assert snapshot["delivery_draft"] and [item["id"] for item in snapshot["delivery_positions"]]==[first_id]
     owner.request("logistics-new",visit,expect=409)
@@ -185,6 +185,16 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     received=clinic_user.request("order",id=order)
     assert received["status"]=="production" and received["items"][0]["production_state"]=="delivered"
     owner.request("document-preview",id=order,expect=409)
+    custom_plan=dict(order_id=order,item_id=second_id,steps=[dict(operation,material_id=material,quantity="2")])
+    clinic_user.request("production-plan-position",custom_plan,expect=403)
+    owner.request("production-plan-position",dict(custom_plan,item_id=first_id),expect=409)
+    owner.request("production-plan-position",custom_plan)
+    owner.request("production-plan-position",custom_plan,expect=409)
+    planned=owner.request("order",id=order)
+    assert [item["production_state"] for item in planned["items"]]==["delivered","blocked"]
+    assert planned["tasks"][0]["id"]==first["id"] and planned["tasks"][0]["finished_at"]
+    second=planned["tasks"][1]
+    assert order not in {row["id"] for row in owner.request("production-unplanned")}
     batch=owner.request("purchase-prepare",dict(supplier_id=supplier))["id"]
     purchase=owner.request("purchase-batch",id=batch)
     assert {row["id"]:int(row["missing"]) for row in purchase["waiting_orders"]}=={order:2000}
@@ -223,7 +233,7 @@ def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     owner.request("logistics-status",dict(id=final,status="completed"))
     delivered=clinic_user.request("order",id=order)
     assert delivered["status"]=="delivered" and all(item["production_state"]=="delivered" for item in delivered["items"])
-    print("OK: production templates, per-position QA, checked partial receipts, separate shipments and final delivery")
+    print("OK: mixed production plans, per-position QA, checked partial receipts, separate shipments and final delivery")
 
 
 def verify_accountant(owner,clinic_user,other,invoice,password):

@@ -150,7 +150,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 LEFT JOIN materials m ON m.lab_id=production_tasks.lab_id AND m.id=production_tasks.material_id
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
-                $state=$states[$item['id']]??'queued';
+                $state=$states[$item['id']]??'unplanned';
                 $item['production_state']=$order['status']==='canceled'?'canceled':match($delivering[$item['id']]??null) {
                     'new','scheduled'=>'delivery_scheduled','on_way'=>'transferred',
                     'failed'=>'delivery_failed','completed'=>'delivered',
@@ -466,7 +466,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     }
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
-    if (in_array($action,['production-plan','production-source','production-assign','production-start','production-finish','production-quality'],true))
+    if (in_array($action,['production-plan','production-plan-position','production-source','production-assign','production-start','production-finish','production-quality'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',

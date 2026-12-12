@@ -31,7 +31,7 @@ const transitionLabels = {
 }
 const activeWork = ['accepted','modeling','production','quality']
 const canIssue = ['ready','transferred','delivered','closed']
-const positionState = {queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
+const positionState = {unplanned:'Нужен план',queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
   ready:'Готова',delivery_scheduled:'Доставка назначена',transferred:'Передана в доставку',delivery_failed:'Проблема при доставке',
   delivered:'Доставлена',canceled:'Отменена'}
 const priceLabels={contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
