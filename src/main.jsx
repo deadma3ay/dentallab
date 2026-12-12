@@ -23,6 +23,7 @@ import { Reconciliation } from './reconciliation'
 import { ClinicAdvances } from './clinic-advances'
 import { Profitability } from './profitability'
 import { Support } from './support'
+import { SupportOperations } from './support-operations'
 import { Subscription, SubscriptionNotice } from './subscription'
 import { Staff } from './staff'
 import { CadFiles } from './cad'
@@ -164,12 +165,15 @@ function Workspace({ session, route, refresh }) {
     return ()=>clearInterval(timer)
   },[])
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
-  const crumbs = supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
+  const operations=section==='support-desk'&&id==='operations'&&user.support_operator
+  const crumbs = operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
     section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
+  } else if (operations) {
+    page=<SupportOperations params={params} />
   } else if (supportSection) {
     page=<Support key={section+'/'+(id??'')} id={id} desk={section==='support-desk'} params={params}
       csrf={csrf} refreshCount={summary.refresh} />

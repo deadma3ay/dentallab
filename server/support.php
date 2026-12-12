@@ -4,10 +4,14 @@ declare(strict_types=1);
 const SUPPORT_READ_ACTIONS=['support-tickets','support-ticket','support-photo'];
 const SUPPORT_WRITE_ACTIONS=['support-create','support-reply','support-status'];
 
+function requireSupportOperator(PDO $db,array $user): void {
+    requireValue((bool)query($db,'SELECT 1 FROM support_operators WHERE user_id=? AND revoked_at IS NULL',
+        [$user['id']])->fetchColumn(),'Раздел доступен операторам поддержки.',403);
+}
+
 function platformSupport(PDO $db,array $user,array $data): bool {
     $desk=($data['desk']??'')==='1';
-    if ($desk) requireValue((bool)query($db,'SELECT 1 FROM support_operators WHERE user_id=? AND revoked_at IS NULL',
-        [$user['id']])->fetchColumn(),'Очередь доступна операторам поддержки.',403);
+    if ($desk) requireSupportOperator($db,$user);
     return $desk;
 }
 

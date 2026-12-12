@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS subscription_events (
     CHECK ((kind='renewal_failed')=(cycle_reference IS NOT NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS subscription_payment_reference ON subscription_events(reference) WHERE kind='payment';
+CREATE INDEX IF NOT EXISTS subscription_events_history ON subscription_events(lab_id,id DESC);
 CREATE TABLE IF NOT EXISTS invitations (
     token_hash text PRIMARY KEY,
     lab_id uuid REFERENCES labs(id),
@@ -1214,6 +1215,11 @@ CREATE TABLE IF NOT EXISTS support_audit (
     action text NOT NULL CHECK (action IN ('grant','revoke','queue','read','photo','reply','close','reopen')),
     occurred_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE support_audit DROP CONSTRAINT IF EXISTS support_audit_action_check;
+ALTER TABLE support_audit ADD CONSTRAINT support_audit_action_check CHECK (action IN (
+    'grant','revoke','queue','read','photo','reply','close','reopen',
+    'operations_overview','operations_labs','operations_audit'
+));
 CREATE UNIQUE INDEX IF NOT EXISTS orders_clinic_scope ON orders(lab_id,clinic_id,id);
 CREATE TABLE IF NOT EXISTS clinic_messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

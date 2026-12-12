@@ -50,6 +50,7 @@ require __DIR__ . '/payment-transfers.php';
 require __DIR__ . '/clinic-advances.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/support.php';
+require __DIR__ . '/support-operations.php';
 dentalHttps();
 
 header('Content-Type: application/json; charset=utf-8');
@@ -124,7 +125,9 @@ try {
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
-        if (in_array($action,SUPPORT_READ_ACTIONS,true)) {
+        if (isset(SUPPORT_OPERATIONS_ACTIONS[$action])) {
+            $result=readSupportOperations($db,$user,$action,$_GET);
+        } elseif (in_array($action,SUPPORT_READ_ACTIONS,true)) {
             $result=readSupport($db,$user,$action,$_GET);
         } else {
             doctorRoute($user,$method,$action);

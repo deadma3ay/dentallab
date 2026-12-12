@@ -27,6 +27,7 @@ function SupportList({ desk,params,route }) {
   const listUrl=(next)=>route+'?'+new URLSearchParams({state,q,page:next})
   return <>
     <Heading title={desk?'Очередь поддержки':'Поддержка'}>
+      {desk&&<Button variant="outline" asChild><a href="#/support-desk/operations">Кабинет оператора</a></Button>}
       {!desk&&<Button asChild><a href={route+'/new'}><Plus />Новое обращение</a></Button>}
       <Button variant="outline" aria-label="Обновить список" onClick={result.refresh}><RefreshCw /></Button>
     </Heading>
