@@ -69,7 +69,7 @@ export function useMutation(csrf) {
   const [error, setError] = useState('')
   const submitting = useRef(false)
   const last = useRef(null)
-  async function send(action, data = {}, onSuccess) {
+  async function send(action, data = {}, onSuccess, onFailure) {
     if (submitting.current) return
     submitting.current = true
     setPending(true)
@@ -85,6 +85,7 @@ export function useMutation(csrf) {
     } catch (failure) {
       if (failure.status && failure.status < 500) last.current = null
       setError(failure.message)
+      onFailure?.(failure)
     } finally {
       submitting.current = false
       setPending(false)

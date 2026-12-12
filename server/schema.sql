@@ -901,6 +901,7 @@ CREATE TABLE IF NOT EXISTS clinic_branches (
         (opens_at IS NOT NULL AND closes_at IS NOT NULL AND opens_at<closes_at))
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS branch_snapshot jsonb;
+ALTER TABLE clinic_branches ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1 CHECK (revision>0);
 ALTER TABLE clinic_branches ADD COLUMN IF NOT EXISTS latitude numeric(10,7) CHECK (latitude BETWEEN -90 AND 90);
 ALTER TABLE clinic_branches ADD COLUMN IF NOT EXISTS longitude numeric(10,7) CHECK (longitude BETWEEN -180 AND 180);
 CREATE TABLE IF NOT EXISTS clinic_doctors (

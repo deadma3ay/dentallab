@@ -106,7 +106,8 @@ def main():
     date = "2038-12-01"
     clinic = owner.request("clinic", dict(name="QA клиника"))["id"]
     point = dict(clinic=clinic, name="QA филиал", address="Проверочная улица, 73", contact="QA частный контакт")
-    branch = owner.request("clinic-branch", point)["id"]
+    created = owner.request("clinic-branch", point)
+    branch = created["id"]
     base = dict(clinic=clinic, branch=branch, visit_date=date, window_from="10:00", window_to="12:00")
     pickup = owner.request("logistics-new", dict(base, kind="pickup", comment="QA внутренний комментарий"))["id"]
     owner.request("logistics-status", dict(id=pickup, status="scheduled", courier_id=driver["id"]))
@@ -121,7 +122,7 @@ def main():
     owner.request("routing-depot", dict(latitude="91", longitude="60", minutes=10), expect=422)
     owner.request("routing-depot", dict(latitude="56,834", longitude="60.610", minutes=10))
     owner.request("routing-shift", dict(scope, **{"from": "13:00", "to": "18:00"}))
-    owner.request("clinic-branch", dict(point, id=branch, latitude="56.84", longitude="60.63"))
+    geocoded = owner.request("clinic-branch", dict(point, **created, latitude="56.84", longitude="60.63"))
     outside = owner.request("routing-inputs", **scope)
     assert outside["pending"][0]["point_source"] == "branch"
     assert "outside_shift" in {item["code"] for item in outside["issues"]}
@@ -138,7 +139,7 @@ def main():
     assert all_day["mode"] == "mvrp" and {item["id"] for item in all_day["pending"]} == {pickup, later}
     override = next(item for item in all_day["pending"] if item["id"] == pickup)
     assert override["point_source"] == "request" and override["urgent"] and override["service_minutes"] == 13
-    owner.request("clinic-branch", dict(point, id=branch, address="Другой адрес", latitude="56.84", longitude="60.63"))
+    owner.request("clinic-branch", dict(point, **geocoded, address="Другой адрес", latitude="56.84", longitude="60.63"))
     assert owner.request("clinic-branches", clinic=clinic)[0]["latitude"] is None
     assert next(item for item in owner.request("routing-inputs", date=date)["pending"] if item["id"] == later)["point_source"] == "snapshot"
     plan = owner.request("courier-route", **scope)

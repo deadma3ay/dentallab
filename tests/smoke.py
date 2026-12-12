@@ -787,7 +787,8 @@ def main():
                phone="+7 900 000-00-01",opens_at="09:00",closes_at="12:00",courier_note="Вход со двора")
     owner.request("clinic-branch",dict(point,closes_at="08:00"),expect=422)
     north=owner.request("clinic-branch",point)["id"]
-    east=owner.request("clinic-branch",dict(point,name="Восточный филиал",address="Проверочная улица, 27"))["id"]
+    eastern=owner.request("clinic-branch",dict(point,name="Восточный филиал",address="Проверочная улица, 27"))
+    east=eastern["id"]
     assert len(owner.request("clinic-branches",clinic=clinic2))==2
     assert clinic_user.request("clinic-branches",clinic=clinic2)==[]
     clinic_user.request("clinic-branch",point,expect=403)
@@ -811,8 +812,8 @@ def main():
     finish=dict(order_id=period_order,id=period_task,minutes=12)
     owner.request("production-finish",finish,expect=409)
     owner.request("logistics-status",dict(id=period_pickup,status="completed"))
-    owner.request("clinic-branch",dict(point,id=east,address="Новый адрес"))
-    owner.request("clinic-branch-active",dict(id=east,clinic=clinic2,active=False))
+    changed=owner.request("clinic-branch",dict(point,**eastern,address="Новый адрес"))
+    owner.request("clinic-branch-active",dict(**changed,clinic=clinic2,active=False))
     owner.request("new-order",dict(period_data,branch=east),expect=404)
     owner.request("production-finish",finish)
     owner.request("production-quality",dict(order_id=period_order,checked=True))

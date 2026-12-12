@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { CatalogPicker } from './catalog'
@@ -12,10 +12,14 @@ const choices=rows=>rows.map(row=>[row.id,row.name])
 
 export function NewJournalOrder({owner,csrf,draft,params}) {
   const clinics=useQuery('clinics')
-  const pickup=params.get('pickup')
+  const [pickup,setPickup]=useState(()=>params.get('pickup'))
   const [clinic,setClinic]=useState(pickup?params.get('clinic')||'':draft.current.clinic||'')
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
+    if (pickup&&clinic&&value!==clinic) {
+      setPickup(null)
+      window.history.replaceState(window.history.state,'','#/journal/new')
+    }
     const {item,kind,teeth}=draft.current
     draft.current=keep?{clinic:value,item,kind,teeth}:{clinic:value}
     setNext('')
@@ -37,7 +41,7 @@ export function NewJournalOrder({owner,csrf,draft,params}) {
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-            <DialogDescription>Врач, филиал, комментарий, оттенок и срок будут очищены. Тариф пересчитается для новой клиники.</DialogDescription>
+            <DialogDescription>Врач, филиал, забор, контакты, комментарии, оттенок и срок будут очищены. Тариф пересчитается для новой клиники.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
@@ -66,6 +70,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
   const [input,setInput]=useState(saved.input||(pickup?'physical':'digital'))
   const [custom,setCustom]=useState(saved.custom||{})
   const [plan,setPlan]=useState(saved.plan||(pickup?{mode:'existing'}:{}))
+  const lastQuote=useRef(null)
   useEffect(()=>{
     draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup}
   },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup])
@@ -127,7 +132,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>setNote(event.target.value)} />
-    {item&&doctor?<Quote key={doctor+item.id} owner={owner} csrf={csrf} ready={ready} draft={draft}
+    {item&&doctor?<Quote key={doctor+item.id} owner={owner} csrf={csrf} ready={ready} draft={draft} lastQuote={lastQuote}
       scope={{clinic,doctor_id:doctor,catalog_id:item.id}}
       details={{branch:site,kind,teeth,shade,note,due_on:due,input_kinds:kinds,
         ...(physical?{samples:samplePayload(plan,units,kinds)}:{}),handover_mode:mode}} />:
@@ -135,24 +140,58 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,draft}) {
+function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
   const quote=useQuery('journal-quote',scope)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
+  const [previous]=useState(()=>lastQuote.current)
+  const [outdated,setOutdated]=useState(null)
+  const [proposal,setProposal]=useState(null)
+  useEffect(()=>{
+    if (quote.data) lastQuote.current=quote.data
+  },[lastQuote,quote.data])
   const quantity=details.kind==='model'?1:details.teeth.length
+  function compare(failure,q,values=null) {
+    if (values) setProposal(values)
+    if (failure.status!==409) return
+    setOutdated({q,rate:!!values})
+    quote.refresh()
+  }
+  function resolve(keep) {
+    if (!keep) setProposal(null)
+    setOutdated(null)
+    change.setError('')
+    save.setError('')
+  }
   return <section className="space-y-3 border-t pt-4">
     <Result state={quote}>{q=><>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">{priceSources[q.source]} · {quantity} × {rub(q.price)}</p>
           <strong className="text-xl">{rub(q.price*quantity)}</strong>
+          {!!quantity&&previous?.catalog_id===q.catalog_id&&previous.doctor_id!==q.doctor_id&&previous.price!==q.price&&
+            <p className="text-sm text-muted-foreground">До смены врача {rub(previous.price*quantity)} · Разница {rub((q.price-previous.price)*quantity)}</p>}
         </div>
-        <Button type="button" disabled={!ready||!!q.reason||save.pending||change.pending}
+        <Button type="button" disabled={!ready||!!q.reason||save.pending||change.pending||!!outdated||!!proposal}
           onClick={()=>save.send('journal-create',{...scope,...details,version:q.version},created=>{
             draft.current={}
             window.location.hash='#/journal/'+created.id
-          })}>Принять наряд</Button>
+          },failure=>compare(failure,q))}>Принять наряд</Button>
       </div>
+      {outdated&&<section className="space-y-3 rounded-lg border p-4 text-sm" role="status">
+        <h3 className="font-semibold">Сравнение расчётов</h3>
+        <p>Прежний расчёт · {priceSources[outdated.q.source]} · {rub(outdated.q.price)} за единицу · {rub(outdated.q.price*quantity)}</p>
+        <p>Сейчас · {priceSources[q.source]} · {rub(q.price)} за единицу · {rub(q.price*quantity)}</p>
+        {outdated.q.allow_partial_handoff!==q.allow_partial_handoff&&<p>Изменилось правило выдачи клиники.</p>}
+        {outdated.rate&&proposal&&<>
+          <p>Сохранённый тариф врача · {q.rate?rub(q.rate.price)+' с '+q.rate.valid_from+(q.rate.valid_to?' по '+q.rate.valid_to:''):'нет'}</p>
+          <p>Моя правка · {proposal.price} ₽ с {proposal.valid_from}{proposal.valid_to?' по '+proposal.valid_to:''}</p>
+        </>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={()=>resolve(false)}>Принять текущий расчёт</Button>
+          {outdated.rate&&<Button type="button" variant="outline" onClick={()=>resolve(true)}>Вернуть мою правку в форму</Button>}
+        </div>
+      </section>}
       <Problem>{q.reason}</Problem>
       <p className="text-sm text-muted-foreground">{q.allow_partial_handoff?
         'Клиника принимает готовые изделия по отдельности. Мост выдаётся целиком.':
@@ -160,24 +199,29 @@ function Quote({owner,csrf,scope,details,ready,draft}) {
       {owner&&<details className="text-sm">
         <summary className="cursor-pointer font-medium text-primary">Правило выдачи клиники</summary>
         <p className="my-2 text-muted-foreground">Изменение применяется ко всем новым нарядам этой клиники. Условия принятых нарядов сохранятся.</p>
-        <Button type="button" variant="outline" disabled={change.pending||save.pending}
-          onClick={()=>change.send('journal-policy',{clinic:scope.clinic,allow_partial_handoff:!q.allow_partial_handoff},quote.refresh)}>
+        <Button type="button" variant="outline" disabled={change.pending||save.pending||!!outdated||!!proposal}
+          onClick={()=>change.send('journal-policy',{clinic:scope.clinic,allow_partial_handoff:!q.allow_partial_handoff},quote.refresh,failure=>compare(failure,q))}>
           {q.allow_partial_handoff?'Выдавать только полным комплектом':'Разрешить частичную выдачу'}
         </Button>
       </details>}
-      {owner&&<details className="text-sm"><summary className="cursor-pointer font-medium text-primary">Индивидуальный тариф врача</summary>
+      {owner&&!outdated&&<details className="text-sm" open={!!proposal||undefined}><summary className="cursor-pointer font-medium text-primary">Индивидуальный тариф врача</summary>
         <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event=>{
           event.preventDefault()
-          change.send('journal-rate',{...scope,revision:q.revision,...fields(event.currentTarget)},quote.refresh)
+          const values=fields(event.currentTarget)
+          change.send('journal-rate',{...scope,revision:q.revision,...values},()=>{
+            resolve(false)
+            quote.refresh()
+          },failure=>compare(failure,q,values))
         }}>
-          <Field label="Цена, ₽" name="price" inputMode="decimal" defaultValue={q.rate?q.rate.price/100:''} required />
-          <Field label="Действует с" type="date" name="valid_from" defaultValue={q.rate?.valid_from||q.as_of} required />
-          <Field label="По" type="date" name="valid_to" defaultValue={q.rate?.valid_to||''} />
+          <Field label="Цена, ₽" name="price" inputMode="decimal" defaultValue={proposal?.price??(q.rate?q.rate.price/100:'')} required />
+          <Field label="Действует с" type="date" name="valid_from" defaultValue={proposal?.valid_from??q.rate?.valid_from??q.as_of} required />
+          <Field label="По" type="date" name="valid_to" defaultValue={proposal?.valid_to??q.rate?.valid_to??''} />
           <Button type="submit" variant="outline" disabled={change.pending||save.pending}>Сохранить тариф</Button>
+          {proposal&&<Button type="button" variant="ghost" disabled={change.pending} onClick={()=>{resolve(false);quote.refresh()}}>Отменить правку</Button>}
         </form>
       </details>}
     </>}</Result>
     <Problem>{change.error||save.error}</Problem>
-    {(save.error||change.error)&&<Button variant="outline" onClick={()=>{save.setError('');change.setError('');quote.refresh()}}>Обновить расчёт</Button>}
+    {!outdated&&(save.error||change.error)&&<Button variant="outline" onClick={()=>{save.setError('');change.setError('');quote.refresh()}}>Обновить расчёт</Button>}
   </section>
 }

@@ -4,9 +4,18 @@ declare(strict_types=1);
 function clinicBranches(PDO $db,array $user,array $params): array {
     $clinic=$user['clinic_id']??id($params['clinic']??null);
     $all=canManageClinic($user)&&($params['all']??'')==='1';
-    return query($db,'SELECT id,name,address,contact,phone,opens_at,closes_at,courier_note,active,latitude,longitude FROM clinic_branches
+    return query($db,'SELECT id,name,address,contact,phone,opens_at,closes_at,courier_note,active,latitude,longitude,revision FROM clinic_branches
         WHERE lab_id=? AND clinic_id=?' . ($all?'':' AND active') . ' ORDER BY active DESC,name,id',
         [$user['lab_id'],$clinic])->fetchAll();
+}
+
+function lockClinicBranch(PDO $db,string $lab,string $clinic,string $branch,array $data): array {
+    $previous=query($db,'SELECT address,latitude,longitude,revision FROM clinic_branches
+        WHERE lab_id=? AND clinic_id=? AND id=? FOR UPDATE',[$lab,$clinic,$branch])->fetch();
+    requireValue((bool)$previous,'Филиал не найден.',404);
+    requireValue(is_int($data['revision']??null)&&$data['revision']===(int)$previous['revision'],
+        'Филиал уже изменён. Сравните актуальные данные со своими правками.',409);
+    return $previous;
 }
 
 function saveClinicBranch(PDO $db,array $user,array $data): array {
@@ -27,30 +36,27 @@ function saveClinicBranch(PDO $db,array $user,array $data): array {
     $point=routeCoordinatePair($data);
     $branch=($data['id']??'')===''?null:id($data['id']);
     if ($branch) {
-        $previous=query($db,'SELECT address,latitude,longitude FROM clinic_branches WHERE lab_id=? AND clinic_id=? AND id=?',
-            [$lab,$clinic,$branch])->fetch();
-        requireValue((bool)$previous,'Филиал не найден.',404);
+        $previous=lockClinicBranch($db,$lab,$clinic,$branch,$data);
         $oldPoint=storedRoutePoint($previous['latitude'],$previous['longitude']);
         if (!array_key_exists('latitude',$data)&&!array_key_exists('longitude',$data)) $point=$oldPoint;
         if ($previous['address']!==$address&&$point===$oldPoint) $point=null;
-        $branch=query($db,'UPDATE clinic_branches SET name=?,address=?,contact=?,phone=?,opens_at=?,closes_at=?,courier_note=?,
-            latitude=?,longitude=? WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id',
-            [...$values,$point['lat']??null,$point['lon']??null,$lab,$clinic,$branch])->fetchColumn();
-        requireValue(is_string($branch),'Филиал не найден.',404);
+        return query($db,'UPDATE clinic_branches SET name=?,address=?,contact=?,phone=?,opens_at=?,closes_at=?,courier_note=?,
+            latitude=?,longitude=?,revision=revision+1 WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id,revision',
+            [...$values,$point['lat']??null,$point['lon']??null,$lab,$clinic,$branch])->fetch();
     } else {
-        $branch=query($db,'INSERT INTO clinic_branches(name,address,contact,phone,opens_at,closes_at,courier_note,latitude,longitude,lab_id,clinic_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$values,$point['lat']??null,$point['lon']??null,$lab,$clinic])->fetchColumn();
+        return query($db,'INSERT INTO clinic_branches(name,address,contact,phone,opens_at,closes_at,courier_note,latitude,longitude,lab_id,clinic_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id,revision',[...$values,$point['lat']??null,$point['lon']??null,$lab,$clinic])->fetch();
     }
-    return ['id'=>$branch];
 }
 
 function archiveClinicBranch(PDO $db,array $user,array $data): array {
     manageClinic($user);
     requireValue(is_bool($data['active']??null),'Укажите состояние филиала.');
-    $branch=query($db,'UPDATE clinic_branches SET active=? WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id',
-        [$data['active']?'true':'false',$user['lab_id'],id($data['clinic']??null),id($data['id']??null)])->fetchColumn();
-    requireValue(is_string($branch),'Филиал не найден.',404);
-    return ['id'=>$branch];
+    $clinic=id($data['clinic']??null);
+    $branch=id($data['id']??null);
+    lockClinicBranch($db,$user['lab_id'],$clinic,$branch,$data);
+    return query($db,'UPDATE clinic_branches SET active=?,revision=revision+1 WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id,revision',
+        [$data['active']?'true':'false',$user['lab_id'],$clinic,$branch])->fetch();
 }
 
 function selectClinicBranch(PDO $db,string $lab,string $clinic,mixed $branch): ?array {
