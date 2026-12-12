@@ -1,4 +1,6 @@
 """Download both samples and rehearse a migration only in an empty synthetic lab."""
+import base64
+import csv
 import json
 import hashlib
 import io
@@ -28,6 +30,68 @@ if os.environ.get("DENTAL_TEST_ADDRESS"):
     options["args"]=["--host-resolver-rules=MAP "+urlsplit(ORIGIN).hostname+" "+os.environ["DENTAL_TEST_ADDRESS"]]
 def button(root,name):
     return root.get_by_role("button",name=name,exact=True)
+
+def archive_pages(p,folder):
+    template=owner.request("trial-import",template="csv")["file"]
+    rows=list(csv.reader(io.StringIO(base64.b64decode(template).decode("utf-8-sig")),delimiter=";"))
+    for i in range(1,25):
+        order=rows[3].copy()
+        order[1],order[4],order[5]=f"X-{i:02}",f"000-{i:02}-0017",f"ШТИФТ-{i:02}"
+        rows.append(order)
+    sheet=io.StringIO()
+    csv.writer(sheet,delimiter=";").writerows(rows)
+    cmd=dict(source="ztl12",organization="LAB-01",as_of="2025-04-30",format="csv",
+             file=base64.b64encode(sheet.getvalue().encode("utf-8-sig")).decode(),
+             mapping=owner.request("trial-import")["columns"])
+    def save():
+        plan=owner.request("trial-preview",cmd)
+        assert plan["can_save"]
+        return owner.request("trial-confirm",dict(cmd,version=plan["version"]))["number"]
+    batch=save()
+    try:
+        page=office.request("journal",q="0017")
+        assert page["archive_count"]==25 and len(page["archive"])==12 and not page["count"]
+        second=office.request("journal-archive-page",q="0017",batch=batch,page=2)
+        assert second["archive"][0]["external_key"]=="X-12"
+        p.goto(ORIGIN+"/#/journal")
+        field=p.get_by_label("Найти наряд",exact=True)
+        field.fill("0017")
+        archive=p.get_by_role("region",name="Совпадения в пробной копии")
+        nav=archive.get_by_role("navigation",name="Страницы архива")
+        expect(archive).to_contain_text("Найдено 25")
+        expect(archive.get_by_role("button",name="№ ").first).to_contain_text("№ 0017")
+        button(nav,"Далее").click()
+        expect(archive).to_contain_text("ШТИФТ-12")
+        archive.screenshot(path=str(folder/"Dental-archive-pages.png"))
+        p.set_viewport_size(dict(width=390,height=844))
+        button(nav,"Далее").click()
+        result=archive.get_by_role("button",name="№ 000-24-0017")
+        expect(result).to_be_visible()
+        expect(button(nav,"Далее")).to_be_disabled()
+        assert archive.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
+        archive.screenshot(path=str(folder/"Dental-archive-pages-mobile.png"))
+        result.click()
+        expect(p.get_by_role("dialog")).to_contain_text("Старый наряд № 000-24-0017")
+        p.keyboard.press("Escape")
+        expect(nav).to_contain_text("3 из 3")
+        button(nav,"Назад").click()
+        expect(archive).to_contain_text("ШТИФТ-12")
+        owner.request("trial-rollback",dict(number=batch))
+        previous,batch=batch,save()
+        office.request("journal-archive-page",q="0017",batch=previous,page=3,expect=409)
+        button(nav,"Далее").click()
+        button(archive,"Обновить поиск").click()
+        expect(nav).to_contain_text("1 из 3")
+        expect(archive).to_contain_text("Пробная копия № "+str(batch))
+        field.fill("штифт-24")
+        expect(archive).to_contain_text("Найдено 1")
+        expect(nav).not_to_be_visible()
+        expect(result).to_be_visible()
+    finally:
+        if not history()[0]["reverted_at"] and history()[0]["number"]==batch:
+            owner.request("trial-rollback",dict(number=batch))
+    print("U03 OK. Paged 25 results, exact match, mobile, card, back, stale copy rejection and refresh.")
+
 with tempfile.TemporaryDirectory(prefix="archive-check-",ignore_cleanup_errors=True) as tmp,sync_playwright() as pw:
     folder=Path(os.environ.get("DENTAL_EVIDENCE",tmp))
     browser=pw.chromium.launch(**options)
@@ -43,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix="archive-check-",ignore_cleanup_errors=T
         p.get_by_label("Код организации").fill("LAB-01")
         p.get_by_label("Дата переноса").fill("2025-04-30")
     def check(file):
-        p.locator('input[type="file"]').set_input_files(file)
+        p.get_by_label("Файл CSV или XLSX",exact=False).set_input_files(file)
         button(p,"Проверить файл").click()
     editor()
     p.get_by_text("Только наряды и сальдо",exact=True).first.click()
@@ -138,5 +202,6 @@ with tempfile.TemporaryDirectory(prefix="archive-check-",ignore_cleanup_errors=T
     except urllib.error.HTTPError as error:
         assert error.code==404
     assert not owner.request("journal",filter="all")["count"]
+    archive_pages(p,folder)
     browser.close()
     print("Trial archive: XLSX saved, CSV matched 19 rows, protected office lookup, 0017 and 0018, desktop/mobile, rollback OK.")

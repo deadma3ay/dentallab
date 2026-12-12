@@ -129,7 +129,9 @@ function Registry({id,owner,csrf,storage}) {
           Наряд не подходит под {query?'текущий поиск и ':''}фильтр «{options.find(([key])=>key===filter)[1]}».{' '}
           <a data-missing-order className="table-link text-primary" href={link(anchor)}>Открыть наряд</a>
         </p>}
-        {data.archive?.length>0&&<ArchiveMatches key={query} matches={data.archive} csrf={csrf} onUpdate={reg.refresh}/>}
+        {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
+          query={query} matches={data.archive} total={data.archive_count} size={data.archive_size}
+          csrf={csrf} onUpdate={reg.refresh}/>}
         {data.rows.length?<JournalList rows={data.rows} focus={focus} view={view} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>

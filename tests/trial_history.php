@@ -5,6 +5,7 @@ if (PHP_SAPI!=='cli') exit(1);
 require_once 'server/core.php';
 require_once 'server/procurement.php';
 require_once 'server/statement.php';
+require_once 'server/receipt-allocation.php';
 require_once __DIR__.'/../server/journal.php';
 require_once __DIR__.'/../server/trial-import.php';
 function ensureArchive(bool $ok,string $label): void {
@@ -108,6 +109,40 @@ try {
     $run('confirm',$cmd+['version'=>$next['version']]);
     deniedArchive(fn()=>$card($u,$key),404);
     ensureArchive(count(searchTrialOrders($db,$admin,'0017'))===1&&$card($u,['batch'=>2]+$key)['number']===2,'new batch replaces stale links');
+    $run('rollback',['number'=>2]);
+    $rows=[array_values(TRIAL_COLUMNS),...TRIAL_SAMPLE];
+    for ($i=1;$i<=24;$i++) {
+        $code=sprintf('%02d',$i);
+        $row=TRIAL_SAMPLE[2];
+        $row[1]="X-$code";
+        $row[4]="000-$code-0017";
+        $row[5]="ШТИФТ-$code";
+        $rows[]=$row;
+    }
+    $many=['file'=>base64_encode(trialTableFile('csv',$rows)),'mapping'=>TRIAL_COLUMNS]+$cmd;
+    $many['version']=$run('preview',$many)['version'];
+    $run('confirm',$many);
+    $first=journalRead($db,$admin,'journal',['q'=>'0017']);
+    $more=fn($user,$n,$batch=3)=>journalRead($db,$user,'journal-archive-page',['q'=>'0017','page'=>$n,'batch'=>$batch]);
+    $second=$more($admin,2);
+    $third=$more($u,3);
+    ensureArchive($first['count']===0&&$first['archive_count']===25&&$first['archive_size']===12
+        &&$first['archive'][0]['legacy_number']==='0017'&&$second['archive_count']===25,'literal old number before partial hits');
+    $pages=[$first['archive'],$second['archive'],$third['archive']];
+    ensureArchive(array_map('count',$pages)===[12,12,1]&&count(array_unique(array_column(array_merge(...$pages),'external_key')))===25,
+        'no missing or repeated results');
+    ensureArchive($card($admin,['batch'=>3,'key'=>$third['archive'][0]['external_key']])['order']['case']==='ШТИФТ-24','last page opens correct order');
+    ensureArchive(count(searchTrialOrders($db,$admin,'штифт-24'))===1&&!searchTrialOrders($db,$admin,'%'),'literal Cyrillic lookup');
+    deniedArchive(fn()=>$more($admin,0),422);
+    deniedArchive(fn()=>$more($admin,4),409);
+    deniedArchive(fn()=>$more($other,2),409);
+    deniedArchive(fn()=>$more(['role'=>'technician']+$u,2),403);
+    $run('rollback',['number'=>3]);
+    $many['version']=$run('preview',$many)['version'];
+    $run('confirm',$many);
+    deniedArchive(fn()=>$more($admin,2),409);
+    ensureArchive($more($admin,2,4)['archive_count']===25,'new batch with same numbers');
+    echo "U03 OK. Exact old number first, 25 matches on 3 pages, roles, rollback and replacement.\n";
     foreach (['orders','order_charges','payments','documents','production_tasks','clinic_advances','order_handoffs','notifications','logistics_requests'] as $table)
         ensureArchive(!query($db,"SELECT 1 FROM $table WHERE lab_id=? LIMIT 1",[$labs[0]])->fetchColumn(),'unexpected '.$table);
     echo "Archive OK. 19 rows, CSV/XLSX, 14 rejection cases, 850+1000 RUB work, 4499.75 RUB balance.\n";

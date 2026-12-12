@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Archive, ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useQuery } from './api'
 import { Result, date, rub } from './ui'
@@ -10,25 +11,46 @@ const headings={item:'Изделия',operation:'Операции',fitting:'Пр
   handoff:'Передачи',document:'Документы'}
 const sources={ztl12:'ЗТЛ 12',expert:'Expert Lab',manual:'Ручная ведомость'}
 
-export function ArchiveMatches({ matches,csrf,onUpdate }) {
+function ArchiveRows({ rows,onPick }) {
+  return <div className="max-h-52 divide-y overflow-y-auto">
+    {rows.map(order=><button type="button" className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm hover:bg-muted"
+      key={order.external_key} onClick={()=>onPick(order)}>
+      <span className="min-w-0 break-words"><span className="font-semibold text-primary">№ {order.legacy_number} · {order.title}</span>
+        <span className="ml-2 text-muted-foreground">{order.case_code}</span></span>
+      <ChevronRight className="size-4 shrink-0" />
+    </button>)}
+  </div>
+}
+
+function ArchivePage({ batch,q,page,onPick,onUpdate }) {
+  const result=useQuery('journal-archive-page',{batch,q,page})
+  if(result.status===409) return <div role="status" className="px-5 py-3 text-sm">
+    {result.error} <Button variant="link" size="sm" onClick={onUpdate}>Обновить поиск</Button>
+  </div>
+  return <Result state={result}>{data=><ArchiveRows rows={data.archive} onPick={onPick} />}</Result>
+}
+
+export function ArchiveMatches({ matches,query,total=matches.length,size=matches.length,csrf,onUpdate }) {
   const [picked,setPicked]=useState(null)
+  const [page,setPage]=useState(1)
+  const batch=matches[0].batch_number
+  const pages=Math.ceil(total/size)
   function showLive(id) {
     setPicked(null)
     window.location.hash='#/journal/'+id
     onUpdate()
   }
   return <section aria-label="Совпадения в пробной копии" className="border-t bg-muted/30">
-    <div className="flex items-center gap-2 px-5 pt-3 text-sm text-muted-foreground">
-      <Archive className="size-4" />Пробная копия № {matches[0].batch_number} · Найдено {matches.length}
+    <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-3 text-sm text-muted-foreground">
+      <span className="flex items-center gap-2"><Archive className="size-4" />Пробная копия № {batch} · Найдено {total}</span>
+      {pages>1&&<nav aria-label="Страницы архива" className="flex items-center gap-3">
+        <Button size="sm" variant="outline" disabled={page===1} onClick={()=>setPage(page-1)}>Назад</Button>
+        <span aria-live="polite">{page} из {pages}</span>
+        <Button size="sm" variant="outline" disabled={page===pages} onClick={()=>setPage(page+1)}>Далее</Button>
+      </nav>}
     </div>
-    <div className="max-h-52 divide-y overflow-y-auto">
-      {matches.map(order=><button type="button" className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm hover:bg-muted"
-        key={order.external_key} onClick={()=>setPicked(order)}>
-        <span className="min-w-0 break-words"><span className="font-semibold text-primary">№ {order.legacy_number} · {order.title}</span>
-          <span className="ml-2 text-muted-foreground">{order.case_code}</span></span>
-        <ChevronRight className="size-4 shrink-0" />
-      </button>)}
-    </div>
+    {page===1?<ArchiveRows rows={matches} onPick={setPicked}/>:
+      <ArchivePage key={page} batch={batch} q={query} page={page} onPick={setPicked} onUpdate={onUpdate}/>}
     {picked&&<Sheet open onOpenChange={open=>{if(!open)setPicked(null)}}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
         <SheetHeader>

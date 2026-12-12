@@ -10,15 +10,32 @@ function indexTrialOrders(PDO $db,string $lab,int $number): void {
         WHERE b.lab_id=? AND b.number=? AND b.reverted_at IS NULL AND v->>'type'='order'",[$lab,$number]);
 }
 
-function searchTrialOrders(PDO $db,array $user,string $term): array {
+const TRIAL_SEARCH_SIZE=12;
+
+function trialSearchPage(PDO $db,array $user,string $term,int $page=1,?int $batch=null): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
-    if ($term==='') return [];
-    return query($db,"SELECT a.batch_number,a.external_key,a.legacy_number,a.case_code,a.title
+    requireValue($term!==''&&$page>=1,'Введите номер или название наряда.');
+    // The total and this page must refer to the same active copy. Follow-up
+    // requests are pinned to its number, including when a key is imported again.
+    $args=[$user['lab_id']];
+    if ($batch!==null) $args[]=$batch;
+    $rows=query($db,"SELECT a.batch_number,a.external_key,a.legacy_number,a.case_code,a.title,count(*) OVER() AS total
         FROM trial_archive_orders a JOIN trial_import_batches b ON b.lab_id=a.lab_id AND b.number=a.batch_number
-        WHERE a.lab_id=? AND b.reverted_at IS NULL AND
+        WHERE a.lab_id=? AND b.reverted_at IS NULL ".($batch!==null?'AND a.batch_number=?':'')." AND
           strpos(dental_fold(concat_ws(' ',a.legacy_number,a.external_key,a.case_code,a.title)),dental_fold(?))>0
-        ORDER BY dental_fold(a.legacy_number)=dental_fold(?) DESC,a.legacy_number,a.external_key",
-        [$user['lab_id'],$term,$term])->fetchAll();
+        ORDER BY dental_fold(a.legacy_number)=dental_fold(?) DESC,a.legacy_number,a.external_key
+        LIMIT ? OFFSET ?",[...$args,$term,$term,TRIAL_SEARCH_SIZE,($page-1)*TRIAL_SEARCH_SIZE])->fetchAll();
+    requireValue($batch===null||$rows,'Страница архива недоступна. Обновите результаты поиска.',409);
+    $total=(int)($rows[0]['total']??0);
+    foreach ($rows as &$row) unset($row['total']);
+    unset($row);
+    $result=['archive'=>$rows];
+    if ($total>TRIAL_SEARCH_SIZE) $result+=['archive_count'=>$total,'archive_size'=>TRIAL_SEARCH_SIZE];
+    return $result;
+}
+
+function searchTrialOrders(PDO $db,array $user,string $term): array {
+    return $term===''?[]:trialSearchPage($db,$user,$term)['archive'];
 }
 
 function trialOrderCard(PDO $db,array $user,array $params): array {

@@ -81,6 +81,8 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
         'journal-archive'=>trialOrderCard($db,$user,$params),
+        'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
+            countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),
         'journal-draft'=>readJournalDraft($db,$user),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
         'journal-reference'=>journalReference($db,$user,$params),
@@ -600,7 +602,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;
     $list=['rows'=>$rows,'page'=>$current,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
-    if ($term!==''&&$current===1) $list['archive']=searchTrialOrders($db,$user,$term);
+    if ($term!==''&&$current===1) $list+=trialSearchPage($db,$user,$term);
     return $list;
 }
 
