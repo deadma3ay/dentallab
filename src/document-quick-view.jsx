@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useQuery } from './api'
 import { documentScopeLabel } from './document-preview'
 import { operationAmount, operationQuantityLabel } from './operation-billing'
+import { WorkOrderPaper } from './work-order'
 import { Actions, Result, date, docLabels, managesClinics, rub } from './ui'
 
 export function DocumentQuickView({ id, user, returnTo, onSelect }) {
@@ -22,6 +23,18 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
     </DialogHeader>
     <Result state={result}>{doc=>{
       const {snapshot}=doc
+      if (doc.kind==='work_order') return <>
+        <WorkOrderPaper snapshot={snapshot} title={title} />
+        {doc.related.length>0&&<div className="flex flex-wrap gap-2" aria-label="Связанные документы">
+          {doc.related.map(row=><Button key={row.id} type="button" size="sm" variant="outline" onClick={()=>onSelect(row.id)}>
+            {docLabels[row.kind]} № {row.number}</Button>)}
+        </div>}
+        <DialogFooter className="flex-wrap border-t pt-4 sm:justify-start">
+          <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
+          {doc.editable&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
+          <Button variant="outline" asChild><a href={full}>Открыть документ</a></Button>
+        </DialogFooter>
+      </>
       const billing=snapshot.billing
       const client=snapshot.client
       const paid=Number(doc.applied_paid??doc.payments.reduce((sum,pay)=>sum+Number(pay.amount),0))
@@ -51,7 +64,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
               <button type="button" className="text-left text-sm font-medium text-primary" onClick={()=>onSelect(row.id)}>
                 {docLabels[row.kind]} № {row.number} от {date(row.issued_on??row.created_at)}
               </button>
-              <p className="text-sm text-muted-foreground">{rub(row.total)}</p>
+              {row.kind!=='work_order'&&<p className="text-sm text-muted-foreground">{rub(row.total)}</p>}
             </div>
             <Button asChild size="sm" variant="outline"><a href={'/api.php?action=pdf&id='+row.id}><Download />PDF</a></Button>
           </div>)}

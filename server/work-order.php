@@ -1,0 +1,60 @@
+<?php
+declare(strict_types=1);
+
+const WORK_ORDER_STATUSES=['accepted','modeling','production','quality','ready','transferred','delivered','closed'];
+
+function workOrderPreview(PDO $db,array $order): array {
+    requireValue(in_array($order['status'],WORK_ORDER_STATUSES,true),'Заказ-наряд доступен после приёмки заказа.',409);
+    $scope=[$order['lab_id'],$order['id']];
+    $branch=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):[];
+    $operations=$order['planned_production']
+        ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,t.planned_minutes,t.actual_minutes
+            FROM production_tasks t JOIN order_items i ON i.id=t.item_id
+            WHERE t.lab_id=? AND t.order_id=? ORDER BY t.item_id,t.position',$scope)->fetchAll()
+        : query($db,'SELECT name,minutes AS actual_minutes FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+    $snapshot=[
+        'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],'branch'=>$branch['name']??'',
+        'case_code'=>$order['case_code'],'due_on'=>$order['due_on'],'source'=>$order['source'],'priority'=>$order['priority'],
+        'seller'=>query($db,'SELECT name,legal_name,inn FROM labs WHERE id=?',[$scope[0]])->fetch(),
+        'client'=>query($db,'SELECT name,legal_name,inn FROM clinics WHERE lab_id=? AND id=?',[$scope[0],$order['clinic_id']])->fetch(),
+        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade FROM order_items
+            WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll(),
+        'operations'=>$operations,
+    ];
+    return ['snapshot'=>$snapshot,'total'=>0,'preview_hash'=>documentVersion($snapshot,0)];
+}
+
+function confirmedWorkOrder(PDO $db,array $order,array $data): array {
+    $preview=workOrderPreview($db,$order);
+    requireValue(hash_equals($preview['preview_hash'],text($data,'preview_hash','Версия предпросмотра',64,true)),
+        'Данные заказа изменились. Обновите предпросмотр.',409);
+    return $preview['snapshot']+['instructions'=>text($data,'instructions','Примечание к заказу-наряду',1200)];
+}
+
+function issueWorkOrder(PDO $db,array $order,array $data): array {
+    $existing=query($db,"SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind='work_order'",
+        [$order['lab_id'],$order['id']])->fetchColumn();
+    if (!$existing) {
+        $snapshot=confirmedWorkOrder($db,$order,$data);
+        $existing=insertIssuedDocument($db,$order['lab_id'],$order['id'],'work_order',$snapshot,0,null);
+    }
+    return ['id'=>$existing,'documents'=>['work_order'=>$existing]];
+}
+
+function documentBillingAnchor(PDO $db,string $lab,string $order): string {
+    return query($db,'SELECT anchor_order_id FROM period_invoice_orders WHERE lab_id=? AND order_id=?',[$lab,$order])->fetchColumn()?:$order;
+}
+
+function relatedDocuments(PDO $db,array $doc): array {
+    $lab=$doc['lab_id'];
+    $anchor=documentBillingAnchor($db,$lab,$doc['order_id']);
+    $scope=[$lab,$doc['id'],$anchor];
+    $extra='';
+    if ($doc['kind']!=='work_order') {
+        $extra="OR (d.kind='work_order' AND (d.order_id=? OR EXISTS(SELECT 1 FROM period_invoice_orders p
+            WHERE p.lab_id=d.lab_id AND p.order_id=d.order_id AND p.anchor_order_id=?)))";
+        array_push($scope,$anchor,$anchor);
+    }
+    return query($db,"SELECT d.id,d.kind,d.number,d.created_at,d.issued_on,d.total FROM documents d
+        WHERE d.lab_id=? AND d.id<>? AND ((d.kind<>'work_order' AND d.order_id=?) $extra) ORDER BY d.kind DESC,d.number",$scope)->fetchAll();
+}

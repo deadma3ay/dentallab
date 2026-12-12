@@ -12,12 +12,12 @@ function billingPreparations(PDO $db,array $user): array {
     manageClinic($user);
     return query($db,"SELECT p.order_id,p.mode,p.ready_on,to_char(p.ready_on,'YYYY-MM') AS period,
         o.number,o.title,o.total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic,
-        (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id) AS issued_count
+        (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order') AS issued_count
         FROM billing_preparations p JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         WHERE p.lab_id=? AND o.status IN ('ready','transferred','delivered','closed')
         AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
-        AND (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id)
+        AND (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
             < CASE WHEN p.mode='monthly' THEN 1 ELSE 3 END
         ORDER BY p.ready_on DESC,o.number DESC LIMIT 200",[$user['lab_id']])->fetchAll();
 }
@@ -36,7 +36,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         JOIN billing_preparations p ON p.lab_id=o.lab_id AND p.order_id=o.id
         WHERE o.lab_id=? AND o.clinic_id=? AND p.mode='monthly' AND p.ready_on>=?::date
         AND p.ready_on<?::date+interval '1 month' AND o.status IN ('ready','transferred','delivered','closed')
-        AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id)
+        AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
         AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,$first,$first,...$ids])->fetchAll();
     requireValue(count($orders)===count($ids),'Заказы должны быть готовы, относиться к одной клинике и месяцу и не иметь выпущенных документов.',409);

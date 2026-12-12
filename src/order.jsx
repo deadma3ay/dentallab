@@ -12,6 +12,7 @@ import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
 import { CatalogPicker } from './catalog'
 import { IssueDocuments } from './document-preview'
+import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
 import { OrderCosts } from './order-costs'
 import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
@@ -36,7 +37,7 @@ export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
-  const availableTabs=['chat','work','files',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
+  const availableTabs=['chat','work','files','docs',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
   const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
@@ -152,8 +153,8 @@ export function Order({ id, params, user, csrf }) {
         <Logistics inline user={user} params={new URLSearchParams({order:id})} />
       </TabsContent>
       <TabsContent value="docs" className="p-5">
-        {order.warranty?<p className="text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>:
-          <OrderDocuments order={order} canIssueDocuments={canManage} csrf={csrf} />}
+        {order.warranty&&<p className="mb-4 text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>}
+        <OrderDocuments order={order} canIssueDocuments={canManage} csrf={csrf} />
       </TabsContent>
       {canViewWarranty&&!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsContent value="warranty">
         <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
@@ -266,10 +267,17 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
 
 function OrderDocuments({ order, canIssueDocuments, csrf }) {
   const result = useQuery('order-documents',{id:order.id})
+  const from='#/orders/'+order.id+'?tab=docs'
+  const canIssueWorkOrder=activeWork.includes(order.status)||canIssue.includes(order.status)
   return <>
     <Result state={result}>{docs => docs.length
-      ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
-      : <Empty icon={FileText} title="Документы ещё не выпущены" message="Выпуск доступен после завершения производства." />}</Result>
-    {canIssueDocuments && !order.period_billed && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
+      ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id+'?from='+encodeURIComponent(from)}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
+      : <Empty icon={FileText} title="Документы ещё не выпущены" />}</Result>
+    <div className="space-y-4">
+      {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
+        <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&canIssue.includes(order.status)&&
+        <IssueDocuments orderId={order.id} csrf={csrf} from={from} />}
+    </div>
   </>
 }

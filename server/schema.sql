@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS documents (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('invoice','act','detail')),
+    kind text NOT NULL CHECK (kind IN ('invoice','act','detail','work_order')),
     number int NOT NULL,
     snapshot jsonb NOT NULL,
     total bigint NOT NULL CHECK (total >= 0),
@@ -113,6 +113,8 @@ CREATE TABLE IF NOT EXISTS documents (
     UNIQUE (lab_id, kind, number),
     FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
 );
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_kind_check;
+ALTER TABLE documents ADD CONSTRAINT documents_kind_check CHECK (kind IN ('invoice','act','detail','work_order'));
 CREATE TABLE IF NOT EXISTS payments (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

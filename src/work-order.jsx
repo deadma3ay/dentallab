@@ -1,0 +1,117 @@
+import { useId, useState } from 'react'
+import { Eye } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
+import { useMutation, useQuery } from './api'
+import { Field, Heading, Problem, Result, date, sourceLabels } from './ui'
+
+export function WorkOrderPaper({ snapshot, title }) {
+  const { seller,client,items,operations }=snapshot
+  const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
+    ['Филиал',snapshot.branch],['Врач',snapshot.doctor],['Код случая',snapshot.case_code],
+    ['Срок',date(snapshot.due_on)],['Источник',sourceLabels[snapshot.source]],
+    ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
+  return <Card className="print-document w-full shadow-none">
+    <CardHeader className="border-b"><CardTitle className="text-xl">{title}</CardTitle>
+      <p className="text-sm text-muted-foreground">Заказ № {snapshot.order_number} · {snapshot.title}</p>
+    </CardHeader>
+    <CardContent className="space-y-5">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">{metadata.map(([label,value])=><div key={label}>
+        <dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd>
+      </div>)}</dl>
+      {snapshot.instructions&&<div className="whitespace-pre-wrap break-words text-sm"><strong>Примечание</strong><p>{snapshot.instructions}</p></div>}
+      <Table aria-label="Конструкции">
+        <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead>
+          <TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead className="text-right">Количество</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{items.map((item,index)=><TableRow key={index}>
+          <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}</TableCell>
+          <TableCell>{item.teeth||'—'}</TableCell><TableCell className="whitespace-normal">{item.material||'—'}</TableCell>
+          <TableCell>{item.shade||'—'}</TableCell><TableCell className="text-right">{item.quantity} {item.unit}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+      {operations.length>0&&<Table aria-label="Операции заказ-наряда">
+        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead className="text-right">План</TableHead>
+          <TableHead className="text-right">Факт</TableHead></TableRow></TableHeader>
+        <TableBody>{operations.map((task,index)=><TableRow key={index}>
+          <TableCell className="whitespace-normal">{task.name}{task.item_name&&<small className="block text-muted-foreground">
+            {[task.item_name,task.teeth].filter(Boolean).join(' · ')}</small>}</TableCell>
+          <TableCell className="text-right">{task.planned_minutes==null?'—':task.planned_minutes+' мин.'}</TableCell>
+          <TableCell className="text-right">{task.actual_minutes==null?'—':task.actual_minutes+' мин.'}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>}
+    </CardContent>
+  </Card>
+}
+
+function WorkOrderNote({ value,onChange }) {
+  const id=useId()
+  return <div className="space-y-2"><Label htmlFor={id}>Примечание к заказу-наряду</Label>
+    <Textarea id={id} value={value} onChange={event=>onChange(event.target.value)} maxLength={1200} />
+  </div>
+}
+
+export function IssueWorkOrder({ orderId,csrf,from }) {
+  const [open,setOpen]=useState(false)
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild><Button type="button" variant="outline"><Eye />Предпросмотр заказ-наряда</Button></DialogTrigger>
+    {open&&<WorkOrderDialog orderId={orderId} csrf={csrf} from={from} />}
+  </Dialog>
+}
+
+function WorkOrderDialog({ orderId,csrf,from }) {
+  const preview=useQuery('document-preview',{id:orderId,kind:'work_order'})
+  const mutation=useMutation(csrf)
+  const [instructions,setInstructions]=useState('')
+  return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
+    <DialogHeader><DialogTitle>Перед выпуском заказ-наряда</DialogTitle>
+      <DialogDescription>Проверьте конструкции, срок и операции из заказа.</DialogDescription></DialogHeader>
+    <Result state={preview}>{data=><>
+      <WorkOrderNote value={instructions} onChange={setInstructions} />
+      <WorkOrderPaper snapshot={{...data.snapshot,instructions}} title="Заказ-наряд" />
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline">Закрыть</Button></DialogClose>
+        {mutation.error&&<Button variant="outline" onClick={()=>{mutation.setError('');preview.refresh()}}>Обновить предпросмотр</Button>}
+        <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
+          'issue',{id:orderId,kind:'work_order',preview_hash:data.preview_hash,instructions},response=>{
+            window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
+          })}>Выпустить заказ-наряд</Button>
+      </DialogFooter>
+    </>}</Result>
+  </DialogContent>
+}
+
+export function WorkOrderEditor({ current,csrf,back }) {
+  const preview=useQuery('document-preview',{id:current.order_id,kind:'work_order'})
+  const mutation=useMutation(csrf)
+  const [instructions,setInstructions]=useState(current.snapshot.instructions??'')
+  const [issued,setIssued]=useState(current.issued_on??new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date(current.created_at)))
+  const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
+  return <>
+    <Heading title={'Редактирование заказ-наряда № '+current.number}
+      description="Новая редакция сохранит актуальные данные заказа и ваше примечание." back={full} />
+    <Result state={preview}>{data=><div className="document-editor-layout">
+      <Card className="shadow-none"><CardContent><form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('document-revise',{id:current.id,revision:current.revision,instructions,issued_on:issued,
+          preview_hash:data.preview_hash},()=>{window.location.hash=full})
+      }}>
+        <Field label="Дата документа" type="date" value={issued} onChange={event=>setIssued(event.target.value)} required />
+        <WorkOrderNote value={instructions} onChange={setInstructions} />
+        <Problem>{mutation.error}</Problem>
+        <div className="flex flex-wrap gap-2">
+          {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');preview.refresh()}}>Обновить данные заказа</Button>}
+          <Button type="submit" disabled={mutation.pending}>Сохранить редакцию</Button>
+        </div>
+      </form></CardContent></Card>
+      <aside className="document-preview-panel" aria-label="Предпросмотр">
+        <WorkOrderPaper title={'Заказ-наряд № '+current.number+' от '+date(issued)} snapshot={{...data.snapshot,instructions}} />
+      </aside>
+    </div>}</Result>
+  </>
+}

@@ -10,6 +10,7 @@ import { useMutation, useQuery } from './api'
 import { CatalogPicker } from './catalog'
 import { DocumentPaper } from './document-preview'
 import { operationAmount } from './operation-billing'
+import { WorkOrderEditor } from './work-order'
 import { isClinicActivityPath } from './clinic-sections'
 import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
@@ -33,12 +34,15 @@ const partyMore=[
 
 export function DocumentEditor({ id,params,csrf,owner=true }) {
   const data=useQuery('document',{id})
-  const units=useQuery('stock-units')
   const from=params.get('from')??''
-  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:'#/documents'
-  return <Result state={data}>{current=><Result state={units}>{options=>
-    <Editing current={current} csrf={csrf} units={options} back={back} reload={data.refresh} owner={owner} />
-  }</Result>}</Result>
+  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:'#/documents'
+  return <Result state={data}>{current=>current.kind==='work_order'?<WorkOrderEditor current={current} csrf={csrf} back={back} />:
+    <BillingDocumentEditor current={current} csrf={csrf} back={back} reload={data.refresh} owner={owner} />}</Result>
+}
+
+function BillingDocumentEditor(props) {
+  const units=useQuery('stock-units')
+  return <Result state={units}>{options=><Editing {...props} units={options} />}</Result>
 }
 
 function Editing({ current,csrf,units,back,reload,owner }) {
@@ -61,7 +65,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     query.addEventListener('change',change)
     return ()=>query.removeEventListener('change',change)
   },[])
-  const types=[current,...current.related]
+  const types=[current,...current.related.filter(row=>row.kind!=='work_order')]
   const consolidated=Boolean(current.snapshot.period)
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
     current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)

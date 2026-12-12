@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 function documentPdf(array $document): never {
+    if ($document['kind']==='work_order') workOrderPdf($document);
     $snapshot = $document['snapshot'];
     $kind = $document['kind'];
     $label = ['invoice'=>'Счёт','act'=>'Акт','detail'=>'Детализация'][$kind];
@@ -86,6 +87,63 @@ function documentPdf(array $document): never {
 
     $revision=((int)$document['revision']>1 || !empty($document['archived']))?'-rev-' . (int)$document['revision']:'';
     streamDentalPdf($html,'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf');
+}
+
+function workOrderPdf(array $document): never {
+    $snapshot=$document['snapshot'];
+    $zone=new DateTimeZone('Asia/Yekaterinburg');
+    $when=$document['issued_on']?new DateTimeImmutable($document['issued_on'],$zone):
+        (new DateTimeImmutable($document['created_at']))->setTimezone($zone);
+    $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $title='Заказ-наряд № '.$document['number'].' от '.$when->format('d.m.Y');
+    $revision=((int)$document['revision']>1||!empty($document['archived']))?' · Редакция '.$document['revision']:'';
+    $metadata=[
+        'Лаборатория'=>$snapshot['seller']['legal_name']?:$snapshot['seller']['name'],
+        'Клиника'=>$snapshot['client']['legal_name']?:$snapshot['client']['name'],
+        'Филиал'=>$snapshot['branch'],'Врач'=>$snapshot['doctor'],'Код случая'=>$snapshot['case_code'],
+        'Срок'=>(new DateTimeImmutable($snapshot['due_on']))->format('d.m.Y'),
+        'Источник'=>$snapshot['source']==='digital'?'Цифровой':'Физический',
+        'Приоритет'=>$snapshot['priority']==='urgent'?'Срочный':'Обычный',
+    ];
+    $details='';
+    foreach($metadata as $label=>$value) {
+        if ($value!=='') $details.='<tr><th>'.$escape($label).'</th><td>'.$escape($value).'</td></tr>';
+    }
+    $lines=static function(array $values) use ($escape): string {
+        return '<tr><td>'.implode('</td><td>',array_map($escape,$values)).'</td></tr>';
+    };
+    $items='';
+    foreach($snapshot['items'] as $item) {
+        $name=$item['name'].($item['sku']?' · '.$item['sku']:'');
+        $items.=$lines([$name,$item['teeth']?:'—',$item['material']?:'—',$item['shade']?:'—',$item['quantity'].' '.$item['unit']]);
+    }
+    $operations='';
+    foreach($snapshot['operations'] as $task) {
+        $name=$task['name'].(isset($task['item_name'])?' · '.$task['item_name'].($task['teeth']?' · '.$task['teeth']:''):'');
+        $operations.=$lines([$name,isset($task['planned_minutes'])?$task['planned_minutes'].' мин.':'—',
+            isset($task['actual_minutes'])?$task['actual_minutes'].' мин.':'—']);
+    }
+    $instructions=empty($snapshot['instructions'])?'':'<h2>Примечание</h2><p>'.nl2br($escape($snapshot['instructions']),false).'</p>';
+    $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>'.$escape($title).'</title><style>
+        @page { margin: 40pt; }
+        body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }
+        h1 { font-size: 19pt; margin: 0 0 6pt; }
+        h2 { font-size: 12pt; margin: 16pt 0 6pt; }
+        p { margin: 0 0 8pt; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        thead { display: table-header-group; }
+        th, td { padding: 6pt; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4f0; }
+        th { background: #f2f5fa; color: #42516b; }
+        .metadata th { width: 25%; }
+        </style><body><h1>'.$escape($title).'</h1><p>'.$escape('Заказ № '.$snapshot['order_number'].' · '.$snapshot['title'].$revision).'</p>
+        <table class="metadata">'.$details.'</table>'.$instructions.'
+        <h2>Конструкции</h2><table><thead><tr><th style="width:35%">Наименование</th><th style="width:12%">Зубы FDI</th>
+        <th style="width:21%">Материал</th><th style="width:15%">Оттенок</th><th style="width:17%">Количество</th>
+        </tr></thead><tbody>'.$items.'</tbody></table>';
+    if ($operations!=='') $html.='<h2>Операции</h2><table><thead><tr><th style="width:64%">Операция</th>
+        <th style="width:18%">План</th><th style="width:18%">Факт</th></tr></thead><tbody>'.$operations.'</tbody></table>';
+    $suffix=$revision!==''?'-rev-'.$document['revision']:'';
+    streamDentalPdf($html.'</body></html>','dental-work-order-'.$document['number'].'-'.$when->format('Y-m-d').$suffix.'.pdf');
 }
 
 function purchasePdf(array $batch,array $lines): never {

@@ -18,7 +18,8 @@ export const statusLabels = {
   ready: 'Готов', transferred: 'Передан', delivered: 'Доставлен', closed: 'Завершён', canceled: 'Отменён',
 }
 export const sourceLabels = { digital: 'Цифровой', physical: 'Физический' }
-export const docLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
+export const billingDocLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
+export const docLabels = { ...billingDocLabels, work_order: 'Заказ-наряд' }
 export const managesClinics = role => ['owner','administrator'].includes(role)
 export const financial = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
 export const rub = cents => financial.format(Number(cents) / 100)

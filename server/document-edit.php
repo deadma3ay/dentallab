@@ -10,6 +10,10 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     requireValue((bool)$document,'Документ не найден.',404);
     requireValue((int)$document['revision']===countValue($data['revision']??null,999999),
         'У документа есть более новая редакция. Откройте её и повторите изменение.',409);
+    if ($document['kind']==='work_order') {
+        $snapshot=confirmedWorkOrder($db,visibleOrder($db,$user,$document['order_id']),$data);
+        return saveDocumentRevision($db,$user,$document,$snapshot,0,optionalDate($data,'issued_on','Дата документа'),null);
+    }
     $snapshot=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
     foreach (['seller'=>'lab','client'=>'clinic'] as $side=>$kind) {
         if ($side==='seller'&&$user['role']==='administrator') {
@@ -86,7 +90,8 @@ function reviseDocument(PDO $db,array $user,array $data): array {
 function saveDocumentRevision(PDO $db,array $user,array $document,array $snapshot,int $total,?string $date,?string $due): array {
     $lab=$user['lab_id'];
     $id=$document['id'];
-    $family=query($db,'SELECT * FROM documents WHERE lab_id=? AND order_id=?',[$lab,$document['order_id']])->fetchAll();
+    $scope=$document['kind']==='work_order'?"kind='work_order'":"kind<>'work_order'";
+    $family=query($db,"SELECT * FROM documents WHERE lab_id=? AND order_id=? AND $scope",[$lab,$document['order_id']])->fetchAll();
     $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
     foreach($family as $member) {
         query($db,'INSERT INTO document_revisions(lab_id,document_id,revision,snapshot,total,issued_on,pay_due_on,valid_from,replaced_by)

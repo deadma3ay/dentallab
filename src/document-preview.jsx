@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { operationAmount, operationQuantityLabel, operationRateUnit } from './operation-billing'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
-import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
+import { IssueWorkOrder, WorkOrderPaper } from './work-order'
+import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, date, docLabels, rub } from './ui'
 
 export function documentScopeLabel(snapshot) {
   return snapshot.period?'За период '+snapshot.period+' · заказов '+snapshot.orders.length:
@@ -18,6 +19,7 @@ export function documentScopeLabel(snapshot) {
 }
 
 export function DocumentPaper({ snapshot, total, kind, title }) {
+  if (kind==='work_order') return <WorkOrderPaper snapshot={snapshot} title={title} />
   const {seller,client,items,operations}=snapshot
   const doctors=new Map(kind==='detail'?(snapshot.orders??[]).map(order=>[String(order.number),order.doctor]):[])
   const orderLabel=number=>['Заказ № '+number,doctors.get(String(number))].filter(Boolean).join(' · ')
@@ -83,21 +85,23 @@ function Signature({ heading,party }) {
 }
 
 export function NewDocument({ csrf, params }) {
+  const workOrder=params?.get('kind')==='work_order'
   const clinic=params?.get('clinic')??''
   const from=params?.get('from')
   const back=isClinicActivityPath(from)?from:'#/documents'
-  const orders=useQuery('document-orders',{clinic})
+  const orders=useQuery('document-orders',{clinic,...(workOrder&&{kind:'work_order'})})
   const [id,setId]=useState(params?.get('order')??'')
   return <>
-    <Heading title="Новый документ" description="Выберите заказ, проверьте позиции и реквизиты перед выпуском" back={back} />
+    <Heading title={workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
     <Result state={orders}>{rows=>rows.length?<Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <Choice label="Заказ-наряд" options={rows.map(row=>[row.id,'№ '+row.number+' · '+row.title+' · '+row.clinic])}
+        <Choice label="Заказ" options={rows.map(row=>[row.id,'№ '+row.number+' · '+row.title+' · '+row.clinic])}
           value={rows.some(row=>row.id===id)?id:''} onValueChange={setId} />
-        {rows.some(row=>row.id===id)&&<IssueDocuments key={id} orderId={id} csrf={csrf} from={back} prepared={params?.get('prepared')==='1'} />}
+        {rows.some(row=>row.id===id)&&(workOrder?<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />:
+          <IssueDocuments key={id} orderId={id} csrf={csrf} from={back} prepared={params?.get('prepared')==='1'} />)}
       </CardContent>
-    </Card>:<Card className="shadow-none"><Empty icon={FileText} title="Нет готовых заказов" message="Документы можно выпускать после производства.">
+    </Card>:<Card className="shadow-none"><Empty icon={FileText} title={workOrder?'Нет принятых заказов':'Нет готовых заказов'}>
       <Button variant="outline" asChild><a href={clinic?clinicPath(clinic,'orders'):'#/orders'}>Перейти к заказам</a></Button>
     </Empty></Card>}</Result>
   </>
@@ -113,7 +117,7 @@ export function IssueDocuments({ orderId, csrf, prepared=false,from }) {
   return <>
     <form className="space-y-3" onSubmit={event=>{event.preventDefault();setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
-        <Choice label="Тип документа" options={Object.entries(docLabels)} value={kind} onValueChange={setKind} />
+        <Choice label="Тип документа" options={Object.entries(billingDocLabels)} value={kind} onValueChange={setKind} />
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
         <Button type="submit"><Eye />Предпросмотр</Button>
       </div>

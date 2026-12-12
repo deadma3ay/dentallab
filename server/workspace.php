@@ -174,6 +174,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
+        if ($doc['kind']==='work_order') $doc['editable']=in_array($order['status'],WORK_ORDER_STATUSES,true);
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
         if ($doc['kind']==='invoice'&&empty($doc['archived'])&&isset($doc['snapshot']['period'])) {
             $doc['corrections']=invoiceCorrections($db,$user,$doc);
@@ -186,8 +187,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $doc['applied_paid']=array_sum(array_column($doc['payments'],'amount'))+
                 array_sum(array_column($doc['payment_transfers'],'delta'));
         }
-        $doc['related'] = $accountant?[]:query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
-            WHERE lab_id=? AND order_id=? AND id<>? ORDER BY kind DESC',[$lab,$doc['order_id'],$doc['id']])->fetchAll();
+        $doc['related'] = $accountant?[]:relatedDocuments($db,$doc);
         if ($accountant) {
             unset($doc['snapshot']['doctor']);
             foreach (array_keys($doc['snapshot']['orders']??[]) as $index) {
@@ -199,6 +199,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='document-preview') {
         manageClinic($user);
         $order = visibleOrder($db,$user,$params['id'] ?? null);
+        if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
@@ -214,17 +215,19 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $scope=clinicScope($db,$user,$params['clinic']);
             $clinicFilter=' AND o.clinic_id=?';
         }
+        $eligible=($params['kind']??'')==='work_order'
+            ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
+            : "NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
+                AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
         return query($db,"SELECT o.id,o.number,o.title,c.name AS clinic FROM orders o
-            JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $clinicFilter
-            AND NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
-            AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
+            JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $clinicFilter AND ($eligible)
             ORDER BY o.number DESC LIMIT 100",$scope)->fetchAll();
     }
     if ($action === 'order-documents') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
-        return query($db,'SELECT id,kind,number FROM documents WHERE lab_id=? AND order_id=COALESCE(
-            (SELECT anchor_order_id FROM period_invoice_orders WHERE lab_id=? AND order_id=?),?::uuid)
-            ORDER BY created_at DESC',[$lab,$lab,$order['id'],$order['id']])->fetchAll();
+        return query($db,"SELECT id,kind,number FROM documents WHERE lab_id=? AND
+            ((kind='work_order' AND order_id=?) OR (kind<>'work_order' AND order_id=?))
+            ORDER BY created_at DESC",[$lab,$order['id'],documentBillingAnchor($db,$lab,$order['id'])])->fetchAll();
     }
     $scope = $clinic ? [$lab,$clinic] : [$lab];
     $filter = $clinic ? ' AND o.clinic_id=?' : '';
@@ -323,7 +326,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
     $where = '';
     $kind = text($params,'kind','Тип документа',12);
-    if (!$finance && in_array($kind,['invoice','act','detail'],true)) {
+    if (!$finance && in_array($kind,['invoice','act','detail','work_order'],true)) {
         $where .= ' AND d.kind=?';
         $scope[] = $kind;
     }
@@ -359,7 +362,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $base .= $where;
     $result = [
         'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
-            d.snapshot->>'period' AS billing_period,
+            d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
             (SELECT parent.number FROM documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=d.order_id AND parent.kind='invoice') AS invoice_number,
             $paid AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
@@ -639,6 +642,7 @@ function createOrder(PDO $db, array $user, array $data): array {
 function issueDocument(PDO $db, array $order, array $data): array {
     $lab = $order['lab_id'];
     $kind = text($data,'kind','Тип документа',20,true);
+    if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
@@ -683,7 +687,7 @@ function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,arr
 }
 
 function documentTotalForOrder(PDO $db,array $order): int {
-    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=?
+    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order'
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
     return $issued===false?(int)$order['total']:(int)$issued;
 }
@@ -700,7 +704,7 @@ function documentVersion(array $snapshot, int $total): string {
 
 function documentSnapshot(PDO $db, array $order): array {
     $lab = $order['lab_id'];
-    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=?
+    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order'
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) return json_decode($prior,true,16,JSON_THROW_ON_ERROR);
     return [

@@ -12,13 +12,13 @@ import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, managesClinics, rub } from './ui'
 
-const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация']]
+const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация'],['work_order','Заказ-наряды']]
 const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
   ['paid','Оплачен'],['overpaid','Переплата'],['overdue','Просрочен'],['none','Статус не указан']]
 const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
 const defaultFilters={kind:'all',period:'all',payment:'all',from:'',to:''}
 const payNames=Object.fromEntries(payments)
-const docIcons={invoice:FileText,act:FileCheck,detail:ListTree}
+const docIcons={invoice:FileText,act:FileCheck,detail:ListTree,work_order:ListTree}
 
 function getFilters(params) {
   return Object.fromEntries(Object.entries(defaultFilters).map(([field,initial])=>[field,params.get(field)??initial]))
@@ -64,10 +64,11 @@ export function Documents({ user, params, finance=false,clinic }) {
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
+    {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
+        <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Создать заказ-наряд</a></Button>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}
@@ -162,7 +163,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
             <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
               <div className="mt-1 text-xs text-muted-foreground">
                 {doc.kind==='invoice'?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
-                  :doc.invoice_number?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
+                  :doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
               </div>
               {doc.billing_period&&<div className="mt-1 text-xs text-muted-foreground">Период {doc.billing_period}</div>}
             </div>
@@ -170,13 +171,13 @@ function DocumentTable({ rows,finance,returnTo,user }) {
         </TableCell>
         <TableCell className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
         <TableCell className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
-        <TableCell className="fin-value text-right">{rub(finance?doc.effective_total:doc.total)}</TableCell>
+        <TableCell className="fin-value text-right">{doc.kind==='work_order'?'—':rub(finance?doc.effective_total:doc.total)}</TableCell>
         {finance&&<TableCell className="fin-value text-right">{rub(doc.effective_total-doc.paid)}</TableCell>}
         <TableCell><div className="flex justify-end gap-1">
           <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>
           <Actions label={'Действия: '+title} items={[
-            ...(managesClinics(user.role)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
+            ...(managesClinics(user.role)&&(doc.kind!=='work_order'||!doc.order_canceled)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
             {text:'Открыть документ',icon:FileText,href},
           ]} />
         </div></TableCell>

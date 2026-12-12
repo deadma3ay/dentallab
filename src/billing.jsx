@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { DocumentPaper } from './document-preview'
-import { Choice, Empty, Field, Heading, Problem, Result, docLabels, fields, rub } from './ui'
+import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub } from './ui'
 
 const doctorKey = row => row.doctor_id ?? 'name:'+row.doctor
 
@@ -98,8 +98,8 @@ function PeriodPreview({ csrf,params }) {
       <DialogDescription>Счёт, акт и детализация для выбранных заказов.</DialogDescription></DialogHeader>
     <Result state={result}>{draft=><>
       <Tabs defaultValue="invoice">
-        <TabsList aria-label="Документы комплекта">{Object.entries(docLabels).map(([kind,label])=><TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}</TabsList>
-        {Object.entries(docLabels).map(([kind,label])=><TabsContent key={kind} value={kind}>
+        <TabsList aria-label="Документы комплекта">{Object.entries(billingDocLabels).map(([kind,label])=><TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}</TabsList>
+        {Object.entries(billingDocLabels).map(([kind,label])=><TabsContent key={kind} value={kind}>
           <DocumentPaper snapshot={draft.snapshot} total={draft.total} kind={kind} title={label+' за '+params.period} />
         </TabsContent>)}
       </Tabs>

@@ -103,7 +103,7 @@ export function Document({ id, user, csrf, params }) {
   const [open,setOpen] = useState(false)
   const from=params.get('from')??''
   const back=user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
-    isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+    isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot
@@ -115,7 +115,7 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" onClick={()=>window.print()}><Printer />Печать</Button>
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
-        {!doc.archived&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
+        {!doc.archived&&doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
         {!doc.archived&&['owner','accountant'].includes(user.role)&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
           <DialogContent>
@@ -148,7 +148,7 @@ export function Document({ id, user, csrf, params }) {
         <CardContent><ul className="divide-y text-sm">
           {doc.history.map(item=><li key={item.revision} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <a className="text-primary underline-offset-3 hover:underline" href={full+'&version='+item.revision}>Редакция {item.revision} · {date(item.valid_from,true)}</a>
-            <span>{rub(item.total)}</span>
+            {doc.kind!=='work_order'&&<span>{rub(item.total)}</span>}
           </li>)}
         </ul></CardContent>
       </Card>}
