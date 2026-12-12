@@ -69,7 +69,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   return <>
     {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
-      {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Авансы клиник</a></Button>}
+      {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
       {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Создать заказ-наряд</a></Button>

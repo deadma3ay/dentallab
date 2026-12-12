@@ -1,0 +1,178 @@
+<?php
+declare(strict_types=1);
+
+// All credit writers run under the same lab lock in writeWorkspace.
+function requireUnusedReference(PDO $db,array $scope,string $reference): void {
+    $duplicate=query($db,'SELECT 1 FROM payments p
+        LEFT JOIN documents d ON d.lab_id=p.lab_id AND d.id=p.document_id
+        JOIN orders o ON o.lab_id=p.lab_id AND o.id=COALESCE(p.order_id,d.order_id)
+        WHERE p.lab_id=? AND o.clinic_id=? AND lower(trim(p.reference))=lower(?)
+        UNION ALL SELECT 1 FROM clinic_advances
+        WHERE lab_id=? AND clinic_id=? AND lower(trim(reference))=lower(?) LIMIT 1',
+        [...$scope,$reference,...$scope,$reference])->fetchColumn();
+    requireValue(!$duplicate,'Поступление с таким основанием уже учтено у этой клиники. Проверьте сверку.',409);
+}
+
+function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
+    return query($db,"SELECT x.id,x.amount,a.reference,x.created_at,concat_ws(' ',i.name,NULLIF(i.teeth,'')) AS item
+        FROM dental_open_allocations x JOIN clinic_advances a
+        ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
+        JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
+        WHERE x.lab_id=? AND x.order_id=? ORDER BY x.created_at,x.id",[$lab,$order])->fetchAll();
+}
+
+// Apply item-specific credits first. Untagged invoice/legacy cash settles the earliest
+// remaining positions, capped by both the individual charge and the order balance.
+function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
+    $base=documentScopeSql("AND d.kind='invoice' AND o.clinic_id=? AND o.handover_mode IS NOT NULL");
+    $due=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
+    $filter=$order?' AND o.id=?':'';
+    $args=[...$scope,...$scope];
+    if ($order) $args[]=$order;
+    return query($db,"WITH invoices AS (
+        SELECT d.order_id,d.number AS invoice_number,d.pay_due_on,$due AS due $base
+    ), items AS (
+        SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
+            c.amount-COALESCE(tagged.amount,0) AS remaining,h.handed_on,
+            COALESCE(d.pay_due_on,h.handed_on) AS due_on,d.invoice_number,d.due
+        FROM orders o JOIN order_charges c ON c.lab_id=o.lab_id AND c.order_id=o.id
+        JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id
+        JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
+        LEFT JOIN invoices d ON d.order_id=o.id
+        LEFT JOIN LATERAL (SELECT sum(x.amount) AS amount FROM dental_open_allocations x
+            WHERE x.lab_id=c.lab_id AND x.order_id=c.order_id AND x.item_id=c.item_id) tagged ON true
+        WHERE o.lab_id=? AND o.clinic_id=? AND o.handover_mode IS NOT NULL $filter
+    ), balances AS (
+        SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)-COALESCE(p.paid,0)) AS balance,
+            COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY handed_on,item_id
+                ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0) AS later
+        FROM items i LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments
+            WHERE lab_id=? AND document_id IS NULL GROUP BY order_id) p USING(order_id)
+    )
+    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,due_on,invoice_number,
+        LEAST(remaining,balance-later)::bigint AS outstanding
+    FROM balances b WHERE remaining>0 AND balance>later ORDER BY due_on,number,b.item_id",
+        [...$args,$scope[0]])->fetchAll();
+}
+
+function receiptTargets(PDO $db,array $user,array $params): array {
+    financeAccess($user);
+    $scope=clinicScope($db,$user,$params['clinic']??null);
+    $rows=unpaidReceiptItems($db,$scope,isset($params['order'])?id($params['order']):null);
+    $term=mb_strtolower(trim(str_replace('№','',text($params,'q','Наряд или работа',100))));
+    if ($term!=='') $rows=array_values(array_filter($rows,static fn($r)=>
+        (string)$r['number']===$term || str_contains(mb_strtolower(implode(' ',[$r['clinic_reference'],$r['name'],$r['teeth']])), $term)));
+    $page=max(1,min(100000,(int)($params['page']??1)));
+    return ['rows'=>array_slice($rows,($page-1)*25,25),'count'=>count($rows)];
+}
+
+function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
+    financeAccess($user);
+    $scope=clinicScope($db,$user,$data['clinic']??null);
+    $advance=isset($data['advance'])?id($data['advance']):null;
+    $auto=$data['auto']??false;
+    $lines=$data['lines']??[];
+    requireValue(is_bool($auto)&&is_array($lines)&&array_is_list($lines)&&count($lines)<=500,'Проверьте назначение платежа.');
+    $explicit=[];
+    foreach ($lines as $line) {
+        requireValue(is_array($line),'Проверьте работу.');
+        $item=text($line,'item_id','Работа',19,true);
+        requireValue(ctype_digit($item)&&!isset($explicit[$item]),'Укажите каждую работу один раз.');
+        $value=money($line['amount']??null);
+        requireValue($value>0,'Сумма по работе должна быть положительной.');
+        $explicit[$item]=$value;
+    }
+    $order=isset($data['order'])?id($data['order']):null;
+    $input=['clinic'=>$scope[1],'advance'=>$advance,'auto'=>$auto,'items'=>$explicit,'order'=>$order];
+    if ($advance!==null) {
+        $base=clinicAdvanceScope('AND a.id=? AND v.advance_id IS NULL');
+        $credit=query($db,"SELECT a.reference,a.amount-moves.used AS available $base",[...$scope,$advance])->fetch();
+        requireValue((bool)$credit,'Поступление не найдено или сторнировано.',404);
+        $amount=(int)$credit['available'];
+        $reference=$credit['reference'];
+    } else {
+        $reference=text($data,'reference','Номер или основание',100,true);
+        $amount=money($data['amount']??null);
+        $date=optionalDate($data,'received_on','Дата поступления');
+        $method=text($data,'method','Способ',20,true);
+        $note=text($data,'note','Комментарий',400);
+        requireValue($date!==null&&$date<=journalToday(),'Укажите фактическую дату поступления.');
+        requireValue(in_array($method,['bank','cash','card','other'],true),'Выберите способ оплаты.');
+        $input+=['reference'=>$reference,'received_on'=>$date,'method'=>$method,'note'=>$note];
+        $fingerprint=documentVersion($input,$amount);
+        $prior=query($db,'SELECT id,request_hash FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
+            [...$scope,$reference])->fetch();
+        if ($prior) {
+            requireValue($confirm&&$prior['request_hash']===$fingerprint,'Поступление с таким основанием уже зарегистрировано.',409);
+            return ['id'=>$prior['id']];
+        }
+        requireUnusedReference($db,$scope,$reference);
+    }
+    requireValue($amount>0,'Нет суммы для распределения.');
+    $free=$amount-array_sum($explicit);
+    requireValue($free>=0,'Назначено больше, чем доступно.',409);
+    $chosen=[];
+    $suggested=[];
+    $targets=$explicit||$auto?unpaidReceiptItems($db,$scope,$order):[];
+    foreach ($targets as $row) {
+        $key=$row['item_id'];
+        $due=(int)$row['outstanding'];
+        if (isset($explicit[$key])) {
+            requireValue($explicit[$key]<=$due,'Назначение превышает остаток по работе в наряде № '.$row['number'].'.',409);
+            $chosen[]=$row+['amount'=>$explicit[$key],'explicit'=>true];
+            unset($explicit[$key]);
+        } elseif ($auto&&$free>0) {
+            $value=min($free,$due);
+            $suggested[]=$row+['amount'=>$value,'explicit'=>false];
+            $free-=$value;
+        }
+    }
+    requireValue(!$explicit,'Работа уже оплачена или отсутствует у выбранной клиники. Проверьте назначение.',409);
+    $rows=array_merge($chosen,$suggested);
+    requireValue(!$order||$rows,'В этом наряде нет выбранных работ с долгом. Проверьте назначение.',409);
+    requireValue($advance===null||$rows,'Выберите работы для зачёта остатка.');
+    $version=documentVersion([$input,$rows],$amount);
+    if (!$confirm) return ['version'=>$version,'amount'=>$amount,'reference'=>$reference,'rows'=>$rows,'free'=>$free];
+    requireValue($version===($data['version']??null),'Остатки изменились. Проверьте распределение ещё раз.',409);
+    if ($advance===null) {
+        $advance=query($db,'INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id,received_on,method,note,request_hash)
+            VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$amount,$reference,$user['id'],$date,$method,$note,$fingerprint])->fetchColumn();
+    }
+    foreach ($rows as $row) {
+        query($db,'INSERT INTO order_payment_allocations(lab_id,clinic_id,advance_id,order_id,item_id,amount,author_id)
+            VALUES (?,?,?,?,?,?,?)',[...$scope,$advance,$row['order_id'],$row['item_id'],$row['amount'],$user['id']]);
+    }
+    return ['id'=>$advance];
+}
+
+function reverseReceipt(PDO $db,array $user,array $data,string $action): array {
+    owner($user);
+    $scope=clinicScope($db,$user,$data['clinic']??null);
+    $reason=text($data,'reason','Причина сторно',400,true);
+    $advance=id($data['advance']??null);
+    $base=clinicAdvanceScope('AND a.id=?');
+    $receipt=query($db,"SELECT moves.used,v.reason $base",[...$scope,$advance])->fetch();
+    requireValue((bool)$receipt,'Поступление не найдено.',404);
+    if ($action==='receipt-void') {
+        if ($receipt['reason']!==null) {
+            requireValue($receipt['reason']===$reason,'Поступление уже сторнировано.',409);
+            return ['id'=>$advance];
+        }
+        requireValue((int)$receipt['used']===0,'Сначала отмените распределения. Поступление с фактическим возвратом сторнировать нельзя.',409);
+        query($db,'INSERT INTO clinic_receipt_voids(lab_id,clinic_id,advance_id,reason,author_id) VALUES (?,?,?,?,?)',
+            [...$scope,$advance,$reason,$user['id']]);
+        return ['id'=>$advance];
+    }
+    $allocation=id($data['allocation']??null);
+    $row=query($db,'SELECT x.id,r.reason FROM order_payment_allocations x
+        LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
+        WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=? AND x.id=?',[...$scope,$advance,$allocation])->fetch();
+    requireValue((bool)$row,'Зачёт не найден.',404);
+    if ($row['reason']!==null) {
+        requireValue($row['reason']===$reason,'Зачёт уже отменён.',409);
+    } else {
+        query($db,'INSERT INTO order_allocation_reversals(lab_id,clinic_id,allocation_id,reason,author_id) VALUES (?,?,?,?,?)',
+            [...$scope,$allocation,$reason,$user['id']]);
+    }
+    return ['id'=>$allocation];
+}

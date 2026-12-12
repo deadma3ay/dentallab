@@ -360,10 +360,10 @@ function journalPayment(PDO $db,array $user,array $data): array {
         query($db,'UPDATE payments SET received_on=?,order_id=? WHERE lab_id=? AND document_id=? AND reference=?',
             [$day,$order['id'],$scope[0],$doc,$ref]);
     } else {
-        requireValue(!query($db,'SELECT 1 FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
-            [$scope[0],$order['clinic_id'],$ref])->fetchColumn(),'Платёж уже учтён как аванс.',409);
+        requireUnusedReference($db,[$scope[0],$order['clinic_id']],$ref);
         $balance=query($db,'SELECT sum(amount)-(SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND order_id=?)
-            FROM order_charges WHERE lab_id=? AND order_id=?',[...$scope,...$scope])->fetchColumn();
+            -(SELECT COALESCE(sum(amount),0) FROM dental_open_allocations WHERE lab_id=? AND order_id=?)
+            FROM order_charges WHERE lab_id=? AND order_id=?',[...$scope,...$scope,...$scope])->fetchColumn();
         requireValue($amount<=(int)$balance,'Сумма превышает остаток по наряду.',409);
         query($db,'INSERT INTO payments(lab_id,order_id,amount,reference,received_on,author_id) VALUES (?,?,?,?,?,?)',
             [...$scope,$amount,$ref,$day,$user['id']]);
@@ -398,13 +398,15 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $invoice=documentScopeSql("AND d.kind='invoice' AND NOT EXISTS
         (SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id)");
-    $money=$finance?'COALESCE(inv.amount-inv.paid,charges.amount-COALESCE(cash.paid,0),0)':'NULL::bigint';
+    $money=$finance?'COALESCE(inv.amount-inv.paid,charges.amount-COALESCE(cash.paid,0)-COALESCE(credits.paid,0),0)':'NULL::bigint';
     $ledger=$finance?'LEFT JOIN (SELECT d.order_id,d.id,'.EFFECTIVE_DOCUMENT_TOTAL.' AS amount,'.APPLIED_DOCUMENT_PAYMENTS.' AS paid '.
         $invoice.') inv ON inv.order_id=o.id
         LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments WHERE lab_id=? AND document_id IS NULL GROUP BY order_id)
-            cash ON cash.order_id=o.id':'';
+            cash ON cash.order_id=o.id
+        LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM dental_open_allocations WHERE lab_id=? GROUP BY order_id)
+            credits ON credits.order_id=o.id':'';
     $args=array_slice($scope,0,2);
-    if ($finance) array_push($args,$lab,$lab);
+    if ($finance) array_push($args,$lab,$lab,$lab);
     array_push($args,...array_slice($scope,2));
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
         SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
@@ -500,7 +502,12 @@ function journalRows(PDO $db,array $user,array $params): array {
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $spent=productionLotHistory($db,$scope,$finance,'item_id');
         if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
-        foreach ($rows[0]['items'] as &$item) $item['used_lots']=$spent[$item['id']]??[];
+        $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['handed_count']&&!$rows[0]['warranty'];
+        $due=$showDebt?array_column(unpaidReceiptItems($db,[$lab,$rows[0]['clinic_id']],$scope[1]),'outstanding','item_id'):[];
+        foreach ($rows[0]['items'] as &$item) {
+            $item['used_lots']=$spent[$item['id']]??[];
+            if ($showDebt&&$item['handoff_id']) $item['outstanding']=(int)($due[$item['id']]??0);
+        }
         unset($item);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs

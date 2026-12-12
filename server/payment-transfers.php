@@ -5,7 +5,7 @@ function transferableInvoice(PDO $db,array $user,string $invoiceId): array {
     $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
     $balance=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
     $cash=APPLIED_DOCUMENT_CASH;
-    $invoice=query($db,"SELECT d.id,d.number,o.clinic_id,$balance AS balance,
+    $invoice=query($db,"SELECT d.id,d.number,o.clinic_id,$balance AS balance,$cash AS cash,
         GREATEST(0,LEAST(-($balance),$cash)) AS transferable $base",[$user['lab_id'],$invoiceId])->fetch();
     requireValue((bool)$invoice,'Счёт не найден.',404);
     return $invoice;
@@ -41,11 +41,39 @@ function transferInvoicePayment(PDO $db,array $user,array $data): array {
     return ['id'=>(string)$id];
 }
 
+function reverseInvoiceTransfer(PDO $db,array $user,array $data): array {
+    owner($user);
+    $lab=$user['lab_id'];
+    $invoice=id($data['id']??null);
+    $id=text($data,'transfer','Номер переноса',19,true);
+    requireValue(preg_match('/^[1-9][0-9]*$/D',$id)===1&&(string)(int)$id===$id,'Проверьте номер переноса.');
+    $reason=text($data,'reason','Причина сторно',400,true);
+    $original=query($db,'SELECT t.*,r.id AS reversed_by,r.reason AS reversed_reason FROM payment_transfers t
+        LEFT JOIN payment_transfers r ON r.lab_id=t.lab_id AND r.reversal_of=t.id
+        WHERE t.lab_id=? AND t.id=? AND (t.source_id=? OR t.target_id=?)',[$lab,$id,$invoice,$invoice])->fetch();
+    requireValue((bool)$original,'Перенос по этому счёту не найден.',404);
+    requireValue(!$original['reversal_of'],'Нельзя повторно сторнировать обратную запись.',409);
+    if ($original['reversed_by']) {
+        requireValue($reason===$original['reversed_reason'],'Перенос уже сторнирован.',409);
+        return ['id'=>(string)$original['reversed_by']];
+    }
+    $target=transferableInvoice($db,$user,$original['target_id']);
+    requireValue((int)$target['cash']>=(int)$original['amount'],
+        'Часть денег уже использована. Сначала проверьте последующие переносы и возвраты по счёту № '.$target['number'].'.',409);
+    $reversal=query($db,'INSERT INTO payment_transfers(lab_id,clinic_id,source_id,target_id,amount,reason,author_id,reversal_of)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING id',[$lab,$original['clinic_id'],$original['target_id'],$original['source_id'],
+            $original['amount'],$reason,$user['id'],$id])->fetchColumn();
+    notify($db,$lab,'payment_transfer_reversal','payment-transfer:'.$reversal,'document',$original['source_id'],'clinic',$original['clinic_id']);
+    return ['id'=>(string)$reversal];
+}
+
 function invoicePaymentTransfers(PDO $db,string $lab,string $invoice): array {
     return query($db,"SELECT t.id::text AS id, t.reason,t.created_at,d.id AS other_id,d.number AS other_number,
+        t.reversal_of::text,r.id::text AS reversed_by,
         CASE WHEN t.source_id=? THEN -t.amount ELSE t.amount END AS delta
         FROM payment_transfers t JOIN documents d ON d.lab_id=t.lab_id
         AND d.id=CASE WHEN t.source_id=? THEN t.target_id ELSE t.source_id END
+        LEFT JOIN payment_transfers r ON r.lab_id=t.lab_id AND r.reversal_of=t.id
         WHERE t.lab_id=? AND (t.source_id=? OR t.target_id=?) ORDER BY t.id DESC",
         [$invoice,$invoice,$lab,$invoice,$invoice])->fetchAll();
 }

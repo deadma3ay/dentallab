@@ -29,12 +29,13 @@ export function Reconciliation({ params, financeOnly=false }) {
         <Field label="По" name="to" type="date" defaultValue={to||end} max={end} required />
         <Button type="submit">Сформировать</Button>
       </form>:<Empty title="Добавьте клинику для сверки расчётов" />}</Result>
-    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} />}
+    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} page={Math.max(1,Number(params.get('page'))||1)} />}
   </>
 }
 
-function ReconciliationReport({ selected,from,to }) {
-  const result=useQuery('reconciliation',{clinic:selected,from,to})
+function ReconciliationReport({ selected,from,to,page }) {
+  const result=useQuery('reconciliation',{clinic:selected,from,to,page})
+  const link=value=>route+'?'+new URLSearchParams({clinic:selected,from,to,page:value})
   const download='/api.php?'+new URLSearchParams({action:'reconciliation-pdf',clinic:selected,from,to})
   return <Result state={result}>{report=><section className="panel" aria-label="Акт сверки">
     <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
@@ -42,7 +43,10 @@ function ReconciliationReport({ selected,from,to }) {
         <h2 className="font-semibold">{report.clinic.legal_name||report.clinic.name}</h2>
         <p className="text-sm text-muted-foreground">{date(report.from)} – {date(report.to)}</p>
       </div>
-      <Button variant="outline" asChild><a href={download}><Download />Скачать акт сверки</a></Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" asChild><a href={download.replace('reconciliation-pdf','reconciliation-csv')}><Download />CSV</a></Button>
+        <Button variant="outline" asChild><a href={download}><Download />Скачать акт сверки</a></Button>
+      </div>
     </div>
     <dl className="grid gap-3 border-t px-5 py-4 sm:grid-cols-2 lg:grid-cols-5">
       {[['Сальдо на начало',report.opening],['Начислено',report.charged],
@@ -65,17 +69,27 @@ function ReconciliationReport({ selected,from,to }) {
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
           {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
           {entry.kind==='transfer'&&('Перенос '+rub(entry.transferred)+' со счёта ')}
+          {entry.kind==='transfer_reversal'&&('Сторно переноса '+rub(entry.transferred)+' со счёта ')}
           {entry.kind==='advance_receive'&&('Аванс '+entry.reference)}
+          {entry.kind==='receipt'&&('Поступление '+entry.reference)}
+          {entry.kind==='receipt_void'&&('Сторно поступления '+entry.reference)}
+          {['order_allocate','order_reverse'].includes(entry.kind)&&
+            ((entry.kind==='order_allocate'?'Зачёт ':'Сторно зачёта ')+rub(entry.transferred)+' по наряду № '+entry.number+' · '+entry.reference)}
           {entry.kind==='advance_allocate'&&('Зачёт аванса '+entry.reference+' · '+rub(entry.transferred)+' по счёту ')}
           {entry.kind==='advance_release'&&('Снятие зачёта аванса '+entry.reference+' · '+rub(entry.transferred)+' со счёта ')}
           {entry.kind==='advance_refund'&&('Возврат аванса '+entry.reference)}
           {entry.invoice_id&&<a className="table-link" href={'#/documents/'+entry.invoice_id}>
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>}
-          {entry.kind==='transfer'&&(' на счёт № '+entry.reference)}
+          {['transfer','transfer_reversal'].includes(entry.kind)&&(' на счёт № '+entry.reference)}
         </TableCell>
         <TableCell className="text-right">{['invoice','correction','revision','handoff'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
         <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>
       </TableRow>)}</TableBody>
-    </Table>:<Empty title="За период операций не было" />}
+    </Table>:<Empty title={page>1?'На этой странице нет операций':'За период операций не было'} />}
+    {(page>1||report.count>report.page_size)&&<nav className="flex items-center justify-between gap-2 border-t p-4 text-sm">
+      <Button variant="outline" asChild><a href={link(Math.max(1,page-1))}>{page>1?'Назад':'В начало'}</a></Button>
+      <span>Страница {page} · всего операций {report.count}</span>
+      {page*report.page_size<report.count&&<Button variant="outline" asChild><a href={link(page+1)}>Далее</a></Button>}
+    </nav>}
   </section>}</Result>
 }

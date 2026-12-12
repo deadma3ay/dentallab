@@ -240,6 +240,16 @@ CREATE TABLE IF NOT EXISTS payment_transfers (
 );
 CREATE INDEX IF NOT EXISTS payment_transfers_source ON payment_transfers(lab_id,source_id);
 CREATE INDEX IF NOT EXISTS payment_transfers_target ON payment_transfers(lab_id,target_id);
+-- The original transfer cannot change. A reversal must swap exactly the same two invoices and amount.
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transfer_original ON payment_transfers(lab_id,clinic_id,id,source_id,target_id,amount);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='payment_transfers'::regclass
+            AND attname='reversal_of' AND NOT attisdropped) THEN
+        ALTER TABLE payment_transfers ADD COLUMN reversal_of bigint UNIQUE;
+        ALTER TABLE payment_transfers ADD FOREIGN KEY (lab_id,clinic_id,reversal_of,target_id,source_id,amount)
+            REFERENCES payment_transfers(lab_id,clinic_id,id,source_id,target_id,amount);
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS clinic_advances (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
@@ -1556,6 +1566,53 @@ DO $$ BEGIN
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS messages_lab_scope ON messages(lab_id,id);
 CREATE UNIQUE INDEX IF NOT EXISTS clinic_messages_lab_scope ON clinic_messages(lab_id,id);
+-- A bank receipt remains one credit even when it pays several handed-over items.
+ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS received_on date;
+ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS method text;
+ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS note text;
+ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS request_hash text;
+CREATE UNIQUE INDEX IF NOT EXISTS receipt_order_payer ON orders(lab_id,clinic_id,id);
+CREATE TABLE IF NOT EXISTS order_payment_allocations (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    advance_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 1000000000),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id,advance_id) REFERENCES clinic_advances(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id,order_id) REFERENCES orders(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_charges(lab_id,order_id,item_id)
+);
+CREATE INDEX IF NOT EXISTS receipt_by_charge ON order_payment_allocations(lab_id,order_id,item_id);
+CREATE INDEX IF NOT EXISTS receipt_by_advance ON order_payment_allocations(lab_id,clinic_id,advance_id);
+CREATE TABLE IF NOT EXISTS order_allocation_reversals (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    allocation_id uuid NOT NULL,
+    reason text NOT NULL CHECK (length(trim(reason))>0),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id,allocation_id),
+    FOREIGN KEY (lab_id,clinic_id,allocation_id) REFERENCES order_payment_allocations(lab_id,clinic_id,id)
+);
+CREATE TABLE IF NOT EXISTS clinic_receipt_voids (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    advance_id uuid NOT NULL,
+    reason text NOT NULL CHECK (length(trim(reason))>0),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id,advance_id),
+    FOREIGN KEY (lab_id,clinic_id,advance_id) REFERENCES clinic_advances(lab_id,clinic_id,id)
+);
+CREATE OR REPLACE VIEW dental_open_allocations AS
+    SELECT x.* FROM order_payment_allocations x
+    WHERE NOT EXISTS (SELECT 1 FROM order_allocation_reversals r
+        WHERE r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id);
 CREATE TABLE IF NOT EXISTS chat_photos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

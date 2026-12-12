@@ -52,6 +52,7 @@ require __DIR__ . '/reconciliation.php';
 require __DIR__ . '/invoice-corrections.php';
 require __DIR__ . '/payment-transfers.php';
 require __DIR__ . '/clinic-advances.php';
+require __DIR__ . '/receipt-allocation.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/support.php';
 require __DIR__ . '/support-operations.php';
@@ -143,15 +144,16 @@ try {
                 'Раздел недоступен технику.',403);
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
-                'reconciliation','reconciliation-pdf','correction-pdf','payment-transfer-targets',
-                'clinic-advances','advance-moves','advance-options','notifications'],true),
+                'reconciliation','reconciliation-pdf','reconciliation-csv','correction-pdf','payment-transfer-targets',
+                'clinic-advances','advance-moves','advance-options','receipt-targets','notifications'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
             if ($action === 'lab-export') downloadLabExport($db,$user);
             if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
             if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);
             if ($action === 'supplier-invoice-inbox-pdf') downloadIncomingPurchaseInvoice($db,$user,$_GET);
-            if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
+            if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET,true));
+            if ($action === 'reconciliation-csv') reconciliationCsv(reconciliation($db,$user,$_GET,true));
             if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
@@ -184,7 +186,7 @@ try {
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund',
-                    'advance-receive','advance-allocate','advance-release','advance-refund'],true),
+                    'advance-receive','advance-allocate','advance-release','advance-refund','receipt-plan','receipt-confirm'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
             if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);

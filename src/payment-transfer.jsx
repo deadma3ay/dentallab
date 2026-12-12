@@ -22,6 +22,35 @@ export function PaymentTransfer({ invoiceId,overpayment,csrf,refresh }) {
   </Dialog>
 }
 
+export function ReverseTransfer({ invoice,transfer,csrf,refresh }) {
+  const [open,setOpen]=useState(false)
+  const mutation=useMutation(csrf)
+  const [from,to]=transfer.delta>0?[invoice.number,transfer.other_number]:[transfer.other_number,invoice.number]
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild><Button variant="outline" size="sm">Отменить перенос</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Сторно переноса № {transfer.id}</DialogTitle>
+        <DialogDescription>Перенос от {date(transfer.created_at)}. На счёт № {from} вернётся {rub(Math.abs(transfer.delta))} со счёта № {to}. Сальдо клиники не изменится.</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('payment-transfer-reverse',{id:invoice.id,transfer:transfer.id,...fields(event.currentTarget)},()=>{
+          setOpen(false)
+          refresh()
+        })
+      }}>
+        <Field label="Причина сторно" name="reason" maxLength={400} required />
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter>
+          <DialogClose asChild><Button variant="outline">Назад</Button></DialogClose>
+          <Button type="submit" disabled={mutation.pending}>Подтвердить сторно</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+}
+
 function TransferForm({ invoiceId,overpayment,csrf,onSave }) {
   const mutation=useMutation(csrf)
   const [term,setTerm]=useState('')

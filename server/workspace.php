@@ -50,6 +50,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if ($action==='clinic-advances') return clinicAdvances($db,$user,$params);
+    if ($action==='receipt-targets') return receiptTargets($db,$user,$params);
     if ($action==='advance-moves') return advanceMoves($db,$user,$params);
     if ($action==='advance-options') return advanceOptions($db,$user,$params);
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
@@ -241,7 +242,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $netReceived=array_sum(array_column($doc['payments'],'amount'))-array_sum(array_column($doc['payment_refunds'],'amount'));
             $doc['advance_moves']=invoiceAdvanceMoves($db,$lab,$doc['id']);
             $appliedCash=$netReceived+array_sum(array_column($doc['payment_transfers'],'delta'));
-            $doc['applied_paid']=$appliedCash+array_sum(array_column($doc['advance_moves'],'delta'));
+            $allocations=invoiceOrderAllocations($db,$lab,$doc['order_id']);
+            if (!$doctor) $doc['order_allocations']=$allocations;
+            $doc['applied_paid']=$appliedCash+array_sum(array_column($doc['advance_moves'],'delta'))+array_sum(array_column($allocations,'amount'));
             $doc['refundable']=max(0,min($netReceived,$appliedCash));
             $doc['transferable']=max(0,min($appliedCash,$doc['applied_paid']-($doc['effective_total']??$doc['total'])));
         }
@@ -375,8 +378,13 @@ function documentScopeSql(string $filter): string {
         LEFT JOIN LATERAL (SELECT sum(r.amount) FROM payment_refunds r WHERE r.lab_id=d.lab_id AND r.document_id=d.id) refunded ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.target_id=d.id) incoming ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.source_id=d.id) outgoing ON true
-        LEFT JOIN LATERAL (SELECT sum(CASE WHEN m.kind='allocate' THEN m.amount ELSE -m.amount END)
-            FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id) advances ON true
+        LEFT JOIN LATERAL (SELECT sum(value) FROM (
+            SELECT CASE WHEN m.kind='allocate' THEN m.amount ELSE -m.amount END AS value
+            FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id
+            UNION ALL
+            SELECT x.amount FROM dental_open_allocations x
+            WHERE x.lab_id=d.lab_id AND x.order_id=d.order_id AND d.kind='invoice'
+        ) credits) advances ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
         WHERE d.lab_id=? $filter";
 }
@@ -473,7 +481,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
-            if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
+            if (!in_array($action,['receipt-plan','invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 query($db,'INSERT INTO requests(user_id,key,digest,result) VALUES (?,?,?,?)',
                     [$user['id'],$key,$digest,json_encode($result,JSON_THROW_ON_ERROR)]);
             }
@@ -576,8 +584,11 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
+    if ($action==='payment-transfer-reverse') return reverseInvoiceTransfer($db,$user,$data);
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);
+    if ($action==='receipt-plan'||$action==='receipt-confirm') return planReceipt($db,$user,$data,$action==='receipt-confirm');
+    if ($action==='allocation-reverse'||$action==='receipt-void') return reverseReceipt($db,$user,$data,$action);
     if (in_array($action,['advance-allocate','advance-release','advance-refund'],true)) return moveClinicAdvance($db,$user,$action,$data);
     if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
@@ -891,8 +902,10 @@ function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
     $issued=query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
     if ($issued!==false) return json_decode($issued,true,16,JSON_THROW_ON_ERROR);
     // Included in documentVersion. A change between preview and issue invalidates that preview.
-    $snapshot['paid_before_issue']=(int)query($db,'SELECT COALESCE(sum(amount),0) FROM payments
-        WHERE lab_id=? AND order_id=? AND document_id IS NULL',$scope)->fetchColumn();
+    $snapshot['paid_before_issue']=(int)query($db,'SELECT COALESCE(sum(amount),0) FROM (
+        SELECT amount FROM payments WHERE lab_id=? AND order_id=? AND document_id IS NULL
+        UNION ALL SELECT amount FROM dental_open_allocations WHERE lab_id=? AND order_id=?
+    ) paid',[...$scope,...$scope])->fetchColumn();
     return $snapshot;
 }
 
@@ -935,11 +948,7 @@ function addPayment(PDO $db, array $user, array $data): array {
     }
     $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
-    requireValue(!query($db,'SELECT 1 FROM payments p JOIN orders o ON p.lab_id=o.lab_id AND o.id=p.order_id
-        WHERE p.lab_id=? AND o.clinic_id=? AND p.reference=? LIMIT 1',[$lab,$clinic,$reference])->fetchColumn(),
-        'Этот платёж уже учтён в журнале нарядов.',409);
-    requireValue(!query($db,'SELECT 1 FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
-        [$lab,$clinic,$reference])->fetchColumn(),'Этот платёж уже учтён как аванс клиники.',409);
+    requireUnusedReference($db,[$lab,$clinic],$reference);
     requireValue($amount>0,'Сумма должна быть положительной.');
     requireValue($amount<=(int)$balance||($data['overpayment_confirmed']??false)===true,
         'Сумма превышает остаток. Подтвердите регистрацию переплаты.');

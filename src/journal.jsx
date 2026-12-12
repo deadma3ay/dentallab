@@ -17,6 +17,7 @@ import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 import { UsedLots } from './production-lots'
 import { ReviewDetails, reviewProof } from './quality-review'
+import { ReceiptForm } from './receipt-allocation'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
@@ -210,6 +211,8 @@ function CardBody({id,csrf,owner,onUpdate}) {
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
+        {owner&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
+          'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}
         {owner&&<ReviewDetails item={item} order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
       </div>)}</div>
       <OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
@@ -297,6 +300,9 @@ function NextAction({row,csrf,refresh}) {
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (row.command==='payment') return <div className="panel p-4">
+    <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} />
+  </div>
   if (row.command==='samples') return <Button variant="outline" onClick={refresh}>Обновить</Button>
   if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
@@ -314,12 +320,11 @@ function NextAction({row,csrf,refresh}) {
       quality:['production-quality',{order_id:id,checked,...reviewProof(row.items)}],
       'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(row.items)}],
       handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on}],
-      payment:['journal-payment',{id,reference:input.reference,amount:input.amount,received_on:input.received_on}],
     }[row.command]
     action.send(name,body,refresh)
   }
   const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю',
-    source:'Исходник проверен и подходит для работы',payment:'Деньги поступили'}[row.command]
+    source:'Исходник проверен и подходит для работы'}[row.command]
   return <form className="panel space-y-3 p-4" onSubmit={submit}>
     {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
     {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
@@ -336,14 +341,9 @@ function NextAction({row,csrf,refresh}) {
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}
-    {row.command==='payment'&&<>
-      <Field name="amount" required label="Сумма оплаты, ₽" inputMode="decimal" defaultValue={row.balance/100} />
-      <Field name="reference" required label="Номер платежа" maxLength={100} />
-      <Field name="received_on" type="date" label="Дата оплаты" defaultValue={row.today} min={row.first_handed_on} max={row.today} required />
-    </>}
     <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={checked} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
     <Problem>{action.error}</Problem>
-    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&!selected.length)}>{row.command==='payment'?'Записать оплату':row.next_action}</Button>
+    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&!selected.length)}>{row.next_action}</Button>
   </form>
 }
 

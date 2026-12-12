@@ -8,7 +8,7 @@ import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
-import { PaymentTransfer } from './payment-transfer'
+import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { InvoiceAdvances } from './clinic-advances'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
@@ -181,16 +181,19 @@ export function Document({ id, user, csrf, params }) {
           {doc.payment_transfers?.length>0&&<ul className="divide-y border-t text-sm">
             {doc.payment_transfers.map(transfer=><li key={transfer.id} className="flex flex-wrap justify-between gap-3 py-2">
               <div>
-                <p>{transfer.delta>0?'Перенос со счёта ':'Перенос на счёт '}
+                <p>{transfer.reversal_of?'Сторно переноса № '+transfer.reversal_of:'Перенос № '+transfer.id}
+                  {transfer.delta>0?' со счёта ':' на счёт '}
                   <a className="table-link" href={'#/documents/'+transfer.other_id+'?from='+encodeURIComponent(back)}>№ {transfer.other_number}</a>
                   {' · '}{date(transfer.created_at)}</p>
-                <p className="text-muted-foreground">{transfer.reason}</p>
+                <p className="text-muted-foreground">{transfer.reason}{transfer.reversed_by&&' · Сторнирован записью № '+transfer.reversed_by}</p>
               </div>
+              {canManagePayments&&user.role==='owner'&&!transfer.reversed_by&&!transfer.reversal_of&&
+                <ReverseTransfer invoice={doc} transfer={transfer} csrf={csrf} refresh={result.refresh} />}
               <strong>{transfer.delta>0?'+':''}{rub(transfer.delta)}</strong>
             </li>)}
           </ul>}
           <InvoiceAdvances key={id} invoice={doc} balance={balance} csrf={csrf} refresh={result.refresh} editable={canManagePayments} />
-          {!doc.payments.length&&!doc.payment_transfers?.length&&!doc.advance_moves?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
+          {!doc.payments.length&&!doc.payment_transfers?.length&&!doc.advance_moves?.length&&!doc.order_allocations?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
       {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={user.role==='owner'} refresh={result.refresh} />}

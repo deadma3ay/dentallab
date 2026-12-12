@@ -5,17 +5,18 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { clinicPath } from './clinic-sections'
+import { paymentMethods, ReceiptDialog } from './receipt-allocation'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const route='#/finance/advances'
-const names={allocate:'Зачёт аванса',release:'Снятие зачёта',refund:'Возврат аванса'}
+const names={allocate:'Зачёт аванса',release:'Снятие зачёта',refund:'Возврат остатка'}
 
 export function ClinicAdvances({ params, csrf, financeOnly=false }) {
   const clinics=useQuery('finance-clinics')
   const clinic=params.get('clinic')??''
   const page=Math.max(1,Number(params.get('page'))||1)
   return <>
-    <Heading title="Авансы клиник" description="Поступления до выставления счёта, зачёт и возврат авансов"
+    <Heading title="Платежи и авансы" description="Распределение поступлений между нарядами, зачёт и возврат остатка"
       back={clinic&&!financeOnly?clinicPath(clinic,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
       <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
@@ -23,13 +24,13 @@ export function ClinicAdvances({ params, csrf, financeOnly=false }) {
         window.location.hash=route+'?'+new URLSearchParams(fields(event.currentTarget))
       }}>
         <Choice label="Клиника" name="clinic" defaultValue={clinic||undefined} required options={rows.map(row=>[row.id,row.name])} />
-        <Button type="submit" variant="outline">Показать авансы</Button>
+        <Button type="submit" variant="outline">Показать платежи</Button>
       </form>:<Empty title="Добавьте клинику для учёта авансов" />}</Result>
-    {clinic&&<AdvanceRegister clinic={clinic} page={page} csrf={csrf} />}
+    {clinic&&<AdvanceRegister clinic={clinic} page={page} csrf={csrf} owner={!financeOnly} />}
   </>
 }
 
-function AdvanceRegister({ clinic,page,csrf }) {
+function AdvanceRegister({ clinic,page,csrf,owner }) {
   const result=useQuery('clinic-advances',{clinic,page})
   const [dialog,setDialog]=useState(null)
   const pageLink=value=>route+'?'+new URLSearchParams({clinic,page:value})
@@ -40,54 +41,86 @@ function AdvanceRegister({ clinic,page,csrf }) {
         <CardContent className="flex flex-wrap items-center justify-between gap-3">
           <div><p className="text-sm text-muted-foreground">Незачтённый остаток</p>
             <p className="text-xl font-semibold">{rub(data.available)}</p></div>
-          <Button onClick={()=>setDialog({kind:'receive'})}>Учесть аванс</Button>
+          <Button onClick={()=>setDialog({kind:'receive'})}>Учесть платёж</Button>
         </CardContent>
       </Card>
       {data.rows.length?<section className="panel">
-        <Table aria-label="Авансы клиники" className="min-w-[590px]">
+        <Table aria-label="Поступления клиники" className="min-w-[650px]">
           <TableHeader><TableRow><TableHead>Поступление</TableHead><TableHead>Дата</TableHead>
             <TableHead className="text-right">Получено</TableHead><TableHead className="text-right">Доступно</TableHead>
             <TableHead className="text-right">Действия</TableHead>
           </TableRow></TableHeader>
           <TableBody>{data.rows.map(row=><TableRow key={row.id}>
-            <TableCell><Button variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button></TableCell>
-            <TableCell>{date(row.created_at)}</TableCell>
+            <TableCell><Button variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button>
+              <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':paymentMethods[row.method]||'Аванс'}</p>
+            </TableCell>
+            <TableCell>{date(row.received_on||row.created_at)}</TableCell>
             <TableCell className="text-right">{rub(row.amount)}</TableCell>
             <TableCell className="text-right">{rub(row.available)}</TableCell>
-            <TableCell className="text-right">{row.available>0&&<Button size="sm" variant="outline"
-              onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>}</TableCell>
+            <TableCell><div className="flex flex-wrap justify-end gap-2">
+              {row.available>0&&<Button size="sm" variant="outline" onClick={()=>setDialog({kind:'allocate',row})}>Распределить</Button>}
+              <Button size="sm" variant="outline" onClick={()=>setDialog({kind:'history',row})}>История</Button>
+            </div></TableCell>
           </TableRow>)}</TableBody>
         </Table>
-      </section>:<Empty title="Авансов на этой странице нет" />}
+      </section>:<Empty title="Поступлений на этой странице нет" />}
       {(page>1||page*25<data.count)&&<nav className="mt-4 flex gap-2" aria-label="Страницы авансов">
         {page>1&&<Button asChild variant="outline"><a href={pageLink(page-1)}>Назад</a></Button>}
         {page*25<data.count&&<Button asChild variant="outline"><a href={pageLink(page+1)}>Далее</a></Button>}
       </nav>}
     </>}</Result>
     <Dialog open={dialog!==null} onOpenChange={open=>{if (!open) setDialog(null)}}>
-      {dialog?.kind==='receive'&&<AdvanceForm csrf={csrf} action="advance-receive" title="Полученный аванс"
-        description="Зарегистрируйте поступивший платёж клиники." args={{clinic}} reference onSave={saved} />}
+      {['receive','allocate'].includes(dialog?.kind)&&<ReceiptDialog csrf={csrf} clinic={clinic} credit={dialog.row} onSave={saved} />}
       {dialog?.kind==='refund'&&<AdvanceForm csrf={csrf} action="advance-refund" title="Возврат аванса"
         description={'Платёж '+dialog.row.reference+' · доступно '+rub(dialog.row.available)}
         args={{clinic,advance:dialog.row.id}} reference reason onSave={saved} />}
-      {dialog?.kind==='history'&&<AdvanceHistory clinic={clinic} row={dialog.row} />}
+      {dialog?.kind==='history'&&<AdvanceHistory clinic={clinic} row={dialog.row} owner={owner} setDialog={setDialog} />}
+      {dialog?.kind==='reverse'&&<ReverseReceipt clinic={clinic} row={dialog.row} move={dialog.move} csrf={csrf} onSave={saved} />}
     </Dialog>
   </>
 }
 
-function AdvanceHistory({ clinic,row }) {
+function ReverseReceipt({ clinic,row,move,csrf,onSave }) {
+  const mutation=useMutation(csrf)
+  return <DialogContent>
+    <DialogHeader><DialogTitle>{move?'Отмена зачёта':'Сторно ошибочного поступления'}</DialogTitle>
+      <DialogDescription>{row.reference} от {date(row.received_on||row.created_at)}. {move?
+        rub(move.amount)+' по наряду № '+move.order_number+' вернутся на баланс клиники.':
+        'Сумма поступлений уменьшится на '+rub(row.amount)+'. Фактический возврат денег оформляется отдельно.'}</DialogDescription>
+    </DialogHeader>
+    <form className="space-y-4" onSubmit={event=>{
+      event.preventDefault()
+      mutation.send(move?'allocation-reverse':'receipt-void',
+        {clinic,advance:row.id,...(move?{allocation:move.id}:{}),...fields(event.currentTarget)},onSave)
+    }}>
+      <Field label="Причина сторно" name="reason" required maxLength={400} />
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter><Button type="submit" disabled={mutation.pending}>Подтвердить сторно</Button></DialogFooter>
+    </form>
+  </DialogContent>
+}
+
+function AdvanceHistory({ clinic,row,owner,setDialog }) {
   const result=useQuery('advance-moves',{clinic,id:row.id})
   return <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-lg">
-    <DialogHeader><DialogTitle>Аванс {row.reference}</DialogTitle>
-      <DialogDescription>Поступило {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>Платёж {row.reference}</DialogTitle>
+      <DialogDescription>{date(row.received_on||row.created_at)} · {paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
+    {row.note&&<p className="text-sm">{row.note}</p>}
+    {row.voided_at&&<p className="text-sm">Сторнировано {date(row.voided_at)} · {row.void_reason}</p>}
     <Result state={result}>{moves=>moves.length?<ul className="divide-y text-sm">
       {moves.map(move=><li key={move.id} className="flex justify-between gap-3 py-2">
-        <div><p>{names[move.kind]} {move.invoice_id?
-          <a className="table-link" href={'#/documents/'+move.invoice_id}>№ {move.invoice_number}</a>:move.reference}</p>
-          <p className="text-muted-foreground">{date(move.created_at)}{move.reason&&' · '+move.reason}</p></div>
+        <div><p>{move.kind==='order'?'Наряд № '+move.order_number+' · '+move.item:names[move.kind]} {move.invoice_id?
+          <a className="table-link" href={'#/documents/'+move.invoice_id}>Счёт № {move.invoice_number}</a>:move.reference}</p>
+          <p className="text-muted-foreground">{date(move.created_at)}{move.reversed_at&&' · отменён '+date(move.reversed_at)}{move.reason&&' · '+move.reason}</p>
+          {owner&&move.kind==='order'&&!move.reversed_at&&<Button className="px-0" variant="link" size="sm"
+            onClick={()=>setDialog({kind:'reverse',row,move})}>Отменить зачёт</Button>}</div>
         <strong>{rub(move.amount)}</strong>
       </li>)}
-    </ul>:<p className="text-sm text-muted-foreground">Аванс пока не использован.</p>}</Result>
+    </ul>:<p className="text-sm text-muted-foreground">Распределений нет.</p>}</Result>
+    {row.available>0&&<DialogFooter>
+      {owner&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
+      <Button variant="outline" onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>
+    </DialogFooter>}
   </DialogContent>
 }
 
@@ -128,6 +161,7 @@ function AllocateAdvance({ invoice,balance,csrf,onSave }) {
 export function InvoiceAdvances({ invoice,balance,csrf,refresh,editable }) {
   const [dialog,setDialog]=useState(null)
   const movements=invoice.advance_moves??[]
+  const assigned=invoice.order_allocations??[]
   const allocations=new Map()
   for (const move of movements) {
     const available=(allocations.get(move.advance_id)?.available??0)+Number(move.delta)
@@ -138,6 +172,12 @@ export function InvoiceAdvances({ invoice,balance,csrf,refresh,editable }) {
     {editable&&balance>0&&<Button variant="outline" className="mb-2" onClick={()=>setDialog({kind:'allocate'})}>
       Зачесть аванс
     </Button>}
+    {assigned.length>0&&<ul className="divide-y border-t text-sm">
+      {assigned.map(x=><li key={x.id} className="flex justify-between gap-3 py-2">
+        <div>Зачёт платежа {x.reference} · {date(x.created_at)}<p className="text-muted-foreground">{x.item}</p></div>
+        <strong>{rub(x.amount)}</strong>
+      </li>)}
+    </ul>}
     {movements.length>0&&<ul className="divide-y border-t text-sm">
       {movements.map(move=><li key={move.id} className="flex justify-between gap-3 py-2">
         <div><p>{names[move.kind]} {move.reference} · {date(move.created_at)}</p>

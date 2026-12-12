@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function reconciliation(PDO $db,array $user,array $params): array {
+function reconciliation(PDO $db,array $user,array $params,bool $full=false): array {
     financeAccess($user);
     $scope=clinicScope($db,$user,$params['clinic']??null);
     $from=optionalDate($params,'from','Начало периода');
@@ -10,6 +10,9 @@ function reconciliation(PDO $db,array $user,array $params): array {
     $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
     requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
 
+    $page=max(1,min(10000000,(int)($params['page']??1)));
+    $size=isset($params['page'])?50:500;
+    $slice=$full?'':' LIMIT '.$size.' OFFSET '.(($page-1)*$size);
     $result=query($db,"WITH scope AS (
         SELECT ?::uuid AS lab_id,?::uuid AS clinic_id
     ), invoices AS (
@@ -53,12 +56,28 @@ function reconciliation(PDO $db,array $user,array $params): array {
         SELECT i.id,i.number,c.created_at,c.number::bigint,'correction',c.number::text,c.delta,0,0,0
         FROM invoices i JOIN invoice_corrections c ON c.lab_id=i.lab_id AND c.invoice_id=i.id
         UNION ALL
-        SELECT i.id,i.number,t.created_at,t.id,'transfer',target.number::text,0,0,0,t.amount
+        SELECT i.id,i.number,t.created_at,t.id,CASE WHEN t.reversal_of IS NULL THEN 'transfer' ELSE 'transfer_reversal' END,
+            target.number::text,0,0,0,t.amount
         FROM invoices i JOIN payment_transfers t ON t.lab_id=i.lab_id AND t.source_id=i.id
         JOIN documents target ON target.lab_id=t.lab_id AND target.id=t.target_id
         UNION ALL
-        SELECT NULL,NULL,a.created_at,0,'advance_receive',a.reference,0,a.amount,0,0
+        SELECT NULL,NULL,COALESCE(a.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',a.created_at),0,
+            CASE WHEN a.received_on IS NULL THEN 'advance_receive' ELSE 'receipt' END,a.reference,0,a.amount,0,0
         FROM clinic_advances a JOIN scope s ON s.lab_id=a.lab_id AND s.clinic_id=a.clinic_id
+        UNION ALL
+        SELECT NULL,NULL,v.created_at,0,'receipt_void',a.reference,0,-a.amount,0,0
+        FROM clinic_receipt_voids v JOIN scope s USING(lab_id,clinic_id)
+        JOIN clinic_advances a ON a.lab_id=v.lab_id AND a.clinic_id=v.clinic_id AND a.id=v.advance_id
+        UNION ALL
+        SELECT NULL,o.number,m.created_at,row_number() OVER (ORDER BY x.id,m.kind),m.kind,
+            concat_ws(' · ',a.reference,concat_ws(' ',i.name,NULLIF(i.teeth,''))),0,0,0,x.amount
+        FROM order_payment_allocations x JOIN scope s USING(lab_id,clinic_id)
+        JOIN orders o ON o.lab_id=x.lab_id AND o.id=x.order_id
+        JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
+        JOIN clinic_advances a ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
+        LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
+        CROSS JOIN LATERAL (VALUES ('order_allocate',x.created_at),('order_reverse',r.created_at)) m(kind,created_at)
+        WHERE m.created_at IS NOT NULL
         UNION ALL
         SELECT m.invoice_id,i.number,m.created_at,m.id,'advance_'||m.kind,COALESCE(m.reference,a.reference),0,0,
             CASE WHEN m.kind='refund' THEN m.amount ELSE 0 END,
@@ -78,12 +97,13 @@ function reconciliation(PDO $db,array $user,array $params): array {
         FROM journal
     ), period AS (
         SELECT invoice_id,number,kind,reference,charged,paid,refunded,transferred,day,recorded_at,sequence FROM journal
-        WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence,reference LIMIT 500
+        WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence,reference $slice
     )
     SELECT opening,totals.charged,totals.paid,totals.refunded,opening+totals.charged-totals.paid+totals.refunded AS closing,count,
         COALESCE((SELECT jsonb_agg(to_jsonb(p)-'recorded_at' ORDER BY recorded_at,number,kind,sequence,reference) FROM period p),'[]') AS rows
     FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from,$from])->fetch();
-    requireValue((int)$result['count']<=500,'В периоде больше 500 записей. Сузьте период сверки.');
+    $result['page']=$page;
+    $result['page_size']=$size;
     $result['rows']=json_decode($result['rows'],true,16,JSON_THROW_ON_ERROR);
     $result['from']=$from;
     $result['to']=$to;
@@ -91,6 +111,51 @@ function reconciliation(PDO $db,array $user,array $params): array {
     $result['lab']=query($db,"SELECT $fields FROM labs WHERE id=?",[$scope[0]])->fetch();
     $result['clinic']=query($db,"SELECT $fields FROM clinics WHERE lab_id=? AND id=?",$scope)->fetch();
     return $result;
+}
+
+function reconciliationDescription(array $entry): string {
+    $money=static fn(mixed $amount): string => number_format((int)$amount/100,2,',',' ');
+    return match($entry['kind']) {
+        'handoff'=>'Сдача наряда № '.$entry['number'].' · '.$entry['reference'],
+        'order_payment'=>'Оплата '.$entry['reference'].' по наряду № '.$entry['number'],
+        'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
+        'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
+        'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
+        'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
+        'transfer'=>'Перенос '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
+        'transfer_reversal'=>'Сторно переноса '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
+        'advance_receive'=>'Аванс '.$entry['reference'],
+        'receipt'=>'Поступление '.$entry['reference'],
+        'receipt_void'=>'Сторно поступления '.$entry['reference'],
+        'order_allocate','order_reverse'=>($entry['kind']==='order_allocate'?'Зачёт ':'Сторно зачёта ').
+            $money($entry['transferred']).' руб. по наряду № '.$entry['number'].' · '.$entry['reference'],
+        'advance_allocate'=>'Зачёт аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) по счёту № '.$entry['number'],
+        'advance_release'=>'Снятие зачёта аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) со счёта № '.$entry['number'],
+        'advance_refund'=>'Возврат аванса '.$entry['reference'],
+        default=>'Счёт № '.$entry['number'],
+    };
+}
+
+function reconciliationCsv(array $report): never {
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="dental-reconciliation-'.$report['from'].'-'.$report['to'].'.csv"');
+    $file=fopen('php://output','wb');
+    fwrite($file,"\xEF\xBB\xBF");
+    $write=static fn(array $cells)=>fputcsv($file,$cells,';','"','',"\r\n");
+    $money=static fn(int $amount): string => number_format($amount/100,2,',','');
+    $write(['Дата','Операция','Начислено, ₽','Поступило, ₽','Возвращено, ₽','Перенос или зачёт, ₽','Сальдо, ₽']);
+    $balance=(int)$report['opening'];
+    $write([$report['from'],'Сальдо на начало','','','','',$money($balance)]);
+    foreach ($report['rows'] as $entry) {
+        $balance+=$entry['charged']-$entry['paid']+$entry['refunded'];
+        // The description starts with a fixed label, never a user-controlled spreadsheet formula.
+        $write([$entry['day'],reconciliationDescription($entry),$money($entry['charged']),$money($entry['paid']),
+            $money($entry['refunded']),$money($entry['transferred']),$money($balance)]);
+    }
+    $write([$report['to'],'Итого за период',$money((int)$report['charged']),$money((int)$report['paid']),
+        $money((int)$report['refunded']),'',$money((int)$report['closing'])]);
+    fclose($file);
+    exit;
 }
 
 function reconciliationPdf(array $report): never {
@@ -104,20 +169,7 @@ function reconciliationPdf(array $report): never {
     };
     $rows='';
     foreach ($report['rows'] as $entry) {
-        $description=match($entry['kind']) {
-            'handoff'=>'Сдача наряда № '.$entry['number'].' · '.$entry['reference'],
-            'order_payment'=>'Оплата '.$entry['reference'].' по наряду № '.$entry['number'],
-            'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
-            'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
-            'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
-            'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
-            'transfer'=>'Перенос '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
-            'advance_receive'=>'Аванс '.$entry['reference'],
-            'advance_allocate'=>'Зачёт аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) по счёту № '.$entry['number'],
-            'advance_release'=>'Снятие зачёта аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) со счёта № '.$entry['number'],
-            'advance_refund'=>'Возврат аванса '.$entry['reference'],
-            default=>'Счёт № '.$entry['number'],
-        };
+        $description=reconciliationDescription($entry);
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
             (in_array($entry['kind'],['invoice','revision','correction','handoff'],true)?$money($entry['charged']):'').'</td><td>'.
             ($entry['paid']?$money($entry['paid']):($entry['refunded']?$money(-$entry['refunded']):'')).'</td></tr>';
