@@ -155,23 +155,29 @@ function PlannerRows({ plan,csrf,refresh }) {
 }
 
 const storagePrefix=user=>'dental-courier:'+user.id+':'
-function readLocal(key) {
+function readLocal(key, storage='sessionStorage') {
   try {
-    const saved=JSON.parse(sessionStorage.getItem(key))
+    const saved=JSON.parse(window[storage].getItem(key))
     if (saved&&Date.now()-saved.savedAt<12*60*60*1000) return saved.data
+    if (saved) window[storage].removeItem(key)
   } catch { /* The route still works when storage is disabled. */ }
   return null
 }
-function writeLocal(key,data) {
+function writeLocal(key,data,storage='sessionStorage') {
   try {
-    if (data) sessionStorage.setItem(key,JSON.stringify({data,savedAt:Date.now()}))
-    else sessionStorage.removeItem(key)
+    if (data) window[storage].setItem(key,JSON.stringify({data,savedAt:Date.now()}))
+    else window[storage].removeItem(key)
   } catch { /* The route still works when storage is disabled. */ }
+}
+function storeCourierAction(scope,request) {
+  const key=scope+'action'
+  writeLocal(key,request)
+  writeLocal(key,['collect','deliver'].includes(request?.data.step)?request:null,'localStorage')
 }
 export function clearCourierStorage(user) {
   const prefix=storagePrefix(user)
   writeLocal(prefix+'route',null)
-  writeLocal(prefix+'action',null)
+  storeCourierAction(prefix,null)
   clearOfflineCourierRoute()
 }
 
@@ -196,7 +202,7 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   const [day,setDay]=useState(()=>initialDay||today())
   const scope=storagePrefix(user)
   const [cached,setCached]=useState(()=>readLocal(scope+'route'))
-  const [retry,setRetry]=useState(()=>readLocal(scope+'action'))
+  const [retry,setRetry]=useState(()=>readLocal(scope+'action','localStorage')??readLocal(scope+'action'))
   const [busy,setBusy]=useState(false)
   const [problem,setProblem]=useState('')
   const [offlineEntry,setOfflineEntry]=useState(readOfflineCourierRoute)
@@ -208,13 +214,18 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   useEffect(()=>{
     if (result.expired||result.status===403) {
       offlineSave.current?.abort()
-      clearCourierStorage(user)
-      setCached(null);setRetry(null);setOfflineEntry(null)
+      writeLocal(scope+'route',null)
+      clearOfflineCourierRoute()
+      if (result.status===403) {
+        storeCourierAction(scope,null)
+        setRetry(null)
+      }
+      setCached(null);setOfflineEntry(null)
     } else if (result.data) {
       writeLocal(scope+'route',result.data)
       setCached(result.data)
     }
-  },[result.data,result.expired,result.status,scope,user])
+  },[result.data,result.expired,result.status,scope])
   useEffect(()=>{
     if (result.data?.date===offlineEntry?.plan.date && result.data &&
       (!result.data.published || result.data.points.length===0)) {
@@ -235,17 +246,18 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     finally { setSavingOffline(false) }
   }
   async function submit(data,requestId=crypto.randomUUID()) {
+    const request={data,requestId}
+    storeCourierAction(scope,request)
+    setRetry(request)
     setBusy(true);setProblem('')
     try {
       await api('courier-action',{}, {data,csrf,requestId})
-      writeLocal(scope+'action',null);setRetry(null);result.refresh()
+      storeCourierAction(scope,null);setRetry(null);result.refresh()
     } catch (failure) {
-      if (!failure.status||failure.status>=500) {
-        const request={data,requestId}
-        writeLocal(scope+'action',request);setRetry(request)
+      if (!failure.status||failure.status===401||failure.status===429||failure.status>=500) {
         setProblem('Отметка не подтверждена сервером. Повторите отправку после восстановления связи.')
       } else {
-        writeLocal(scope+'action',null);setRetry(null);setProblem(failure.message)
+        storeCourierAction(scope,null);setRetry(null);setProblem(failure.message)
       }
     } finally { setBusy(false) }
   }
@@ -263,7 +275,10 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     <div className="mb-4 max-w-xs no-print"><Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} /></div>
     {result.error&&plan&&<p role="status" className="mb-3 text-sm text-muted-foreground">Показан последний сохранённый маршрут.</p>}
     <Problem>{problem}</Problem>
-    {retry&&<Button className="mb-3" disabled={busy} onClick={()=>submit(retry.data,retry.requestId)}>Повторить отправку отметки</Button>}
+    {retry&&!busy&&<div className="mb-3 space-y-2">
+      {!problem&&<p role="status" className="text-sm text-muted-foreground">Осталась неподтверждённая отметка по визиту.</p>}
+      <Button onClick={()=>submit(retry.data,retry.requestId)}>Повторить отправку отметки</Button>
+    </div>}
     {plan?<CourierStopList points={plan.points} disabled={busy||Boolean(retry)} submit={submit} />:
       <Result state={result}>{()=>null}</Result>}
   </>
