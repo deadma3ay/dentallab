@@ -30,15 +30,17 @@ function plannedMaterialUnitCost(PDO $db,string $lab,string $material): ?int {
 
 function orderCosts(PDO $db,string $lab,array $order): array {
     $scope=[$lab,$order['id']];
-    $tasks=query($db,"SELECT
+    $planned=query($db,"SELECT
         sum(round(COALESCE(base_material_quantity,required_quantity)::numeric*material_cost_unit/1000)) AS material_planned,
         sum(round((required_quantity-COALESCE(base_material_quantity,required_quantity))::numeric*material_cost_unit/1000)) AS material_extra_planned,
+        count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced
+        FROM dental_production_demands WHERE lab_id=? AND order_id=?",$scope)->fetch();
+    $tasks=$planned+query($db,"SELECT
         sum(round(planned_minutes::numeric*labor_cost_hour/60)) AS labor_planned,
         sum(round(planned_minutes::numeric*equipment_cost_hour/60)) AS equipment_planned,
         ".ORDER_TASK_ACTUAL_COSTS.",
         sum(pay.confirmed_fee) AS piecework_actual,
         count(*) FILTER (WHERE finished_at IS NOT NULL AND work_code_id IS NOT NULL AND pay.confirmed_fee IS NULL) AS awaiting_piecework,
-        count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced,
         count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
         count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced
         FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=?",$scope)->fetch();

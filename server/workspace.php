@@ -194,7 +194,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHEN bool_or(finished_at IS NULL AND (reserved_quantity<required_quantity
                     OR (m.stock-".STOCK_UNAVAILABLE_QUANTITY."<required_quantity))) THEN 'blocked'
                 WHEN bool_or(started_at IS NOT NULL OR finished_at IS NOT NULL) THEN 'active'
-                ELSE 'queued' END AS state FROM production_tasks
+                ELSE 'queued' END AS state FROM dental_production_demands production_tasks
                 LEFT JOIN materials m ON m.lab_id=production_tasks.lab_id AND m.id=production_tasks.material_id
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
@@ -712,9 +712,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
                 query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
             }
             if ($next==='canceled'&&$order['planned_production']) {
-                $materials=query($db,'SELECT DISTINCT material_id FROM production_tasks WHERE lab_id=? AND order_id=? AND material_id IS NOT NULL',
-                    [$lab,$order['id']])->fetchAll(PDO::FETCH_COLUMN);
-                query($db,'UPDATE production_tasks SET reserved_quantity=0 WHERE lab_id=? AND order_id=?',[$lab,$order['id']]);
+                $materials=clearTaskReserves($db,[$lab,$order['id']]);
                 cancelPendingProductionReserve($db,$user,$order['id'],null,'Заказ отменён.');
                 foreach($materials as $material) allocateProductionMaterial($db,$user,$material);
             }

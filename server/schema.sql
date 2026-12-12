@@ -1106,7 +1106,41 @@ CREATE TABLE IF NOT EXISTS production_reserve_requests (
     decision_note text NOT NULL DEFAULT '',
     FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS production_reserve_one_pending ON production_reserve_requests(task_id) WHERE status='pending';
+-- Keep the billed material on the original task. Other materials share its
+-- timer, output, source, quality gate and pay, but have independent balances.
+CREATE TABLE IF NOT EXISTS production_task_supplies (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    ordinal integer NOT NULL CHECK (ordinal>0),
+    required_quantity bigint NOT NULL CHECK (required_quantity>0),
+    reserved_quantity bigint NOT NULL DEFAULT 0 CHECK (reserved_quantity BETWEEN 0 AND required_quantity),
+    base_material_quantity bigint CHECK (base_material_quantity>0),
+    actual_quantity bigint CHECK (actual_quantity>=0),
+    material_cost_unit bigint CHECK (material_cost_unit>=0),
+    PRIMARY KEY (lab_id,task_id,material_id),
+    UNIQUE (lab_id,task_id,ordinal),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,material_id) REFERENCES materials(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS production_supply_demand ON production_task_supplies(lab_id,material_id,order_id);
+CREATE OR REPLACE VIEW dental_production_demands AS
+    SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
+        t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,t.material_id,
+        t.required_quantity,t.reserved_quantity,t.base_material_quantity,t.actual_quantity,t.material_cost_unit
+    FROM production_tasks t
+    UNION ALL
+    SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
+        t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,s.ordinal,s.material_id,
+        s.required_quantity,s.reserved_quantity,s.base_material_quantity,s.actual_quantity,s.material_cost_unit
+    FROM production_task_supplies s JOIN production_tasks t
+        ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id;
+ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS material_id uuid REFERENCES materials(id);
+UPDATE production_reserve_requests r SET material_id=t.material_id FROM production_tasks t
+    WHERE t.lab_id=r.lab_id AND t.id=r.task_id AND r.material_id IS NULL AND t.material_id IS NOT NULL;
+DROP INDEX IF EXISTS production_reserve_one_pending;
+CREATE UNIQUE INDEX IF NOT EXISTS production_reserve_one_per_material ON production_reserve_requests(task_id,material_id) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS production_reserve_by_task ON production_reserve_requests(lab_id,task_id,requested_at DESC,id);
 CREATE INDEX IF NOT EXISTS production_reserve_by_order ON production_reserve_requests(lab_id,order_id,requested_at DESC,id);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS production_task_id uuid;

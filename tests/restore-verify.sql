@@ -15,6 +15,8 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 24550
         OR (SELECT count(*) FROM production_usage_corrections)<>2
+        OR (SELECT count(*) FROM dental_production_demands WHERE ordinal=1)<>2
+        OR (SELECT sum(quantity) FROM production_reserve_requests) IS DISTINCT FROM 2000
         OR (SELECT count(*) FROM shipment_incidents WHERE closed_at IS NULL)<>2
         OR (SELECT sum(cost) FROM dental_task_lots) IS DISTINCT FROM 7500
         OR (SELECT sum(remaining_cost) FROM stock_lots) IS DISTINCT FROM 22500
@@ -69,6 +71,8 @@ SELECT jsonb_build_object(
     'reservations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY material_id,order_id) FROM stock_reservations t),
     'lots',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lots t),
     'usage',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,revision) FROM production_usage_corrections t),
+    'supplies',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,ordinal) FROM production_task_supplies t),
+    'supplement',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM production_reserve_requests t),
     'movements',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_movements t),
     'links',(SELECT jsonb_agg(to_jsonb(t) ORDER BY movement_id,lot_id) FROM stock_movement_lots t),
     'audits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM stock_lot_audits t),

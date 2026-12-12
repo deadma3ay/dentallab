@@ -19,9 +19,9 @@ export function UsageHistory({task,history}) {
   return <details className="rounded-lg border p-3 text-sm">
     <summary className="cursor-pointer font-medium">Исправления расхода · {events.length}</summary>
     <ul className="divide-y">{events.map(row=><li className="space-y-1 break-words py-2" key={row.revision}>
-      <p className="font-medium">№ {row.revision} · {row.reason}</p>
-      <p>Было · {listing(row.before_usage,task.unit)}</p>
-      <p>Стало · {listing(row.after_usage,task.unit)}</p>
+      <p className="font-medium">№ {row.revision} · {row.material} · {row.reason}</p>
+      <p>Было · {listing(row.before_usage,row.unit)}</p>
+      <p>Стало · {listing(row.after_usage,row.unit)}</p>
       <p className="text-muted-foreground">{date(row.created_at,true)} · {row.author}</p>
     </li>)}</ul>
   </details>
@@ -39,7 +39,7 @@ function UsageForm({state,csrf,onSaved,reload}) {
     e.preventDefault()
     if (!usage.ready||!changes.length||!reason.trim()||differs&&!accepted) return
     mutation.send('usage-correct',{order_id:state.order_id,task_id:state.task_id,version:state.version,
-      reason,keep_billing:accepted,...usage.data},onSaved)
+      material_id:state.material_id,reason,keep_billing:accepted,...usage.data},onSaved)
   }
   return <form className="min-w-0 space-y-4 text-sm" onSubmit={submit}>
     <p className="break-words text-muted-foreground">Учтено · {listing(state.before,state.unit)}</p>
@@ -63,14 +63,14 @@ function UsageForm({state,csrf,onSaved,reload}) {
 }
 
 function LoadUsage({task,order,csrf,onSaved}) {
-  const result=useQuery('usage-options',{order_id:order.id,task_id:task.id})
+  const result=useQuery('usage-options',{order_id:order.id,task_id:task.id,material_id:task.material_id})
   return <Result state={result}>{state=><UsageForm key={state.version} state={state} csrf={csrf} reload={result.refresh} onSaved={onSaved}/>}</Result>
 }
 
 export function UsageCorrection({task,order,csrf,refresh}) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button size="sm" variant="outline" type="button">Исправить расход</Button></DialogTrigger>
+    <DialogTrigger asChild><Button size="sm" variant="outline" type="button">Исправить расход{task.extra_materials?.length?' · '+task.material_sku:''}</Button></DialogTrigger>
     <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>Исправление расхода</DialogTitle>

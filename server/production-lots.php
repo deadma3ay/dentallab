@@ -7,6 +7,8 @@ function taskLotDetails(PDO $db,array $user,array &$tasks,?string $order): void 
     $materialIds=[];
     $withHistory=false;
     foreach ($tasks as $task) {
+        if (!$task['finished_at']) foreach ($task['extra_materials'] as $s) $materialIds[$s['material_id']]=true;
+        if ($task['finished_at']&&$task['extra_materials']) $withHistory=true;
         if (!$task['material_id']) continue;
         if ($task['finished_at']) $withHistory=true;
         else $materialIds[$task['material_id']]=true;
@@ -26,6 +28,9 @@ function taskLotDetails(PDO $db,array $user,array &$tasks,?string $order): void 
     $history=$order&&$withHistory&&$user['role']==='owner'
         ?productionLotHistory($db,[$user['lab_id'],$order],true,'task_id'):[];
     foreach ($tasks as &$task) {
+        if (!$task['finished_at']) foreach ($task['extra_materials'] as $index=>$s)
+            $task['extra_materials'][$index]['available_lots']=$options[$s['material_id']]??[];
+        if ($task['finished_at']&&$task['extra_materials']) $task['used_lots']=$history[$task['id']]??[];
         if (!$task['material_id']) continue;
         if ($task['finished_at']) $task['used_lots']=$history[$task['id']]??[];
         else $task['available_lots']=$options[$task['material_id']]??[];

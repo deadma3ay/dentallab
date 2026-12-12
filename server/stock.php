@@ -59,7 +59,7 @@ function additionalPurchase(int $available,int $minimum,int $target,int $request
 function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     $row = stockMaterial($db,$lab,$material);
     $available = usableStock($row)-(int)$row['reserved'];
-    $available-=(int)query($db,"SELECT COALESCE(sum(t.required_quantity-t.reserved_quantity),0) FROM production_tasks t
+    $available-=(int)query($db,"SELECT COALESCE(sum(t.required_quantity-t.reserved_quantity),0) FROM dental_production_demands t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL
             AND o.status IN ('accepted','modeling','production','quality')",[$lab,$material])->fetchColumn();

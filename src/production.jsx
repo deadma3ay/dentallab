@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
@@ -14,15 +14,18 @@ import { operationUnitOptions } from './operation-billing'
 import { ProductionTimer } from './production-timer'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
-const qty = amount => String(Number(amount)/1000)
+const qty = amount => String(Number(amount)/1000).replace('.',',')
 const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
+const supplies=task=>[task,...(task.extra_materials||[])].filter(s=>s.material_id)
+const shortages=task=>supplies(task).filter(s=>deficit(s)>0)
 const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
 
 function taskBlocker(task) {
   if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
   if (task.order_paused) return 'Заказ на паузе'
   if (task.task_paused_at) return 'Задание на паузе'
-  if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
+  const missing=shortages(task)
+  if (missing.length) return 'Дефицит '+missing.map(s=>(task.extra_materials?.length?s.material+' · ':'')+qty(deficit(s))+' '+s.unit).join(', ')
   if (task.expired_short&&!task.started_at) return 'Недостаточно доступных партий'
   if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
   if (!task.source_ready) return 'Ожидает исходных данных'
@@ -50,6 +53,31 @@ function TaskDigitalSource({ task }) {
   </div>
 }
 
+function ExtraSupplies({step,materials,order,update}) {
+  const rows=step.extra_materials??[]
+  const available=materials.filter(m=>m.id!==step.material_id)
+  function edit(index,patch) {update(rows.map((s,i)=>i===index?{...s,...patch}:s))}
+  return <section className="space-y-3">
+    {rows.map((row,i)=>{
+      const current=materials.find(m=>m.id===row.material_id)
+      return <div className="flex flex-wrap items-end gap-2" key={row.key}>
+        <Choice className="min-w-0 flex-[2_1_210px]" label={'Дополнительный материал '+(i+1)}
+          value={row.material_id} onValueChange={material_id=>edit(i,{material_id})}
+          options={available.filter(m=>!rows.some((s,j)=>i!==j&&s.material_id===m.id))
+            .map(m=>[m.id,m.name+' · '+m.sku+' ('+m.unit+')'])} />
+        <Field className="min-w-0 flex-[1_1_150px]" required inputMode="decimal" value={row.quantity}
+          label={(order?'На наряд':'На конструкцию')+(current?', '+current.unit:'')}
+          onChange={event=>edit(i,{quantity:event.target.value})} />
+        <Button type="button" variant="outline" size="icon" aria-label={'Убрать материал '+(i+1)}
+          onClick={()=>update(rows.filter((_,j)=>i!==j))}><Trash2 /></Button>
+      </div>
+    })}
+    {available.length>rows.length&&<Button size="sm" type="button" variant="outline" disabled={rows.some(s=>!s.material_id)}
+      onClick={()=>update([...rows,{key:crypto.randomUUID(),material_id:'',quantity:''}])}><Plus />Ещё материал</Button>}
+    {rows.length>0&&<p className="text-sm text-muted-foreground">Все материалы входят в себестоимость. При тарифе за грамм или миллилитр клиника оплачивает расход основного материала.</p>}
+  </section>
+}
+
 export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   const stock=useQuery('stock',{options:'1'})
   const staff=useQuery('technicians')
@@ -58,6 +86,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   const mutation=useMutation(csrf)
   const [steps,setSteps]=useState(()=>(item.production_template??[]).map(step=>({
     ...step,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
+    extra_materials:(step.extra_materials||[]).map(row=>({...row,quantity:qty(row.quantity),key:crypto.randomUUID()})),
     billing_unit:step.billing_unit??'minute',billing_included:step.billing_included??true,
     labor_cost_hour:step.labor_cost_hour==null?'':(step.labor_cost_hour/100).toFixed(2),
     equipment_cost_hour:step.equipment_cost_hour==null?'':(step.equipment_cost_hour/100).toFixed(2),
@@ -94,12 +123,15 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
             onChange={event=>change(index,{assignee:event.target.value})} />}
           <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
             value={step.minutes} onChange={event=>change(index,{minutes:event.target.value})} />
-          <Choice label="Складской материал" name={'material-'+index} value={step.material_id||'none'}
+          <Choice label={step.extra_materials?.length?'Основной материал':'Складской материал'} name={'material-'+index} value={step.material_id||'none'}
             onValueChange={value=>change(index,{material_id:value==='none'?'':value})}
-            options={[['none','Без расхода'],...materials.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
+            options={[...(step.extra_materials?.length?[]:[['none','Без расхода']]),
+              ...materials.filter(m=>!step.extra_materials?.some(s=>s.material_id===m.id)).map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
           {step.material_id&&<Field label={work(step)?.basis==='order'?'Расход на наряд':'Расход на конструкцию'} name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
         </div>
+        {step.material_id&&<ExtraSupplies step={step} materials={materials} order={work(step)?.basis==='order'}
+          update={extra_materials=>change(index,{extra_materials})} />}
         <div className="form-grid">
           <Field label="Себестоимость труда, ₽/ч" name={'labor-cost-'+index} inputMode="decimal" value={step.labor_cost_hour}
             onChange={event=>change(index,{labor_cost_hour:event.target.value})} />
@@ -192,7 +224,9 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
         {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
-          <TableBody>{visible.map(task=><TableRow key={task.id}>
+          <TableBody>{visible.map(task=>{
+            const expanded=technician&&task.started_at&&task.extra_materials?.length>0
+            return <Fragment key={task.id}><TableRow>
             <TableCell>{task.name}<small className="block text-muted-foreground">
               {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
@@ -208,11 +242,22 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
-            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}</TableCell><TableCell>{taskState(task)}
+            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}</TableCell><TableCell className="whitespace-normal">{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
-              <ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />
-              {technician&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>
-          </TableRow>)}</TableBody>
+              {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
+              {technician&&!expanded&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>
+            </TableRow>
+            {expanded&&<TableRow><TableCell colSpan={5}>
+              <div className="space-y-3 whitespace-normal font-normal">
+                <TaskWork technician task={task} pending={mutation.pending} run={run} />
+                <div className="flex flex-wrap gap-3">
+                  {supplies(task).map(s=><ReserveLine key={s.material_id} task={{...task,...s}}
+                    pending={mutation.pending} error={mutation.error} run={run} />)}
+                </div>
+              </div>
+            </TableCell></TableRow>}
+            </Fragment>
+          })}</TableBody>
         </Table>:<Empty title="Нет подходящих открытых заданий" />}
       </section>
     }}</Result>
@@ -248,7 +293,18 @@ function UnplannedOrders({ csrf,onPlanned }) {
   </section>
 }
 
-function ReserveControl({ task,pending,error,run,reviewer }) {
+function ReserveControl({task,...props}) {
+  if (task.finished_at) return null
+  if (!task.extra_materials?.length) return <ReserveLine task={task} {...props} />
+  return <div className="max-w-72 space-y-2 whitespace-normal text-sm">
+    {supplies(task).map(s=><div key={s.material_id} className="border-t pt-2">
+      {s.material} · резерв {qty(s.reserved_quantity)} из {qty(s.required_quantity)} {s.unit}
+      <ReserveLine task={{...task,...s}} {...props} />
+    </div>)}
+  </div>
+}
+
+function ReserveLine({ task,pending,error,run,reviewer }) {
   const [open,setOpen]=useState(false)
   const request=task.reserve_request
   const review=request?.status==='pending'
@@ -261,7 +317,7 @@ function ReserveControl({ task,pending,error,run,reviewer }) {
     {review&&<p className="text-muted-foreground">{request.reason}</p>}
     {editable&&(!review||reviewer)&&<Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={pending}>
-        {review?'Рассмотреть запрос':'Запросить материал'}
+        {review?'Рассмотреть запрос':'Запросить материал'}{task.extra_materials?.length?' · '+task.material_sku:''}
       </Button></DialogTrigger>
       <DialogContent>
         <DialogHeader>
@@ -273,7 +329,7 @@ function ReserveControl({ task,pending,error,run,reviewer }) {
           const decision=event.nativeEvent.submitter?.value
           const values=fields(event.currentTarget)
           const result=await run(review?'production-reserve-review':'production-reserve-request',task,{
-            ...values,material_revision:Number(task.material_revision),
+            ...values,material_revision:Number(task.material_revision),material_id:task.material_id,
             ...(review&&{request_id:request.id,decision}),
           })
           if (result) setOpen(false)
@@ -332,7 +388,7 @@ function TaskWork({ task,pending,run,technician=false }) {
   </div>
   const claim=technician&&!task.assignee&&task.work_dispatch==='scan'
   if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||task.no_admission||
-    (!task.started_at&&deficit(task)!==0)||(!task.assignee&&!claim)) return timer
+    (!task.started_at&&shortages(task).length>0)||(!task.assignee&&!claim)) return timer
   const quick=technician&&task.can_pause_task
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
@@ -434,21 +490,28 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           <strong>{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</strong>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{taskState(task)}</span>
-            {active&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&
-              <Button size="sm" type="button" variant="outline" onClick={()=>setMaterialTask(task)}>
-                {task.material?'Изменить материал':'Назначить материал'}
+            {active&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&<>
+              {[task,...(task.extra_materials||[])].map(s=><Button key={s.material_id||'none'} size="sm" type="button" variant="outline"
+                onClick={()=>setMaterialTask({...task,...s,primary_id:task.material_id})}>
+                {task.extra_materials?.length?'Изменить · '+s.material_sku:task.material?'Изменить материал':'Назначить материал'}
+              </Button>)}
+              {task.material_id&&<Button size="sm" type="button" variant="outline"
+                onClick={()=>setMaterialTask({...task,primary_id:task.material_id,adding:true,material_id:'',required_quantity:0})}>
+                <Plus />Ещё материал
               </Button>}
+            </>}
             {task.finished_at&&<Button size="sm" type="button" variant="outline"
               onClick={()=>onCorrectTime({task_id:task.id,minutes:task.actual_minutes,
                 name:[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')})}>
               Исправить время</Button>}
-            {task.finished_at&&task.material_id&&order.usage_history&&
-              <UsageCorrection task={task} order={order} csrf={csrf} refresh={refresh} />}
+            {task.finished_at&&order.usage_history&&supplies(task).map(s=>
+              <UsageCorrection key={s.material_id} task={{...task,...s}} order={order} csrf={csrf} refresh={refresh} />)}
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
-          {task.material&&(' · '+task.material+' ('+task.material_sku+') · '+(task.finished_at?'списано '+qty(task.actual_quantity):'резерв '+qty(task.reserved_quantity)+' из '+qty(task.required_quantity))+' '+task.unit)}
+          {(!active||task.finished_at||!task.extra_materials?.length)&&supplies(task).map(s=>
+            <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(s.required_quantity)} {s.unit}</span>)}
           {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
           {task.timer_seconds!=null&&' · По таймеру '+Math.floor(task.timer_seconds/60)+' мин. '+task.timer_seconds%60+' сек.'}
@@ -479,7 +542,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
     {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">
       <summary className="cursor-pointer font-medium">История запросов материала</summary>
       <ul className="mt-2 divide-y text-sm">{order.reserve_request_history.map(request=><li key={request.id} className="space-y-1 py-2">
-        <p>{request.item_name} · {request.operation} · {qty(request.quantity)} {request.unit} · {reserveStates[request.status]}</p>
+        <p>{request.item_name} · {request.operation} · {request.material} · {qty(request.quantity)} {request.unit} · {reserveStates[request.status]}</p>
         <p className="text-muted-foreground">{request.requester} · {date(request.requested_at,true)} · {request.reason}</p>
         {request.decided_at&&<p className="text-muted-foreground">
           {request.automatic?'Автоматически':request.reviewer} · {date(request.decided_at,true)}
@@ -512,30 +575,34 @@ function ProductionMaterialForm({ orderId,task,csrf,onSaved }) {
   const mutation=useMutation(csrf)
   const [materialId,setMaterialId]=useState(task.material_id||'none')
   const [quantity,setQuantity]=useState(qty(task.required_quantity))
-  const billedByMaterial=['gram','ml'].includes(task.billing_unit)
+  const extra=task.adding||!!task.ordinal
+  const billedByMaterial=!extra&&['gram','ml'].includes(task.billing_unit)
   return <DialogContent>
     <DialogHeader><DialogTitle>План материала</DialogTitle>
       <DialogDescription>{[task.name,task.item_name].join(' · ')}</DialogDescription>
     </DialogHeader>
     <Result state={stock}>{materials=>{
-      const options=materials.filter(row=>!billedByMaterial||row.unit===(task.billing_unit==='gram'?'г':'мл'))
+      const used=[task.primary_id,...(task.extra_materials??[]).map(s=>s.material_id)]
+      const options=materials.filter(row=>(row.id===task.material_id||!used.includes(row.id))&&
+        (!billedByMaterial||row.unit===(task.billing_unit==='gram'?'г':'мл')))
       const selected=options.find(row=>row.id===materialId)
       return <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
         mutation.send('production-material-change',{order_id:orderId,id:task.id,
+          add_supply:!!task.adding,previous_material_id:task.material_id||undefined,
           material_id:materialId==='none'?'':materialId,material_revision:Number(task.material_revision),
           quantity,reason:fields(event.currentTarget).reason},onSaved)
       }}>
         <Choice label="Складской материал" name="material" value={materialId} onValueChange={value=>{
           setMaterialId(value)
           setQuantity(value===task.material_id?qty(task.required_quantity):'')
-        }} options={[...(billedByMaterial?[]:[['none','Без материала']]),
+        }} options={[...(billedByMaterial||task.adding||(!extra&&task.extra_materials?.length)?[]:[['none',extra?'Убрать материал':'Без материала']]),
           ...options.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
         {selected&&<Field label={'Норма на всё задание, '+selected.unit} value={quantity}
           inputMode="decimal" required onChange={event=>setQuantity(event.target.value)} />}
         <Field label="Причина изменения" name="reason" maxLength={300} required />
         <Problem>{mutation.error}</Problem>
-        <DialogFooter><Button type="submit" disabled={mutation.pending||(materialId!=='none'&&!selected)}>Сохранить</Button></DialogFooter>
+        <DialogFooter><Button type="submit" disabled={mutation.pending||(task.adding||materialId!=='none')&&!selected}>Сохранить</Button></DialogFooter>
       </form>
     }}</Result>
   </DialogContent>

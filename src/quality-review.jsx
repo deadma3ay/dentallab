@@ -109,6 +109,8 @@ function ReturnStep({item,order,csrf,refresh}) {
           <div className="form-grid">
             <Field label="План доработки, мин." name="minutes" type="number" min={1} max={1440} required defaultValue={step.planned_minutes} />
             {step.material&&<Field label={step.material+', '+step.unit} name="quantity" inputMode="decimal" required defaultValue={qty(step.norm)} />}
+            {step.extra_materials?.map(s=><Field key={s.material_id} label={s.material+', '+s.unit}
+              name={'repeat_'+s.material_id} inputMode="decimal" required defaultValue={qty(s.norm)} />)}
           </div>
           {step.material&&<p className="text-sm text-muted-foreground">Зарезервируем указанное количество. Если материал не нужен, укажите 0.</p>}
         </section>}

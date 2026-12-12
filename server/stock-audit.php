@@ -28,15 +28,14 @@ function reconcileUnavailableLots(PDO $db,array $user,string $material): void {
     if ($missing>0) {
         // Keep started tasks first, then urgent orders and nearest deadlines.
         $tasks=query($db,"SELECT t.id,t.order_id,t.reserved_quantity
-            FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+            FROM dental_production_demands t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
             WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.reserved_quantity>0
                 AND o.status IN ('accepted','modeling','production','quality')
             ORDER BY (t.started_at IS NOT NULL),(o.priority='urgent'),o.due_on DESC,o.number DESC,t.item_id DESC,t.position DESC",
             [$lab,$material])->fetchAll();
         foreach ($tasks as $task) {
             $release=min($missing,(int)$task['reserved_quantity']);
-            query($db,'UPDATE production_tasks SET reserved_quantity=reserved_quantity-? WHERE lab_id=? AND id=?',
-                [$release,$lab,$task['id']]);
+            adjustTaskHold($db,$lab,$task['id'],$material,-$release);
             stockMovement($db,$user,$material,$task['order_id'],'release',$release,'Партия недоступна для производства',null,$task['id']);
             $missing-=$release;
             if ($missing===0) break;

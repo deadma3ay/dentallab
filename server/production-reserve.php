@@ -12,13 +12,14 @@ function setProductionReserveAllowance(PDO $db,array $user,array $data): array {
 
 function changeProductionReserve(PDO $db,array $user,array $order,array $task,string $action,array $data): array {
     requireActiveProduction($order);
+    if (isset($data['material_id'])) $task=taskSupply($task,id($data['material_id']));
     requireValue($task['material_id']&&$task['started_at'],'Дополнительный материал доступен для начатой операции.',409);
     requireValue(($data['material_revision']??null)===(int)$task['material_revision'],
         'Резерв изменился. Обновите задание.',409);
     $lab=$user['lab_id'];
-    $scope=[$lab,$order['id'],$task['id']];
+    $scope=[$lab,$order['id'],$task['id'],$task['material_id']];
     $request=query($db,"SELECT id,quantity FROM production_reserve_requests
-        WHERE lab_id=? AND order_id=? AND task_id=? AND status='pending'",$scope)->fetch();
+        WHERE lab_id=? AND order_id=? AND task_id=? AND material_id=? AND status='pending'",$scope)->fetch();
     $base=(int)($task['base_material_quantity']??$task['required_quantity']);
     $current=(int)$task['required_quantity'];
     $automatic=false;
@@ -28,8 +29,8 @@ function changeProductionReserve(PDO $db,array $user,array $order,array $task,st
         $quantity=milliQuantity($data['quantity']??null);
         requireValue($quantity<=PHP_INT_MAX-$current,'Общий объём материала превышает допустимый предел.');
         $reason=text($data,'reason','Причина запроса',300,true);
-        $id=query($db,'INSERT INTO production_reserve_requests(lab_id,order_id,task_id,quantity,reason,requested_by)
-            VALUES (?,?,?,?,?,?) RETURNING id',[...$scope,$quantity,$reason,$user['id']])->fetchColumn();
+        $id=query($db,'INSERT INTO production_reserve_requests(lab_id,order_id,task_id,material_id,quantity,reason,requested_by)
+            VALUES (?,?,?,?,?,?,?) RETURNING id',[...$scope,$quantity,$reason,$user['id']])->fetchColumn();
         $allowance=(int)query($db,'SELECT production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetchColumn();
         $allowed=intdiv($base,100)*$allowance+intdiv(($base%100)*$allowance,100);
         $automatic=$current+$quantity-$base<=$allowed;
@@ -51,7 +52,11 @@ function changeProductionReserve(PDO $db,array $user,array $order,array $task,st
         }
     }
 
-    query($db,'UPDATE production_tasks SET base_material_quantity=?,required_quantity=?,material_revision=material_revision+1
+    if (!empty($task['ordinal'])) {
+        query($db,'UPDATE production_task_supplies SET base_material_quantity=?,required_quantity=?
+            WHERE lab_id=? AND order_id=? AND task_id=? AND material_id=?',[$base,$current+$quantity,...$scope]);
+        query($db,'UPDATE production_tasks SET material_revision=material_revision+1 WHERE lab_id=? AND id=?',[$lab,$task['id']]);
+    } else query($db,'UPDATE production_tasks SET base_material_quantity=?,required_quantity=?,material_revision=material_revision+1
         WHERE lab_id=? AND id=?',[$base,$current+$quantity,$lab,$task['id']]);
     decideProductionReserve($db,$user,$task,$id,'approved',$note,$automatic);
     allocateProductionMaterial($db,$user,$task['material_id']);
@@ -74,9 +79,9 @@ function cancelPendingProductionReserve(PDO $db,array $user,string $order,?strin
 
 function productionReserveHistory(PDO $db,array $scope): array {
     return query($db,'SELECT r.id,r.status,r.quantity,r.reason,r.automatic,r.requested_at,r.decided_at,r.decision_note,
-        t.name AS operation,i.name AS item_name,m.unit,u.name AS requester,v.name AS reviewer
+        t.name AS operation,i.name AS item_name,m.unit,m.name AS material,u.name AS requester,v.name AS reviewer
         FROM production_reserve_requests r JOIN production_tasks t ON r.lab_id=t.lab_id AND r.task_id=t.id
-        JOIN order_items i ON i.id=t.item_id JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        JOIN order_items i ON i.id=t.item_id JOIN materials m ON m.lab_id=t.lab_id AND m.id=r.material_id
         JOIN users u ON u.id=r.requested_by LEFT JOIN users v ON v.id=r.decided_by
         WHERE r.lab_id=? AND r.order_id=? ORDER BY r.requested_at DESC,r.id LIMIT 100',$scope)->fetchAll();
 }

@@ -2,9 +2,10 @@
 declare(strict_types=1);
 
 function usageHistory(PDO $db,array $scope): array {
-    $rows=query($db,"SELECT c.task_id,c.revision,c.reason,c.created_at,c.before_usage,c.after_usage,
+    $rows=query($db,"SELECT c.task_id,c.revision,c.reason,c.created_at,c.before_usage,c.after_usage,m.name AS material,m.unit,
         c.returned,c.consumed,u.name AS author FROM production_usage_corrections c JOIN users u
             ON u.lab_id=c.lab_id AND u.id=c.author_id
+        JOIN materials m ON m.lab_id=c.lab_id AND m.id=c.material_id
         WHERE c.lab_id=? AND c.order_id=? ORDER BY c.created_at DESC,c.revision DESC",$scope)->fetchAll();
     foreach ($rows as &$row) {
         foreach (['before_usage','after_usage'] as $name) $row[$name]=json_decode($row[$name],true,8,JSON_THROW_ON_ERROR);
@@ -23,12 +24,18 @@ function usageOptions(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['order_id']??null);
     $lab=$user['lab_id'];
     $scope=[$lab,$order['id'],id($data['task_id']??null)];
-    $task=query($db,"SELECT t.name,t.material_id,t.actual_quantity,t.required_quantity,
-        CASE WHEN NOT p.included AND p.billing_unit IN ('gram','ml') THEN p.billing_quantity END AS billed,
+    $materialFilter=' AND t.ordinal=0';
+    $args=$scope;
+    if (isset($data['material_id'])) {
+        $materialFilter=' AND t.material_id=?';
+        $args[]=id($data['material_id']);
+    }
+    $task=query($db,"SELECT t.name,t.material_id,t.actual_quantity,t.required_quantity,t.ordinal,
+        CASE WHEN t.ordinal=0 AND NOT p.included AND p.billing_unit IN ('gram','ml') THEN p.billing_quantity END AS billed,
         (SELECT coalesce(max(revision),0) FROM production_usage_corrections c
             WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.task_id=t.id) AS revision
-        FROM production_tasks t JOIN operations p ON p.lab_id=t.lab_id AND p.order_id=t.order_id AND p.production_task_id=t.id
-        WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND t.finished_at IS NOT NULL AND t.material_id IS NOT NULL",$scope)->fetch();
+        FROM dental_production_demands t JOIN operations p ON p.lab_id=t.lab_id AND p.order_id=t.order_id AND p.production_task_id=t.id
+        WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND t.finished_at IS NOT NULL AND t.material_id IS NOT NULL $materialFilter",$args)->fetch();
     requireValue((bool)$task,'Завершённое задание с привязанным расходом не найдено.',404);
     $id=$task['material_id'];
     $material=stockMaterial($db,$lab,$id);
@@ -114,7 +121,9 @@ function correctUsage(PDO $db,array $user,array $data): array {
     }
     $delta=(int)$state['actual_quantity']-$actual;
     query($db,'UPDATE materials SET stock=stock+? WHERE lab_id=? AND id=?',[$delta,$lab,$mid]);
-    query($db,'UPDATE production_tasks SET actual_quantity=? WHERE lab_id=? AND order_id=? AND id=?',[$actual,$lab,$order,$task]);
+    if ($state['ordinal']) query($db,'UPDATE production_task_supplies SET actual_quantity=?
+        WHERE lab_id=? AND order_id=? AND task_id=? AND material_id=?',[$actual,...$scope]);
+    else query($db,'UPDATE production_tasks SET actual_quantity=? WHERE lab_id=? AND order_id=? AND id=?',[$actual,$lab,$order,$task]);
     $after=appliedUsage($db,$scope);
     requireValue(array_sum(array_column($after,'quantity'))===$actual,'Не удалось сверить расход по партиям.',409);
     $revision=(int)$state['revision']+1;

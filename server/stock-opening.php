@@ -122,7 +122,7 @@ function openingSnapshot(PDO $db,array $batch,array $data): array {
                     break;
                 case 'reserve':
                     requireValue(($ops[$r['operation']]??null)===$r['order'],'Нет открытой операции с этим кодом в указанном наряде.');
-                    $unique('task:'.$r['operation'],$line,'Резерв операции');
+                    $unique(json_encode(['task',$r['operation'],$sku]),$line,'Резерв материала операции');
                     break;
                 case 'purchase':
                     $unique(json_encode(['purchase-ref',$sku,mb_strtolower($r['supplier']),mb_strtolower($r['ref'])]),$line,'Строка закупки');
@@ -194,9 +194,12 @@ function openingForOrder(PDO $db,string $lab,array $card,array $routes): array {
             if ($r['order']!==$card['order']['key']) continue;
             $m=openingTarget($db,['lab_id'=>$lab]+$card,$g);
             $step=$steps[$r['operation']]??null;
-            requireValue($m&&$step&&$m['id']===$step['material_id'],
+            $norm=null;
+            if ($m&&$step) foreach ([$step,...($step['extra_materials']??[])] as $s)
+                if ($s['material_id']===$m['id']) $norm=$s['quantity'];
+            requireValue($norm!==null,
                 'Для операции '.$r['operation'].' нужен материал '.$g['sku'].' из складской ведомости. Проверьте шаблон.',409);
-            requireValue($r['qty']<=$step['quantity']*$step['line_qty'],
+            requireValue($r['qty']<=$norm*$step['line_qty'],
                 'Резерв операции '.$r['operation'].' больше нормы шаблона. Сверьте расход до переноса.',409);
             $result[]=['revision'=>$record['revision'],'sku'=>$g['sku'],'unit'=>$g['unit'],'qty'=>$r['qty'],'operation'=>$r['operation']];
         }
@@ -292,10 +295,11 @@ function applyOpeningGroup(PDO $db,array $user,array $batch,int $revision,array 
         $purchases[]=['key'=>$p['key'],'purchase_id'=>$id];
     }
     foreach ($item['allocations'] as $a) if ($a['held']) {
-        $changed=query($db,'UPDATE production_tasks SET reserved_quantity=? WHERE lab_id=? AND id=? AND material_id=?
-            AND reserved_quantity=0 AND started_at IS NULL AND finished_at IS NULL RETURNING id',
-            [$a['held'],$lab,$a['id'],$material])->fetchColumn();
+        $changed=query($db,'SELECT 1 FROM dental_production_demands WHERE lab_id=? AND id=? AND material_id=?
+            AND reserved_quantity=0 AND started_at IS NULL AND finished_at IS NULL',
+            [$lab,$a['id'],$material])->fetchColumn();
         requireValue((bool)$changed,'Изменилось задание. Повторите сверку.',409);
+        adjustTaskHold($db,$lab,$a['id'],$material,(int)$a['held']);
         stockMovement($db,$user,$material,$a['order_id'],'reserve',$a['held'],$tag.' · резерв операции',null,$a['id'],true);
     }
     allocateProductionMaterial($db,$user,$material,false);

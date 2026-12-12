@@ -167,6 +167,17 @@ INSERT INTO stock_lots(lab_id,material_id,label,unit_cost,quantity,remaining,rem
     FROM materials WHERE sku='CORR';
 UPDATE production_tasks t SET material_id=m.id,required_quantity=500,actual_quantity=250
     FROM materials m WHERE m.lab_id=t.lab_id AND m.sku='CORR';
+INSERT INTO materials(lab_id,sku,name,unit,minimum,target,stock,reserved)
+    SELECT id,'SECOND','Secondary supply','мл',0,0,0,0 FROM labs;
+INSERT INTO production_task_supplies(lab_id,order_id,task_id,material_id,ordinal,
+        required_quantity,base_material_quantity,actual_quantity,material_cost_unit)
+    SELECT t.lab_id,t.order_id,t.id,m.id,1,CASE WHEN t.lab_id::text LIKE '%001' THEN 1500 ELSE 2500 END,
+        1000,0,2000 FROM production_tasks t JOIN materials m ON m.lab_id=t.lab_id AND m.sku='SECOND';
+INSERT INTO production_reserve_requests(lab_id,order_id,task_id,material_id,quantity,reason,requested_by,
+        status,decided_by,decided_at,decision_note)
+    SELECT s.lab_id,s.order_id,s.task_id,s.material_id,s.required_quantity-s.base_material_quantity,
+        'Test',t.technician_id,'approved',r.author_id,now(),'Test'
+    FROM production_task_supplies s JOIN production_tasks t ON t.id=s.task_id JOIN piecework_rates r ON r.lab_id=s.lab_id;
 INSERT INTO stock_movements(lab_id,material_id,order_id,production_task_id,author_id,kind,quantity,note)
     SELECT t.lab_id,t.material_id,t.order_id,t.id,r.author_id,m.kind,m.amount,'Label check'
     FROM production_tasks t JOIN piecework_rates r ON r.lab_id=t.lab_id

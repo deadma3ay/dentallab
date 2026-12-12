@@ -54,7 +54,7 @@ function purchaseAlerts(PDO $db,string $lab): array {
         (SELECT jsonb_object_agg(d.day,d.amount) FROM (
             SELECT least(o.due_on,t.agreed_due_on,ft.finish_by::date) AS day,
                 sum(t.required_quantity-t.reserved_quantity) AS amount
-            FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+            FROM dental_production_demands t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
             LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
             WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND t.finished_at IS NULL
                 AND t.required_quantity>t.reserved_quantity AND o.status IN ('accepted','modeling','production','quality')
@@ -112,7 +112,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     $batch['items']=purchaseLines($db,$lab,$batch['id']);
     $batch['waiting_orders']=query($db,"SELECT o.id,o.number,o.title,m.id AS material_id,m.name,m.unit,
         sum(t.required_quantity-t.reserved_quantity) AS missing
-        FROM purchase_orders p JOIN production_tasks t ON t.lab_id=p.lab_id AND t.material_id=p.material_id
+        FROM purchase_orders p JOIN dental_production_demands t ON t.lab_id=p.lab_id AND t.material_id=p.material_id
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         WHERE p.lab_id=? AND p.batch_id=? AND p.status='ordered' AND p.received<p.quantity

@@ -72,6 +72,48 @@ try {
             'visit_date'=>$day(2),'window_from'=>'10:00','window_to'=>'11:00']]];
     blocked(fn()=>$run('resume-preview',$cmd),409);
     query($db,'UPDATE catalog_items SET production_template=? WHERE id=?',[$makeRoute('1.5'),$cat]);
+    // Same operation key, two independent reserves and units. Keep the original
+    // single-material migration below as a separate regression case.
+    $db->exec('SAVEPOINT multi_opening');
+    $run('stock-discard',$state);
+    $extraRows=array_values($rows);
+    foreach ([2,3,5] as $n) {
+        $extra=$rows[$n];
+        $extra[1].='-EX';
+        $extra[2]='QA-SP';
+        $extra[3]='мл';
+        $extra[5]='0,75';
+        if ($n===2) {
+            $extra[4]='Праймер';
+            $extra[6]='0,75';
+            $extra[7]='0';
+        }
+        $extraRows[]=$extra;
+    }
+    $two=['file'=>base64_encode(trialTableFile('csv',$extraRows))]+$upload;
+    $check=$view($two);
+    checked(!$check['errors']&&count($check['groups'])===2,'Two SKU upload '.json_encode($check['errors']));
+    $duplicate=end($extraRows);
+    $duplicate[1].='-DUP';
+    $again=['file'=>base64_encode(trialTableFile('csv',[...$extraRows,$duplicate]))]+$upload;
+    checked((bool)$view($again)['errors'],'Duplicate reserve accepted');
+    $dualState=['batch'=>$batch]+$run('stock-save',$two+['version'=>$check['version']]);
+    $secondMaterial=stockWrite($db,$owner,'material',['name'=>'Праймер','sku'=>'QA-SP','unit'=>'мл'])['id'];
+    blocked(fn()=>$run('resume-preview',$cmd),409);
+    $template=json_decode($makeRoute('1.5'),true);
+    $template[0]['extra_materials']=[['material_id'=>$secondMaterial,'quantity'=>750]];
+    query($db,'UPDATE catalog_items SET production_template=? WHERE id=?',[json_encode($template),$cat]);
+    $dualCard=$run('resume-preview',$cmd);
+    checked(count($dualCard['opening'])===2,'Opening plan lacks alternate supply');
+    $dualId=$run('resume-confirm',$cmd+['version'=>$dualCard['version'],'verified'=>true])['id'];
+    $reviewBoth=$run('stock-review',$dualState);
+    checked(!$reviewBoth['errors'],'Two material review '.json_encode($reviewBoth['errors']));
+    $run('stock-apply',$dualState+['verified'=>true,'reason'=>'Сверка обоих материалов','version'=>$reviewBoth['version']]);
+    $opened=query($db,'SELECT material_id,reserved_quantity FROM dental_production_demands WHERE lab_id=? AND order_id=?',
+        [$lab,$dualId])->fetchAll(PDO::FETCH_KEY_PAIR);
+    checked(count($opened)===2&&$opened[$mid]===1500&&$opened[$secondMaterial]===750,'Balances by SKU on resumed task');
+    $db->exec('ROLLBACK TO SAVEPOINT multi_opening');
+    echo "Opening multi OK. T-04, 1500 and 750 reserved, duplicate and mismatch refused.\n";
     $card=$run('resume-preview',$cmd);
     checked($card['opening'][0]['qty']===1500,'Missing opening reserve notice');
     $id=$run('resume-confirm',$cmd+['version'=>$card['version'],'verified'=>true])['id'];

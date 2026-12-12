@@ -10,6 +10,13 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
         OR (SELECT count(*) FROM production_usage_corrections)<>1
+        OR (SELECT count(*) FROM dental_production_demands)<>2
+        OR (SELECT count(*) FROM production_reserve_requests)<>1
+        OR NOT EXISTS (SELECT 1 FROM dental_production_demands d
+            JOIN production_reserve_requests r ON r.lab_id=d.lab_id AND r.task_id=d.id AND r.material_id=d.material_id
+            JOIN materials m ON m.lab_id=d.lab_id AND m.id=d.material_id
+            WHERE d.ordinal=1 AND m.sku='SECOND' AND d.required_quantity=1500 AND d.actual_quantity=0
+                AND d.base_material_quantity=1000 AND r.quantity=500 AND r.status='approved')
         OR (SELECT count(*) FROM shipment_incidents)<>1 OR (SELECT count(*) FROM logistics_shipments)<>1
         OR NOT EXISTS (SELECT 1 FROM shipment_incidents i
             JOIN logistics_shipments s ON s.lab_id=i.lab_id AND s.id=i.shipment_id AND s.request_id=i.request_id

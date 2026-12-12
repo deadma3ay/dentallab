@@ -26,6 +26,12 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
     $sources=qualitySources($db,$scope);
     $steps=[];
     $history=[];
+    $supplies=[];
+    foreach (query($db,'SELECT s.task_id,s.material_id,m.name AS material,m.unit,
+        COALESCE(s.base_material_quantity,s.required_quantity) AS norm
+        FROM production_task_supplies s JOIN materials m ON m.lab_id=s.lab_id AND m.id=s.material_id
+        WHERE s.lab_id=? AND s.order_id=? ORDER BY s.ordinal',$scope) as $s)
+        $supplies[$s['task_id']][]=$s;
     $rows=query($db,"SELECT t.item_id,t.id,t.name,t.position,t.finished_at,t.rework_of,t.assignee,
         t.planned_minutes,t.material_id,COALESCE(t.base_material_quantity,t.required_quantity) AS norm,
         m.name AS material,m.unit,t.source_snapshot,
@@ -36,6 +42,7 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
         WHERE t.lab_id=? AND t.order_id=? ORDER BY t.item_id,t.position",$scope);
     foreach ($rows as $row) {
         if ($row['source_snapshot']!==null) $row['source_snapshot']=json_decode($row['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
+        $row['extra_materials']=$supplies[$row['id']]??[];
         $steps[$row['item_id']][]=$row;
     }
     $events=query($db,'SELECT e.id,e.item_id,e.created_at,e.author_id,u.name AS author,e.reason,e.checked_task,e.repeat_task,e.source_snapshot,
@@ -117,6 +124,18 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
         'Исходники для контроля изменились. Обновите наряд.',409);
     $material=$step['material_id'];
     $required=$material?milliQuantity($data['quantity']??null,true):0;
+    $extra=[];
+    foreach (query($db,'SELECT material_id FROM production_task_supplies WHERE lab_id=? AND task_id=? ORDER BY ordinal',
+        [$scope[0],$step['id']]) as $s) {
+        $mid=$s['material_id'];
+        $qty=milliQuantity($data['repeat_'.$mid]??null,true);
+        if ($qty) $extra[$mid]=$qty;
+    }
+    if (!$required&&$extra) {
+        $material=array_key_first($extra);
+        $required=$extra[$material];
+        unset($extra[$material]);
+    }
     $minutes=countValue($data['minutes']??null,1440);
     $new=query($db,"INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
         material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,
@@ -136,6 +155,11 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     query($db,'UPDATE orders SET quality_checked_at=NULL,quality_checked_by=NULL WHERE lab_id=? AND id=?',$scope);
     if ($order['status']!=='production') productionStatus($db,$user,$order,'production');
     if ($required) allocateProductionMaterial($db,$user,$material,false);
+    $ordinal=0;
+    foreach ($extra as $mid=>$qty) {
+        addTaskSupply($db,$scope,$new,$mid,++$ordinal,$qty,plannedMaterialUnitCost($db,$scope[0],$mid));
+        allocateProductionMaterial($db,$user,$mid,false);
+    }
     if ($step['active_technician'])
         notify($db,$scope[0],'task','task:'.$new,'production',$order['id'],'account',$step['active_technician']);
     syncPositionDeliveryDraft($db,$order);

@@ -20,14 +20,32 @@ export function UsedLots({lots=[]}) {
 }
 
 export function useConsumption(task,correction=false) {
+  const [values,setValues]=useState({})
+  function line(row) {
+    const key=row.material_id
+    const patch=changes=>setValues(prev=>({...prev,[key]:{...prev[key],...changes}}))
+    return consumptionLine(row,correction,values[key]||{},patch)
+  }
+  const primary=line(task)
+  if (correction||!task.extra_materials?.length) return primary
+  const extra=task.extra_materials.map(s=>({...line(s),material_id:s.material_id}))
+  return {input:<div className="grid max-w-4xl min-w-0 basis-full items-start gap-3 lg:grid-cols-2">
+      {primary.input}{extra.map(row=><div className="min-w-0" key={row.material_id}>{row.input}</div>)}
+    </div>,ready:primary.ready&&extra.every(row=>row.ready),
+    data:{...primary.data,extra_materials:extra.map(row=>({material_id:row.material_id,...row.data}))}}
+}
+
+function consumptionLine(task,correction,state,patch) {
+  if (!task.material_id) return {ready:true,data:{}}
   const lots=task.available_lots||[]
   const single=lots.length===1
-  const [lines,setLines]=useState(()=>correction&&task.before.length
+  const lines=state.lines??(correction&&task.before.length
     ?task.before.map(row=>({lot_id:row.id,quantity:qty(row.quantity)}))
     :[{lot_id:single?lots[0].id:'',quantity:qty(correction?0:task.reserved_quantity)}])
-  const [error,setError]=useState('')
-  const [code,setCode]=useState('')
-  if (!task.material_id) return {ready:true,data:{}}
+  const {code='',error=''}=state
+  const setLines=lines=>patch({lines})
+  const setError=error=>patch({error})
+  const setCode=code=>patch({code})
   const unit=task.unit
   const selected=new Set(lines.map(row=>row.lot_id))
   const total=lines.reduce((n,row)=>n+(milli(row.quantity)||0),0)

@@ -375,8 +375,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     // Close the queue before allocation, so released stock can only go to other work.
     query($db,"UPDATE orders SET status='delivered',total=?,delivery_draft=NULL WHERE lab_id=? AND id=?",[$charged,...$scope]);
     releaseOrderStock($db,$user,$order['id']);
-    $materials=query($db,'UPDATE production_tasks SET reserved_quantity=0 WHERE lab_id=? AND order_id=?
-        AND finished_at IS NULL AND material_id IS NOT NULL RETURNING material_id',$scope)->fetchAll(PDO::FETCH_COLUMN);
+    $materials=clearTaskReserves($db,$scope);
     cancelPendingProductionReserve($db,$user,$order['id'],null,'Остаток наряда отменён.');
     foreach (array_unique($materials) as $material) allocateProductionMaterial($db,$user,$material);
     addEvent($db,$user,$order['id'],'delivered');
@@ -532,7 +531,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         LEFT JOIN LATERAL (SELECT bool_or(required_quantity>reserved_quantity) AS shortage,
             bool_or(technician_id IS NULL AND started_at IS NULL) AS unassigned,
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
-            FROM production_tasks WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
+            FROM dental_production_demands WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
         WHERE o.lab_id=? $extra AND (inp.term='' OR o.number::text=regexp_replace(inp.term,'^№ *','')
             OR strpos(lower(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
             OR EXISTS (SELECT 1 FROM trial_work_transfers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
