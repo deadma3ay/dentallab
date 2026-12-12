@@ -125,7 +125,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -222,7 +222,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['usage_history']=usageHistory($db,$scope);
             $order['material_change_history']=readProductionMaterialChanges($db,$scope);
             $order['reserve_request_history']=productionReserveHistory($db,$scope);
-            $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
+            $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.no_charge,p.reason,p.created_at,i.name,i.teeth,u.name AS author
                 FROM order_price_events p JOIN order_items i ON i.id=p.item_id JOIN users u ON u.id=p.author_id
                 WHERE p.lab_id=? AND p.order_id=? ORDER BY p.id DESC LIMIT 100',$scope)->fetchAll();
             $order['reserves'] = query($db,'SELECT m.id,m.name,m.unit,r.quantity FROM stock_reservations r
@@ -237,6 +237,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         $order['intake']=portalIntake($db,$user,$order);
+        $order['unpriced']=!$order['warranty']&&in_array($order['status'],['new','waiting'],true)&&
+            (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
         if ($order['intake']&&!$order['intake']['priced'])
             $order['next']=array_values(array_diff($order['next'],['accepted']));
         return $order;
@@ -296,6 +298,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
+        requireValue(!$order['handover_mode']||$order['total']>0,'Бесплатный наряд можно закрыть актом выдачи без счёта.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(billableAfterAcceptance($db,$order),
             'Для частичной выдачи откройте акт в журнале. Счёт доступен после полного начисления.',409);
@@ -319,7 +322,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         $eligible=($params['kind']??'')==='work_order'
             ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
-            : "NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
+            : "NOT o.warranty AND (o.handover_mode IS NULL OR o.total>0) AND o.status IN ('ready','transferred','delivered','closed')
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
                     (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
@@ -391,7 +394,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     return [
         'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
-            o.production_paused_at,c.name AS clinic
+            o.production_paused_at,c.name AS clinic,
+            NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
+                AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
+            o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
+                AND i.no_charge AND i.canceled_at IS NULL) AS no_charge
             $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
         'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
     ];
@@ -847,7 +854,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     foreach ($lines as $index=>$line) {
-        insertOrderLine($db,$lab,$order,$line,$acceptance['units'][$index]??null);
+        $accepted=$acceptance['units'][$index]??null;
+        $itemId=insertOrderLine($db,$lab,$order,$line,$accepted);
+        if (isset($accepted['no_charge_reason']))
+            priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
     }
     if ($acceptance) {
         $rule=clinicAccrualRule($db,$lab,$clinic);
@@ -879,12 +889,13 @@ function handoffDraft(PDO $db,array $order,array $data): array {
         $snapshot=documentSnapshot($db,$order);
         $snapshot['handoff']=$receipt;
         $snapshot['items']=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,
-            i.quantity,i.unit_price,i.sku,i.unit,i.catalog_item_id,c.amount
+            i.quantity,i.unit_price,i.sku,i.unit,i.catalog_item_id,c.amount,i.no_charge
             FROM order_handoff_items c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
             WHERE c.lab_id=? AND c.order_id=? AND c.handoff_id=? ORDER BY i.id",$scope)->fetchAll();
         $snapshot['operations']=[];
         $total=array_sum(array_column($snapshot['items'],'amount'));
-        requireValue($total>0,'Проверьте состав выдачи.',409);
+        requireValue($snapshot['items']&&!array_filter($snapshot['items'],fn($i)=>!$i['no_charge']&&!$i['amount']),
+            'Проверьте состав выдачи.',409);
     }
     return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),'handoff_id'=>$receipt['id']];
 }
@@ -894,6 +905,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     $kind = text($data,'kind','Тип документа',20,true);
     if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
     $byReceipt=$order['handover_mode']&&$kind==='act';
+    requireValue($byReceipt||!$order['handover_mode']||$order['total']>0,'У бесплатного наряда доступен акт выдачи без счёта.',409);
     requireValue(!isset($data['handoff_id'])||$byReceipt,'Выдачу можно указать только для акта.');
     requireValue($byReceipt||billableAfterAcceptance($db,$order),'Сначала подтвердите основание начисления по наряду.',409);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);

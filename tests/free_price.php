@@ -1,0 +1,130 @@
+<?php
+declare(strict_types=1);
+// No customer data. Every fixture and side effect is rolled back.
+if (PHP_SAPI!=='cli') exit(1);
+foreach (['core','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
+    'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
+    'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
+
+function checked(bool $ok,string $why): void {
+    if (!$ok) throw new RuntimeException($why);
+}
+function blocked(callable $fn,int $status): void {
+    global $db;
+    $db->exec('SAVEPOINT qa');
+    try { $fn(); } catch (RequestError $e) {
+        $db->exec('ROLLBACK TO SAVEPOINT qa');
+        checked($e->getCode()===$status,$e->getMessage());
+        return;
+    }
+    throw new RuntimeException('Request accepted');
+}
+$db=db();
+$db->beginTransaction();
+try {
+    if (getenv('DENTAL_CHECK_SCHEMA')) for ($i=0;$i<2;$i++) $db->exec(file_get_contents('server/schema.sql'));
+    $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Бесплатные работы',true) RETURNING id")->fetchColumn();
+    $newUser=fn($role)=>query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!',?) RETURNING id",[$lab,$role])->fetchColumn();
+    $owner=['lab_id'=>$lab,'id'=>$newUser('owner'),'role'=>'owner','clinic_id'=>null];
+    $tech=$newUser('technician');
+    $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'Клиника') RETURNING id",[$lab])->fetchColumn();
+    $worker=['role'=>'technician','id'=>$tech]+$owner;
+    $doctor=query($db,"INSERT INTO clinic_doctors(lab_id,clinic_id,name) VALUES (?,?,'Врач') RETURNING id",[$lab,$clinic])->fetchColumn();
+    $item=query($db,"INSERT INTO catalog_items(lab_id,name,sku,unit,price) VALUES (?,'Коронка','QA','шт.',450000) RETURNING id",[$lab])->fetchColumn();
+    saveProductionTemplate($db,$owner,['id'=>$item,'steps'=>[['name'=>'Каркас','minutes'=>10,'technician_id'=>$tech]]]);
+    $day=journalToday();
+    $scope=['clinic'=>$clinic,'catalog_id'=>$item,'doctor_id'=>$doctor];
+    $quote=fn()=>journalRate($db,$owner,$scope);
+    $policy=fn($basis,$revision,$confirmed=true,$who=null)=>applyChange($db,$who??$owner,'journal-accrual',[
+        'clinic'=>$clinic,'basis'=>$basis,'revision'=>$revision,'confirmed'=>$confirmed]);
+    saveJournalPolicy($db,$owner,['clinic'=>$clinic,'allow_partial_handoff'=>true]);
+    $read=fn($order)=>visibleOrder($db,$owner,$order);
+    $card=fn($id)=>journalRows($db,$owner,['id'=>$id]);
+    $report=fn()=>reconciliation($db,$owner,['clinic'=>$clinic,'from'=>$day,'to'=>$day]);
+    $tasks=fn($id)=>productionTasks($db,$owner,$id);
+    $source=fn($id)=>productionWrite($db,$owner,'production-source',['order_id'=>$id,'reference'=>'QA']);
+    $finish=fn($id,$task)=>productionWrite($db,$owner,'production-finish',['order_id'=>$id,'id'=>$task['id'],'minutes'=>'10']);
+    $qc=fn($id,$task=null)=>productionWrite($db,$owner,'production-quality',['order_id'=>$id,'checked'=>true]+
+        ($task?['item_id'=>(string)$task['item_id']]:[]));
+    $deliver=fn($id,$parts)=>journalHandoff($db,$owner,['id'=>$id,'recipient'=>'QA','item_ids'=>$parts,'handed_on'=>$day]);
+    $preview=fn($id,$kind='invoice')=>readWorkspace($db,$owner,'document-preview',['id'=>$id,'kind'=>$kind]);
+    $money=fn($id,$ref)=>journalPayment($db,$owner,['id'=>$id,'reference'=>$ref,'amount'=>'3000','received_on'=>$day]);
+    $count=fn($id)=>(int)query($db,"SELECT count(*) FROM order_charges WHERE lab_id=? AND order_id=?",[$lab,$id])->fetchColumn();
+    $finishAll=function($id) use ($tasks,$source,$finish,$qc) {
+        $source($id);
+        foreach ($tasks($id) as $t) $finish($id,$t);
+        $qc($id);
+    };
+    $admin=['role'=>'administrator','id'=>$newUser('administrator')]+$owner;
+    $reason='Согласовано по выставочному образцу';
+    $line=fn($tooth)=>['catalog_id'=>$item,'version'=>$quote()['version'],'teeth'=>[$tooth],'kind'=>'single','shade'=>'A2','source'=>'digital'];
+    $free=fn()=>['no_charge_reason'=>$reason]+$line('11');
+    $new=fn($works,$who=null)=>applyChange($db,$who??$owner,'journal-create',[
+        'clinic'=>$clinic,'doctor_id'=>$doctor,'works'=>$works,'handover_mode'=>'self','due_on'=>$day])['id'];
+    $history=fn($id)=>query($db,'SELECT previous_price,new_price,reason,author_id FROM order_price_events
+        WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$id])->fetchAll();
+    blocked(fn()=>$new([$free()],$admin),403);
+    blocked(fn()=>$new([['no_charge_reason'=>' ']+$line('11')]),422);
+    $old=$free();
+    query($db,'UPDATE catalog_items SET price=0 WHERE lab_id=? AND id=?',[$lab,$item]);
+    blocked(fn()=>$new([$old]),409);
+    blocked(fn()=>$new([$line('11')]),409);
+    $missing=$new([$free()]);
+    checked($history($missing)[0]['previous_price']===0&&$card($missing)['items'][0]['no_charge'],'explicit zero');
+    query($db,'UPDATE catalog_items SET price=450000 WHERE lab_id=? AND id=?',[$lab,$item]);
+    $orphan=query($db,"INSERT INTO catalog_items(lab_id,name,sku,unit,price) VALUES (?,'Без маршрута','TEMP','шт.',0) RETURNING id",[$lab])->fetchColumn();
+    $noPlan=journalRate($db,$owner,['catalog_id'=>$orphan]+$scope);
+    blocked(fn()=>$new([['catalog_id'=>$orphan,'version'=>$noPlan['version']]+$free()]),409);
+    $policy('review',0,false);
+    blocked(fn()=>$new([$free()]),409);
+    $policy('ready',1);
+    $allFree=$new([$free()]);
+    $finishAll($allFree);
+    checked(!$count($allFree)&&$card($allFree)['status']==='ready','QC without a financial event');
+    $result=$deliver($allFree,[(string)$tasks($allFree)[0]['item_id']]);
+    checked($result['complete']&&$card($allFree)['charged']===0&&!$count($allFree)&&$preview($allFree,'act')['total']===0,'free receipt');
+    blocked(fn()=>$preview($allFree),409);
+    blocked(fn()=>issueDocument($db,$read($allFree),['kind'=>'invoice']),409);
+    blocked(fn()=>$money($allFree,'R'),409);
+    foreach (['ready','handoff'] as $basis) {
+        if ($basis==='handoff') $policy('handoff',2);
+        $id=$new([$free(),$line('12')]);
+        checked($read($id)['total']===450000&&$quote()['price']===450000,'per-work waiver and original tariff');
+        checked($history($id)===[['previous_price'=>450000,'new_price'=>0,'reason'=>$reason,'author_id'=>$owner['id']]],'owner decision');
+        $finishAll($id);
+        [$one,$two]=array_column($card($id)['items'],'id');
+        checked($count($id)===($basis==='ready'?1:0),'correct charge date');
+        checked(!$deliver($id,[$one])['charged']&&$card($id)['handed_count']===1,'first item free');
+        blocked(fn()=>$deliver($id,[$one]),409);
+        $draft=$preview($id,'act');
+        checked($draft['total']===0&&count($draft['snapshot']['items'])===1&&!str_contains(json_encode($draft,JSON_UNESCAPED_UNICODE),$reason),'free receipt privacy');
+        $act=issueDocument($db,$read($id),['kind'=>'act','handoff_id'=>$draft['handoff_id'],'preview_hash'=>$draft['preview_hash']]);
+        checked((bool)$act['id'],'free act');
+        checked($deliver($id,[$two])['complete'],'second receipt');
+        checked($count($id)===1&&$card($id)['balance']===450000&&count(unpaidReceiptItems($db,[$lab,$clinic],$id))===1,'one charge only');
+        checked($preview($id)['total']===450000,'invoice amount');
+    }
+    checked((int)$report()['charged']===900000,'only paid work accrued');
+    $order=createOrder($db,$owner,['title'=>'Проверка','clinic'=>$clinic,'doctor_id'=>$doctor,'due_on'=>$day,'source'=>'digital',
+        'priority'=>'normal','items'=>[['name'=>'Модель','quantity'=>1,'price'=>'0','no_charge'=>true]]])['id'];
+    $intake=fn()=>portalIntake($db,$owner,$read($order));
+    $itemId=$card($order)['items'][0]['id'];
+    $update=fn()=>['id'=>$order,'intake_version'=>$intake()['version'],'prices'=>['0'],'reason'=>$reason,'no_charge_items'=>[$itemId]];
+    $correct=fn($data,$who=null)=>applyChange($db,$who??$owner,'order-price-override',$data);
+    $approve=fn($ver)=>applyChange($db,$admin,'status',['id'=>$order,'intake_version'=>$ver,'status'=>'accepted','handover_mode'=>'self']);
+    $rev=$intake()['version'];
+    blocked(fn()=>$approve($rev),409);
+    blocked(fn()=>$correct($update(),$admin),403);
+    blocked(fn()=>$correct(['no_charge_items'=>['99999999']]+$update()),422);
+    blocked(fn()=>$correct(['prices'=>['100']]+$update()),422);
+    $correct($update());
+    checked($intake()['priced']&&$card($order)['command']==='accept','free decision before intake');
+    blocked(fn()=>$approve($rev),409);
+    $correct(['no_charge_items'=>[],'prices'=>['200']]+$update());
+    checked(!$card($order)['items'][0]['no_charge']&&$read($order)['total']===20000,'replace free with paid');
+    $correct($update());
+    $approve($intake()['version']);
+    checked(count($history($order))===3&&$read($order)['handover_mode']==='self','portal free acceptance');
+    echo "OR12 OK. Missing price, authority, reason, stale price, missing plan, review, intake, reprice, QC, two split handoffs, acts and 9000 RUB in charges.\n";
+} finally { $db->rollBack(); }

@@ -234,6 +234,10 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
     if (quote.data) lastQuote.current=quote.data
   },[lastQuote,quote.data])
   const [selected,setSelected]=useState(details.works[0].catalog_id)
+  // An owner decision belongs only to the current composition and quote.
+  const [waivers,setWaivers]=useState({})
+  const composition=JSON.stringify(details.works.map(w=>[w.catalog_id,w.kind,w.teeth]))
+  useEffect(()=>setWaivers({}),[composition,quote.data])
   const total=rates=>details.works.reduce((sum,w)=>sum+quantity(w)*rates[w.catalog_id].price,0)
   const oldRates=previous&&details.works.every(w=>previous[w.catalog_id]&&previous[w.catalog_id].doctor_id!==scope.doctor_id)?previous:null
   function compare(failure,rates,values=null) {
@@ -251,9 +255,10 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
   return <section className="space-y-3 border-t pt-4">
     <Result state={quote}>{rates=>{
       const q=rates[selected]
-      const blocked=Object.values(rates).some(rate=>rate.reason)
+      const free=index=>owner&&rates[details.works[index].catalog_id].can_waive&&waivers[index]!==undefined
+      const blocked=details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):rates[w.catalog_id].reason)
       const before=oldRates?total(oldRates):null
-      const amount=total(rates)
+      const amount=details.works.reduce((sum,w,i)=>sum+(free(i)?0:quantity(w)*rates[w.catalog_id].price),0)
       const multiple=details.works.length>1
       return <>
       <div className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
@@ -265,23 +270,36 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
                 <span className="text-muted-foreground">{priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.price)}</span>
                 {work.kind==='bridge'&&<small className="block text-muted-foreground">Один мост · звеньев {work.teeth.length}</small>}
               </div>
-              <strong>{rub(rate.price*quantity(work))}</strong>
+              <strong>{free(index)?'Без оплаты':rate.reason&&!rate.price?'Нужна оценка':rub(rate.price*quantity(work))}</strong>
             </div>
-            <Problem>{rate.reason}</Problem>
+            {owner&&rate.can_waive&&<div className="mt-2 space-y-2">
+              <Label className="flex items-center gap-2 font-normal">
+                <Checkbox checked={free(index)} disabled={save.pending||!!outdated} onCheckedChange={v=>
+                  setWaivers(prev=>({...prev,[index]:v===true?'':undefined}))} />
+                Без оплаты по этой работе{work.kind==='single'&&work.teeth.length>1?' · все выбранные зубы':''}
+              </Label>
+              {free(index)&&<>
+                <Field label="Основание бесплатной работы" value={waivers[index]} maxLength={300} required
+                  onChange={e=>setWaivers({...waivers,[index]:e.target.value})} />
+                <p className="text-xs text-muted-foreground">Причину увидит только владелец в истории цен. Тариф останется прежним.</p>
+              </>}
+            </div>}
+            {!free(index)&&<Problem>{rate.reason}</Problem>}
           </div>
         })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>
-          <strong className="text-xl">{rub(amount)}</strong>
+          <strong className="text-xl">{blocked?'Расчёт не завершён':rub(amount)}</strong>
           {before!==null&&before!==amount&&<p className="text-sm text-muted-foreground">До смены врача {rub(before)} · Разница {rub(amount-before)}</p>}
         </div>
         <Button type="button" disabled={!ready||!draft.ready()||blocked||save.pending||change.pending||!!outdated||!!proposal}
           onClick={()=>{
             if (!draft.ready()) return
             draft.lock(true)
-            const works=details.works.map(w=>({...w,version:rates[w.catalog_id].version}))
+            const works=details.works.map((w,i)=>({...w,version:rates[w.catalog_id].version,
+              ...(free(i)?{no_charge_reason:waivers[i]}:{})}))
             save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_revision:draft.revision},created=>{
               window.location.hash='#/journal/'+created.id
             },failure=>{

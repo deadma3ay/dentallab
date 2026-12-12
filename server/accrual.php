@@ -38,7 +38,7 @@ function postReadyAccrual(PDO $db,array $user,array $order): int {
         FROM orders o WHERE o.lab_id=? AND o.id=? FOR UPDATE',$scope)->fetch();
     requireValue($live && readyContract($live) && in_array($live['status'],['ready','delivered'],true),
         'Наряд ещё не готов к начислению.',409);
-    $rows=query($db,'SELECT i.id,i.quantity*i.unit_price AS amount,i.quality_checked_at,
+    $rows=query($db,'SELECT i.id,i.quantity*i.unit_price AS amount,i.no_charge,i.quality_checked_at,
         c.amount AS charged,c.ready_at,EXISTS(SELECT 1 FROM production_tasks t
             WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
         FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
@@ -47,13 +47,15 @@ function postReadyAccrual(PDO $db,array $user,array $order): int {
         'Стоимость наряда расходится с ценами изделий.',409);
     $posted=0;
     foreach ($rows as $item) {
-        requireValue($item['quality_checked_at'] && !$item['pending'] && $item['amount']>0,
-            'Сначала проверьте весь оплачиваемый состав.',409);
+        requireValue($item['quality_checked_at'] && !$item['pending'] && ($item['amount']>0||$item['no_charge']),
+            'Сначала проверьте все изделия и их стоимость.',409);
+        if ($item['no_charge']) requireValue($item['charged']===null,'У бесплатной работы не должно быть начислений.',409);
         if ($item['charged']!==null) {
             requireValue($item['ready_at'] && $item['amount']===$item['charged'],'Проверьте ранее начисленную стоимость.',409);
             ++$posted;
         }
     }
+    $rows=array_filter($rows,fn($item)=>!$item['no_charge']);
     if ($posted===count($rows)) return 0;
     requireValue(!$posted,'Неполное начисление. Проверьте наряд.',409);
     $day=query($db,"SELECT (now() AT TIME ZONE 'Asia/Yekaterinburg')::date")->fetchColumn();
@@ -70,5 +72,6 @@ function hasReadyAccrual(PDO $db,array $order): bool {
 }
 
 function billableAfterAcceptance(PDO $db,array $order): bool {
+    if ($order['handover_mode']&&(int)$order['total']===0) return false;
     return !$order['handover_mode'] || in_array($order['status'],['delivered','closed'],true) || hasReadyAccrual($db,$order);
 }

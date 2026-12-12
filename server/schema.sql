@@ -1251,6 +1251,9 @@ CREATE TABLE IF NOT EXISTS clinic_accrual_rules (
     FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
 );
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
+-- A zero catalogue price alone is never permission to waive a charge.
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS no_charge boolean NOT NULL DEFAULT false
+    CHECK (NOT no_charge OR unit_price=0);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DEFAULT '';
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS implant_system text NOT NULL DEFAULT '' CHECK (length(implant_system)<=100);
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS journal_kind text NOT NULL DEFAULT 'ask'
@@ -1459,6 +1462,8 @@ CREATE TABLE IF NOT EXISTS order_price_events (
     FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
 );
 CREATE INDEX IF NOT EXISTS order_price_events_order ON order_price_events(lab_id,order_id,id DESC);
+ALTER TABLE order_price_events ADD COLUMN IF NOT EXISTS no_charge boolean NOT NULL DEFAULT false
+    CHECK (NOT no_charge OR (new_price=0 AND length(btrim(reason))>0));
 CREATE TABLE IF NOT EXISTS period_invoice_orders (
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,
@@ -1552,12 +1557,23 @@ CREATE OR REPLACE VIEW dental_charge_events AS
         COALESCE(c.ready_at,h.created_at) AS entered_at,COALESCE(c.ready_by,h.author_id) AS author_id,
         CASE WHEN c.ready_at IS NULL THEN 'handoff' ELSE 'readiness' END AS kind
     FROM order_charges c LEFT JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id;
+CREATE TABLE IF NOT EXISTS free_handoff_items (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    handoff_id uuid NOT NULL,
+    PRIMARY KEY (lab_id,order_id,item_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id,handoff_id) REFERENCES order_handoffs(lab_id,order_id,id)
+);
 CREATE OR REPLACE VIEW order_handoff_items AS
     SELECT lab_id,order_id,item_id,handoff_id,amount FROM order_charges WHERE handoff_id IS NOT NULL
     UNION ALL
     SELECT lab_id,order_id,item_id,handoff_id,amount FROM ready_handoff_items
     UNION ALL
-    SELECT lab_id,order_id,item_id,handoff_id,0::bigint FROM warranty_handoff_items;
+    SELECT lab_id,order_id,item_id,handoff_id,0::bigint FROM warranty_handoff_items
+    UNION ALL
+    SELECT lab_id,order_id,item_id,handoff_id,0::bigint FROM free_handoff_items;
 CREATE TABLE IF NOT EXISTS warranty_photos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

@@ -73,7 +73,7 @@ export function Order({ id, params, user, csrf }) {
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
-          onSelect: () => value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.accrual_revision>0?
+          onSelect: () => value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.requires_handover?
             window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version}),
         }))} />}
     </Heading>
@@ -95,7 +95,7 @@ export function Order({ id, params, user, csrf }) {
       </TabsList>
       <TabsContent value="main">
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
-          {!order.intake.priced&&<p>Перед приёмкой владелец назначает цену каждой позиции в разделе «Скорректировать цены».</p>}
+          {!order.intake.priced&&<p>В разделе «Скорректировать цены» владелец назначает цену или согласует бесплатную работу.</p>}
           {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. После приёмки владелец задаёт операции во вкладке «Работы».</p>}
         </div>}
         {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
@@ -123,13 +123,13 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{item.canceled_at?'Не начислено':order.intake&&!Number(item.unit_price)?'Нужна оценка':rub(item.quantity * item.unit_price)}
-              {priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
+            <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(item.quantity * item.unit_price)}
+              {!item.no_charge&&priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
         <div className="flex justify-end border-t px-5 py-4">
-          {order.intake&&!order.intake.priced?<span className="text-sm font-medium">Итог после оценки всех позиций</span>:
+          {order.unpriced?<span className="text-sm font-medium">Итог после оценки всех позиций</span>:
             <OrderTotals order={order} />}
         </div>
       </TabsContent>
@@ -236,8 +236,8 @@ export function Order({ id, params, user, csrf }) {
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
           <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
             <TableHead>Причина</TableHead><TableHead>Автор и время</TableHead></TableRow></TableHeader>
-            <TableBody>{order.price_history.map(row=><TableRow key={row.id}><TableCell>{row.name}</TableCell>
-              <TableCell>{rub(row.previous_price)} → {rub(row.new_price)}</TableCell><TableCell>{row.reason}</TableCell>
+            <TableBody>{order.price_history.map(row=><TableRow key={row.id}><TableCell>{[row.name,row.teeth].filter(Boolean).join(' · ')}</TableCell>
+              <TableCell>{rub(row.previous_price)} → {row.no_charge?'Без оплаты':rub(row.new_price)}</TableCell><TableCell>{row.reason}</TableCell>
               <TableCell>{row.author} · {date(row.created_at,true)}</TableCell></TableRow>)}</TableBody>
           </Table>
         </section>}
@@ -288,12 +288,14 @@ export function Order({ id, params, user, csrf }) {
           event.preventDefault()
           const data = fields(event.currentTarget)
           save('order-price-override',{prices:order.items.map(item=>data[String(item.id)]),reason:data.reason,
+            no_charge_items:order.items.filter(item=>data['free-'+item.id]).map(item=>String(item.id)),
             intake_version:order.intake?.version},()=>setShowPricing(false))
         }}>
           <div className="grid max-h-[55vh] gap-3 overflow-y-auto p-0.5">
-            {order.items.map(item=><Field key={item.id} label={item.name + ', ₽ за ед.'} name={String(item.id)} inputMode="decimal" defaultValue={(item.unit_price/100).toFixed(2)} required />)}
+            {order.items.map(item=><PriceLine key={item.id} item={item} intake={order.intake} />)}
           </div>
           <Field label="Причина корректировки" name="reason" maxLength={300} required />
+          {order.intake&&<p className="text-sm text-muted-foreground">Для бесплатных работ укажите основание. Причина сохранится в истории цен владельца.</p>}
           <Problem>{update.error}</Problem>
           <DialogFooter>
             {order.intake&&update.error&&<Button type="button" variant="outline" onClick={()=>{
@@ -305,6 +307,20 @@ export function Order({ id, params, user, csrf }) {
       </DialogContent>
     </Dialog>
   </>}</Result>
+}
+
+function PriceLine({item,intake}) {
+  const [free,setFree]=useState(!!item.no_charge)
+  const [price,setPrice]=useState((item.unit_price/100).toFixed(2))
+  const title=[item.name,item.teeth].filter(Boolean).join(' · ')
+  return <div className="space-y-2">
+    <Field label={title+', ₽ за ед.'} name={String(item.id)} inputMode="decimal" required
+      value={free?'0.00':price} readOnly={free} onChange={e=>setPrice(e.target.value)} />
+    {intake&&<Label className="flex items-center gap-2 font-normal">
+      <Checkbox checked={free} name={'free-'+item.id} onCheckedChange={v=>setFree(v===true)} />
+      Без оплаты по этой позиции
+    </Label>}
+  </div>
 }
 
 function MaterialChangeCell({ snapshot }) {
@@ -376,7 +392,7 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.accrual_basis==='ready'||['delivered','closed'].includes(order.status))&&canIssue.includes(order.status)&&
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.total>0&&(order.accrual_basis==='ready'||['delivered','closed'].includes(order.status)))&&canIssue.includes(order.status)&&
         <IssueDocuments orderId={order.id} csrf={csrf} from={from} separateAct={order.accrual_basis==='ready'&&!['delivered','closed'].includes(order.status)} />}
     </div>
   </>

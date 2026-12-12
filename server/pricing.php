@@ -36,25 +36,51 @@ function clinicPricing(PDO $db,array $user,string $action,array $data): array {
     return ['id'=>$item];
 }
 
+function noChargeReason(array $user,array $data,string $key): string {
+    owner($user);
+    $reason=text($data,$key,'Основание бесплатной работы',300,true);
+    requireValue((bool)preg_match('/\p{L}/u',$reason),'Укажите основание бесплатной работы словами.');
+    return $reason;
+}
+
+function priceDecision(PDO $db,array $user,string $order,string $item,int $prior,int $price,bool $free,string $reason,string $source='override'): void {
+    $scope=[$user['lab_id'],$order,$item];
+    query($db,'UPDATE order_items SET unit_price=?,pricing_source=?,no_charge=? WHERE lab_id=? AND order_id=? AND id=?',
+        [$price,$source,(int)$free,...$scope]);
+    query($db,'INSERT INTO order_price_events(lab_id,order_id,item_id,author_id,previous_price,new_price,reason,no_charge)
+        VALUES (?,?,?,?,?,?,?,?)',[...$scope,$user['id'],$prior,$price,$reason,(int)$free]);
+}
+
 function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $override): array {
+    owner($user);
     requireValue(in_array($order['status'],['new','waiting'],true),'Цены фиксируются при приёмке.',409);
     $scope=[$user['lab_id'],$order['id']];
-    $lines=query($db,'SELECT id,quantity,unit_price,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+    $lines=query($db,'SELECT id::text,quantity,unit_price,catalog_item_id,no_charge FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
     $prices=$data['prices']??null;
     requireValue(is_array($prices)&&array_is_list($prices)&&count($lines)===count($prices),'Проверьте цены всех позиций.');
     $reason=text($data,'reason','Причина корректировки',300,$override);
+    $freeItems=$data['no_charge_items']??[];
+    requireValue(is_array($freeItems)&&array_is_list($freeItems)&&count($freeItems)<=count($lines),'Проверьте бесплатные позиции.');
+    if ($freeItems) {
+        requireValue($override&&journalEnabled($db,$user),'Бесплатные работы согласует владелец в журнале.',403);
+        foreach ($freeItems as $item) requireValue(in_array($item,array_column($lines,'id'),true),'Проверьте состав бесплатных работ.');
+        requireValue(count(array_unique($freeItems))===count($freeItems),'Бесплатная позиция повторяется.');
+        $reason=noChargeReason($user,$data,'reason');
+    }
     $total=0;
     foreach($lines as $index=>$line) {
         $prior=(int)$line['unit_price'];
         $price=(!$override&&$line['catalog_item_id'])?$prior:money($prices[$index]);
         $total+=$price*(int)$line['quantity'];
-        if ($price===$prior) continue;
+        $free=in_array($line['id'],$freeItems,true);
+        requireValue(!$free||$price===0,'Для бесплатной работы нужна нулевая цена.');
+        if ($line['no_charge']&&!$override) requireValue($price===$prior,'Измените бесплатную работу через корректировку цен.',409);
+        if ($price===$prior&&($free===$line['no_charge']||!$override)) continue;
+        requireValue(!$line['no_charge']||$price>0,'После отмены бесплатной работы назначьте положительную цену.');
         requireValue($prior===0||$reason!=='','Укажите причину корректировки цены.');
         requireValue($price<=1000000000,'Цена превышает предел для позиции.');
-        query($db,'UPDATE order_items SET unit_price=?,pricing_source=? WHERE lab_id=? AND order_id=? AND id=?',
-            [$price,$override||$prior>0?'override':'manual',...$scope,$line['id']]);
-        query($db,'INSERT INTO order_price_events(lab_id,order_id,item_id,author_id,previous_price,new_price,reason)
-            VALUES (?,?,?,?,?,?,?)',[...$scope,$line['id'],$user['id'],$prior,$price,$reason?:'Первичная установка цены']);
+        priceDecision($db,$user,$order['id'],$line['id'],$prior,$price,$free,$reason?:'Первичная установка цены',
+            $override||$prior>0?'override':'manual');
     }
     requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,...$scope]);
