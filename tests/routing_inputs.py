@@ -12,6 +12,13 @@ def calculation_fixture(job, action, solution=None):
     )
 
 
+def transport_fixture(job, cap, replies, outcome, budget=None):
+    scenario = dict(cap=cap, responses=replies, expect=dict(outcome=outcome, requests=len(replies)))
+    if budget is not None:
+        scenario["budget"] = budget
+    calculation_fixture(job, "yandex", scenario)
+
+
 def main():
     with open("server/private/browser-fixture.json", encoding="utf-8") as file:
         fixture = json.load(file)
@@ -72,14 +79,29 @@ def main():
     assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "failed"
     retry = owner.request("routing-calculate", day_scope)["id"]
     assert retry != job
-    calculation_fixture(retry, "claim")
-    calculation_fixture(retry, "finish", answer)
+    provider_id = "45c206a8-6fac1ab2-65d71a0c-cc3891be"
+    transport_fixture(retry, 1, [], "permit_refused", budget=499)
+    transport_fixture(retry, 1, [dict(path="/add/mvrp", payload=True, reply=[202, {"id": provider_id}])], "waiting")
+    assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "provider_waiting"
+    transport_fixture(retry, 1, [], "waiting")
+    poll = f"/result/mvrp/{provider_id}"
+    transport_fixture(retry, 2, [dict(path=poll, reply=[0, None])], "poll_unavailable")
+    point = dict(node=dict(value={"id": "visit-1"}), arrival_time_s=37800)
+    dropped = dict(id="visit-2", detailed_drop_reason=[dict(reason="hard_time_window")])
+    reply = dict(id=provider_id, result=dict(routes=[dict(vehicle_id="courier-1", route=[point])], dropped_locations=[dropped]))
+    transport_fixture(retry, 4, [dict(path=poll, reply=[202, {}]), dict(path=poll, reply=[200, reply])], "ready")
     proposal = owner.request("routing-calculation", **day_scope)["calculation"]
     assert proposal["state"] == "ready"
     assert proposal["result"]["routes"][0]["stops"][0]["arrival_seconds"] == 37800
     assert proposal["result"]["excluded"][0]["visit_ids"] == [later]
     assert owner.request("courier-route", **scope)["validator"] == plan["validator"]
+    uncertain = owner.request("routing-calculate", scope)["id"]
+    transport_fixture(uncertain, 3, [dict(path="/add/svrp", payload=True, reply=[0, None])], "submission_unknown")
+    assert owner.request("routing-calculate", scope)["id"] == uncertain
+    transport_fixture(uncertain, 3, [], "unavailable")
+    owner.request("routing-visit", dict(id=pickup, latitude="56.85", longitude="60.64", minutes=14, urgent=True))
     late = owner.request("routing-calculate", scope)["id"]
+    assert late != uncertain
     calculation_fixture(late, "claim")
     owner.request("courier-publish", dict(scope, validator=plan["validator"], points=[pickup]))
     courier.request("courier-action", dict(id=pickup, step="depart"))

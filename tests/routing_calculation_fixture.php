@@ -6,12 +6,45 @@ require __DIR__.'/../server/courier-stops.php';
 require __DIR__.'/../server/logistics.php';
 require __DIR__.'/../server/route-inputs.php';
 require __DIR__.'/../server/route-calculations.php';
+require __DIR__.'/../server/route-yandex.php';
+require __DIR__.'/../server/route-yandex-worker.php';
 
 $db=db();
 $jobId=id($argv[1]??null);
 $qa=query($db,"SELECT j.id FROM route_calculations j JOIN labs l ON l.id=j.lab_id
     WHERE j.id=? AND j.route_date='2038-12-01' AND l.name='QA маршрутизация'",[$jobId])->fetchColumn();
 if (!$qa) throw new RuntimeException('Expected an isolated QA calculation.');
+if (($argv[2]??'')==='yandex') {
+    $steps=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+    $permit=['job_id'=>$jobId,'expires_at'=>time()+60,'request_limit'=>$steps['cap'],
+        'worst_request_kopecks'=>500,'max_cost_kopecks'=>$steps['budget']??($steps['cap']*500)];
+    $call=0;
+    try {
+        $result=processYandexRouting($db,$jobId,$permit,static function (string $path,?array $body) use (&$call,$steps): array {
+            $step=$steps['responses'][$call++]??null;
+            if (!$step||$step['path']!==$path) throw new RuntimeException('Unexpected transport call.');
+            if (isset($step['payload'])&&$step['payload']) {
+                $encoded=json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                if (!isset($body['locations'][0]['hard_window'])||!isset($body['options']['time_zone'])
+                    ||str_contains($encoded,'QA')||str_contains($encoded,'Проверочная')||preg_match('/[0-9a-f]{8}-[0-9a-f]{4}-/', $encoded))
+                    throw new RuntimeException('Unexpected payload or identifying data.');
+                $mode=str_ends_with($path,'svrp')?'vehicle':'vehicles';
+                if (!isset($body[$mode])) throw new RuntimeException('Wrong solve request type.');
+            } elseif ($body!==null) {
+                throw new RuntimeException('Poll unexpectedly has a body.');
+            }
+            return $step['reply'];
+        },static function (int $delay) use ($db,$jobId): void {
+            if ($delay<1||$delay>30) throw new RuntimeException('Unexpected poll interval.');
+            query($db,"UPDATE route_calculations SET provider_next_poll_at=clock_timestamp() WHERE id=?",[$jobId]);
+        });
+    } catch (RuntimeException $error) {
+        if ($call!==0||!str_starts_with($error->getMessage(),'An active permit')) throw $error;
+        $result=['outcome'=>'permit_refused','requests'=>0];
+    }
+    if ($result!==$steps['expect']||$call!==count($steps['responses'])) throw new RuntimeException('Unexpected worker result: '.json_encode($result));
+    exit;
+}
 if (($argv[2]??'')==='claim') {
     if (!claimRouteCalculation($db,$jobId)||claimRouteCalculation($db,$jobId))
         throw new RuntimeException('Expected exactly one claim.');

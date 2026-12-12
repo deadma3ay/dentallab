@@ -911,6 +911,9 @@ CREATE TABLE IF NOT EXISTS route_calculations (
 );
 CREATE INDEX IF NOT EXISTS route_calculations_scope ON route_calculations(lab_id,route_date,courier_id,sequence DESC);
 CREATE INDEX IF NOT EXISTS route_calculations_queue ON route_calculations(sequence) WHERE state='queued';
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_id text;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_dispatches integer NOT NULL DEFAULT 0;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_next_poll_at timestamptz;
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name)
 SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или модель' WHEN 'return' THEN 'Образцы' ELSE 'Изделия' END,
     CASE WHEN r.status='completed' THEN 'received'

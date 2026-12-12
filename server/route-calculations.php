@@ -7,12 +7,15 @@ function routeCalculationScope(array $snapshot,array $params): array {
 
 function routeCalculationState(array $row,string $fingerprint): string {
     if ($row['fingerprint']!==$fingerprint) return 'stale';
-    if ($row['state']==='running'&&$row['expired']) return 'interrupted';
+    if ($row['state']==='running'&&$row['expired']) {
+        if ($row['provider_id']) return 'provider_waiting';
+        return (int)$row['provider_dispatches']>0?'submission_unknown':'interrupted';
+    }
     return $row['state'];
 }
 
 function latestRouteCalculation(PDO $db,string $lab,string $day,?string $courier): ?array {
-    return query($db,"SELECT *,COALESCE(lease_until<=now(),false) AS expired FROM route_calculations
+    return query($db,"SELECT *,COALESCE(lease_until<=now(),true) AS expired FROM route_calculations
         WHERE lab_id=? AND route_date=? AND courier_id IS NOT DISTINCT FROM ?::uuid
         ORDER BY sequence DESC LIMIT 1",[$lab,$day,$courier])->fetch()?:null;
 }
@@ -36,7 +39,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         foreach($result['excluded'] as &$stop) $stop['address']=$addresses[$stop['visit_ids'][0]];
         unset($stop);
     }
-    return ['calculation'=>['state'=>$state,'at'=>$row['created_at'],'result'=>$result]];
+    return ['calculation'=>['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'result'=>$result]];
 }
 
 function queueRouteCalculation(PDO $db,array $user,array $data): array {
@@ -49,7 +52,8 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     $snapshot=routingInputSnapshot($db,$user,$data);
     requireValue($snapshot['ready'],'Уточните данные для расчёта.',409);
     $last=latestRouteCalculation($db,$lab,$day,$courier);
-    if ($last&&in_array(routeCalculationState($last,$snapshot['fingerprint']),['queued','running','ready'],true))
+    if ($last&&in_array(routeCalculationState($last,$snapshot['fingerprint']),
+        ['queued','running','ready','provider_waiting','submission_unknown'],true))
         return ['ok'=>true,'id'=>$last['id']];
     query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL
         WHERE lab_id=? AND route_date=? AND courier_id IS NOT DISTINCT FROM ?::uuid
@@ -72,16 +76,20 @@ function routeCalculationSnapshot(PDO $db,array $job): ?array {
     return $snapshot['ready']&&$snapshot['fingerprint']===$job['fingerprint']?$snapshot:null;
 }
 
-function claimRouteCalculation(PDO $db,?string $only=null): ?array {
+function claimRouteCalculation(PDO $db,?string $only=null,bool $resume=false): ?array {
+    $eligible=$resume&&$only!==null
+        ?"state='queued' OR (state='running' AND provider_id IS NOT NULL AND COALESCE(lease_until<=now(),true))"
+        :"state='queued'";
     $job=query($db,"WITH next AS (
-        SELECT id FROM route_calculations WHERE state='queued' AND (?::uuid IS NULL OR id=?::uuid)
+        SELECT id FROM route_calculations WHERE ($eligible) AND (?::uuid IS NULL OR id=?::uuid)
         ORDER BY sequence FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE route_calculations j SET state='running',lease_until=now()+interval '10 minutes'
       FROM next WHERE j.id=next.id RETURNING j.*",[$only,$only])->fetch();
     if (!$job) return null;
     $snapshot=routeCalculationSnapshot($db,$job);
     if ($snapshot) return ['job'=>$job,'snapshot'=>$snapshot];
-    query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL WHERE id=? AND state='running'",[$job['id']]);
+    query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL
+        WHERE id=? AND state='running' AND lease_until=? AND lease_until>now()",[$job['id'],$job['lease_until']]);
     return null;
 }
 
@@ -141,5 +149,6 @@ function finishRouteCalculation(PDO $db,array $job,?array $solution): bool {
         }
     }
     return query($db,"UPDATE route_calculations SET state=?,result=?::jsonb,lease_until=NULL
-        WHERE id=? AND state='running' AND lease_until>now()",[$state,$result?json_encode($result,JSON_THROW_ON_ERROR):null,$job['id']])->rowCount()===1;
+        WHERE id=? AND state='running' AND lease_until=? AND lease_until>now()",
+        [$state,$result?json_encode($result,JSON_THROW_ON_ERROR):null,$job['id'],$job['lease_until']])->rowCount()===1;
 }

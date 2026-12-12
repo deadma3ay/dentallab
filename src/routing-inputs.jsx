@@ -21,6 +21,8 @@ const calculationLabels={
   ready:'Предложение готово.',
   failed:'Расчёт завершился ошибкой. Можно запросить его повторно.',
   interrupted:'Расчёт прерван. Можно запросить его повторно.',
+  provider_waiting:'Задача принята сервисом. Ожидается получение результата.',
+  submission_unknown:'Сервис не подтвердил приём. Проверьте отправку перед повторным запуском.',
   stale:'Данные изменились. Запросите новый расчёт.',
 }
 
@@ -66,7 +68,7 @@ function RouteCalculation({ day,courier,csrf,ready }) {
       </>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" onClick={()=>mutation.send('routing-calculate',params,state.refresh)}
-          disabled={!ready||mutation.pending||['queued','running','ready'].includes(calculation?.state)}>
+          disabled={!ready||mutation.pending||['queued','running','ready','provider_waiting','submission_unknown'].includes(calculation?.state)}>
           Запросить расчёт
         </Button>
         {calculation&&<Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>}
