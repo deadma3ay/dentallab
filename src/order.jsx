@@ -208,6 +208,7 @@ function OrderTotals({ order }) {
     if (Number(billing.delivery)>0) rows.push(['Доставка по счёту',billing.delivery])
   }
   if (order.invoice_total!==false) {
+    if (Number(order.invoice_adjustment)) rows.push(['Корректировка по сводному счёту',order.invoice_adjustment])
     const label=order.period_billed?'Сумма заказа в сводном счёте':'Итого по счёту'
     rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id}>{label}</a>:label,order.invoice_total])
   }

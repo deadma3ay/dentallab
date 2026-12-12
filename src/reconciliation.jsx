@@ -16,7 +16,7 @@ export function Reconciliation({ params, financeOnly=false }) {
   const end=today()
   const start=end.slice(0,7)+'-01'
   return <>
-    <Heading title="Сверка расчётов" description="Счета, изменения сумм и оплаты по датам регистрации"
+    <Heading title="Сверка расчётов" description="Счета, корректировки и оплаты по датам регистрации"
       back={selected&&!financeOnly?clinicPath(selected,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
       <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
@@ -45,8 +45,8 @@ function ReconciliationReport({ selected,from,to }) {
       <Button variant="outline" asChild><a href={download}><Download />Скачать акт сверки</a></Button>
     </div>
     <dl className="grid gap-3 border-t px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
-      {[['Долг на начало',report.opening],['Начислено',report.charged],
-        ['Оплачено',report.paid],['Долг на конец',report.closing]].map(([label,amount])=><div key={label}>
+      {[['Сальдо на начало',report.opening],['Начислено',report.charged],
+        ['Оплачено',report.paid],['Сальдо на конец',report.closing]].map(([label,amount])=><div key={label}>
         <dt className="text-sm text-muted-foreground">{label}</dt>
         <dd className="fin-value font-semibold">{rub(amount)}</dd>
       </div>)}
@@ -60,6 +60,7 @@ function ReconciliationReport({ selected,from,to }) {
         <TableCell>
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
+          {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
           <a className="table-link" href={'#/documents/'+entry.invoice_id}>
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>
         </TableCell>

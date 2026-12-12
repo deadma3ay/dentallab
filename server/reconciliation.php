@@ -30,6 +30,9 @@ function reconciliation(PDO $db,array $user,array $params): array {
         UNION ALL
         SELECT i.id,i.number,p.created_at,p.id,'payment',p.reference,0,p.amount
         FROM invoices i JOIN payments p ON p.lab_id=i.lab_id AND p.document_id=i.id
+        UNION ALL
+        SELECT i.id,i.number,c.created_at,c.number::bigint,'correction',c.number::text,c.delta,0
+        FROM invoices i JOIN invoice_corrections c ON c.lab_id=i.lab_id AND c.invoice_id=i.id
     ), journal AS (
         SELECT *, (recorded_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS day
         FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
@@ -70,6 +73,7 @@ function reconciliationPdf(array $report): never {
         $description=match($entry['kind']) {
             'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
             'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
+            'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
             default=>'Счёт № '.$entry['number'],
         };
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
@@ -91,11 +95,11 @@ function reconciliationPdf(array $report): never {
         </style><body><h1>Акт сверки расчётов</h1><p>Период с '.$date($report['from']).' по '.$date($report['to']).
         '</p><table class="parties"><tr><td><strong>Лаборатория</strong><br>'.$party($report['lab']).
         '</td><td><strong>Клиника</strong><br>'.$party($report['clinic']).'</td></tr></table>'.
-        '<p>Задолженность на начало периода: <strong>'.$money($report['opening']).' руб.</strong></p>'.
+        '<p>Сальдо на начало периода <strong>'.$money($report['opening']).' руб.</strong></p>'.
         '<table class="entries"><thead><tr><th style="width:16%">Дата</th><th style="width:44%">Операция</th>'.
         '<th style="width:20%">Начислено, руб.</th><th style="width:20%">Оплачено, руб.</th></tr></thead><tbody>'.
         $rows.'</tbody></table><div class="summary"><p>Начислено '.$money($report['charged']).' руб. · Оплачено '.$money($report['paid']).
-        ' руб.</p><p><strong>Задолженность на конец периода: '.$money($report['closing']).' руб.</strong></p>'.
+        ' руб.</p><p><strong>Сальдо на конец периода '.$money($report['closing']).' руб.</strong></p>'.
         '<table><tr><td>От лаборатории __________________</td><td>От клиники __________________</td></tr></table></div></body></html>';
     streamDentalPdf($html,'dental-reconciliation-'.$report['from'].'-'.$report['to'].'.pdf');
 }

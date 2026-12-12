@@ -14,7 +14,7 @@ import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox
 
 const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация']]
 const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
-  ['paid','Оплачен'],['overdue','Просрочен'],['none','Статус не указан']]
+  ['paid','Оплачен'],['overpaid','Переплата'],['overdue','Просрочен'],['none','Статус не указан']]
 const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
 const defaultFilters={kind:'all',period:'all',payment:'all',from:'',to:''}
 const payNames=Object.fromEntries(payments)
@@ -25,8 +25,9 @@ function getFilters(params) {
 }
 
 export function InvoiceTotals({ totals }) {
-  return <Card className="mb-6 shadow-none"><CardContent className="grid gap-3 sm:grid-cols-3">
-    {[['Выставлено',totals.total],['Получено',totals.paid],['К оплате',totals.total-totals.paid]]
+  const hasOverpayment=Number(totals.overpaid)>0
+  return <Card className="mb-6 shadow-none"><CardContent className={'grid gap-3 '+(hasOverpayment?'sm:grid-cols-2 lg:grid-cols-4':'sm:grid-cols-3')}>
+    {[['Начислено',totals.total],['Получено',totals.paid],['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
       .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
   </CardContent></Card>
 }
@@ -148,7 +149,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
       const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
       const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
       const Icon=docIcons[doc.kind]
-      const tone=doc.payment_state==='paid'?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
+      const tone=['paid','overpaid'].includes(doc.payment_state)?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
       return <TableRow key={doc.id}>
         <TableCell className="whitespace-normal">
           <div className="flex items-center gap-3">
@@ -164,8 +165,8 @@ function DocumentTable({ rows,finance,returnTo,user }) {
         </TableCell>
         <TableCell className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
         <TableCell className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
-        <TableCell className="fin-value text-right">{rub(doc.total)}</TableCell>
-        {finance&&<TableCell className="fin-value text-right">{rub(doc.total-doc.paid)}</TableCell>}
+        <TableCell className="fin-value text-right">{rub(finance?doc.effective_total:doc.total)}</TableCell>
+        {finance&&<TableCell className="fin-value text-right">{rub(doc.effective_total-doc.paid)}</TableCell>}
         <TableCell><div className="flex justify-end gap-1">
           <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>

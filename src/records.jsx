@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
+import { InvoiceCorrections } from './invoice-corrections'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
@@ -105,7 +106,7 @@ export function Document({ id, user, csrf, params }) {
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot
-    const balance = Number(doc.total) - doc.payments.reduce((sum,p)=>sum+Number(p.amount),0)
+    const balance = Number(doc.effective_total??doc.total) - doc.payments.reduce((sum,p)=>sum+Number(p.amount),0)
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
       <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
@@ -150,12 +151,14 @@ export function Document({ id, user, csrf, params }) {
         </ul></CardContent>
       </Card>}
       {!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
-        <CardHeader><CardTitle>Оплата · остаток {rub(balance)}</CardTitle></CardHeader>
+        <CardHeader><CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle></CardHeader>
         <CardContent>
+          {doc.corrections?.length>0&&<p className="mb-2 text-sm text-muted-foreground">Начислено с корректировками {rub(doc.effective_total)}</p>}
           {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
           {doc.payments.length ? <ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul> : <p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
+      {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={user.role==='owner'} refresh={result.refresh} />}
     </>
   }}</Result>
 }

@@ -19,6 +19,7 @@ const ADMIN_ORDER_STAGES = [
     'waiting'=>['accepted','canceled'],
     'delivered'=>['closed'],
 ];
+const EFFECTIVE_DOCUMENT_TOTAL = '(d.total+COALESCE(correction.delta,0))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -106,11 +107,18 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                     AND r.kind='return' AND r.status<>'canceled')
                 ORDER BY p.created_at DESC LIMIT 1",$scope)->fetch()?:null;
         }
-        $included=query($db,'SELECT anchor_order_id,amount FROM period_invoice_orders WHERE lab_id=? AND order_id=?',$scope)->fetch();
+        $included=query($db,"SELECT d.id,b.amount,COALESCE((SELECT sum(c.delta) FROM invoice_corrections c
+            WHERE c.lab_id=b.lab_id AND c.order_id=b.order_id),0) AS delta
+            FROM period_invoice_orders b JOIN documents d ON d.lab_id=b.lab_id AND d.order_id=b.anchor_order_id
+            AND d.kind='invoice' WHERE b.lab_id=? AND b.order_id=?",$scope)->fetch();
         $order['period_billed']=(bool)$included;
         $invoice=$included?false:query($db,"SELECT id,total,snapshot->'billing' AS billing FROM documents
             WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetch();
-        $order['invoice_total']=$included?$included['amount']:($invoice['total']??false);
+        $order['invoice_total']=$included?(int)$included['amount']+(int)$included['delta']:($invoice['total']??false);
+        if ($included) {
+            $order['invoice_id']=$included['id'];
+            $order['invoice_adjustment']=(int)$included['delta'];
+        }
         if ($invoice) {
             $order['invoice_id']=$invoice['id'];
             $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
@@ -162,6 +170,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
+        if ($doc['kind']==='invoice'&&empty($doc['archived'])&&isset($doc['snapshot']['period'])) {
+            $doc['corrections']=invoiceCorrections($db,$user,$doc);
+            $doc['effective_total']=(int)$doc['total']+array_sum(array_column($doc['corrections'],'delta'));
+        }
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
         $doc['related'] = $accountant?[]:query($db,'SELECT id,kind,number,created_at,issued_on,total FROM documents
@@ -270,11 +282,15 @@ function orderCounts(PDO $db,array $scope,string $filter): array {
 function documentScopeSql(string $filter): string {
     return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
         LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
+        LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
         WHERE d.lab_id=? $filter";
 }
 
 function invoiceTotals(PDO $db,string $base,array $scope): array {
-    return query($db,"SELECT COALESCE(sum(d.total),0) AS total,COALESCE(sum(paid.sum),0) AS paid $base",$scope)->fetch();
+    $effective=EFFECTIVE_DOCUMENT_TOTAL;
+    return query($db,"SELECT COALESCE(sum($effective),0) AS total,COALESCE(sum(paid.sum),0) AS paid,
+        COALESCE(sum(GREATEST(0,$effective-COALESCE(paid.sum,0))),0) AS due,
+        COALESCE(sum(GREATEST(0,COALESCE(paid.sum,0)-$effective)),0) AS overpaid $base",$scope)->fetch();
 }
 
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
@@ -287,7 +303,8 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $today = "(now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
     $created = "(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date";
     $paid = 'COALESCE(paid.sum,0)';
-    $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>=d.total THEN 'paid'
+    $effective=EFFECTIVE_DOCUMENT_TOTAL;
+    $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
         WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
     $base = documentScopeSql($filter);
     $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
@@ -302,7 +319,8 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         $orderTitle=$accountant?"''":'o.title';
         $snapshotTitle=$accountant?"''":"entry->>'title'";
         $where .= " AND (strpos(lower(concat_ws(' ',d.number,o.number,$orderTitle,d.snapshot->>'period',d.snapshot->'client'->>'name',
-            d.snapshot->'client'->>'inn',to_char($created,'DD.MM.YYYY'),(d.total::numeric/100)::numeric(14,2)::text)),lower(?))>0";
+            d.snapshot->'client'->>'inn',to_char($created,'DD.MM.YYYY'),(d.total::numeric/100)::numeric(14,2)::text,
+            ($effective::numeric/100)::numeric(14,2)::text)),lower(?))>0";
         $where .= " OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(d.snapshot->'orders','[]'::jsonb)) entry
             WHERE strpos(lower(concat_ws(' ',entry->>'number',$snapshotTitle)),lower(?))>0))";
         $scope[]=str_replace(',','.',$keyword);
@@ -319,7 +337,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     if ($from) { $where .= " AND $created>=?::date"; $scope[]=$from; }
     if ($to) { $where .= " AND $created<=?::date"; $scope[]=$to; }
     $payment = text($params,'payment','Оплата',12);
-    if (in_array($payment,['paid','partial','overdue','unpaid','none'],true)) {
+    if (in_array($payment,['paid','partial','overdue','unpaid','overpaid','none'],true)) {
         $where .= " AND ($payState)=?";
         $scope[] = $payment;
     }
@@ -327,7 +345,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $offset = ($page-1)*20;
     $base .= $where;
     $result = [
-        'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
+        'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
             d.snapshot->>'period' AS billing_period,
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
             (SELECT parent.number FROM documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=d.order_id AND parent.kind='invoice') AS invoice_number,
@@ -437,6 +455,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'warranty-decision') return warrantyDecision($db,$user,$data);
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
+    if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
     $order = visibleOrder($db,$user,$data['id'] ?? null);
@@ -681,8 +700,9 @@ function addPayment(PDO $db, array $user, array $data): array {
     financeAccess($user);
     $lab = $user['lab_id'];
     $doc = id($data['id'] ?? null);
-    $total = query($db,"SELECT total FROM documents WHERE lab_id=? AND id=? AND kind='invoice'",[$lab,$doc])->fetchColumn();
-    requireValue($total !== false,'Счёт не найден.',404);
+    $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
+    $balance=query($db,'SELECT '.EFFECTIVE_DOCUMENT_TOTAL.'-COALESCE(paid.sum,0) '.$base,[$lab,$doc])->fetchColumn();
+    requireValue($balance!==false,'Счёт не найден.',404);
     $amount = money($data['amount'] ?? null);
     $reference = text($data,'reference','Номер платежа',100,true);
     $prior = query($db,'SELECT amount FROM payments WHERE lab_id=? AND document_id=? AND reference=?',[$lab,$doc,$reference])->fetchColumn();
@@ -690,8 +710,7 @@ function addPayment(PDO $db, array $user, array $data): array {
         requireValue((int)$prior===$amount,'Платёж с этим номером уже зарегистрирован.',409);
         return ['ok'=>true];
     }
-    $paid = query($db,'SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND document_id=?',[$lab,$doc])->fetchColumn();
-    requireValue($amount>0 && $amount<=(int)$total-(int)$paid,'Сумма должна быть положительной и не превышать остаток.');
+    requireValue($amount>0 && $amount<=(int)$balance,'Сумма должна быть положительной и не превышать остаток.');
     $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [$lab,$doc,$amount,$reference,$user['id']])->fetchColumn();
     $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id

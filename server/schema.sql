@@ -612,6 +612,27 @@ CREATE TABLE IF NOT EXISTS period_invoice_orders (
     PRIMARY KEY (lab_id,order_id)
 );
 CREATE INDEX IF NOT EXISTS period_invoice_orders_anchor ON period_invoice_orders(lab_id,anchor_order_id);
+CREATE TABLE IF NOT EXISTS invoice_corrections (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    invoice_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    number integer NOT NULL,
+    delta bigint NOT NULL CHECK (delta<>0 AND delta BETWEEN -10000000000 AND 10000000000),
+    order_before bigint NOT NULL CHECK (order_before>=0),
+    invoice_before bigint NOT NULL CHECK (invoice_before>=0),
+    reason text NOT NULL,
+    snapshot jsonb NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,number),
+    FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES period_invoice_orders(lab_id,order_id),
+    CHECK (order_before+delta BETWEEN 0 AND 10000000000),
+    CHECK (invoice_before+delta BETWEEN 0 AND 10000000000)
+);
+CREATE INDEX IF NOT EXISTS invoice_corrections_invoice ON invoice_corrections(lab_id,invoice_id,number);
+CREATE INDEX IF NOT EXISTS invoice_corrections_order ON invoice_corrections(lab_id,order_id);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS warranty boolean NOT NULL DEFAULT false CHECK (NOT warranty OR total=0);
 CREATE TABLE IF NOT EXISTS warranty_claims (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -27,6 +27,7 @@ require __DIR__ . '/notifications.php';
 require __DIR__ . '/transport.php';
 require __DIR__ . '/statement.php';
 require __DIR__ . '/reconciliation.php';
+require __DIR__ . '/invoice-corrections.php';
 require __DIR__ . '/staff.php';
 dentalHttps();
 
@@ -98,10 +99,11 @@ try {
             'Раздел недоступен технику.',403);
         if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
         if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
-            'reconciliation','reconciliation-pdf','notifications'],true),'Бухгалтеру доступны счета, оплаты и сверка.',403);
+            'reconciliation','reconciliation-pdf','correction-pdf','notifications'],true),'Бухгалтеру доступны счета, оплаты и сверка.',403);
         if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET));
         if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
         if ($action === 'reconciliation-pdf') reconciliationPdf(reconciliation($db,$user,$_GET));
+        if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
         if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
         if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
         if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
