@@ -344,6 +344,9 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
       {!grouped&&point.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(point.eta_seconds)}</p>}
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
       <ShipmentList items={point.shipments} kind={point.kind} />
+      {point.strict_handoff&&point.kind!=='pickup'&&point.status==='scheduled'&&
+        point.shipments?.some(s=>['origin','unknown'].includes(s.state))&&
+        <p className="text-sm font-medium">Ожидаем подтверждения погрузки в лаборатории</p>}
       {point.comment&&<p className="whitespace-pre-line text-sm text-muted-foreground">{point.comment}</p>}
       <div className="flex flex-wrap gap-2">
         {!grouped&&<Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}

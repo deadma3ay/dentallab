@@ -148,7 +148,8 @@ function readCadFiles(PDO $db,array $user,array $params): array {
         $where=' AND v.id=ANY(?::uuid[])';
         $scope[]='{'.implode(',',technicianCadIds($db,$user,$order)).'}';
     }
-    $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,
+    $viewer=($staff||canManageClinic($user))&&(bool)query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
+    $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,v.sha256,
         v.decision,v.uploaded_at,v.decided_at,v.decision_note,v.applied_items,author.name AS uploaded_by, reviewer.name AS decided_by
         FROM cad_series s JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id
         JOIN users author ON author.id=v.author_id LEFT JOIN users reviewer ON reviewer.id=v.decided_by
@@ -164,9 +165,10 @@ function readCadFiles(PDO $db,array $user,array $params): array {
             $row['affected_names']=array_map(static fn(string $id): string=>$names[$id]??'Позиция '.$id,$ids);
         }
         unset($row['applied_items']);
+        if (!$viewer) unset($row['sha256']);
     }
     unset($row);
-    return ['files'=>$rows,'can_upload'=>$editable&&cadScannerConfig()!==null,
+    return ['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
         'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$started,
         'review_positions'=>$started?$positions:null];
 }

@@ -16,7 +16,7 @@ export function Reconciliation({ params, financeOnly=false }) {
   const end=today()
   const start=end.slice(0,7)+'-01'
   return <>
-    <Heading title="Сверка расчётов" description="Счета, корректировки и движения оплат по датам регистрации"
+    <Heading title="Сверка расчётов" description="Начисления, корректировки и движения оплат"
       back={selected&&!financeOnly?clinicPath(selected,'finance'):'#/finance'} />
     <Result state={clinics}>{rows=>rows.length?
       <form className="panel mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event=>{
@@ -58,6 +58,8 @@ function ReconciliationReport({ selected,from,to }) {
       <TableBody>{report.rows.map(entry=><TableRow key={[entry.invoice_id,entry.kind,entry.sequence,entry.reference].join('-')}>
         <TableCell>{date(entry.day)}</TableCell>
         <TableCell>
+          {entry.kind==='handoff'&&('Сдача наряда № '+entry.number+' · '+entry.reference)}
+          {entry.kind==='order_payment'&&('Оплата '+entry.reference+' по наряду № '+entry.number)}
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
           {entry.kind==='refund'&&('Возврат '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
@@ -71,7 +73,7 @@ function ReconciliationReport({ selected,from,to }) {
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>}
           {entry.kind==='transfer'&&(' на счёт № '+entry.reference)}
         </TableCell>
-        <TableCell className="text-right">{['invoice','correction','revision'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
+        <TableCell className="text-right">{['invoice','correction','revision','handoff'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
         <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title="За период операций не было" />}

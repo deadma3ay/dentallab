@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -10,10 +11,15 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
 const fileSize=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
+const ScanView=lazy(()=>import('./scan-view').then(module=>({default:module.ScanView})).catch(()=>({
+  default:()=> <DialogContent><DialogTitle>Просмотр недоступен</DialogTitle>
+    <p>Проверьте связь и перезагрузите страницу. Оригинал доступен в списке файлов.</p></DialogContent>,
+})))
 
 export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   const result=useQuery('cad-files',{order:orderId})
   const [uploading,setUploading]=useState(false)
+  const [selected,setSelected]=useState(null)
   const [error,setError]=useState('')
   async function upload(event) {
     event.preventDefault()
@@ -38,7 +44,13 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
       }
       const groups=[...bySeries.values()]
       const current=groups.map(rows=>rows[0])
+      const viewing=data.viewer&&data.files.find(row=>row.version_id===selected)
       return <>
+        {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
+          <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
+            <ScanView first={viewing} files={data.files} />
+          </Suspense>
+        </Dialog>}
         {data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
           <div className="form-grid">
             {current.length>0&&<Choice label="Исходник" name="series" defaultValue="new"
@@ -62,8 +74,11 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
                   <Badge variant={latest?'default':'outline'}>{staff?'Версия задания':latest?stateLabels[row.decision]:'История · '+stateLabels[row.decision]}</Badge>
                   {!staff&&previous?.version_id===row.version_id&&<Badge variant="outline">Последняя согласованная</Badge>}
                 </div>
-                <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
-                  <Download />Скачать</a></Button>
+                <div className="flex flex-wrap gap-2">
+                  {data.viewer&&<Button size="sm" variant="outline" onClick={()=>setSelected(row.version_id)}>Открыть 3D</Button>}
+                  <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
+                    <Download />Скачать</a></Button>
+                </div>
               </div>
               <p className="text-sm text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
               {row.decided_at&&<p className="text-sm">{row.decided_by} · {date(row.decided_at,true)}{row.decision_note&&' · '+row.decision_note}</p>}

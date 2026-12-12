@@ -116,6 +116,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
   const result=useQuery('production-queue',orderId?{order:orderId}:{})
   const mutation=useMutation(csrf)
   const [assignee,setAssignee]=useState('')
+  const [tag,setTag]=useState('')
   const [state,setState]=useState('all')
   function run(action,task,data={}) {
     return mutation.send(action,{id:task.id,order_id:task.order_id,...data},result.refresh)
@@ -127,10 +128,13 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
     <Problem>{mutation.error}</Problem>
     <Result state={result}>{tasks=>{
       const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
-      const visible=tasks.filter(task=>(assignee==='all'||!assignee||task.assignee===assignee)&&
+      const code=tag.trim().replace(/^№\s*/,'').toLowerCase()
+      const visible=tasks.filter(task=>(!code||task.case_code?.toLowerCase()===code||String(task.number)===code)&&
+        (assignee==='all'||!assignee||task.assignee===assignee)&&
         (state==='all'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
         <div className="flex flex-wrap gap-3 p-4">
+          {technician&&<Field label="Код бирки или номер наряда" type="search" value={tag} onChange={event=>setTag(event.target.value)} />}
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
           <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
@@ -141,9 +145,12 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=><TableRow key={task.id}>
-            <TableCell>{task.name}<small className="block text-muted-foreground">{task.item_name}</small>
+            <TableCell>{task.name}<small className="block text-muted-foreground">
+              {[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
+              {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
+              <small className="block text-muted-foreground">{task.case_code}</small>
               <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>

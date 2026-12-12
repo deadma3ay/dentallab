@@ -159,6 +159,9 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $profile=query($db,'SELECT latitude,longitude,service_minutes FROM lab_routing_inputs WHERE lab_id=?',[$lab])->fetch()?:null;
     $depot=$profile?storedRoutePoint($profile['latitude'],$profile['longitude']):null;
     $visits=query($db,"SELECT r.id,r.kind,r.status,r.courier_id,r.address,r.window_from,r.window_to,r.route_position,r.route_stop_id,
+        r.strict_handoff,r.clinic_id,
+        CASE WHEN r.strict_handoff THEN (SELECT max(e.id) FROM logistics_shipment_events e
+            WHERE e.lab_id=r.lab_id AND e.request_id=r.id) END AS shipment_revision,
         r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
         r.branch_snapshot->>'id' AS branch_id,o.number AS order_number,
         (r.route_urgent OR COALESCE(o.priority='urgent',false)) AS urgent,
@@ -187,6 +190,8 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
             'stop_id'=>$visit['route_stop_id'],'stop_window'=>[$visit['route_stop_from'],$visit['route_stop_to']],
             'service_minutes'=>(int)($visit['route_service_minutes']??$profile['service_minutes']??10),'urgent'=>$visit['urgent']]
             +resolveRoutingPoint($visit);
+        if ($visit['strict_handoff']) $item+=['strict_handoff'=>true,'clinic_id'=>$visit['clinic_id'],
+            'shipment_revision'=>$visit['shipment_revision']];
         if (in_array($visit['status'],['new','scheduled'],true)&&!isset($frozen[$visit['route_stop_id']??''])) {
             $pending[]=$item;
             if (!$item['point']) $issues[]=['code'=>'coordinates_missing','visit_id'=>$item['id'],'address'=>$item['address']];

@@ -13,7 +13,7 @@ function reconciliation(PDO $db,array $user,array $params): array {
     $result=query($db,"WITH scope AS (
         SELECT ?::uuid AS lab_id,?::uuid AS clinic_id
     ), invoices AS (
-        SELECT d.id,d.lab_id,d.number,d.total,d.revision,d.created_at,d.revised_at
+        SELECT d.id,d.lab_id,d.number,d.total,d.revision,d.created_at,d.revised_at,o.handover_mode
         FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         JOIN scope s ON s.lab_id=d.lab_id AND s.clinic_id=o.clinic_id
         WHERE d.kind='invoice'
@@ -21,7 +21,7 @@ function reconciliation(PDO $db,array $user,array $params): array {
         SELECT i.id,i.number,r.revision,r.total,r.valid_from AS recorded_at
         FROM invoices i JOIN document_revisions r ON r.lab_id=i.lab_id AND r.document_id=i.id
         UNION ALL
-        SELECT id,number,revision,total,COALESCE(revised_at,created_at) FROM invoices
+        SELECT id,number,revision,total,COALESCE(revised_at,created_at) FROM invoices WHERE handover_mode IS NULL
     ), charges AS (
         SELECT id,number,revision,recorded_at,total-lag(total,1,0) OVER (PARTITION BY id ORDER BY revision) AS amount
         FROM versions
@@ -32,7 +32,19 @@ function reconciliation(PDO $db,array $user,array $params): array {
             0::bigint AS paid,0::bigint AS refunded,0::bigint AS transferred
         FROM charges WHERE revision=1 OR amount<>0
         UNION ALL
-        SELECT i.id,i.number,p.created_at,p.id,'payment',p.reference,0,p.amount,0,0
+        SELECT NULL,o.number,h.handed_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',c.item_id,'handoff',
+            concat_ws(' ',i.name,NULLIF(i.teeth,'')),c.amount,0,0,0
+        FROM order_handoffs h JOIN orders o ON o.lab_id=h.lab_id AND o.id=h.order_id
+        JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
+        JOIN order_charges c ON c.lab_id=h.lab_id AND c.order_id=h.order_id
+        JOIN order_items i ON i.id=c.item_id AND i.lab_id=c.lab_id AND i.order_id=c.order_id
+        UNION ALL
+        SELECT NULL,o.number,p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.id,'order_payment',p.reference,0,p.amount,0,0
+        FROM payments p JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
+        JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
+        WHERE p.document_id IS NULL
+        UNION ALL
+        SELECT i.id,i.number,COALESCE(p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.created_at),p.id,'payment',p.reference,0,p.amount,0,0
         FROM invoices i JOIN payments p ON p.lab_id=i.lab_id AND p.document_id=i.id
         UNION ALL
         SELECT i.id,i.number,r.created_at,r.id,'refund',r.reference,0,0,r.amount,0
@@ -93,6 +105,8 @@ function reconciliationPdf(array $report): never {
     $rows='';
     foreach ($report['rows'] as $entry) {
         $description=match($entry['kind']) {
+            'handoff'=>'Сдача наряда № '.$entry['number'].' · '.$entry['reference'],
+            'order_payment'=>'Оплата '.$entry['reference'].' по наряду № '.$entry['number'],
             'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
             'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
             'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
@@ -105,7 +119,7 @@ function reconciliationPdf(array $report): never {
             default=>'Счёт № '.$entry['number'],
         };
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
-            (in_array($entry['kind'],['invoice','revision','correction'],true)?$money($entry['charged']):'').'</td><td>'.
+            (in_array($entry['kind'],['invoice','revision','correction','handoff'],true)?$money($entry['charged']):'').'</td><td>'.
             ($entry['paid']?$money($entry['paid']):($entry['refunded']?$money(-$entry['refunded']):'')).'</td></tr>';
     }
     if ($rows==='') $rows='<tr><td colspan="4">За период операций не было.</td></tr>';

@@ -194,6 +194,36 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     return ['ok'=>true,'id'=>$id];
 }
 
+function validateShiftWindows(array $snapshot,array $proposal): void {
+    $visits=array_column($snapshot['pending'],null,'id');
+    $vehicles=array_column($snapshot['vehicles'],null,'id');
+    foreach ($proposal['routes'] as $route) {
+        $shift=$vehicles[$route['courier_id']]['window']??null;
+        $finish=0;
+        foreach ($route['stops'] as $stop) {
+            $members=[];
+            foreach ($stop['visit_ids'] as $id) {
+                requireValue(isset($visits[$id]),'Состав маршрута изменился.',409);
+                $members[]=$visits[$id];
+            }
+            if (!in_array(true,array_column($members,'strict_handoff'),true)) continue;
+            requireValue($shift!==null,'Для курьера не задана смена.',409);
+            $start=$stop['service_start_seconds']??null;
+            $arrive=$stop['arrival_seconds']??null;
+            $from=routeSeconds($shift[0]);
+            $to=routeSeconds($shift[1]);
+            foreach ($members as $member) {
+                $from=max($from,routeSeconds($member['window'][0]));
+                $to=min($to,routeSeconds($member['window'][1]));
+            }
+            $duration=60*array_sum(array_column($members,'service_minutes'));
+            requireValue(is_int($start)&&is_int($arrive)&&$arrive>=$finish&&$start>=max($from,$arrive)&&$start+$duration<=$to,
+                'Обслуживание не помещается в общее окно или смену. Проверьте предложение.',409);
+            $finish=$start+$duration;
+        }
+    }
+}
+
 function publishRouteCalculation(PDO $db,array $user,array $data): array {
     owner($user);
     $jobId=id($data['id']??null);
@@ -209,6 +239,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
     requireValue($latest['id']===$jobId&&$snapshot['ready']&&routeCalculationState($latest,$snapshot['fingerprint'])==='ready',
         'Визиты или маршрут изменились. Запросите новый расчёт перед публикацией.',409);
     $proposal=json_decode($row['result'],true,16,JSON_THROW_ON_ERROR);
+    validateShiftWindows($snapshot,$proposal);
     $positions=array_column($snapshot['pending'],'position','id');
     foreach($proposal['excluded'] as $stop) foreach($stop['visit_ids'] as $visit)
         requireValue($positions[$visit]===null,'Вне предложения остались опубликованные визиты. Уточните их в действующем маршруте.',409);

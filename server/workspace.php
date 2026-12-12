@@ -25,6 +25,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if (str_starts_with($action,'journal')) return journalRead($db,$user,$action,$params);
     if ($action==='subscription') return readSubscription($db,$user);
     if ($action==='notifications') return readNotifications($db,$user,$params);
     if ($action==='pickup-bot-settings') return pickupBotSettings($db,$user);
@@ -158,7 +159,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
-            if (!$clinic) $order['delivery_positions']=availableDeliveryPositions($positions);
+            if (!$clinic) $order['delivery_positions']=$order['handover_mode']?[]:availableDeliveryPositions($positions);
             if (array_intersect($delivering,['on_way','completed','failed']))
                 $order['next']=array_values(array_diff($order['next'],['canceled']));
             $states=query($db,"SELECT item_id,CASE
@@ -487,6 +488,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
     if ($action==='production-reserve-allowance') return setProductionReserveAllowance($db,$user,$data);
@@ -494,7 +496,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);
     $lab = $user['lab_id'];
-    if (in_array($action, ['logistics-new','logistics-status','logistics-shipment-accept','logistics-shipment-return'], true))
+    if (in_array($action, ['logistics-new','logistics-status','logistics-shipment-accept','logistics-shipment-return','logistics-shipment-dispatch'], true))
         return logisticsWrite($db,$user,$action,$data);
     if ($action==='logistics-reschedule') return rescheduleVisit($db,$user,$data);
     if ($action==='courier-action') return courierAction($db,$user,$data);
@@ -633,6 +635,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         }
         addEvent($db,$user,$order['id'],$next);
     } elseif (in_array($action,['quote','order-price-override'],true)) {
+        requireValue(!$order['handover_mode'],'Тариф зафиксирован при приёмке наряда.',409);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
@@ -689,7 +692,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     return ['ok'=>true];
 }
 
-function createOrder(PDO $db, array $user, array $data): array {
+function createOrder(PDO $db, array $user, array $data, ?array $acceptedRate=null): array {
     $lab = $user['lab_id'];
     $pickup=($data['pickup']??'')===''?null:logisticsRecord($db,$user,id($data['pickup']));
     if ($pickup) {
@@ -720,6 +723,10 @@ function createOrder(PDO $db, array $user, array $data): array {
     foreach ($items as $item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
         $line = orderLine($db,$user,$clinic,$item);
+        if ($acceptedRate) {
+            $line[5]=$acceptedRate['price'];
+            if ($acceptedRate['source']==='doctor') $line[9]='contract';
+        }
         $lines[] = $line;
         $total += $line[4]*$line[5];
     }
@@ -733,6 +740,11 @@ function createOrder(PDO $db, array $user, array $data): array {
     foreach ($lines as $line) {
         insertOrderLine($db,$lab,$order,$line);
     }
+    if ($acceptedRate) {
+        query($db,"UPDATE orders SET handover_mode='self' WHERE lab_id=? AND id=?",[$lab,$order]);
+        query($db,'UPDATE order_items SET price_snapshot=? WHERE lab_id=? AND order_id=?',
+            [json_encode($acceptedRate,JSON_THROW_ON_ERROR),$lab,$order]);
+    }
     addEvent($db,$user,$order,'new');
     return ['id'=>$order];
 }
@@ -741,6 +753,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     $lab = $order['lab_id'];
     $kind = text($data,'kind','Тип документа',20,true);
     if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
+    requireValue(!$order['handover_mode']||in_array($order['status'],['delivered','closed'],true),'Сначала подтвердите получение наряда.',409);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
@@ -779,6 +792,8 @@ function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,arr
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
     $document=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on)
         VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due])->fetchColumn();
+    if ($kind==='invoice') query($db,'UPDATE payments SET document_id=? WHERE lab_id=? AND order_id=? AND document_id IS NULL',
+        [$document,$lab,$order]);
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
     notify($db,$lab,'document_'.$kind,'document:'.$document,'document',$document,'clinic',$clinic);
     if ($kind==='invoice') notify($db,$lab,'document_invoice','document:'.$document,'document',$document,'accountants');
@@ -808,6 +823,8 @@ function documentSnapshot(PDO $db, array $order): array {
     if ($prior) return json_decode($prior,true,16,JSON_THROW_ON_ERROR);
     return [
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
+        ...(!empty($order['handover_mode'])?['handoff'=>query($db,'SELECT recipient,handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?',
+            [$lab,$order['id']])->fetch()?:null]:[]),
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
         'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll(),
@@ -831,6 +848,9 @@ function addPayment(PDO $db, array $user, array $data): array {
     }
     $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
+    requireValue(!query($db,'SELECT 1 FROM payments p JOIN orders o ON p.lab_id=o.lab_id AND o.id=p.order_id
+        WHERE p.lab_id=? AND o.clinic_id=? AND p.reference=? LIMIT 1',[$lab,$clinic,$reference])->fetchColumn(),
+        'Этот платёж уже учтён в журнале нарядов.',409);
     requireValue(!query($db,'SELECT 1 FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
         [$lab,$clinic,$reference])->fetchColumn(),'Этот платёж уже учтён как аванс клиники.',409);
     requireValue($amount>0,'Сумма должна быть положительной.');

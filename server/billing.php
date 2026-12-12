@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function prepareBilling(PDO $db,array $order): void {
-    if ($order['warranty']) return;
+    if ($order['warranty']||!empty($order['handover_mode'])) return;
     query($db,"INSERT INTO billing_preparations(lab_id,order_id,mode)
         SELECT lab_id,?,billing_mode FROM clinics WHERE lab_id=? AND id=? AND billing_mode<>'manual'
         ON CONFLICT(lab_id,order_id) DO NOTHING",[$order['id'],$order['lab_id'],$order['clinic_id']]);

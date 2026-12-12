@@ -7,6 +7,14 @@ require __DIR__ . '/notifications.php';
 
 if (PHP_SAPI !== 'cli') exit(1);
 switch ($argv[1] ?? '') {
+    case 'journal':
+    case 'viewer':
+        $column=$argv[1]==='journal'?'journal_enabled':'viewer_enabled';
+        $flag=match($argv[3]??'') {'on'=>'true','off'=>'false',default=>throw new InvalidArgumentException('journal|viewer LAB_UUID on|off')};
+        if (!query(db(),"UPDATE labs SET $column=? WHERE id=? RETURNING id",[$flag,id($argv[2]??null)])->fetchColumn())
+            throw new RuntimeException('Лаборатория не найдена.');
+        echo $argv[1]." ".$argv[3].PHP_EOL;
+        break;
     case 'migrate':
         $db = db();
         $db->beginTransaction();

@@ -1,0 +1,38 @@
+import { STLLoader } from 'three/addons/loaders/STLLoader.js'
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js'
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
+
+// Parse only geometry, in a disposable worker. Source coordinates stay unchanged.
+export function readTriangles(format,buffer) {
+  const surfaces=[]
+  if (format==='obj') {
+    const model=new OBJLoader().parse(new TextDecoder().decode(buffer))
+    model.traverse(part=>{if(part.isMesh) surfaces.push(part.geometry)})
+  } else if (format==='stl') surfaces.push(new STLLoader().parse(buffer))
+  else if (format==='ply') surfaces.push(new PLYLoader().parse(buffer))
+  else throw new Error('Unsupported file')
+  const count=surfaces.reduce((n,g)=>n+(g.index||g.attributes.position).count,0)
+  if (!count||count%3!==0||count>1500000) throw new Error('Unexpected mesh size')
+  const positions=new Float32Array(count*3)
+  let offset=0
+  for (const g of surfaces) {
+    const attr=g.attributes.position
+    for (let i=0;i<(g.index||attr).count;i++) {
+      const j=g.index?g.index.getX(i):i
+      positions[offset++]=attr.getX(j)
+      positions[offset++]=attr.getY(j)
+      positions[offset++]=attr.getZ(j)
+    }
+  }
+  if (!positions.every(Number.isFinite)) throw new Error('Invalid coordinate')
+  return positions
+}
+
+if (typeof self!=='undefined') self.onmessage=({data})=>{
+  try {
+    const positions=readTriangles(data.format,data.buffer)
+    self.postMessage({positions},[positions.buffer])
+  } catch {
+    self.postMessage({error:'Не удалось разобрать поверхность. Используйте оригинал в CAD.'})
+  }
+}

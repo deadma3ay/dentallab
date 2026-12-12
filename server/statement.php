@@ -64,6 +64,10 @@ function documentPdf(array $document): never {
         return $html . '</p>';
     };
     $signatures = $kind==='act' ? $signature('Исполнитель',$snapshot['seller']) . $signature('Заказчик',$snapshot['client']) : '';
+    if ($kind==='act' && !empty($snapshot['handoff'])) {
+        $signatures='<p>Самовывоз · '.(new DateTimeImmutable($snapshot['handoff']['handed_on']))->format('d.m.Y').
+            ' · Получатель '.$escape($snapshot['handoff']['recipient']).'</p>'.$signatures;
+    }
     $html = '<!doctype html><html lang="ru"><meta charset="UTF-8"><title>' . $escape($title) . '</title><style>
         @page { margin: 40pt; }
         body { font: 10pt "DejaVu Sans", sans-serif; color: #17243b; word-wrap: break-word; }
@@ -115,6 +119,7 @@ function workOrderPdf(array $document): never {
     $items='';
     foreach($snapshot['items'] as $item) {
         $name=$item['name'].($item['sku']?' · '.$item['sku']:'');
+        if (!empty($item['technical_note'])) $name.=' · '.$item['technical_note'];
         $items.=$lines([$name,$item['teeth']?:'—',$item['material']?:'—',$item['shade']?:'—',$item['quantity'].' '.$item['unit']]);
     }
     $operations='';

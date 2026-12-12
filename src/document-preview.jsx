@@ -53,6 +53,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         {Boolean(snapshot.billing?.delivery)&&<p>Доставка · {rub(snapshot.billing.delivery)}</p>}
         <p>Итого <strong className="ml-2">{rub(total)}</strong></p>
       </div>
+      {kind==='act'&&snapshot.handoff&&<p>Самовывоз · {date(snapshot.handoff.handed_on)} · Получатель {snapshot.handoff.recipient}</p>}
       {kind==='act'&&<div className="grid gap-6 py-6 text-sm sm:grid-cols-2">
         <Signature heading="Исполнитель" party={seller} /><Signature heading="Заказчик" party={client} />
       </div>}
@@ -107,8 +108,8 @@ export function NewDocument({ csrf, params }) {
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from }) {
-  const [kind,setKind]=useState('invoice')
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice' }) {
+  const [kind,setKind]=useState(initialKind)
   const [act,setAct]=useState(prepared)
   const [detail,setDetail]=useState(prepared)
   const [due,setDue]=useState('')
@@ -142,7 +143,7 @@ function PreviewDialog({ orderId, csrf, kind, extra,from }) {
     <DialogHeader><DialogTitle>Проверка перед выпуском</DialogTitle>
       <DialogDescription>Проверьте реквизиты, позиции и итоговую сумму.</DialogDescription></DialogHeader>
     <Result state={result}>{data=><>
-      <Tabs defaultValue="data">
+      <Tabs defaultValue={data.snapshot.handoff&&kind==='act'?'act':'data'}>
         <TabsList aria-label="Предпросмотр документов"><TabsTrigger value="data">Данные</TabsTrigger>
           {types.map(type=><TabsTrigger key={type} value={type}>{docLabels[type]}</TabsTrigger>)}
         </TabsList>
@@ -151,7 +152,7 @@ function PreviewDialog({ orderId, csrf, kind, extra,from }) {
             {[['Заказ','№ '+data.snapshot.order_number+' · '+data.snapshot.title],
               ['Заказчик',data.snapshot.client.legal_name || data.snapshot.client.name],
               ['Исполнитель',data.snapshot.seller.legal_name || data.snapshot.seller.name],
-              ['К оплате',rub(data.total)],
+              [data.snapshot.handoff?'Сумма документа':'К оплате',rub(data.total)],
               ...(extra.pay_due_on&&kind==='invoice'?[['Оплатить до',date(extra.pay_due_on)]]:[])]
               .map(([label,value])=><div key={label} className="rounded-lg border bg-background p-3">
                 <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{value}</dd>

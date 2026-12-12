@@ -29,7 +29,8 @@ export function WorkOrderPaper({ snapshot, title }) {
           <TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead className="text-right">Количество</TableHead>
         </TableRow></TableHeader>
         <TableBody>{items.map((item,index)=><TableRow key={index}>
-          <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}</TableCell>
+          <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}
+            {item.technical_note&&<small className="block break-words">{item.technical_note}</small>}</TableCell>
           <TableCell>{item.teeth||'—'}</TableCell><TableCell className="whitespace-normal">{item.material||'—'}</TableCell>
           <TableCell>{item.shade||'—'}</TableCell><TableCell className="text-right">{item.quantity} {item.unit}</TableCell>
         </TableRow>)}</TableBody>

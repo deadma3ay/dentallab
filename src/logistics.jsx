@@ -174,6 +174,8 @@ export function LogisticsItem({ id, csrf, user }) {
     const action=next??row.next[0]
     const held=row.shipments.filter(item=>item.state==='courier')
     const collecting=row.shipments.filter(item=>['origin','unknown'].includes(item.state))
+    const loading=user.role==='owner'&&row.strict_handoff&&row.kind!=='pickup'&&row.status==='scheduled'&&
+      (row.order_status!=='canceled'||row.kind==='return')&&collecting.length>0
     const choices=action==='completed'?held:action==='picked_up'?collecting:[]
     const select=choices.length>0&&row.shipments.length>1
     const accept=user.role==='owner'&&row.kind==='pickup'&&row.status!=='picked_up'&&
@@ -201,6 +203,15 @@ export function LogisticsItem({ id, csrf, user }) {
             {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
           </li>)}</ul>
         </div>}
+        {loading&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
+          event.preventDefault()
+          mutation.send('logistics-shipment-dispatch',{id,courier:row.courier,courier_id:row.courier_id,
+            shipment_ids:new FormData(event.currentTarget).getAll('shipment_id')},result.refresh)
+        }}>
+          <strong>Погрузка · {row.courier}</strong>
+          <ShipmentChoices items={collecting} />
+          <Button className="w-fit" type="submit" disabled={mutation.pending}>Передать курьеру</Button>
+        </form>}
         {row.next.length>0&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()
           const form=new FormData(event.currentTarget)
@@ -217,7 +228,7 @@ export function LogisticsItem({ id, csrf, user }) {
           {action==='failed'&&<Field label="Причина" name="note" required maxLength={500} />}
           {select&&<ShipmentChoices key={action} items={choices} />}
           <Problem>{mutation.error}</Problem>
-          <Button className="w-fit" type="submit" disabled={mutation.pending}>{statusNames[action]}</Button>
+          <Button className="w-fit" type="submit" disabled={mutation.pending||(loading&&action==='on_way')}>{statusNames[action]}</Button>
         </form>}
         {(accept||returned)&&<form className="grid max-w-lg gap-3 border-t pt-4" onSubmit={event=>{
           event.preventDefault()

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
@@ -24,6 +24,7 @@ function lazyPage(load, name) {
 }
 
 const Order = lazyPage(() => import('./order'), 'Order')
+const Journal = lazyPage(() => import('./journal'), 'Journal')
 const records = () => import('./records')
 const Clinics = lazyPage(records, 'Clinics')
 const Document = lazyPage(records, 'Document')
@@ -131,16 +132,21 @@ function Access({ session, route, refresh }) {
 
 function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout }) {
   const { setOpenMobile } = useSidebar()
+  const pilotLinks=[['','Наряды',ClipboardList],['clinics','Клиники',Building2],
+    [user.role==='owner'?'finance':'documents','Расчёты',Wallet]]
+  const links=user.journal?user.role==='administrator'?pilotLinks:
+    [...pilotLinks,['dashboard','Сводка',House],...navigation.filter(([key])=>!['','orders','clinics','finance'].includes(key))]:navigation
+  const active=user.journal&&route.section==='journal'?'':route.section
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
-      {navigation.filter(([key,,,restricted])=>key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
+      {links.filter(([key,,,restricted])=>key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
           user.role==='administrator'?['','orders','clinics','messages','documents','logistics'].includes(key):
           (!restricted||user.role==='owner'))).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
-        <SidebarMenuButton asChild isActive={key===route.section}>
-          <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
+        <SidebarMenuButton asChild isActive={key===active}>
+          <a href={'#/'+key} aria-current={key===active?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
       </SidebarMenuItem>)}
     </SidebarMenu></SidebarContent>
@@ -167,6 +173,13 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
               <span>{staffRoleLabels[space.role]}</span>
             </DropdownMenuItem>)}
           </>}
+          {user.journal&&<>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild><a href="#/orders">Прежний список заказов</a></DropdownMenuItem>
+            <DropdownMenuItem asChild><a href="#/dashboard">Прежняя главная</a></DropdownMenuItem>
+            {user.role==='administrator'&&['messages','logistics','support'].map(key=>
+              <DropdownMenuItem key={key} asChild><a href={'#/'+key}>{navigation.find(row=>row[0]===key)[1]}</a></DropdownMenuItem>)}
+          </>}
           <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -176,6 +189,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
 
 function Workspace({ session, route, refresh }) {
   const { user,csrf } = session
+  const journalDraft=useRef({})
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
   const clinical = managesClinics(user.role)
@@ -191,11 +205,14 @@ function Workspace({ session, route, refresh }) {
   },[])
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
-  const crumbs = operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
+  const journal=user.journal&&(!section||section==='journal')
+  const crumbs = journal?'Наряды':operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
     section==='notifications'?'Уведомления':courier?'Мой маршрут':technician?'Мои задания':
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
-  if (section==='notifications') {
+  if (journal) {
+    page=<Journal id={id} user={user} csrf={csrf} draft={journalDraft} />
+  } else if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
   } else if (operations) {
     page=<SupportOperations params={params} />
@@ -274,7 +291,7 @@ function Workspace({ session, route, refresh }) {
     await logout.send('workspace-select',{id:space.id},async()=>{
       if (courier) clearCourierStorage(user)
       const home={technician:'production',courier:'logistics',accountant:'finance',storekeeper:'stock',purchaser:'purchases'}
-      window.history.replaceState(null,'','/#/'+(home[space.role]??'orders'))
+      window.history.replaceState(null,'','/#/'+(home[space.role]??''))
       await refresh()
     })
   }
@@ -283,7 +300,7 @@ function Workspace({ session, route, refresh }) {
       onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
-        <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
+        <span className="max-w-[52%] truncate">{user.lab_name}{user.journal&&(owner?' · Владелец':' · Администратор')}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
         <NotificationLink unread={summary.data?.unread??0} /></header>
       <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>

@@ -31,9 +31,16 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
     }
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
+        r.strict_handoff,r.clinic_id,r.route_latitude,r.route_longitude,
+        r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
+        b.latitude AS branch_lat,b.longitude AS branch_lon,
+        COALESCE(r.route_service_minutes,profile.service_minutes,10) AS service_minutes,
         r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
         actual.last_event_at,actual.departed_at,actual.handed_at,shipment.items AS shipments
         FROM logistics_requests r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
+        LEFT JOIN clinic_branches b ON b.lab_id=r.lab_id AND b.clinic_id=r.clinic_id AND b.id::text=r.branch_snapshot->>'id'
+            AND b.address=r.address AND b.active
+        LEFT JOIN lab_routing_inputs profile ON profile.lab_id=r.lab_id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
         CROSS JOIN LATERAL (SELECT COALESCE(max(id),0) AS id FROM logistics_events
             WHERE lab_id=r.lab_id AND request_id=r.id AND status IN ('new','scheduled','rescheduled')) dispatch
@@ -57,7 +64,10 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         $point['shipments']=json_decode($point['shipments'],true,8,JSON_THROW_ON_ERROR);
         $point['eta_seconds']=$point['route_position']===null?null:($etas[$point['id']]??null);
         unset($point['order_status']);
-        if ($driver) unset($point['branch_id']);
+        $point['point']=resolveRoutingPoint($point)['point'];
+        unset($point['route_latitude'],$point['route_longitude'],$point['snapshot_lat'],$point['snapshot_lon'],
+            $point['branch_lat'],$point['branch_lon']);
+        if ($driver) unset($point['branch_id'],$point['clinic_id'],$point['point'],$point['service_minutes']);
     }
     $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
     if (!$driver) {
@@ -103,7 +113,7 @@ function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,a
         [$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to']]=$stops[$point]??[null,null,null];
         query($db,'UPDATE logistics_requests SET route_position=?,route_stop_id=?,route_stop_from=?,route_stop_to=?
             WHERE lab_id=? AND id=?',[$row['route_position'],$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to'],$lab,$point]);
-        unset($row['actions'],$row['branch_id']);
+        unset($row['actions'],$row['branch_id'],$row['clinic_id'],$row['point'],$row['service_minutes']);
         $snapshot[]=$row;
     }
     $revision=($plan['published']['revision']??0)+1;

@@ -179,9 +179,9 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         requireValue($contact!=='','Укажите контакт на точке.');
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
-        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
-                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel])->fetchColumn();
+        $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT journal_enabled FROM labs WHERE id=?)) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
+                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab])->fetchColumn();
         createLogisticsShipments($db,$lab,$request,$kind,$data);
         if ($orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
@@ -199,6 +199,16 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     owner($user);
     $request=id($data['id']??null);
     $current=logisticsRecord($db,$user,$request);
+    if ($action==='logistics-shipment-dispatch') {
+        requireValue($current['strict_handoff'] && $current['kind']!=='pickup' && $current['status']==='scheduled'
+            && ($current['order_status']!=='canceled'||$current['kind']==='return'),'Погрузка недоступна.',409);
+        requireValue(($data['courier_id']??null)===$current['courier_id'] && ($data['courier']??null)===$current['courier'],
+            'Курьер изменился. Проверьте получателя груза.',409);
+        requireValue(!empty($data['shipment_ids']),'Выберите фактически переданные места.');
+        checkShipmentCourier($db,$user,$current,$current['courier_id'],$current['courier']);
+        moveLogisticsShipments($db,$user,$current,'dispatch',$data['shipment_ids']);
+        return ['id'=>$request];
+    }
     if ($action==='logistics-shipment-accept') {
         requireValue($current['kind']==='pickup'&&in_array($current['status'],['on_way','picked_up','failed','scheduled'],true),
             'Для этой заявки приёмка недоступна.',409);
@@ -240,7 +250,12 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
             'Сначала разберите отправления, уже переданные по заявке.',409);
     if ($status==='on_way'&&$current['kind']!=='pickup') {
         checkShipmentCourier($db,$user,$current,$current['courier_id'],$current['courier']);
-        moveLogisticsShipments($db,$user,$current,'dispatch');
+        if ($current['strict_handoff']) {
+            $places=logisticsShipments($db,$lab,$current['id']);
+            requireValue($places && !array_diff(array_column($places,'state'),['courier','received'])
+                && in_array('courier',array_column($places,'state'),true),
+                'Сначала подтвердите погрузку всех мест в лаборатории.',409);
+        } else moveLogisticsShipments($db,$user,$current,'dispatch');
     }
     if ($status==='picked_up'&&!moveLogisticsShipments($db,$user,$current,'collect',$selected)) return $current['status'];
     if ($status==='completed'&&!moveLogisticsShipments($db,$user,$current,$current['kind']==='pickup'?'accept':'deliver',$selected))

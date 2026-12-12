@@ -63,8 +63,8 @@ function receiveClinicAdvance(PDO $db,array $user,array $data): array {
         return ['id'=>$prior['id']];
     }
     requireValue(!query($db,'SELECT 1 FROM payments p
-        JOIN documents d ON d.lab_id=p.lab_id AND d.id=p.document_id
-        JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        LEFT JOIN documents d ON d.lab_id=p.lab_id AND d.id=p.document_id
+        JOIN orders o ON o.lab_id=p.lab_id AND o.id=COALESCE(p.order_id,d.order_id)
         WHERE p.lab_id=? AND o.clinic_id=? AND p.reference=? LIMIT 1',[...$scope,$reference])->fetchColumn(),
         'Этот платёж уже учтён по счёту клиники.',409);
     $id=query($db,'INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',

@@ -40,7 +40,7 @@ export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
-  const availableTabs=['chat','work','files','docs',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
+  const availableTabs=['chat','work','files','docs','logistics','history',...(user.role==='owner'?['costs']:[]),...(canViewWarranty?['warranty']:[])]
   const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPause, setShowPause] = useState(false)
@@ -49,7 +49,8 @@ export function Order({ id, params, user, csrf }) {
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
   const from = params.get('from')
-  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
+  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
+    user.journal?'#/journal/'+id:'#/orders'
   const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
     await after?.(response)
     if (action !== 'issue') result.refresh()
@@ -357,7 +358,7 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&canIssue.includes(order.status)&&
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.status!=='ready')&&canIssue.includes(order.status)&&
         <IssueDocuments orderId={order.id} csrf={csrf} from={from} />}
     </div>
   </>

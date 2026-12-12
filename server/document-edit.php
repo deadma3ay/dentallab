@@ -5,7 +5,7 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     manageClinic($user);
     $lab=$user['lab_id'];
     $id=id($data['id']??null);
-    $document=query($db,'SELECT d.*,o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+    $document=query($db,'SELECT d.*,o.clinic_id,o.handover_mode FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         WHERE d.lab_id=? AND d.id=?',[$lab,$id])->fetch();
     requireValue((bool)$document,'Документ не найден.',404);
     requireValue((int)$document['revision']===countValue($data['revision']??null,999999),
@@ -14,6 +14,7 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         $snapshot=confirmedWorkOrder($db,visibleOrder($db,$user,$document['order_id']),$data);
         return saveDocumentRevision($db,$user,$document,$snapshot,0,optionalDate($data,'issued_on','Дата документа'),null);
     }
+    requireValue(!$document['handover_mode'],'После сдачи оформите изменение суммы корректировкой к счёту.',409);
     $snapshot=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
     foreach (['seller'=>'lab','client'=>'clinic'] as $side=>$kind) {
         if ($side==='seller'&&$user['role']==='administrator') {

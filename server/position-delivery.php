@@ -15,6 +15,7 @@ function availableDeliveryPositions(array $positions): array {
 }
 
 function deliverySelection(PDO $db,array $order,array $data): array {
+    requireValue(empty($order['handover_mode']),'Для наряда выбран самовывоз.',409);
     if ($order['source']==='digital') requireReviewedCad($db,$order);
     $available=array_column(availableDeliveryPositions(orderPositionDelivery($db,$order)),'id');
     requireValue(in_array($order['status'],['production','quality','ready','transferred'],true),
@@ -37,6 +38,7 @@ function deliverySelection(PDO $db,array $order,array $data): array {
 }
 
 function syncPositionDeliveryDraft(PDO $db,array $order,?array $reopened=null): void {
+    if (!empty($order['handover_mode'])) return;
     $scope=[$order['lab_id'],$order['id']];
     if ($order['status']==='canceled'||availableDeliveryPositions(orderPositionDelivery($db,$order))===[]) {
         query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',$scope);

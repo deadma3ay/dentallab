@@ -200,6 +200,17 @@ CREATE TABLE IF NOT EXISTS payments (
     UNIQUE (lab_id, document_id, reference),
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
+-- New receipts can precede their invoice. Old payments retain their document.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS order_id uuid;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS received_on date;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='payments'::regclass AND conname='payment_basis') THEN
+        ALTER TABLE payments ADD CONSTRAINT payment_order FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id);
+        ALTER TABLE payments ADD CONSTRAINT payment_basis CHECK (document_id IS NOT NULL OR (order_id IS NOT NULL AND received_on IS NOT NULL));
+        ALTER TABLE payments ALTER COLUMN document_id DROP NOT NULL;
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_order_reference ON payments(lab_id,order_id,reference) WHERE order_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS payment_refunds (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,
@@ -698,6 +709,7 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_draft jsonb;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_at timestamptz;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checked_by uuid REFERENCES users(id);
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS position_delivery boolean;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS strict_handoff boolean NOT NULL DEFAULT false;
 ALTER TABLE logistics_requests ALTER COLUMN position_delivery SET DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS delivery_request_order_scope ON logistics_requests(lab_id,id,order_id);
 CREATE UNIQUE INDEX IF NOT EXISTS delivery_item_order_scope ON order_items(lab_id,order_id,id);
@@ -882,6 +894,45 @@ CREATE TABLE IF NOT EXISTS clinic_doctors (
     UNIQUE (lab_id,clinic_id,id)
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS journal_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS viewer_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode text CHECK (handover_mode='self');
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS journal_case_code ON orders(lab_id,case_code) WHERE handover_mode IS NOT NULL;
+CREATE TABLE IF NOT EXISTS doctor_rates (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    doctor_id uuid NOT NULL,
+    catalog_item_id uuid NOT NULL,
+    valid_from date NOT NULL,
+    valid_to date CHECK (valid_to>=valid_from),
+    revision integer NOT NULL DEFAULT 1,
+    price bigint NOT NULL CHECK (price BETWEEN 1 AND 1000000000),
+    author_id uuid NOT NULL REFERENCES users(id),
+    PRIMARY KEY (lab_id,doctor_id,catalog_item_id),
+    FOREIGN KEY (lab_id,clinic_id,doctor_id) REFERENCES clinic_doctors(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,catalog_item_id) REFERENCES catalog_items(lab_id,id)
+);
+CREATE TABLE IF NOT EXISTS order_handoffs (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    recipient text NOT NULL CHECK (length(trim(recipient))>0),
+    handed_on date NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,order_id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE TABLE IF NOT EXISTS order_charges (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    amount bigint NOT NULL CHECK (amount>0),
+    PRIMARY KEY (lab_id,order_id,item_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES order_handoffs(lab_id,order_id)
+);
 DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='orders_clinic_doctor') THEN
         ALTER TABLE orders ADD CONSTRAINT orders_clinic_doctor FOREIGN KEY (lab_id,clinic_id,doctor_id)

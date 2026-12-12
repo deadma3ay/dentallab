@@ -13,6 +13,14 @@ function courierStopWindow(array $members): ?array {
         count(array_unique(array_column($members,'address')))>1||count(array_unique(array_column($members,'kind')))<2) return null;
     $from=max(array_column($members,'window_from'));
     $to=min(array_column($members,'window_to'));
+    if (in_array(true,array_column($members,'strict_handoff'),true)) {
+        $first=$members[0];
+        if (empty($first['point']) || empty($first['clinic_id'])) return null;
+        foreach ($members as $member) {
+            if (($member['clinic_id']??null)!==$first['clinic_id']||($member['point']??null)!==$first['point']) return null;
+        }
+        if (routeSeconds($to)-routeSeconds($from)<60*array_sum(array_column($members,'service_minutes'))) return null;
+    }
     return $from<$to?[$from,$to]:null;
 }
 
@@ -76,7 +84,7 @@ function assignCourierStops(PDO $db,array $assigned,array $order,mixed $requeste
         }
         requireValue(max($offsets)-min($offsets)+1===count($offsets),'Заявки совмещённого визита должны идти подряд.',409);
         $window=courierStopWindow(array_values($members));
-        requireValue($window!==null,'Для совмещения нужны разные действия по одному филиалу с общим окном.',409);
+        requireValue($window!==null,'Проверьте филиал, адрес и координаты. В общем окне должно хватить времени на все действия.',409);
         $prior=reset($members)['route_stop_id'];
         $stop=$prior&&count($existing[$prior]??[])===count($members)&&!array_diff($existing[$prior],array_keys($members))
             ?$prior:query($db,'SELECT gen_random_uuid()')->fetchColumn();
