@@ -21,6 +21,23 @@ INSERT INTO orders (id,lab_id,clinic_id,number,title,due_on,source,priority,stat
      '20000000-0000-4000-8000-000000000002',1,'Synthetic order B','2090-02-02','physical','normal','new',0),
     ('40000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',
      '20000000-0000-4000-8000-000000000001',2,'Synthetic order with stock reservation','2090-02-02','digital','normal','production',0);
+-- Identical legacy keys in separate labs. Reverting the trial keeps both the
+-- accepted live work and read-only originals in the selected lab's backup.
+INSERT INTO trial_import_batches(lab_id,number,source,organization,as_of,file_sha256,report,author_id,reverted_by,reverted_at)
+    SELECT lab_id,1,'ztl12','TEST','2025-04-30',encode(sha256(convert_to(name,'UTF8')),'hex'),
+        jsonb_build_object('rows','[]'::jsonb,'fixture',name),id,id,now()
+    FROM users WHERE id IN ('30000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002');
+INSERT INTO trial_archive_orders(lab_id,batch_number,external_key,legacy_number,case_code,title)
+    SELECT lab_id,number,'O-01','0017','DL-017','Archive' FROM trial_import_batches
+    UNION ALL SELECT lab_id,number,'O-02','0018','DL-018','Work' FROM trial_import_batches;
+INSERT INTO trial_document_files(lab_id,batch_number,order_key,document_key,original_name,contents,sha256,author_id)
+    SELECT lab_id,number,'O-01','D-01','qa.pdf',convert_to(report->>'fixture','UTF8'),
+        encode(sha256(convert_to(report->>'fixture','UTF8')),'hex'),author_id FROM trial_import_batches;
+INSERT INTO trial_work_transfers(lab_id,batch_number,source,organization,external_key,payer_key,
+        clinic_id,prior_case,order_id,approved_by,version,plan)
+    SELECT b.lab_id,b.number,b.source,b.organization,'O-02','K-01',o.clinic_id,'DL-018',o.id,
+        b.author_id,b.file_sha256,jsonb_build_object('history',jsonb_build_array(o.title))
+    FROM trial_import_batches b JOIN orders o ON o.lab_id=b.lab_id AND o.status IN ('new','production');
 INSERT INTO documents (id,lab_id,order_id,kind,number,snapshot,total) VALUES
     ('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000001','invoice',1,'{"title":"Synthetic snapshot"}',25000);

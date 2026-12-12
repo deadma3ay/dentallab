@@ -4,6 +4,8 @@ DO $$ BEGIN
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1
         OR (SELECT count(*) FROM chat_photos)<>1
+        OR (SELECT count(*) FROM trial_work_transfers)<>2
+        OR (SELECT count(*) FROM trial_document_files WHERE encode(sha256(contents),'hex')=sha256)<>2
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050
         OR EXISTS(SELECT 1 FROM materials m WHERE m.stock<>(SELECT COALESCE(sum(l.remaining),0)
@@ -27,6 +29,10 @@ SELECT jsonb_build_object(
     'clinics',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinics t),
     'users',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM users t),
     'orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t),
+    'trial_import_batches',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,number) FROM trial_import_batches t),
+    'trial_archive_orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,batch_number,external_key) FROM trial_archive_orders t),
+    'trial_document_files',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM trial_document_files t),
+    'trial_work_transfers',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,order_id) FROM trial_work_transfers t),
     'documents',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM documents t),
     'document_revisions',(SELECT jsonb_agg(to_jsonb(t) ORDER BY document_id,revision) FROM document_revisions t),
     'payments',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM payments t),

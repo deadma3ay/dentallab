@@ -2,6 +2,15 @@ DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
         OR (SELECT id FROM labs) IS DISTINCT FROM '10000000-0000-4000-8000-000000000001'::uuid
         OR (SELECT count(*) FROM orders)<>2 OR (SELECT count(*) FROM clinics)<>1
+        OR (SELECT count(*) FROM trial_import_batches)<>1 OR (SELECT count(*) FROM trial_archive_orders)<>2
+        OR (SELECT count(*) FROM trial_document_files)<>1 OR (SELECT count(*) FROM trial_work_transfers)<>1
+        OR NOT EXISTS (SELECT 1 FROM trial_import_batches b JOIN trial_work_transfers tr
+            ON tr.lab_id=b.lab_id AND tr.batch_number=b.number
+            JOIN orders o ON o.lab_id=tr.lab_id AND o.id=tr.order_id AND o.clinic_id=tr.clinic_id
+            WHERE b.reverted_at IS NOT NULL AND o.number=2 AND tr.external_key='O-02'
+                AND tr.plan->'history'->>0=o.title AND tr.approved_by=b.author_id)
+        OR NOT EXISTS (SELECT 1 FROM trial_document_files WHERE order_key='O-01' AND document_key='D-01'
+            AND contents=convert_to('Synthetic owner','UTF8') AND encode(sha256(contents),'hex')=sha256)
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT count(*) FROM cad_versions)<>1 OR (SELECT count(*) FROM warranty_photos)<>1
