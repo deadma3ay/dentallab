@@ -93,7 +93,7 @@ function Registry({id,owner,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} placeholder="Номер, клиника, врач, FDI"
+          <SearchBox label="Найти наряд" value={term} placeholder="Номер, код, клиника, врач, FDI"
             onChange={event=>{setTerm(event.target.value);setPage(1)}} />
         </div>
       </div>
@@ -151,7 +151,8 @@ function JournalList({rows}) {
           <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className="max-w-60 whitespace-normal"><a className="table-link" href={link(row.id)}>№ {row.number} · {row.clinic}</a>
-            <span className={muted}>{row.doctor}</span></TableCell>
+            <span className={muted}>{row.doctor}</span>
+            {row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal">{description(row)}</TableCell>
           <TableCell className={row.active&&row.due_on<row.today?'text-destructive':''}>{date(row.due_on)}</TableCell>
           <TableCell><Stage row={row} /></TableCell>
@@ -163,6 +164,7 @@ function JournalList({rows}) {
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id}>
       <a href={link(row.id)} className="block space-y-2 break-words p-4 text-sm">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
+        {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} /></div><span>{date(row.due_on)}</span></div>
         <div className="flex flex-wrap items-center justify-between gap-2"><div><Amount row={row} /></div>
@@ -186,6 +188,9 @@ function CardBody({id,csrf,owner,onUpdate}) {
       </div>
       <p className={muted}>{order.case_code} · Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+      {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
+        {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
+      </p>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>

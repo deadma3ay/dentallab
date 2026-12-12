@@ -1015,6 +1015,16 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
     WHERE b.lab_id=scope_lab AND b.order_id=target_order AND b.item_id=target_item AND b.replaced_at IS NULL
 $$;
 CREATE UNIQUE INDEX IF NOT EXISTS journal_case_code ON orders(lab_id,case_code) WHERE handover_mode IS NOT NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS clinic_reference text NOT NULL DEFAULT '' CHECK (length(clinic_reference)<=80);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reference_duplicate_of uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='journal_reference_previous') THEN
+        ALTER TABLE orders ADD CONSTRAINT journal_reference_previous FOREIGN KEY (lab_id,reference_duplicate_of)
+            REFERENCES orders(lab_id,id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS journal_clinic_reference ON orders(lab_id,clinic_id,lower(clinic_reference),number DESC)
+    WHERE clinic_reference<>'';
 CREATE TABLE IF NOT EXISTS doctor_rates (
     lab_id uuid NOT NULL,
     clinic_id uuid NOT NULL,

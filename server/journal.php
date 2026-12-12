@@ -19,6 +19,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal'=>journalRows($db,$user,$params),
         'journal-draft'=>readJournalDraft($db,$user),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
+        'journal-reference'=>journalReference($db,$user,$params),
         'journal-quote'=>journalQuotes($db,$user,$params),
         'journal-sample-options'=>sampleOptions($db,$user,$params),
         'journal-sample-orders'=>awaitingSampleOrders($db,$user,$params),
@@ -194,18 +195,42 @@ function journalComposition(PDO $db,array $user,array $data,string $mode): array
     return [$first,$title,$items,$units,$inputs];
 }
 
+function clinicReferenceKey(string $value): string {
+    return trim(preg_replace('/^№ *| +/u',' ',preg_replace('/\s+/u',' ',$value)));
+}
+
+function journalReference(PDO $db,array $user,array $params): array {
+    [$lab,$clinic]=clinicScope($db,$user,$params['clinic']??null);
+    $raw=text($params,'reference','Номер клиники',80);
+    $reference=clinicReferenceKey($raw);
+    requireValue($raw===''||($reference!==''&&!preg_match('/\p{C}/u',$raw)),'Проверьте номер клиники.');
+    // Orders are numbered monotonically. Another acceptance invalidates the previously shown list.
+    $matches=$reference===''?[]:query($db,"SELECT id,number,case_code,doctor,due_on FROM orders
+        WHERE lab_id=? AND clinic_id=? AND clinic_reference<>'' AND lower(clinic_reference)=lower(?)
+        ORDER BY number DESC LIMIT 10",[$lab,$clinic,$reference])->fetchAll();
+    return ['reference'=>$reference,'matches'=>$matches,'confirmation'=>$matches?
+        hash('sha256',json_encode([$lab,$clinic,$reference,array_column($matches,'id')],JSON_THROW_ON_ERROR)):null];
+}
+
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
     if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision']);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
+    // writeWorkspace holds the lab row lock. Recheck even if the form reported no matches.
+    $ref=journalReference($db,$user,$data);
+    if ($ref['matches']) requireValue(($data['reference_confirmation']??null)===$ref['confirmation'],
+        'Номер клиники уже есть в журнале. Проверьте совпадения и подтвердите отдельный случай.',409);
     $source=array_diff($inputs,['physical'])?'digital':'physical';
     if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
         'title'=>$title,'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
         ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']]);
+    if ($ref['reference']!=='') query($db,'UPDATE orders SET clinic_reference=?,reference_duplicate_of=?
+        WHERE lab_id=? AND clinic_id=? AND id=?',[$ref['reference'],$ref['matches'][0]['id']??null,
+            $user['lab_id'],$first['clinic'],$order['id']]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
     applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
     return $order+['case_code'=>$code];
@@ -342,7 +367,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $filter=$params['filter']??'open';
     $day=journalToday();
     $lab=$user['lab_id'];
-    $term=text($params,'q','Поиск',100);
+    $term=clinicReferenceKey(text($params,'q','Поиск',100));
     $page=min(100000,max(1,(int)($params['page']??1)));
     $offset=($page-1)*30;
     $where=match ($filter) {
@@ -373,11 +398,12 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($finance) array_push($args,$lab,$lab);
     array_push($args,...array_slice($scope,2));
     $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
-        SELECT o.id,o.number,o.title,o.case_code,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
+        SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
             o.due_on,o.handover_mode,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
-            o.number::text=regexp_replace(inp.term,'^№ *','') AS exact,
+            CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
+                WHEN inp.term<>'' AND lower(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
             o.allow_partial_handoff,h.handed_on,h.first_handed_on,charges.amount AS charged,$money AS balance,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
@@ -431,7 +457,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
             FROM production_tasks WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
         WHERE o.lab_id=? $extra AND (inp.term='' OR o.number::text=regexp_replace(inp.term,'^№ *','')
-            OR strpos(lower(concat_ws(' ',o.case_code,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
+            OR strpos(lower(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
         SELECT *,need_return OR awaiting_receipt OR active AND (due_on<today OR status IN ('new','waiting','quality','ready')

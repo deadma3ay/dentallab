@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
-import { useMutation, useQuery } from './api'
-import { Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
+import { api, useMutation, useQuery } from './api'
+import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { SamplePlan, samplePayload } from './samples'
 
 export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
@@ -80,7 +81,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-            <DialogDescription>Врач, филиал, забор, контакты, комментарии, оттенок и срок будут очищены. Тариф пересчитается для новой клиники.</DialogDescription>
+            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, комментарии, оттенок и срок будут очищены. Тариф пересчитается для новой клиники.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
@@ -93,6 +94,63 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
   </>
 }
 
+function useClinicReference(clinic,initial) {
+  const [reference,setReference]=useState(initial||'')
+  const [result,setResult]=useState(null)
+  const [confirmed,confirm]=useState(false)
+  const [version,refresh]=useState(0)
+  const input=useRef(null)
+  const value=reference.trim()
+  useEffect(()=>{
+    if (!value) return
+    const controller=new AbortController()
+    const {signal}=controller
+    const timer=setTimeout(async()=>{
+      try {
+        const data=await api('journal-reference',{clinic,reference:value},{signal})
+        if (!signal.aborted) setResult(data)
+      } catch (error) {
+        if (!signal.aborted) setResult({error:error.message})
+      }
+    },220)
+    return ()=>{clearTimeout(timer);controller.abort()}
+  },[clinic,value,version])
+  function reset() {
+    setResult(null)
+    confirm(false)
+    refresh(n=>n+1)
+  }
+  return {input,reference,result,confirmed,confirm,
+    change:next=>{setReference(next);reset()},
+    retry:()=>{reset();input.current?.scrollIntoView({block:'center'});input.current?.focus()},
+    ready:!value||!!result?.matches&&(!result.matches.length||confirmed),
+    payload:{reference,reference_confirmation:confirmed?result?.confirmation:null}}
+}
+
+function ReferenceField({check}) {
+  const {input,reference,change,result,confirmed,confirm,retry}=check
+  return <div className="space-y-2 sm:col-span-2">
+    <div className="field sm:max-w-sm">
+      <Label htmlFor="clinic-reference">Номер клиники</Label>
+      <Input id="clinic-reference" ref={input} value={reference} autoComplete="off" maxLength={80}
+        placeholder="Если есть · без ФИО пациента" onChange={event=>change(event.target.value)} />
+    </div>
+    <div className="text-sm" aria-live="polite">
+      {reference.trim()&&!result&&<p className="text-muted-foreground">Проверяем номер…</p>}
+      {result?.error&&<><Problem>{result.error}</Problem><Button variant="outline" type="button" onClick={retry}>Повторить проверку</Button></>}
+      {!!result?.matches?.length&&<div className="space-y-3 rounded-lg border bg-muted/40 p-3">
+        <p className="font-medium">В этой клинике уже есть наряд с таким номером</p>
+        <ul className="space-y-2">{result.matches.map(row=><li key={row.id}>
+          <a className="table-link" href={'#/journal/'+row.id}>Открыть наряд № {row.number}</a>
+          <span className="text-muted-foreground"> · {row.doctor} · срок {date(row.due_on)} · {row.case_code}</span>
+        </li>)}</ul>
+        <Label className="flex items-center gap-2"><Checkbox checked={confirmed} onCheckedChange={v=>confirm(v===true)} />
+          Это отдельный случай</Label>
+      </div>}
+    </div>
+  </div>
+}
+
 function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
   const branches=useQuery('clinic-branches',{clinic})
   const doctors=useQuery('clinic-doctors',{clinic})
@@ -102,6 +160,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
   const [current,select]=useState(works[0].key)
   const [due,setDue]=useState(saved.due||'')
+  const check=useClinicReference(clinic,saved.reference)
+  const {reference}=check
   const [mode,setMode]=useState(saved.mode||'self')
   const [plan,setPlan]=useState(()=>{
     if (!saved.plan) return pickup?{mode:'existing'}:{}
@@ -114,8 +174,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup})
-  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup])
+    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference})
+  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const site=unavailable?'':branch
   const checked=checkWorks(works)
@@ -145,6 +205,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
         options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
       <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
       {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
+      <ReferenceField check={check} />
     </div>
     <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
@@ -153,15 +214,16 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
-    {ids&&doctor?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready} draft={draft} lastQuote={lastQuote}
+    {ids&&doctor?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
+      recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{branch:site,works:rows,due_on:due,
+      details={{branch:site,works:rows,due_on:due,...check.payload,
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
+function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
   const quote=useQuery('journal-quote',scope)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
@@ -227,6 +289,8 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
               if (failure.status===409&&failure.message.startsWith('Черновик')) {
                 draft.conflict=true
                 draft.error=failure.message
+              } else if (failure.status===409&&failure.message.startsWith('Номер клиники')) {
+                recheck()
               } else compare(failure,rates)
             })
           }}>Принять наряд</Button>

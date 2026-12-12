@@ -100,7 +100,7 @@ function officeRoute(array $user,string $method,string $action): void {
         ['administrator','GET']=>['dashboard','orders','order','clinics','clinic-info','clinic-overview','clinic-branches','clinic-doctors',
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','chat-photo','notifications','logistics','logistics-item',
             'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',
-            'cad-files','cad-download','correction-pdf','journal','journal-quote','journal-draft','journal-suggestions',
+            'cad-files','cad-download','correction-pdf','journal','journal-quote','journal-draft','journal-suggestions','journal-reference',
             'journal-sample-options','journal-sample-orders'],
         ['administrator','POST']=>[...$notifications,'clinic','clinic-branch','clinic-branch-active','clinic-doctor','clinic-doctor-active',
             'new-order','order-catalog','status','message','clinic-chat-send','clinic-chat-read','logistics-new',
