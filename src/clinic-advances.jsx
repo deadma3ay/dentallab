@@ -52,7 +52,7 @@ function AdvanceRegister({ clinic,page,csrf,owner }) {
           </TableRow></TableHeader>
           <TableBody>{data.rows.map(row=><TableRow key={row.id}>
             <TableCell><Button variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button>
-              <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':paymentMethods[row.method]||'Аванс'}</p>
+              <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'}</p>
             </TableCell>
             <TableCell>{date(row.received_on||row.created_at)}</TableCell>
             <TableCell className="text-right">{rub(row.amount)}</TableCell>
@@ -104,7 +104,8 @@ function AdvanceHistory({ clinic,row,owner,setDialog }) {
   const result=useQuery('advance-moves',{clinic,id:row.id})
   return <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-lg">
     <DialogHeader><DialogTitle>Платёж {row.reference}</DialogTitle>
-      <DialogDescription>{date(row.received_on||row.created_at)} · {paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
+      <DialogDescription>{date(row.received_on||row.created_at)} · {row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
+    {row.origin_invoice&&<a className="table-link text-sm" href={'#/documents/'+row.origin_invoice}>Открыть отменённый счёт</a>}
     {row.note&&<p className="text-sm">{row.note}</p>}
     {row.voided_at&&<p className="text-sm">Сторнировано {date(row.voided_at)} · {row.void_reason}</p>}
     <Result state={result}>{moves=>moves.length?<ul className="divide-y text-sm">
@@ -118,7 +119,7 @@ function AdvanceHistory({ clinic,row,owner,setDialog }) {
       </li>)}
     </ul>:<p className="text-sm text-muted-foreground">Распределений нет.</p>}</Result>
     {row.available>0&&<DialogFooter>
-      {owner&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
+      {owner&&!row.origin_invoice&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
       <Button variant="outline" onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>
     </DialogFooter>}
   </DialogContent>

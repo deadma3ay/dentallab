@@ -51,6 +51,7 @@ function doctorDocumentVisibility(string $doc='d'): string {
             SELECT 1 FROM period_invoice_orders billed
             JOIN orders member ON member.lab_id=billed.lab_id AND member.id=billed.order_id
             WHERE billed.lab_id=$doc.lab_id AND billed.anchor_order_id=$doc.order_id
+            AND (($doc.cancelled_at IS NULL AND billed.retired_by IS NULL) OR billed.retired_by=$doc.id)
             AND member.doctor_id IS DISTINCT FROM assigned.doctor_id)))";
 }
 

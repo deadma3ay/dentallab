@@ -50,6 +50,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         </TableBody>
       </Table>
       <div className="space-y-1 border-t pt-4 text-right text-sm">
+        {Boolean(snapshot.prior_correction)&&<p>Ранее согласованная корректировка · {rub(snapshot.prior_correction)}</p>}
         {Boolean(snapshot.billing?.discount)&&<p>Скидка {snapshot.billing.discount_rate/100}% · {rub(snapshot.billing.discount)}</p>}
         {Boolean(snapshot.billing?.delivery)&&<p>Доставка · {rub(snapshot.billing.delivery)}</p>}
         {kind==='invoice'&&snapshot.paid_before_issue!=null?<InvoiceAmounts total={total} paid={snapshot.paid_before_issue} />:

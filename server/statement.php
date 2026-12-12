@@ -54,6 +54,8 @@ function documentPdf(array $document): never {
     if ((int)$document['revision']>1 || !empty($document['archived'])) $details.=' · Редакция ' . (int)$document['revision'];
     if (!empty($snapshot['conditions'])) $details.='<br><strong>Условия поставки</strong><br>' . nl2br($escape($snapshot['conditions']),false);
     $billing='';
+    if (!empty($snapshot['prior_correction'])&&in_array($kind,['invoice','detail'],true))
+        $billing.='<p class="amount">Ранее согласованная корректировка — '.$money((int)$snapshot['prior_correction']).'</p>';
     if (!empty($snapshot['billing']['discount'])) $billing.='<p class="amount">Скидка — ' . $money((int)$snapshot['billing']['discount']) . '</p>';
     if (!empty($snapshot['billing']['delivery'])) $billing.='<p class="amount">Доставка — ' . $money((int)$snapshot['billing']['delivery']) . '</p>';
     $total=(int)$document['total'];

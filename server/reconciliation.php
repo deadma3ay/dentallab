@@ -56,6 +56,9 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false): arr
         SELECT i.id,i.number,c.created_at,c.number::bigint,'correction',c.number::text,c.delta,0,0,0
         FROM invoices i JOIN invoice_corrections c ON c.lab_id=i.lab_id AND c.invoice_id=i.id
         UNION ALL
+        SELECT i.id,i.number,v.created_at,0,'invoice_cancel',v.reason,0,0,0,0
+        FROM invoices i JOIN invoice_cancellations v ON v.lab_id=i.lab_id AND v.invoice_id=i.id
+        UNION ALL
         SELECT i.id,i.number,t.created_at,t.id,CASE WHEN t.reversal_of IS NULL THEN 'transfer' ELSE 'transfer_reversal' END,
             target.number::text,0,0,0,t.amount
         FROM invoices i JOIN payment_transfers t ON t.lab_id=i.lab_id AND t.source_id=i.id
@@ -64,6 +67,7 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false): arr
         SELECT NULL,NULL,COALESCE(a.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',a.created_at),0,
             CASE WHEN a.received_on IS NULL THEN 'advance_receive' ELSE 'receipt' END,a.reference,0,a.amount,0,0
         FROM clinic_advances a JOIN scope s ON s.lab_id=a.lab_id AND s.clinic_id=a.clinic_id
+        WHERE a.origin_invoice IS NULL
         UNION ALL
         SELECT NULL,NULL,v.created_at,0,'receipt_void',a.reference,0,-a.amount,0,0
         FROM clinic_receipt_voids v JOIN scope s USING(lab_id,clinic_id)
@@ -122,6 +126,7 @@ function reconciliationDescription(array $entry): string {
         'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
         'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
         'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
+        'invoice_cancel'=>'Отмена счёта № '.$entry['number'].' · '.$entry['reference'],
         'transfer'=>'Перенос '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
         'transfer_reversal'=>'Сторно переноса '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
         'advance_receive'=>'Аванс '.$entry['reference'],

@@ -26,6 +26,7 @@ const descriptions={
   document_invoice:'Выставлен счёт',document_act:'Выпущен акт',document_detail:'Выпущена детализация',
   document_work_order:'Выпущен заказ-наряд',
   invoice_correction:'Выпущена корректировка начисления',
+  invoice_cancel:'Счёт отменён',
   payment:'Оплата зарегистрирована',payment_transfer:'Переплата перенесена на счёт',payment_transfer_reversal:'Перенос оплаты отменён',
   payment_refund:'Возврат оплаты зарегистрирован',warranty:'Получена рекламация',
   advance_allocate:'Аванс зачтён в оплату счёта',advance_release:'Зачёт аванса снят со счёта',

@@ -51,6 +51,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if ($action==='clinic-advances') return clinicAdvances($db,$user,$params);
     if ($action==='receipt-targets') return receiptTargets($db,$user,$params);
+    if ($action==='invoice-cancellation-preview') return invoiceCancellationPreview($db,$user,$params);
     if ($action==='advance-moves') return advanceMoves($db,$user,$params);
     if ($action==='advance-options') return advanceOptions($db,$user,$params);
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
@@ -140,11 +141,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             }
         }
         $included=query($db,"SELECT d.id,b.amount,COALESCE((SELECT sum(c.delta) FROM invoice_corrections c
-            WHERE c.lab_id=b.lab_id AND c.order_id=b.order_id),0) AS delta
-            FROM period_invoice_orders b JOIN documents d ON d.lab_id=b.lab_id AND d.order_id=b.anchor_order_id
+            WHERE c.lab_id=b.lab_id AND c.order_id=b.order_id AND c.invoice_id=d.id),0) AS delta
+            FROM dental_current_coverage b JOIN dental_current_documents d ON d.lab_id=b.lab_id AND d.order_id=b.anchor_order_id
             AND d.kind='invoice' WHERE b.lab_id=? AND b.order_id=?",$scope)->fetch();
         $order['period_billed']=(bool)$included;
-        $invoice=$included?false:query($db,"SELECT id,total,snapshot->'billing' AS billing FROM documents
+        $invoice=$included?false:query($db,"SELECT id,total,snapshot->'billing' AS billing FROM dental_current_documents
             WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetch();
         $order['invoice_total']=$included?(int)$included['amount']+(int)$included['delta']:($invoice['total']??false);
         if ($included) {
@@ -236,7 +237,13 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
-        if ($doc['kind']==='invoice'&&empty($doc['archived'])) {
+        $doc['can_cancel']=$user['role']==='owner'&&$doc['kind']==='invoice'&&$order['handover_mode']
+            &&!$doc['cancelled_at']&&empty($doc['archived']);
+        if ($doc['cancelled_at']) {
+            $doc['editable']=false;
+            $doc['cancellation']=invoiceCancellationRecord($db,$user,$doc['id']);
+            $doc['applied_paid']=$doc['cancellation']['paid'];
+        } elseif ($doc['kind']==='invoice'&&empty($doc['archived'])) {
             $doc['payment_transfers']=invoicePaymentTransfers($db,$lab,$doc['id']);
             $doc['payment_refunds']=query($db,'SELECT amount,reference,reason,created_at FROM payment_refunds
                 WHERE lab_id=? AND document_id=? ORDER BY id DESC',[$lab,$doc['id']])->fetchAll();
@@ -290,7 +297,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
             : "NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed'))
-                AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
+                AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
         return billingSearch($db,"SELECT o.id,o.number,o.title,c.name AS clinic,o.doctor,o.case_code,o.clinic_reference
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             WHERE o.lab_id=? $clinicFilter AND ($eligible)",$scope,$params,false);
@@ -300,7 +307,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $scope=[$lab,$order['id'],documentBillingAnchor($db,$lab,$order['id'])];
         $doctor=$user['clinic_doctor_id']??null;
         if ($doctor) $scope[]=$doctor;
-        return query($db,"SELECT id,kind,number FROM documents d WHERE lab_id=? AND
+        return query($db,"SELECT id,kind,number FROM dental_current_documents d WHERE lab_id=? AND
             (order_id=? OR (order_id=? AND kind<>'work_order' AND snapshot->>'period' IS NOT NULL))
             ".($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY created_at DESC',$scope)->fetchAll();
     }
@@ -373,7 +380,8 @@ function orderCounts(PDO $db,array $scope,string $filter): array {
         FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
 }
 
-function documentScopeSql(string $filter): string {
+function documentScopeSql(string $filter,bool $withHistory=false): string {
+    if (!$withHistory) $filter=' AND d.cancelled_at IS NULL '.$filter;
     return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
         LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
         LEFT JOIN LATERAL (SELECT sum(r.amount) FROM payment_refunds r WHERE r.lab_id=d.lab_id AND r.document_id=d.id) refunded ON true
@@ -384,7 +392,7 @@ function documentScopeSql(string $filter): string {
             FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id
             UNION ALL
             SELECT x.amount FROM dental_open_allocations x
-            LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+            LEFT JOIN dental_current_coverage b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
             WHERE x.lab_id=d.lab_id AND COALESCE(b.anchor_order_id,x.order_id)=d.order_id AND d.kind='invoice'
         ) credits) advances ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
@@ -411,9 +419,9 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $created = "(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date";
     $paid = APPLIED_DOCUMENT_PAYMENTS;
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
-    $payState = "CASE WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
+    $payState = "CASE WHEN d.cancelled_at IS NOT NULL THEN 'cancelled' WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
         WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
-    $base = documentScopeSql($filter);
+    $base = documentScopeSql($filter,!$finance);
     $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
     $where = '';
     $kind = text($params,'kind','Тип документа',12);
@@ -444,7 +452,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     if ($from) { $where .= " AND $created>=?::date"; $scope[]=$from; }
     if ($to) { $where .= " AND $created<=?::date"; $scope[]=$to; }
     $payment = text($params,'payment','Оплата',12);
-    if (in_array($payment,['paid','partial','overdue','unpaid','overpaid','none'],true)) {
+    if (in_array($payment,['paid','partial','overdue','unpaid','overpaid','cancelled','none'],true)) {
         $where .= " AND ($payState)=?";
         $scope[] = $payment;
     }
@@ -453,10 +461,13 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $base .= $where;
     $result = [
         'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
-            d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,
+            d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,d.cancelled_at,
+            d.cancelled_at IS NULL AND (o.handover_mode IS NULL OR d.kind='work_order') AS editable,
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
-            (SELECT parent.number FROM documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=d.order_id AND parent.kind='invoice') AS invoice_number,
-            $paid AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
+            (SELECT parent.number FROM dental_current_documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=COALESCE(
+                (SELECT anchor_order_id FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id),d.order_id)
+                AND parent.kind='invoice') AS invoice_number,
+            CASE WHEN d.cancelled_at IS NULL THEN $paid END AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
         'count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
         'all'=>$all,
     ];
@@ -587,6 +598,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
     if ($action==='payment-transfer-reverse') return reverseInvoiceTransfer($db,$user,$data);
+    if ($action==='invoice-cancel') return cancelInvoice($db,$user,$data);
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);
     if ($action==='receipt-plan'||$action==='receipt-confirm') return planReceipt($db,$user,$data,$action==='receipt-confirm');
@@ -851,7 +863,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     $issued = [];
     foreach ($kinds as $current) {
         $receipt=$current==='act'?$draft:null;
-        $prior=query($db,'SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind=? AND handoff_id IS NOT DISTINCT FROM ?::uuid',
+        $prior=query($db,'SELECT id FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind=? AND handoff_id IS NOT DISTINCT FROM ?::uuid',
             [$lab,$order['id'],$current,$receipt['handoff_id']??null])->fetchColumn();
         if ($prior) {
             $issued[$current] = $prior;
@@ -866,7 +878,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
 }
 
 function periodBilled(PDO $db,array $order): bool {
-    return (bool)query($db,'SELECT 1 FROM period_invoice_orders WHERE lab_id=? AND order_id=?',[$order['lab_id'],$order['id']])->fetchColumn();
+    return (bool)query($db,'SELECT 1 FROM dental_current_coverage WHERE lab_id=? AND order_id=?',[$order['lab_id'],$order['id']])->fetchColumn();
 }
 
 function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null): string {
@@ -882,7 +894,8 @@ function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,arr
 }
 
 function documentTotalForOrder(PDO $db,array $order): int {
-    $issued=query($db,"SELECT total FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
+    if ($order['handover_mode']) return (int)$order['total']+releasedAdjustment($db,$order);
+    $issued=query($db,"SELECT total FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
     return $issued===false?(int)$order['total']:(int)$issued;
 }
@@ -897,11 +910,17 @@ function documentVersion(array $snapshot, int $total): string {
     return hash('sha256',json_encode([$normalize($snapshot),$total],JSON_THROW_ON_ERROR));
 }
 
+function releasedAdjustment(PDO $db,array $order): int {
+    return (int)query($db,'SELECT delta FROM dental_released_adjustments WHERE lab_id=? AND order_id=?',
+        [$order['lab_id'],$order['id']])->fetchColumn();
+}
+
 function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
     $snapshot=documentSnapshot($db,$order);
+    if ($order['handover_mode']&&($delta=releasedAdjustment($db,$order))) $snapshot['prior_correction']=$delta;
     if (!$order['handover_mode']||$kind!=='invoice') return $snapshot;
     $scope=[$order['lab_id'],$order['id']];
-    $issued=query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
+    $issued=query($db,"SELECT snapshot FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
     if ($issued!==false) return json_decode($issued,true,16,JSON_THROW_ON_ERROR);
     // Included in documentVersion. A change between preview and issue invalidates that preview.
     $snapshot['paid_before_issue']=(int)query($db,'SELECT COALESCE(sum(amount),0) FROM (
@@ -913,12 +932,12 @@ function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
 
 function documentSnapshot(PDO $db, array $order): array {
     $lab = $order['lab_id'];
-    $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
+    $prior = query($db,"SELECT snapshot FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
         AND snapshot->>'by_handoff' IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) {
         $snapshot=json_decode($prior,true,16,JSON_THROW_ON_ERROR);
-        unset($snapshot['paid_before_issue']);
+        unset($snapshot['paid_before_issue'],$snapshot['prior_correction']);
         return $snapshot;
     }
     return [

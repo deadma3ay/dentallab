@@ -9,6 +9,7 @@ import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
+import { CancelInvoice, CancelledInvoice } from './invoice-cancellation'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { InvoiceAdvances } from './clinic-advances'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
@@ -127,7 +128,7 @@ export function Document({ id, user, csrf, params }) {
     const data = doc.snapshot
     const paid=Number(doc.applied_paid??doc.payments.reduce((sum,p)=>sum+Number(p.amount),0))
     const balance = Number(doc.effective_total??doc.total) - paid
-    const canManagePayments=!doc.archived&&doc.kind==='invoice'&&['owner','accountant'].includes(user.role)
+    const canManagePayments=!doc.cancelled_at&&!doc.archived&&doc.kind==='invoice'&&['owner','accountant'].includes(user.role)
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
       <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
@@ -135,8 +136,10 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
         {!doc.archived&&doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
+        {doc.can_cancel&&<CancelInvoice invoice={doc} csrf={csrf} refresh={result.refresh} />}
         {canManagePayments&&<InvoicePayment id={id} balance={balance} csrf={csrf} refresh={result.refresh} />}
       </Heading>
+      {doc.cancelled_at&&<CancelledInvoice doc={doc} owner={user.role==='owner'} />}
       <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
       {user.role!=='accountant'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
@@ -157,7 +160,7 @@ export function Document({ id, user, csrf, params }) {
           </li>)}
         </ul></CardContent>
       </Card>}
-      {!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
+      {!doc.cancelled_at&&!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
           {canManagePayments&&<div className="flex flex-wrap gap-2">
@@ -187,7 +190,7 @@ export function Document({ id, user, csrf, params }) {
                   {' · '}{date(transfer.created_at)}</p>
                 <p className="text-muted-foreground">{transfer.reason}{transfer.reversed_by&&' · Сторнирован записью № '+transfer.reversed_by}</p>
               </div>
-              {canManagePayments&&user.role==='owner'&&!transfer.reversed_by&&!transfer.reversal_of&&
+              {canManagePayments&&user.role==='owner'&&!transfer.other_cancelled_at&&!transfer.reversed_by&&!transfer.reversal_of&&
                 <ReverseTransfer invoice={doc} transfer={transfer} csrf={csrf} refresh={result.refresh} />}
               <strong>{transfer.delta>0?'+':''}{rub(transfer.delta)}</strong>
             </li>)}
@@ -196,7 +199,7 @@ export function Document({ id, user, csrf, params }) {
           {!doc.payments.length&&!doc.payment_transfers?.length&&!doc.advance_moves?.length&&!doc.order_allocations?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
-      {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={user.role==='owner'} refresh={result.refresh} />}
+      {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={!doc.cancelled_at&&user.role==='owner'} refresh={result.refresh} />}
     </>
   }}</Result>
 }

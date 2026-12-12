@@ -14,7 +14,7 @@ import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox
 
 const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация'],['work_order','Заказ-наряды']]
 const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
-  ['paid','Оплачен'],['overpaid','Переплата'],['overdue','Просрочен'],['none','Статус не указан']]
+  ['paid','Оплачен'],['overpaid','Переплата'],['overdue','Просрочен'],['cancelled','Отменён'],['none','Статус не указан']]
 const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
 const defaultFilters={kind:'all',period:'all',payment:'all',from:'',to:''}
 const payNames=Object.fromEntries(payments)
@@ -140,7 +140,7 @@ function DocumentFilters({ applied,finance,query,clinic,onApply }) {
         <Field label="По" type="date" value={draft.to} onChange={event=>update({to:event.target.value,period:'all'})} />
       </div>
       {!valid&&<Problem>Дата «По» должна быть не раньше даты «С».</Problem>}
-      <FilterGroup label="Оплата счёта" value={draft.payment} values={finance?payments.filter(([key])=>key!=='none'):payments}
+      <FilterGroup label="Статус счёта" value={draft.payment} values={finance?payments.filter(([key])=>!['none','cancelled'].includes(key)):payments}
         onChange={payment=>update({payment})} />
     </div>
     <SheetFooter>
@@ -159,7 +159,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
       const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
       const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
       const Icon=docIcons[doc.kind]
-      const tone=['paid','overpaid'].includes(doc.payment_state)?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
+      const tone=doc.cancelled_at?'bg-muted text-muted-foreground':['paid','overpaid'].includes(doc.payment_state)?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
       return <TableRow key={doc.id}>
         <TableCell className="whitespace-normal">
           <div className="flex items-center gap-3">
@@ -181,7 +181,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
           <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>
           <Actions label={'Действия: '+title} items={[
-            ...(managesClinics(user.role)&&(doc.kind!=='work_order'||!doc.order_canceled)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
+            ...(doc.editable&&managesClinics(user.role)&&(doc.kind!=='work_order'||!doc.order_canceled)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
             {text:'Открыть документ',icon:FileText,href},
           ]} />
         </div></TableCell>

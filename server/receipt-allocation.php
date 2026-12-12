@@ -20,7 +20,7 @@ function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
         ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
         JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
         JOIN orders o ON o.lab_id=x.lab_id AND o.id=x.order_id
-        LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+        LEFT JOIN dental_current_coverage b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
         WHERE x.lab_id=? AND COALESCE(b.anchor_order_id,x.order_id)=? ORDER BY x.created_at,x.id",[$lab,$order])->fetchAll();
 }
 
@@ -29,7 +29,7 @@ function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
 // and is displayed once, on its anchor order. Refunds cannot consume item credits.
 function journalInvoiceShares(bool $oneClinic): string {
     $base=documentScopeSql("AND d.kind='invoice' AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
-        SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))".
+        SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))".
         ($oneClinic?' AND o.clinic_id=?':''));
     $bill=EFFECTIVE_DOCUMENT_TOTAL;
     $paid=APPLIED_DOCUMENT_PAYMENTS;
@@ -44,7 +44,7 @@ function journalInvoiceShares(bool $oneClinic): string {
             ),0) END AS value,
             COALESCE((SELECT sum(x.amount) FROM dental_open_allocations x WHERE x.lab_id=f.lab_id AND x.order_id=o.id),0) AS credits,
             COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.lab_id=f.lab_id AND p.document_id=f.id AND p.order_id=o.id),0) AS direct
-        FROM invoices f LEFT JOIN period_invoice_orders b ON b.lab_id=f.lab_id AND b.anchor_order_id=f.anchor
+        FROM invoices f LEFT JOIN dental_current_coverage b ON b.lab_id=f.lab_id AND b.anchor_order_id=f.anchor
         JOIN orders o ON o.lab_id=f.lab_id AND o.id=COALESCE(b.order_id,f.anchor)
     ), rooms AS (
         SELECT *,GREATEST(0,value-credits-LEAST(direct,GREATEST(0,cash-COALESCE(
@@ -67,13 +67,14 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
     return query($db,"WITH invoices AS ($bills), charges AS (
         SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
             c.amount-COALESCE(tagged.amount,0) AS unassigned,h.handed_on,
-            COALESCE(d.amount-o.total,0) AS adjustment,
+            COALESCE(d.amount-o.total,adj.delta,0) AS adjustment,
             row_number() OVER (PARTITION BY o.id ORDER BY h.handed_on DESC,i.id DESC) AS reverse_position,
             COALESCE(d.pay_due_on,h.handed_on) AS due_on,d.invoice_number,d.due
         FROM orders o JOIN order_charges c ON c.lab_id=o.lab_id AND c.order_id=o.id
         JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id
         JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
         LEFT JOIN invoices d ON d.order_id=o.id
+        LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
         LEFT JOIN LATERAL (SELECT sum(x.amount) AS amount FROM dental_open_allocations x
             WHERE x.lab_id=c.lab_id AND x.order_id=c.order_id AND x.item_id=c.item_id) tagged ON true
         WHERE o.lab_id=? AND o.clinic_id=? AND o.handover_mode IS NOT NULL $filter
@@ -81,7 +82,7 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         SELECT *,unassigned+CASE WHEN reverse_position=1 THEN GREATEST(adjustment,0) ELSE 0 END AS remaining
         FROM charges
     ), balances AS (
-        SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)-COALESCE(p.paid,0)) AS balance,
+        SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)+LEAST(adjustment,0)-COALESCE(p.paid,0)) AS balance,
             COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY handed_on,item_id
                 ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0) AS later
         FROM items i LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments
@@ -189,9 +190,10 @@ function reverseReceipt(PDO $db,array $user,array $data,string $action): array {
     $reason=text($data,'reason','Причина сторно',400,true);
     $advance=id($data['advance']??null);
     $base=clinicAdvanceScope('AND a.id=?');
-    $receipt=query($db,"SELECT moves.used,v.reason $base",[...$scope,$advance])->fetch();
+    $receipt=query($db,"SELECT moves.used,v.reason,a.origin_invoice $base",[...$scope,$advance])->fetch();
     requireValue((bool)$receipt,'Поступление не найдено.',404);
     if ($action==='receipt-void') {
+        requireValue(!$receipt['origin_invoice'],'Оплата перенесена с отменённого счёта. Для возврата оформите отдельное движение.',409);
         if ($receipt['reason']!==null) {
             requireValue($receipt['reason']===$reason,'Поступление уже сторнировано.',409);
             return ['id'=>$advance];

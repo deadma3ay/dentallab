@@ -53,6 +53,7 @@ require __DIR__ . '/invoice-corrections.php';
 require __DIR__ . '/payment-transfers.php';
 require __DIR__ . '/clinic-advances.php';
 require __DIR__ . '/receipt-allocation.php';
+require __DIR__ . '/invoice-cancellation.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/support.php';
 require __DIR__ . '/support-operations.php';

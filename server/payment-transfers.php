@@ -57,6 +57,7 @@ function reverseInvoiceTransfer(PDO $db,array $user,array $data): array {
         requireValue($reason===$original['reversed_reason'],'Перенос уже сторнирован.',409);
         return ['id'=>(string)$original['reversed_by']];
     }
+    transferableInvoice($db,$user,$original['source_id']);
     $target=transferableInvoice($db,$user,$original['target_id']);
     requireValue((int)$target['cash']>=(int)$original['amount'],
         'Часть денег уже использована. Сначала проверьте последующие переносы и возвраты по счёту № '.$target['number'].'.',409);
@@ -69,7 +70,7 @@ function reverseInvoiceTransfer(PDO $db,array $user,array $data): array {
 
 function invoicePaymentTransfers(PDO $db,string $lab,string $invoice): array {
     return query($db,"SELECT t.id::text AS id, t.reason,t.created_at,d.id AS other_id,d.number AS other_number,
-        t.reversal_of::text,r.id::text AS reversed_by,
+        t.reversal_of::text,r.id::text AS reversed_by,d.cancelled_at AS other_cancelled_at,
         CASE WHEN t.source_id=? THEN -t.amount ELSE t.amount END AS delta
         FROM payment_transfers t JOIN documents d ON d.lab_id=t.lab_id
         AND d.id=CASE WHEN t.source_id=? THEN t.target_id ELSE t.source_id END

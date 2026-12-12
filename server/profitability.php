@@ -20,7 +20,7 @@ function profitability(PDO $db,array $user,array $params): array {
     $stockCostJoin=STOCK_MOVEMENT_LOT_COST_JOIN;
     $rows=query($db,"WITH invoices AS MATERIALIZED (
         SELECT d.id,d.lab_id,d.order_id,o.clinic_id,d.total+COALESCE(correction.delta,0) AS revenue
-        FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        FROM dental_current_documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         LEFT JOIN LATERAL (SELECT sum(delta) AS delta FROM invoice_corrections
             WHERE lab_id=d.lab_id AND invoice_id=d.id) correction ON true
         WHERE d.lab_id=? AND d.kind='invoice'
@@ -28,7 +28,7 @@ function profitability(PDO $db,array $user,array $params): array {
         AND d.created_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg') $clinicFilter
     ), billed_orders AS (
         SELECT i.lab_id,i.clinic_id,COALESCE(p.order_id,i.order_id) AS order_id
-        FROM invoices i LEFT JOIN period_invoice_orders p ON p.lab_id=i.lab_id AND p.anchor_order_id=i.order_id
+        FROM invoices i LEFT JOIN dental_current_coverage p ON p.lab_id=i.lab_id AND p.anchor_order_id=i.order_id
     ), cost_orders AS (
         SELECT b.lab_id,b.clinic_id,b.order_id,false AS warranty FROM billed_orders b
         UNION ALL

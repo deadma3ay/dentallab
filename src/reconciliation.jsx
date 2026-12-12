@@ -68,6 +68,7 @@ function ReconciliationReport({ selected,from,to,page }) {
           {entry.kind==='refund'&&('Возврат '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
           {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
+          {entry.kind==='invoice_cancel'&&'Отмена счёта '}
           {entry.kind==='transfer'&&('Перенос '+rub(entry.transferred)+' со счёта ')}
           {entry.kind==='transfer_reversal'&&('Сторно переноса '+rub(entry.transferred)+' со счёта ')}
           {entry.kind==='advance_receive'&&('Аванс '+entry.reference)}
@@ -81,6 +82,7 @@ function ReconciliationReport({ selected,from,to,page }) {
           {entry.invoice_id&&<a className="table-link" href={'#/documents/'+entry.invoice_id}>
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>}
           {['transfer','transfer_reversal'].includes(entry.kind)&&(' на счёт № '+entry.reference)}
+          {entry.kind==='invoice_cancel'&&' · '+entry.reference}
         </TableCell>
         <TableCell className="text-right">{['invoice','correction','revision','handoff'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
         <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>

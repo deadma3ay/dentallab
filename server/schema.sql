@@ -1244,7 +1244,7 @@ CREATE TABLE IF NOT EXISTS invoice_corrections (
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (lab_id,number),
     FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id),
-    FOREIGN KEY (lab_id,order_id) REFERENCES period_invoice_orders(lab_id,order_id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
     CHECK (order_before+delta BETWEEN 0 AND 10000000000),
     CHECK (invoice_before+delta BETWEEN 0 AND 10000000000)
 );
@@ -1613,6 +1613,44 @@ CREATE OR REPLACE VIEW dental_open_allocations AS
     SELECT x.* FROM order_payment_allocations x
     WHERE NOT EXISTS (SELECT 1 FROM order_allocation_reversals r
         WHERE r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id);
+-- A released coverage row is still part of the issued document's history.
+-- Only active coverage has to be unique. Keep every correction tied to its
+-- original invoice and order, even after the order is billed again.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='documents'::regclass
+            AND attname='cancelled_at' AND NOT attisdropped) THEN
+        ALTER TABLE documents ADD COLUMN cancelled_at timestamptz CHECK (cancelled_at IS NULL OR kind='invoice');
+        CREATE UNIQUE INDEX documents_active_kind ON documents(lab_id,order_id,kind)
+            WHERE handoff_id IS NULL AND cancelled_at IS NULL;
+        DROP INDEX documents_order_kind;
+        ALTER TABLE period_invoice_orders ADD COLUMN retired_by uuid;
+        ALTER TABLE period_invoice_orders ADD FOREIGN KEY (lab_id,retired_by) REFERENCES documents(lab_id,id);
+        ALTER TABLE invoice_corrections DROP CONSTRAINT IF EXISTS invoice_corrections_lab_id_order_id_fkey;
+        ALTER TABLE invoice_corrections ADD CONSTRAINT correction_order FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id);
+        CREATE UNIQUE INDEX invoice_current_order ON period_invoice_orders(lab_id,order_id) WHERE retired_by IS NULL;
+        ALTER TABLE period_invoice_orders DROP CONSTRAINT period_invoice_orders_pkey;
+        CREATE UNIQUE INDEX invoice_prior_order ON period_invoice_orders(lab_id,order_id,retired_by) WHERE retired_by IS NOT NULL;
+        ALTER TABLE clinic_advances ADD COLUMN origin_invoice uuid;
+        ALTER TABLE clinic_advances ADD FOREIGN KEY (lab_id,origin_invoice) REFERENCES documents(lab_id,id);
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS invoice_cancellations (
+    lab_id uuid NOT NULL,
+    invoice_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 400),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    version text NOT NULL,
+    snapshot jsonb NOT NULL,
+    PRIMARY KEY (lab_id,invoice_id),
+    FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id)
+);
+CREATE OR REPLACE VIEW dental_current_documents AS SELECT * FROM documents WHERE cancelled_at IS NULL;
+CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
+CREATE OR REPLACE VIEW dental_released_adjustments AS
+    SELECT c.lab_id,c.order_id,sum(c.delta)::bigint AS delta FROM invoice_corrections c
+    JOIN invoice_cancellations v ON v.lab_id=c.lab_id AND v.invoice_id=c.invoice_id
+    GROUP BY c.lab_id,c.order_id;
 CREATE TABLE IF NOT EXISTS chat_photos (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

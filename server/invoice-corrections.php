@@ -6,11 +6,11 @@ function issueInvoiceCorrection(PDO $db,array $user,array $data): array {
     $lab=$user['lab_id'];
     $invoiceId=id($data['id']??null);
     $orderId=id($data['order_id']??null);
-    $invoice=query($db,"SELECT d.id,d.number,d.total,d.snapshot,d.order_id,o.clinic_id FROM documents d
+    $invoice=query($db,"SELECT d.id,d.number,d.total,d.snapshot,d.order_id,o.clinic_id FROM dental_current_documents d
         JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id WHERE d.lab_id=? AND d.id=? AND d.kind='invoice'",
         [$lab,$invoiceId])->fetch();
     requireValue((bool)$invoice,'Счёт не найден.',404);
-    $order=query($db,'SELECT b.amount,o.number,o.title FROM period_invoice_orders b JOIN orders o ON o.lab_id=b.lab_id AND o.id=b.order_id
+    $order=query($db,'SELECT b.amount,o.number,o.title FROM dental_current_coverage b JOIN orders o ON o.lab_id=b.lab_id AND o.id=b.order_id
         WHERE b.lab_id=? AND b.anchor_order_id=? AND b.order_id=?',[$lab,$invoice['order_id'],$orderId])->fetch();
     requireValue((bool)$order,'Заказ должен входить в этот сводный счёт.',409);
     $direction=text($data,'direction','Направление',10,true);

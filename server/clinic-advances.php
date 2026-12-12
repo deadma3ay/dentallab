@@ -23,7 +23,7 @@ function clinicAdvances(PDO $db,array $user,array $params): array {
     $base=clinicAdvanceScope();
     $totals=query($db,"SELECT count(*) AS count,COALESCE(sum(a.amount-moves.used),0) AS available $base",$scope)->fetch();
     $offset=($page-1)*25;
-    $rows=query($db,"SELECT a.id,a.amount,a.reference,a.created_at,a.received_on,a.method,a.note,
+    $rows=query($db,"SELECT a.id,a.amount,a.reference,a.created_at,a.received_on,a.method,a.note,a.origin_invoice,
         v.created_at AS voided_at,v.reason AS void_reason,a.amount-moves.used AS available
         $base ORDER BY a.created_at DESC,a.id LIMIT 25 OFFSET $offset",$scope)->fetchAll();
     return $totals+['rows'=>$rows];
@@ -44,8 +44,8 @@ function advanceMoves(PDO $db,array $user,array $params): array {
             concat_ws(' ',i.name,NULLIF(i.teeth,'')),r.created_at
         FROM order_payment_allocations x JOIN orders o ON o.lab_id=x.lab_id AND o.id=x.order_id
         JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
-        LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
-        LEFT JOIN documents d ON d.lab_id=x.lab_id AND d.order_id=COALESCE(b.anchor_order_id,x.order_id) AND d.kind='invoice'
+        LEFT JOIN dental_current_coverage b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+        LEFT JOIN dental_current_documents d ON d.lab_id=x.lab_id AND d.order_id=COALESCE(b.anchor_order_id,x.order_id) AND d.kind='invoice'
         LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
         WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=? ORDER BY created_at DESC,id DESC",
         [...$scope,$id,...$scope,$id])->fetchAll();
@@ -74,10 +74,11 @@ function receiveClinicAdvance(PDO $db,array $user,array $data): array {
     $amount=money($data['amount']??null);
     requireValue($amount>0,'Укажите положительную сумму аванса.');
     $reference=text($data,'reference','Номер платежа',100,true);
-    $prior=query($db,'SELECT id,amount,request_hash FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
+    $prior=query($db,'SELECT id,amount,request_hash,origin_invoice FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
         [...$scope,$reference])->fetch();
     if ($prior) {
-        requireValue($prior['request_hash']===null&&(int)$prior['amount']===$amount,'Поступление с этим номером уже зарегистрировано.',409);
+        requireValue(!$prior['origin_invoice']&&$prior['request_hash']===null&&(int)$prior['amount']===$amount,
+            'Поступление с этим номером уже зарегистрировано.',409);
         return ['id'=>$prior['id']];
     }
     requireUnusedReference($db,$scope,$reference);

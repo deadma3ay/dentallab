@@ -41,7 +41,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
       const effective=Number(doc.effective_total??doc.total)
       return <>
         <div className="flex flex-wrap items-center gap-2"><strong className="text-2xl tabular-nums">{rub(doc.total)}</strong>
-          {doc.kind==='invoice'&&<Badge variant="outline">{paid>effective?'Переплата':paid===effective?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
+          {doc.kind==='invoice'&&<Badge variant="outline">{doc.cancelled_at?'Отменён '+date(doc.cancelled_at):paid>effective?'Переплата':paid===effective?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
           {doc.revision>1&&<Badge variant="secondary">Редакция {doc.revision}</Badge>}
         </div>
         {doc.corrections?.length>0&&<p className="text-sm text-muted-foreground">Начислено с корректировками {rub(effective)}</p>}
@@ -52,7 +52,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
         </section>
         {(snapshot.conditions||billing)&&<section className="space-y-2 border-t pt-4">
           <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-[650]">Условия</h3>
-            {managesClinics(user.role)&&<Button asChild size="sm" variant="ghost"><a href={edit}><Pencil />Изменить</a></Button>}</div>
+            {doc.editable!==false&&managesClinics(user.role)&&<Button asChild size="sm" variant="ghost"><a href={edit}><Pencil />Изменить</a></Button>}</div>
           {snapshot.conditions&&<p className="whitespace-pre-line text-sm text-muted-foreground">{snapshot.conditions}</p>}
           {billing&&<p className="text-sm">Скидка {billing.discount_rate/100}% · Доставка {rub(billing.delivery)}</p>}
         </section>}
@@ -88,7 +88,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
         </section>
         <DialogFooter className="flex-wrap border-t pt-4 sm:justify-start">
           <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
-          {managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
+          {doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
           <Actions label="Действия документа" items={[{text:'Открыть документ',href:full,icon:FileText}]} />
         </DialogFooter>
       </>

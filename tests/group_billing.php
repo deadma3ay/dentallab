@@ -2,8 +2,10 @@
 declare(strict_types=1);
 // Synthetic multi-order invoice and all related movements are rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','parties','document-edit','operation-billing','notifications','invoice-corrections','reconciliation','payment-transfers'] as $name)
+foreach (['core','parties','document-edit','operation-billing','notifications'] as $name)
     require_once 'server/'.$name.'.php';
+foreach (['invoice-cancellation','invoice-corrections','reconciliation','payment-transfers'] as $name)
+    require_once __DIR__.'/../server/'.$name.'.php';
 foreach (['billing','workspace','journal','clinic-advances','receipt-allocation','work-order','doctors'] as $name)
     require_once __DIR__.'/../server/'.$name.'.php';
 function checkGroup(bool $ok,string $label): void {
@@ -16,6 +18,7 @@ function rejectGroup(callable $fn,int $code=409): void {
 $db=db();
 $db->beginTransaction();
 try {
+    if (getenv('DENTAL_CHECK_SCHEMA')) $db->exec(file_get_contents(__DIR__.'/../server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name) VALUES ('QA общий счёт') RETURNING id")->fetchColumn();
     $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA клиника') RETURNING id",[$lab])->fetchColumn();
     $other=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'Другая клиника') RETURNING id",[$lab])->fetchColumn();
@@ -102,6 +105,60 @@ try {
     moveClinicAdvance($db,$u,'advance-allocate',['advance'=>$adv,'invoice'=>$id,'amount'=>'320']);
     checkGroup($due()===0&&array_sum($balances())===0&&(int)$report()['closing']===0,'settled');
     checkGroup($paper($id)['snapshot']['paid_before_issue']===13500,'immutable snapshot');
+    $cancelPlan=fn($invoice)=>invoiceCancellationPreview($db,$u,['id'=>$invoice]);
+    $command=fn($invoice)=>['id'=>$invoice,'reason'=>'QA ошибочный счёт','version'=>$cancelPlan($invoice)['version']];
+    rejectGroup(fn()=>invoiceCancellationPreview($db,['role'=>'accountant']+$u,['id'=>$id]),403);
+    rejectGroup(fn()=>invoiceCancellationPreview($db,['lab_id'=>$other]+$u,['id'=>$id]),404);
+    $stale=$command($id);
+    moveClinicAdvance($db,$u,'advance-release',['advance'=>$adv,'invoice'=>$id,'amount'=>'320','reason'=>'QA']);
+    rejectGroup(fn()=>cancelInvoice($db,$u,$stale));
+    $cancel=$command($id);
+    rejectGroup(fn()=>cancelInvoice($db,['role'=>'administrator']+$u,$cancel),403);
+    rejectGroup(fn()=>cancelInvoice($db,$u,['reason'=>' ']+$cancel),422);
+    $cashBefore=$report();
+    $itemsBefore=array_column(unpaidReceiptItems($db,[$lab,$clinic]),'outstanding','item_id');
+    $cancelled=cancelInvoice($db,$u,$cancel);
+    checkGroup($cancelled===cancelInvoice($db,$u,$cancel),'idempotent cancellation');
+    rejectGroup(fn()=>cancelInvoice($db,$u,['reason'=>'Другая причина']+$cancel));
+    checkGroup(count(billingPreparations($db,$u,['mode'=>'handoff']))===5&&$balances()===[],'five released');
+    $after=$paper($id);
+    checkGroup($after['snapshot']===$doc['snapshot']&&$after['cancelled_at']&&!$after['can_cancel']&&
+        $after['cancellation']['paid']===18500&&$after['cancellation']['total']===50500,'preserve snapshot and state');
+    $now=$report();
+    checkGroup($cashBefore['closing']===$now['closing']&&$cashBefore['paid']===$now['paid']&&$cashBefore['charged']===$now['charged'],
+        'no extra credit, revenue or debt');
+    checkGroup($itemsBefore==array_column(unpaidReceiptItems($db,[$lab,$clinic]),'outstanding','item_id'),'preserved per item');
+    checkGroup((int)clinicAdvances($db,$u,['clinic'=>$clinic])['available']===32000,'unchanged free credit');
+    rejectGroup(fn()=>addPayment($db,$u,['id'=>$id,'amount'=>'1','reference'=>'void']),404);
+    rejectGroup(fn()=>issueInvoiceCorrection($db,$u,$changes),404);
+    rejectGroup(fn()=>registerInvoiceRefund($db,$u,['id'=>$id]),404);
+    rejectGroup(fn()=>readWorkspace($db,$doctor,'document',['id'=>$id]),404);
+    $register=readWorkspace($db,$u,'documents',['finance'=>'1','clinic'=>$clinic]);
+    checkGroup(!$register['rows']&&(int)$register['totals']['due']===0,'inactive in finance');
+    $archive=readWorkspace($db,$u,'documents',['payment'=>'cancelled']);
+    checkGroup(count($archive['rows'])===1&&$archive['rows'][0]['id']===$id,'active cancellation filter');
+    $f['use_credit']='0';
+    $redraft=$draft($f);
+    checkGroup($redraft['total']===50500&&$redraft['snapshot']['paid_before_issue']===18500,'carry adjustment and receipts');
+    $second=issuePeriodDocuments($db,$u,$f+['preview_hash'=>$redraft['preview_hash']])['id'];
+    checkGroup($paper($second)['number']===2&&$balances()===[0,7000,9500,7500,8000],'new number and shares');
+    rejectGroup(fn()=>readWorkspace($db,$doctor,'document',['id'=>$id]),404);
+    cancelInvoice($db,$u,$command($second));
+    checkGroup($due()===32000&&$report()['closing']===$now['closing'],'second cancel');
+    $one=readWorkspace($db,$u,'document-preview',['id'=>$ids[2],'kind'=>'invoice']);
+    checkGroup($one['total']===10500&&$one['snapshot']['paid_before_issue']===1000,'correction in individual reissue');
+    $singleId=issueDocument($db,$orders[2],['kind'=>'invoice','preview_hash'=>$one['preview_hash']])['id'];
+    addPayment($db,$u,['id'=>$singleId,'amount'=>'120','reference'=>'excess','overpayment_confirmed'=>true]);
+    registerInvoiceRefund($db,$u,['id'=>$singleId,'amount'=>'5','reference'=>'ref','reason'=>'QA']);
+    checkGroup($cancelPlan($singleId)['free']===2000,'exact overpayment after refund');
+    $priorClosing=$report()['closing'];
+    cancelInvoice($db,$u,$command($singleId));
+    checkGroup((int)clinicAdvances($db,$u,['clinic'=>$clinic])['available']===34000&&$report()['closing']===$priorClosing,'free credit once');
+    $converted=query($db,'SELECT id FROM clinic_advances WHERE lab_id=? AND origin_invoice=?',[$lab,$singleId])->fetchColumn();
+    rejectGroup(fn()=>reverseReceipt($db,$u,['clinic'=>$clinic,'advance'=>$converted,'reason'=>'QA'],'receipt-void'));
+    moveClinicAdvance($db,$u,'advance-refund',['clinic'=>$clinic,'advance'=>$converted,'amount'=>'20','reference'=>'return','reason'=>'QA']);
+    checkGroup((int)$report()['closing']===(int)$priorClosing+2000,'actual refund from released credit');
+    echo "Cancellation OK. Stale previews rejected, five works released, mixed credits, repeated issue, history, correction and actual refund.\n";
     echo "Group OK. 5 orders, 10 charges, two doctors, prepayments, both acts, permissions, correction, advance, no second debt.\n";
 } finally {
     $db->rollBack();
