@@ -490,6 +490,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $spent=productionLotHistory($db,$scope,$finance,'item_id');
+        if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
         foreach ($rows[0]['items'] as &$item) $item['used_lots']=$spent[$item['id']]??[];
         unset($item);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);

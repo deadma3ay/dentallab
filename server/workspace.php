@@ -167,6 +167,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
+            if ($user['role']==='owner'&&$order['handover_mode']) attachQualityReviews($db,$scope,$order['items']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
             if (!$clinic) $order['delivery_positions']=in_array($order['status'],['delivered','closed','canceled'],true)
@@ -547,7 +548,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
-        'production-quality','production-material-change','production-reserve-review'],true))
+        'production-quality','production-rework','production-material-change','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',

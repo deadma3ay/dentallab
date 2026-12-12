@@ -13,7 +13,7 @@ export function UsedLots({lots=[]}) {
   if (!lots.length) return null
   return <ul className="my-1 space-y-1 text-sm text-muted-foreground" aria-label="Фактические партии">
     {lots.map(lot=><li key={lot.task_id+'-'+lot.id} className="break-words">
-      {lot.operation} · {lot.material} · {title(lot)} · {qty(lot.quantity)} {lot.unit}
+      {lot.rework&&'Доработка · '}{lot.operation} · {lot.material} · {title(lot)} · {qty(lot.quantity)} {lot.unit}
       {'cost' in lot&&(' · '+(lot.cost==null?'Стоимость неизвестна':rub(lot.cost)))}
     </li>)}
   </ul>

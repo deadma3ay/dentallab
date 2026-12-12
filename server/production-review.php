@@ -1,0 +1,140 @@
+<?php
+declare(strict_types=1);
+
+function qualitySources(PDO $db,array $scope): array {
+    $sources=[];
+    $rows=query($db,"SELECT i.id,i.input_kind,o.digital_source_ref,
+        CASE WHEN i.input_kind<>'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
+            FROM dental_item_cad_versions(i.lab_id,i.order_id,i.id) v) END AS versions,
+        CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
+            FROM sample_items b WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) END AS samples
+        FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+        WHERE i.lab_id=? AND i.order_id=?",$scope);
+    foreach ($rows as $row) {
+        $versions=json_decode($row['versions']??'[]',true,8,JSON_THROW_ON_ERROR);
+        $sources[$row['id']]=['versions'=>$versions,'reference'=>!$versions&&$row['input_kind']!=='physical'?$row['digital_source_ref']:null,
+            'samples'=>json_decode($row['samples']??'[]',true,8,JSON_THROW_ON_ERROR)];
+    }
+    return $sources;
+}
+
+function qualityVersion(string $task,array $source): string {
+    return hash('sha256',json_encode([$task,$source],JSON_THROW_ON_ERROR));
+}
+
+function attachQualityReviews(PDO $db,array $scope,array &$items): void {
+    $sources=qualitySources($db,$scope);
+    $steps=[];
+    $history=[];
+    $rows=query($db,"SELECT t.item_id,t.id,t.name,t.position,t.finished_at,t.rework_of,t.assignee,
+        t.planned_minutes,t.material_id,COALESCE(t.base_material_quantity,t.required_quantity) AS norm,
+        m.name AS material,m.unit,t.source_snapshot,
+        EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
+            AND d.item_id=t.item_id AND d.released_at IS NULL)
+        OR EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id) AS locked
+        FROM production_tasks t LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        WHERE t.lab_id=? AND t.order_id=? ORDER BY t.item_id,t.position",$scope);
+    foreach ($rows as $row) {
+        if ($row['source_snapshot']!==null) $row['source_snapshot']=json_decode($row['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
+        $steps[$row['item_id']][]=$row;
+    }
+    $events=query($db,'SELECT e.id,e.item_id,e.created_at,e.author_id,u.name AS author,e.reason,e.checked_task,e.repeat_task,e.source_snapshot,
+        t.name AS stage,e.prior_check,p.name AS prior_checker
+        FROM production_quality_events e JOIN users u ON u.lab_id=e.lab_id AND u.id=e.author_id
+        LEFT JOIN users p ON p.lab_id=e.lab_id AND p.id=e.prior_checker
+        LEFT JOIN production_tasks t ON t.lab_id=e.lab_id AND t.order_id=e.order_id AND t.id=e.repeat_task
+        WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope);
+    foreach ($events as $event) {
+        $event['source_snapshot']=json_decode($event['source_snapshot']??'null',true,16,JSON_THROW_ON_ERROR);
+        $history[$event['item_id']][]=$event;
+    }
+    foreach ($items as &$item) {
+        $all=$steps[$item['id']]??[];
+        $item['quality_history']=$history[$item['id']]??[];
+        if (!$all) continue;
+        $last=end($all);
+        $item['review_task']=$last['id'];
+        $item['review_source']=$sources[$item['id']];
+        $item['review_version']=qualityVersion($last['id'],$item['review_source']);
+        $item['review_repeat']=$last['rework_of']!==null;
+        if ($last['locked']||$item['canceled_at']||!$last['finished_at']) continue;
+        $item['review_steps']=[];
+        foreach ($all as $step) {
+            if ($step['rework_of']!==null||!$step['finished_at']) continue;
+            unset($step['source_snapshot'],$step['locked'],$step['item_id']);
+            $item['review_steps'][]=$step;
+        }
+    }
+    unset($item);
+}
+
+function recordQualityChecks(PDO $db,array $user,array $order,array $data,array $checked): void {
+    if (!$order['handover_mode']) return;
+    $scope=[$user['lab_id'],$order['id']];
+    $tasks=query($db,'SELECT DISTINCT ON(item_id) item_id,id,rework_of FROM production_tasks
+        WHERE lab_id=? AND order_id=? AND item_id=ANY(?::bigint[]) ORDER BY item_id,position DESC',
+        [...$scope,'{'.implode(',',$checked).'}'])->fetchAll();
+    $sources=qualitySources($db,$scope);
+    foreach ($tasks as $task) {
+        $expected=$data['review_tasks'][$task['item_id']]??null;
+        if ($task['rework_of']!==null||$expected!==null) requireValue($expected===$task['id'],
+            'Изделие вернулось с доработки. Обновите наряд и проверьте его повторно.',409);
+        $source=$sources[$task['item_id']];
+        if (isset($data['review_versions'])) requireValue(($data['review_versions'][$task['item_id']]??null)===qualityVersion($task['id'],$source),
+            'Исходники для контроля изменились. Обновите наряд и проверьте актуальные версии.',409);
+        query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,author_id,source_snapshot)
+            VALUES (?,?,?,?,?,?)',[...$scope,$task['item_id'],$task['id'],$user['id'],json_encode($source,JSON_THROW_ON_ERROR)]);
+    }
+}
+
+function returnForRework(PDO $db,array $user,array $order,array $data): array {
+    requireActiveProduction($order);
+    requireValue($order['handover_mode']&&$order['planned_production']&&in_array($order['status'],['production','quality','ready'],true),
+        'Вернуть на доработку можно изделие в цехе до передачи.',409);
+    $scope=[$user['lab_id'],$order['id']];
+    $reason=text($data,'reason','Причина доработки',500,true);
+    $item=$data['item_id']??null;
+    requireValue((is_string($item)||is_int($item))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$item)===1,'Выберите изделие.');
+    $step=query($db,"SELECT t.*,i.quality_checked_at,i.quality_checked_by,
+        (SELECT id FROM production_tasks last WHERE last.lab_id=t.lab_id AND last.order_id=t.order_id
+            AND last.item_id=t.item_id ORDER BY last.position DESC LIMIT 1) AS latest,
+        (SELECT max(position) FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id) AS last_position,
+        u.id AS active_technician,u.name AS active_assignee
+        FROM production_tasks t JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        LEFT JOIN users u ON u.lab_id=t.lab_id AND u.id=t.technician_id AND u.role='technician' AND u.disabled_at IS NULL
+        WHERE t.lab_id=? AND t.order_id=? AND i.id::text=? AND t.id=? AND t.rework_of IS NULL AND i.canceled_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id AND x.finished_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
+            AND d.item_id=t.item_id AND d.released_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id)",
+        [...$scope,(string)$item,id($data['step_id']??null)])->fetch();
+    requireValue((bool)$step,'Проверьте этап и изделие. Завершите операции и убедитесь, что изделие ещё в цехе.',409);
+    requireValue(($data['review_task']??null)===$step['latest']&&($data['checked_at']??null)===$step['quality_checked_at'],
+        'Состояние контроля изменилось. Обновите наряд.',409);
+    $source=qualitySources($db,$scope)[$item];
+    if (isset($data['review_version'])) requireValue($data['review_version']===qualityVersion($step['latest'],$source),
+        'Исходники для контроля изменились. Обновите наряд.',409);
+    $material=$step['material_id'];
+    $required=$material?milliQuantity($data['quantity']??null,true):0;
+    $minutes=countValue($data['minutes']??null,1440);
+    $new=query($db,"INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
+        material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,
+        material_cost_unit,rework_of,rework_reason)
+        VALUES (?,?,?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?,?) RETURNING id",
+        [...$scope,$item,(int)$step['last_position']+1,$step['name'],$step['active_assignee']??'',$step['active_technician'],
+            $minutes,$required?$material:null,$required,$step['labor_cost_hour'],$step['equipment_cost_hour'],
+            $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason])->fetchColumn();
+    query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,repeat_task,reason,
+        prior_check,prior_checker,author_id,source_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [...$scope,$item,$step['latest'],$new,$reason,$step['quality_checked_at'],$step['quality_checked_by'],$user['id'],
+            json_encode($source,JSON_THROW_ON_ERROR)]);
+    query($db,'UPDATE order_items SET quality_checked_at=NULL,quality_checked_by=NULL WHERE lab_id=? AND order_id=? AND id=?',
+        [...$scope,$item]);
+    query($db,'UPDATE orders SET quality_checked_at=NULL,quality_checked_by=NULL WHERE lab_id=? AND id=?',$scope);
+    if ($order['status']!=='production') productionStatus($db,$user,$order,'production');
+    if ($required) allocateProductionMaterial($db,$user,$material,false);
+    if ($step['active_technician'])
+        notify($db,$scope[0],'task','task:'.$new,'production',$order['id'],'account',$step['active_technician']);
+    syncPositionDeliveryDraft($db,$order);
+    return ['id'=>$new];
+}

@@ -16,6 +16,7 @@ import { JournalDraft } from './journal-draft'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 import { UsedLots } from './production-lots'
+import { ReviewDetails, reviewProof } from './quality-review'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
@@ -206,6 +207,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
+        {owner&&<ReviewDetails item={item} order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
       </div>)}</div>
       <OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       {owner&&order.active&&!order.paused&&order.source==='digital'&&order.missing_source&&
@@ -306,8 +308,8 @@ function NextAction({row,csrf,refresh}) {
     const input=fields(event.currentTarget)
     const [name,body]={
       source:['production-source',{order_id:id,reference:input.reference}],
-      quality:['production-quality',{order_id:id,checked}],
-      'check-item':['production-quality',{order_id:id,checked,item_id:checkId}],
+      quality:['production-quality',{order_id:id,checked,...reviewProof(row.items)}],
+      'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(row.items)}],
       handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on}],
       payment:['journal-payment',{id,reference:input.reference,amount:input.amount,received_on:input.received_on}],
     }[row.command]

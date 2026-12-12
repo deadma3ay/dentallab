@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
+require_once __DIR__.'/production-review.php';
 
 function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
     requireValue(is_array($steps)&&array_is_list($steps)&&count($steps)<=12,'Добавьте до 12 операций.');
@@ -172,6 +173,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;
+    $limit=$order?'':'LIMIT 250';
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.implant_system,i.material AS item_material,o.case_code,
         o.production_paused_at IS NOT NULL AS order_paused,p.paused_at AS task_paused_at,p.history AS pauses,
@@ -196,7 +198,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         LEFT JOIN LATERAL (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,
             'status',r.status,'decision_note',r.decision_note) AS request FROM production_reserve_requests r
             WHERE r.lab_id=t.lab_id AND r.task_id=t.id ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) reserve ON true
-        WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position LIMIT 250",
+        WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position $limit",
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);
@@ -305,10 +307,12 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
         [...$scope,...$itemScope])->fetchColumn(),'Примите и проверьте все требуемые образцы.',409);
     $checked=query($db,"UPDATE order_items i SET quality_checked_at=now(),quality_checked_by=?
         WHERE i.lab_id=? AND i.order_id=? $itemFilter AND i.quality_checked_at IS NULL
+        AND i.canceled_at IS NULL
         AND EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
-            AND t.item_id=i.id AND t.finished_at IS NULL) RETURNING i.id",[$user['id'],...$scope,...$itemScope])->fetchColumn();
-    requireValue($checked!==false,'Позиция уже проверена или её операции ещё не завершены.',409);
+            AND t.item_id=i.id AND t.finished_at IS NULL) RETURNING i.id",[$user['id'],...$scope,...$itemScope])->fetchAll(PDO::FETCH_COLUMN);
+    requireValue($checked!==[],'Позиция уже проверена или её операции ещё не завершены.',409);
+    recordQualityChecks($db,$user,$order,$data,$checked);
     $remaining=query($db,'SELECT 1 FROM order_items WHERE lab_id=? AND order_id=? AND quality_checked_at IS NULL LIMIT 1',
         $scope)->fetchColumn();
     if (!$remaining) {
@@ -327,6 +331,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $order=visibleOrder($db,$user,$data['order_id']??null);
     $id=$order['id'];
     $scope=[$lab,$id];
+    if ($action==='production-rework') return returnForRework($db,$user,$order,$data);
     if (in_array($action,['production-plan','production-plan-position'],true)) {
         requireValue($order['status']==='accepted'||($order['planned_production']&&$order['status']==='production'),
             'План можно дополнить для принятого заказа или заказа в производстве.',409);

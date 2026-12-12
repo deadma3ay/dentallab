@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { useConsumption, UsedLots } from './production-lots'
+import { ReviewDetails, reviewProof } from './quality-review'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -166,6 +167,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
           <TableBody>{visible.map(task=><TableRow key={task.id}>
             <TableCell>{task.name}<small className="block text-muted-foreground">
               {[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
+              {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
               {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
@@ -406,6 +408,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           </li>)}</ul>
         </details>}
         <TaskDigitalSource task={task} />
+        {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
           run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
@@ -429,13 +432,14 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         </p>}
       </li>)}</ul>
     </details>}
-    {order.planned_production&&active&&order.items.some(item=>item.production_state==='finished'||item.quality_checked_at)&&<section className="rounded-lg border p-4">
+    {order.planned_production&&(active||order.handover_mode&&order.status==='ready')&&order.items.some(item=>item.production_state==='finished'||item.quality_checked_at||item.quality_history?.length)&&<section className="rounded-lg border p-4">
       <h2 className="mb-2 font-semibold">Контроль качества</h2>
       <ul className="divide-y">
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
-          <span>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
+          <div>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
+            <ReviewDetails item={item} order={order} csrf={csrf} refresh={refresh} /></div>
           {item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending||Boolean(order.production_paused_at)}
-            onClick={()=>send('production-quality',{checked:true,item_id:String(item.id)})}>Подтвердить качество</Button>:
+            onClick={()=>send('production-quality',{checked:true,item_id:String(item.id),...reviewProof([item])})}>Подтвердить качество</Button>:
             <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':item.production_state==='unplanned'?'Нужен план':'Операции не завершены'}</span>}
         </li>)}
       </ul>

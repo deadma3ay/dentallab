@@ -35,7 +35,7 @@ function taskLotDetails(PDO $db,array $user,array &$tasks,?string $order): void 
 
 function productionLotHistory(PDO $db,array $scope,bool $costs,string $group): array {
     $cost=$costs?',a.cost':'';
-    $rows=query($db,"SELECT t.item_id::text AS item_id,t.id AS task_id,t.name AS operation,
+    $rows=query($db,"SELECT t.item_id::text AS item_id,t.id AS task_id,t.name AS operation,t.rework_of IS NOT NULL AS rework,
             l.id::text AS id,l.label,l.opening_balance,l.expires_on,m.name AS material,m.unit,a.quantity $cost
         FROM stock_movements s JOIN production_tasks t
             ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.production_task_id

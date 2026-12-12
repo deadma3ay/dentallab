@@ -851,6 +851,32 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_unit text NOT NULL DEFAU
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_quantity bigint NOT NULL DEFAULT 0 CHECK (billing_quantity>=0);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS billing_amount bigint CHECK (billing_amount BETWEEN 0 AND 10000000000);
 CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab_id,order_id,id);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS rework_of uuid;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS rework_reason text NOT NULL DEFAULT '';
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='production_tasks'::regclass AND conname='rework_original_task') THEN
+        ALTER TABLE production_tasks ADD CONSTRAINT rework_original_task FOREIGN KEY(lab_id,order_id,rework_of)
+            REFERENCES production_tasks(lab_id,order_id,id);
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS production_quality_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL REFERENCES order_items(id),
+    checked_task uuid NOT NULL,
+    repeat_task uuid,
+    reason text NOT NULL DEFAULT '',
+    prior_check timestamptz,
+    prior_checker uuid REFERENCES users(id),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY(lab_id,order_id,checked_task) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,order_id,repeat_task) REFERENCES production_tasks(lab_id,order_id,id),
+    CHECK ((repeat_task IS NULL AND reason='') OR (repeat_task IS NOT NULL AND reason<>''))
+);
+CREATE INDEX IF NOT EXISTS quality_events_scope ON production_quality_events(lab_id,order_id,item_id,id);
+ALTER TABLE production_quality_events ADD COLUMN IF NOT EXISTS source_snapshot jsonb;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS production_task_id uuid;
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='stock_movements'::regclass AND conname='stock_production_task') THEN
