@@ -97,10 +97,16 @@ def main():
     assert ready["status"] == "ready" and all(row["quality_checked_at"] for row in ready["items"])
 
     version_two = mesh_upload(clinic_user, order, "qa.stl", TRIANGLE.replace(b"vertex 1", b"vertex 2"))
-    assert version_two != original and version_two["version"] == 2
+    assert version_two["version"] == 2
     lab.request("logistics-new", delivery_payload(second_item), expect=409)
     lab.request("document-preview", id=order, expect=409)
-    decision = dict(id=version_two["id"], decision="approved", existing_work_confirmed=True,
+    lab.request("cad-decision", dict(id=version_two["id"], decision="rejected", note="QA отклонённая версия"))
+    retained = snapshot()
+    assert retained["status"] == "ready" and retained["items"][1]["quality_checked_at"] == ready["items"][1]["quality_checked_at"]
+    lab.request("document-preview", id=order)
+    version_three = mesh_upload(clinic_user, order, "qa.stl", TRIANGLE.replace(b"vertex 1", b"vertex 3"))
+    assert version_three["version"] == 3
+    decision = dict(id=version_three["id"], decision="approved", existing_work_confirmed=True,
                     note="QA проверка второй конструкции")
     lab.request("cad-decision", dict(decision, item_ids=[first_item["id"]]), expect=409)
     lab.request("cad-decision", dict(decision, item_ids=[second_item["id"]]))
@@ -123,7 +129,7 @@ def main():
     assert lab.request("issue", payload) == invoice
     assert set(invoice["documents"]) == {"invoice", "act", "detail"}
     assert int(lab.request("document", id=invoice["id"])["total"]) == 24000
-    print("OK: partial delivery, purchase allocation, reserve overrun, CAD recheck, and no duplicate stock or charges")
+    print("OK: partial delivery, purchase allocation, reserve overrun, CAD rejection and recheck, no duplicate stock or charges")
 
 
 if __name__ == "__main__":

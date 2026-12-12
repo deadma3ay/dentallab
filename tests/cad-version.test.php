@@ -67,7 +67,21 @@ try {
     checkCad(digitalSourceReady($db,$order),'The new approval should reopen the task');
     checkCad(cadVersion($db,$technician,$two)['version']===2,'Assigned technician should see only the current version');
     checkCad(count(readCadFiles($db,$technician,['order'=>$id])['files'])===1,'Technician must not see the older version');
-    echo "OK: scoped CAD versions, approval invalidation, technician access, and work-review confirmation\n";
+    $three=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,author_id)
+        VALUES (?,?,3,101,?,?) RETURNING id',[$lab,$series,hash('sha256','synthetic-version-three'),$owner['id']])->fetchColumn();
+    query($db,'UPDATE cad_series SET current_version=3 WHERE lab_id=? AND id=?',[$lab,$series]);
+    checkCad(!digitalSourceReady($db,$order),'An undecided revision should keep the gate closed');
+    decideCadVersion($db,$owner,['id'=>$three,'decision'=>'rejected','note'=>'QA возврат к согласованной версии']);
+    checkCad(digitalSourceReady($db,$order),'Rejecting a revision should restore the reviewed source');
+    checkCad(cadVersion($db,$technician,$two)['version']===2,'Technician should retain the reviewed source');
+    expectCadError(404,fn()=>cadVersion($db,$technician,$three));
+    $secondSeries=query($db,"INSERT INTO cad_series(lab_id,order_id,title,format,current_version)
+        VALUES (?,?,'new mesh','stl',1) RETURNING id",[$lab,$id])->fetchColumn();
+    $firstRejected=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,author_id)
+        VALUES (?,?,1,100,?,?) RETURNING id',[$lab,$secondSeries,hash('sha256','new-series-rejected'),$owner['id']])->fetchColumn();
+    decideCadVersion($db,$owner,['id'=>$firstRejected,'decision'=>'rejected','note'=>'QA первая версия отклонена']);
+    checkCad(!digitalSourceReady($db,$order),'A rejected first version does not supply an approved source');
+    echo "OK: scoped CAD versions, rejection fallback, technician access, and work-review confirmation\n";
 } finally {
     $db->rollBack();
 }

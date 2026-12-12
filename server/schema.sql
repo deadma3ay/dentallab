@@ -1140,22 +1140,32 @@ CREATE TABLE IF NOT EXISTS cad_item_sources (
     FOREIGN KEY (lab_id,order_id,series_id) REFERENCES cad_series(lab_id,order_id,id),
     FOREIGN KEY (lab_id,series_id,version_id) REFERENCES cad_versions(lab_id,series_id,id)
 );
+CREATE OR REPLACE FUNCTION dental_cad_series_sources(scope_lab uuid,target_order uuid)
+RETURNS TABLE(series_id uuid,version_id uuid) LANGUAGE sql STABLE AS $$
+    SELECT s.id,approved.id FROM cad_series s
+    LEFT JOIN cad_versions latest
+        ON latest.lab_id=s.lab_id AND latest.series_id=s.id AND latest.version=s.current_version
+    LEFT JOIN LATERAL (
+        SELECT v.id FROM cad_versions v
+        WHERE v.lab_id=s.lab_id AND v.series_id=s.id AND v.version<=s.current_version AND v.decision='approved'
+        ORDER BY v.version DESC LIMIT 1
+    ) approved ON latest.decision IN ('approved','rejected')
+    WHERE s.lab_id=scope_lab AND s.order_id=target_order
+$$;
 CREATE OR REPLACE FUNCTION dental_source_ready(scope_lab uuid,target_order uuid,manual_reference text)
 RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT CASE WHEN EXISTS(SELECT 1 FROM cad_series s WHERE s.lab_id=scope_lab AND s.order_id=target_order)
-        THEN NOT EXISTS(
-            SELECT 1 FROM cad_series s LEFT JOIN cad_versions v
-                ON v.lab_id=s.lab_id AND v.series_id=s.id AND v.version=s.current_version
-            WHERE s.lab_id=scope_lab AND s.order_id=target_order AND v.decision IS DISTINCT FROM 'approved'
-        ) ELSE manual_reference<>'' END
+    SELECT COALESCE(bool_and(source.version_id IS NOT NULL),manual_reference<>'')
+    FROM dental_cad_series_sources(scope_lab,target_order) source
 $$;
 CREATE OR REPLACE FUNCTION dental_item_cad_versions(scope_lab uuid,target_order uuid,target_item bigint)
 RETURNS TABLE(id uuid,title text,format text,version integer) LANGUAGE sql STABLE AS $$
-    SELECT v.id,s.title,s.format,v.version FROM cad_series s LEFT JOIN cad_item_sources a
+    SELECT v.id,s.title,s.format,v.version FROM dental_cad_series_sources(scope_lab,target_order) source
+    JOIN cad_series s ON s.id=source.series_id AND s.lab_id=scope_lab AND s.order_id=target_order
+    LEFT JOIN cad_item_sources a
         ON a.lab_id=s.lab_id AND a.order_id=s.order_id AND a.series_id=s.id AND a.item_id=target_item
     JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id AND v.decision='approved'
-        AND CASE WHEN a.item_id IS NULL THEN v.version=s.current_version ELSE v.id=a.version_id END
-    WHERE s.lab_id=scope_lab AND s.order_id=target_order ORDER BY s.title,s.id
+        AND v.id=CASE WHEN a.item_id IS NULL THEN source.version_id ELSE a.version_id END
+    ORDER BY s.title,s.id
 $$;
 CREATE OR REPLACE FUNCTION dental_item_source_ready(scope_lab uuid,target_order uuid,target_item bigint,manual_reference text)
 RETURNS boolean LANGUAGE sql STABLE AS $$

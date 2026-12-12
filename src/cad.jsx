@@ -49,7 +49,9 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
           <Button type="submit" disabled={uploading}><Upload />{uploading?'Проверяем файл…':'Загрузить исходник'}</Button>
         </form>:data.editable&&<p className="text-sm text-muted-foreground">Загрузка откроется после обновления антивирусных баз.</p>}
         {!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
-        {groups.map(rows=><Card className="gap-3 shadow-none" key={rows[0].id}>
+        {groups.map(rows=>{
+          const previous=rows[0].decision==='rejected'?rows.find(row=>row.decision==='approved'):null
+          return <Card className="gap-3 shadow-none" key={rows[0].id}>
           <CardHeader><CardTitle>{rows[0].title}.{rows[0].format}</CardTitle></CardHeader>
           <CardContent className="space-y-3">{rows.map(row=>{
             const latest=row.version===row.current_version
@@ -58,6 +60,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <strong className="text-sm">Версия {row.version}</strong>
                   <Badge variant={latest?'default':'outline'}>{staff?'Версия задания':latest?stateLabels[row.decision]:'История · '+stateLabels[row.decision]}</Badge>
+                  {!staff&&previous?.version_id===row.version_id&&<Badge variant="outline">Последняя согласованная</Badge>}
                 </div>
                 <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
                   <Download />Скачать</a></Button>
@@ -71,7 +74,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
                 positions={data.review_positions} csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
             </article>
           })}</CardContent>
-        </Card>)}
+        </Card>})}
       </>
     }}</Result>
   </section>
