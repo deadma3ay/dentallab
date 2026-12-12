@@ -249,6 +249,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
+        if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
         $snapshot = documentSnapshot($db,$order);
         $total=documentTotalForOrder($db,$order);
         return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
@@ -744,6 +745,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
     requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
+    if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
     $kinds = [$kind];
     if ($kind==='invoice') {
         foreach (['act','detail'] as $related) {

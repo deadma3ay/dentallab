@@ -36,6 +36,9 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         JOIN billing_preparations p ON p.lab_id=o.lab_id AND p.order_id=o.id
         WHERE o.lab_id=? AND o.clinic_id=? AND p.mode='monthly' AND p.ready_on>=?::date
         AND p.ready_on<?::date+interval '1 month' AND o.status IN ('ready','transferred','delivered','closed')
+        AND (o.status<>'ready' OR o.source<>'digital' OR NOT EXISTS(
+            SELECT 1 FROM cad_series s WHERE s.lab_id=o.lab_id AND s.order_id=o.id
+        ) OR dental_source_ready(o.lab_id,o.id,o.digital_source_ref))
         AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
         AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,$first,$first,...$ids])->fetchAll();

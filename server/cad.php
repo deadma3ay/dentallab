@@ -16,8 +16,10 @@ function cadOrder(PDO $db,array $user,mixed $id): array {
     return $order;
 }
 
-function cadMayChange(array $order): bool {
-    return in_array($order['status'],['new','waiting','accepted','modeling','production','quality'],true);
+function cadMayChange(PDO $db,array $order): bool {
+    if (in_array($order['status'],['new','waiting','accepted','modeling','production','quality'],true)) return true;
+    return $order['status']==='ready'&&$order['source']==='digital'&&$order['planned_production']
+        &&availableDeliveryPositions(orderPositionDelivery($db,$order))!==[];
 }
 
 function hasCadFiles(PDO $db,array $order): bool {
@@ -151,8 +153,8 @@ function readCadFiles(PDO $db,array $user,array $params): array {
         FROM cad_series s JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id
         JOIN users author ON author.id=v.author_id LEFT JOIN users reviewer ON reviewer.id=v.decided_by
         WHERE s.lab_id=? AND s.order_id=? $where ORDER BY s.title,v.version DESC",$scope)->fetchAll();
-    $canReview=$user['role']==='owner'&&cadMayChange($order);
-    $editable=(canManageClinic($user)||$user['role']==='clinic')&&cadMayChange($order);
+    $editable=(canManageClinic($user)||$user['role']==='clinic')&&cadMayChange($db,$order);
+    $canReview=$user['role']==='owner'&&$editable;
     $started=$canReview&&cadWorkStarted($db,$order);
     $positions=!$staff&&$order['planned_production']?cadReviewPositions($db,$order):null;
     $names=array_column($positions??[],'name','id');
@@ -173,7 +175,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     requireValue(canManageClinic($user)||$user['role']==='clinic','Загрузка недоступна для этой роли.',403);
     $lab=$user['lab_id'];
     $order=cadOrder($db,$user,$params['order']??null);
-    requireValue(cadMayChange($order),'Файлы фиксируются после готовности заказа.',409);
+    requireValue(cadMayChange($db,$order),'В заказе нет позиций, доступных для изменения исходника.',409);
     $file=$files['mesh']??null;
     requireValue(is_array($file)&&($file['error']??null)===UPLOAD_ERR_OK&&is_string($file['tmp_name']??null)
         &&is_uploaded_file($file['tmp_name']),'Выберите один файл до 20 МБ.',422);
@@ -201,7 +203,8 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     try {
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
         requireSubscriptionWrite($db,$user,'cad-upload',[]);
-        requireValue(cadMayChange(cadOrder($db,$user,$order['id'])),'Файлы фиксируются после готовности заказа.',409);
+        requireValue(cadMayChange($db,cadOrder($db,$user,$order['id'])),
+            'В заказе нет позиций, доступных для изменения исходника.',409);
         $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
         if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) {
             $db->commit();
@@ -271,8 +274,8 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
     owner($user);
     $row=cadVersion($db,$user,$data['id']??null);
     $order=cadOrder($db,$user,$row['order_id']);
-    requireValue(cadMayChange($order)&&$row['current_version']===$row['version']
-        &&$row['decision']==='pending','Для решения доступна текущая версия до готовности заказа.',409);
+    requireValue(cadMayChange($db,$order)&&$row['current_version']===$row['version']
+        &&$row['decision']==='pending','Согласование доступно для текущей версии и позиций без назначенной доставки.',409);
     $decision=text($data,'decision','Решение',16,true);
     requireValue(in_array($decision,['approved','rejected'],true),'Выберите решение.');
     $started=$decision==='approved'&&cadWorkStarted($db,$order);
@@ -283,7 +286,14 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
         $targets=cadAffectedItems(cadReviewPositions($db,$order),$data['item_ids']??null,$started);
     query($db,'UPDATE cad_versions SET decision=?,decision_note=?,decided_by=?,decided_at=now(),applied_items=?::jsonb WHERE lab_id=? AND id=?',
         [$decision,$note,$user['id'],$targets===null?null:json_encode($targets,JSON_THROW_ON_ERROR),$user['lab_id'],$row['id']]);
-    if ($targets!==null) applyCadToPositions($db,$order,$row,$targets);
+    if ($targets!==null) {
+        applyCadToPositions($db,$order,$row,$targets);
+        if ($order['status']==='ready'&&$targets!==[]) {
+            query($db,'UPDATE orders SET quality_checked_at=NULL,quality_checked_by=NULL WHERE lab_id=? AND id=?',
+                [$order['lab_id'],$order['id']]);
+            productionStatus($db,$user,$order,'quality');
+        }
+    }
     notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
     return ['id'=>$row['id']];
 }
