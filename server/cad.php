@@ -88,12 +88,13 @@ function readCadFiles(PDO $db,array $user,array $params): array {
         JOIN users author ON author.id=v.author_id LEFT JOIN users reviewer ON reviewer.id=v.decided_by
         WHERE s.lab_id=? AND s.order_id=? $where ORDER BY s.title,v.version DESC",[$user['lab_id'],$order['id']])->fetchAll();
     $canReview=$user['role']==='owner'&&cadMayChange($order);
-    return ['files'=>$rows,'can_upload'=>!$staff&&cadMayChange($order)&&cadScannerConfig()!==null,
-        'can_review'=>$canReview,'editable'=>!$staff&&cadMayChange($order),'work_started'=>$canReview&&cadWorkStarted($db,$order)];
+    $editable=(canManageClinic($user)||$user['role']==='clinic')&&cadMayChange($order);
+    return ['files'=>$rows,'can_upload'=>$editable&&cadScannerConfig()!==null,
+        'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$canReview&&cadWorkStarted($db,$order)];
 }
 
 function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
-    requireValue(in_array($user['role'],['owner','clinic'],true),'Загрузка недоступна для этой роли.',403);
+    requireValue(canManageClinic($user)||$user['role']==='clinic','Загрузка недоступна для этой роли.',403);
     $lab=$user['lab_id'];
     $order=cadOrder($db,$user,$params['order']??null);
     requireValue(cadMayChange($order),'Файлы фиксируются после готовности заказа.',409);

@@ -110,12 +110,13 @@ function releaseOrderStock(PDO $db, array $user, string $order): void {
 }
 
 function stockRead(PDO $db, array $user, string $action, array $params): array {
-    supplyAccess($user,'storekeeper','purchaser');
-    $lab = $user['lab_id'];
     if ($action==='stock-units') {
+        supplyAccess($user,'storekeeper','administrator');
         return array_map(static fn(string $unit, string $label): array => [$unit,$label],
             array_keys(STOCK_UNITS),array_values(STOCK_UNITS));
     }
+    supplyAccess($user,'storekeeper','purchaser');
+    $lab = $user['lab_id'];
     if ($action==='stock') {
         return query($db,'SELECT m.*,'.STOCK_EXPIRED_QUANTITY.' AS expired_quantity FROM materials m WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
     }

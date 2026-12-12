@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function reviseDocument(PDO $db,array $user,array $data): array {
-    owner($user);
+    manageClinic($user);
     $lab=$user['lab_id'];
     $id=id($data['id']??null);
     $document=query($db,'SELECT d.*,o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
@@ -12,6 +12,10 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         'У документа есть более новая редакция. Откройте её и повторите изменение.',409);
     $snapshot=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
     foreach (['seller'=>'lab','client'=>'clinic'] as $side=>$kind) {
+        if ($side==='seller'&&$user['role']==='administrator') {
+            requireValue(!array_key_exists('seller',$data),'Реквизиты лаборатории может изменить владелец.',403);
+            continue;
+        }
         $submitted = $data[$side]??[];
         requireValue(is_array($submitted),'Проверьте реквизиты.');
         $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);

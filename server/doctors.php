@@ -3,13 +3,13 @@ declare(strict_types=1);
 
 function clinicDoctors(PDO $db,array $user,array $params): array {
     $scope=clinicScope($db,$user,$params['clinic']??null);
-    $all=$user['role']==='owner'&&($params['all']??'')==='1';
+    $all=canManageClinic($user)&&($params['all']??'')==='1';
     return query($db,'SELECT id,name,specialty,active FROM clinic_doctors WHERE lab_id=? AND clinic_id=?'
         .($all?'':' AND active').' ORDER BY active DESC,name,specialty,id',$scope)->fetchAll();
 }
 
 function writeClinicDoctor(PDO $db,array $user,string $action,array $data): array {
-    owner($user);
+    manageClinic($user);
     $scope=clinicScope($db,$user,$data['clinic']??null);
     if ($action==='clinic-doctor-active') {
         requireValue(is_bool($data['active']??null),'Укажите состояние врача.');

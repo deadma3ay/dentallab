@@ -14,6 +14,11 @@ const STAGES = [
     'closed'=>[],
     'canceled'=>[],
 ];
+const ADMIN_ORDER_STAGES = [
+    'new'=>['waiting','accepted','canceled'],
+    'waiting'=>['accepted','canceled'],
+    'delivered'=>['closed'],
+];
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -57,16 +62,17 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
     if ($action === 'clinics') {
-        owner($user);
+        manageClinic($user);
         return query($db,'SELECT * FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
     }
     if (in_array($action,['clinic-info','clinic-overview'],true)) {
-        owner($user);
+        manageClinic($user);
         $scope=clinicScope($db,$user,$params['clinic']??null);
         if ($action==='clinic-info') return query($db,'SELECT id,name FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
         $party=query($db,'SELECT * FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
-        return ['party'=>$party,'orders'=>orderCounts($db,$scope,' AND o.clinic_id=?'),
-            'totals'=>invoiceTotals($db,documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope)];
+        $overview=['party'=>$party,'orders'=>orderCounts($db,$scope,' AND o.clinic_id=?')];
+        if ($user['role']==='owner') $overview['totals']=invoiceTotals($db,documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope);
+        return $overview;
     }
     if ($action === 'settings') {
         owner($user);
@@ -91,7 +97,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
                 JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
             $order['next']=array_values(array_diff($order['next'],['transferred','delivered']));
-            if (!$clinic) $order['warranty_source_ready']=warrantySourceReady($db,$order);
+            if ($user['role']==='owner') $order['warranty_source_ready']=warrantySourceReady($db,$order);
         }
         if (!$clinic&&$order['status']==='canceled') {
             $order['return_draft']=query($db,"SELECT p.address,p.contact FROM logistics_requests p
@@ -112,7 +118,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
-            if (!$clinic) $order['tasks']=productionTasks($db,$user,$order['id']);
+            if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
             $states=query($db,"SELECT item_id,CASE
                 WHEN bool_and(finished_at IS NOT NULL) THEN 'finished'
                 WHEN bool_or(finished_at IS NULL AND (reserved_quantity<required_quantity
@@ -132,7 +138,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             }
             unset($item);
         }
-        if (!$clinic) {
+        if ($user['role']==='owner') {
             $order['price_history']=query($db,'SELECT p.id,p.previous_price,p.new_price,p.reason,p.created_at,i.name,u.name AS author
                 FROM order_price_events p JOIN order_items i ON i.id=p.item_id JOIN users u ON u.id=p.author_id
                 WHERE p.lab_id=? AND p.order_id=? ORDER BY p.id DESC LIMIT 100',$scope)->fetchAll();
@@ -141,8 +147,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE r.lab_id=? AND r.order_id=? AND r.quantity>0 ORDER BY m.name',$scope)->fetchAll();
             $order['material_costs']=orderStockCost($db,$lab,$order['id']);
             $order['timer'] = activeTimer($db,$lab,$order['id']) ?: null;
-        } else {
-            unset($order['digital_source_ref'],$order['delivery_draft'],$order['quality_checked_by']);
+        } else unset($order['digital_source_ref'],$order['quality_checked_by']);
+        if ($clinic) unset($order['delivery_draft']);
+        if ($user['role']==='administrator') {
+            $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         return $order;
     }
@@ -167,7 +175,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return $doc;
     }
     if ($action==='document-preview') {
-        owner($user);
+        manageClinic($user);
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
@@ -177,7 +185,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
     }
     if ($action==='document-orders') {
-        owner($user);
+        manageClinic($user);
         $scope=[$lab];
         $clinicFilter='';
         if (($params['clinic']??'')!=='') {
@@ -457,9 +465,12 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         notifyOrder($db,$user,$order['id'],'message','message:'.$message);
         return ['ok'=>true];
     }
-    owner($user);
+    if (in_array($action,['status','issue'],true)) manageClinic($user);
+    else owner($user);
     if ($action === 'status') {
         $next = text($data,'status','Статус',20,true);
+        if ($user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
+            'Этот переход доступен ответственному за этап.',403);
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         requireValue(!$order['planned_production'] || !in_array($next,['modeling','production','quality','ready','transferred','delivered'],true),
             'Статус определяется по заданиям, контролю и доставке.',409);

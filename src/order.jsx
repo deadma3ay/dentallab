@@ -18,7 +18,7 @@ import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
 import { ChatComposer, ChatPhotos } from './chat-composer'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, rub, sourceLabels, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
   waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
@@ -34,10 +34,13 @@ const priceLabels={contract:'Индивидуальный прайс',discount:'
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
-  const [tab, setTab] = useState(['chat','work','warranty','files'].includes(params.get('tab')) ? params.get('tab') : 'main')
+  const canViewWarranty=user.role!=='administrator'
+  const availableTabs=['chat','work','files',...(canViewWarranty?['warranty']:[])]
+  const [tab, setTab] = useState(availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main')
   const [showCancel, setShowCancel] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const isOwner = user.role === 'owner'
+  const canManage=managesClinics(user.role)
   const from = params.get('from')
   const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from : '#/orders'
   const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
@@ -48,7 +51,7 @@ export function Order({ id, params, user, csrf }) {
   return <Result state={result}>{order => <>
     <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
       <Status value={order.status} />
-      {order.warranty&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+'?tab=warranty'}>
+      {order.warranty&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
@@ -67,7 +70,7 @@ export function Order({ id, params, user, csrf }) {
         <TabsTrigger value="logistics">Логистика</TabsTrigger>
         <TabsTrigger value="docs">Документы</TabsTrigger>
         <TabsTrigger value="history">История</TabsTrigger>
-        {!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
+        {canViewWarranty&&!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
@@ -139,17 +142,17 @@ export function Order({ id, params, user, csrf }) {
         <ChatComposer send={data=>save('message',data)} pending={update.pending} />
       </TabsContent>
       <TabsContent value="logistics" className="p-5">
-        {isOwner&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
+        {canManage&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
           Оформить возврат забранных материалов</a></Button>}
-        {isOwner&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
+        {canManage&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
           Открыть черновик доставки</a></Button>}
         <Logistics inline user={user} params={new URLSearchParams({order:id})} />
       </TabsContent>
       <TabsContent value="docs" className="p-5">
         {order.warranty?<p className="text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>:
-          <OrderDocuments order={order} isOwner={isOwner} csrf={csrf} />}
+          <OrderDocuments order={order} canIssueDocuments={canManage} csrf={csrf} />}
       </TabsContent>
-      {!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsContent value="warranty">
+      {canViewWarranty&&!order.warranty&&['delivered','closed'].includes(order.status)&&<TabsContent value="warranty">
         <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
       </TabsContent>}
       <TabsContent value="history">
@@ -257,12 +260,12 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
   </Dialog>
 }
 
-function OrderDocuments({ order, isOwner, csrf }) {
+function OrderDocuments({ order, canIssueDocuments, csrf }) {
   const result = useQuery('order-documents',{id:order.id})
   return <>
     <Result state={result}>{docs => docs.length
       ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
       : <Empty icon={FileText} title="Документы ещё не выпущены" message="Выпуск доступен после завершения производства." />}</Result>
-    {isOwner && !order.period_billed && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
+    {canIssueDocuments && !order.period_billed && canIssue.includes(order.status) && <IssueDocuments orderId={order.id} csrf={csrf} />}
   </>
 }

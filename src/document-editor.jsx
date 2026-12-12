@@ -31,17 +31,17 @@ const partyMore=[
   ['signer_name','ФИО подписанта',160],['signer_authority','Основание полномочий',240],
 ]
 
-export function DocumentEditor({ id,params,csrf }) {
+export function DocumentEditor({ id,params,csrf,owner=true }) {
   const data=useQuery('document',{id})
   const units=useQuery('stock-units')
   const from=params.get('from')??''
   const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)?from:'#/documents'
   return <Result state={data}>{current=><Result state={units}>{options=>
-    <Editing current={current} csrf={csrf} units={options} back={back} reload={data.refresh}/>
+    <Editing current={current} csrf={csrf} units={options} back={back} reload={data.refresh} owner={owner} />
   }</Result>}</Result>
 }
 
-function Editing({ current,csrf,units,back,reload }) {
+function Editing({ current,csrf,units,back,reload,owner }) {
   const mutation=useMutation(csrf)
   const form=useRef(null)
   const [dialog,setDialog]=useState(false)
@@ -83,7 +83,7 @@ function Editing({ current,csrf,units,back,reload }) {
   }
   function save() {
     if (!form.current?.reportValidity() || !lines.length) return
-    mutation.send('document-revise',{id:current.id,revision:current.revision,...parties,
+    mutation.send('document-revise',{id:current.id,revision:current.revision,client:parties.client,...(owner&&{seller:parties.seller}),
       ...(!consolidated&&{items:lines.map(({key,...item})=>item),discount,delivery}),
       conditions,issued_on:issued,pay_due_on:due},
       ()=>{window.location.hash=full})
@@ -99,10 +99,10 @@ function Editing({ current,csrf,units,back,reload }) {
     <div className="document-editor-layout">
       <form ref={form} onSubmit={event=>{event.preventDefault();wide?save():presentPreview()}} className="min-w-0 space-y-4">
         <PartyFields title="Контрагент" party={parties.client} change={values=>setParties({...parties,client:{...parties.client,...values}})} />
-        <PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />
+        {owner&&<PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />}
         {!consolidated&&<Card className="shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
-            <CatalogPicker owner={true} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
+            <CatalogPicker owner={owner} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
               onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
           <CardContent className="space-y-4">
             {lines.map((row,index)=>{

@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery } from './api'
 import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
-import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, rub } from './ui'
+import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, managesClinics, rub } from './ui'
 
 const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация']]
 const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
@@ -61,7 +61,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   return <>
     {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты и детализация по заказам'}>
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
-      {!finance&&user.role==='owner'&&<>
+      {!finance&&managesClinics(user.role)&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}
@@ -170,7 +170,7 @@ function DocumentTable({ rows,finance,returnTo,user }) {
           <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>
           <Actions label={'Действия: '+title} items={[
-            ...(user.role==='owner'?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
+            ...(managesClinics(user.role)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
             {text:'Открыть документ',icon:FileText,href},
           ]} />
         </div></TableCell>

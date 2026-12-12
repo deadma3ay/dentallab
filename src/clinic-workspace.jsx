@@ -16,7 +16,8 @@ import { Heading, Result } from './ui'
 const sectionTitles={overview:'Обзор',orders:'Заказы',messages:'Сообщения',documents:'Документы',finance:'Финансы'}
 
 export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
-  const section=Object.hasOwn(sectionTitles,mode)?mode:'overview'
+  const owner=user.role==='owner'
+  const section=Object.hasOwn(sectionTitles,mode)&&(mode!=='finance'||owner)?mode:'overview'
   const info=useQuery(section==='overview'?'clinic-overview':'clinic-info',{clinic:id})
   const [inboxVersion,setInboxVersion]=useState(0)
   const back=clinicPath(id,section)
@@ -29,7 +30,7 @@ export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
       {section==='finance'&&<Button variant="outline" asChild><a href={'#/finance/reconciliation?'+new URLSearchParams({clinic:id})}>Сверка расчётов</a></Button>}
       {section==='messages'&&ordersChat&&<Button variant="outline" onClick={()=>setInboxVersion(value=>value+1)}><RefreshCw />Обновить</Button>}
     </Heading>
-    <ClinicSections id={id} current={section} />
+    <ClinicSections id={id} current={section} owner={owner} />
     {section==='overview'&&<Overview data={data} csrf={csrf} refresh={info.refresh} />}
     {section==='orders'&&<Orders clinic={id} params={params} />}
     {section==='messages'&&<>
@@ -59,8 +60,7 @@ function Overview({ data,csrf,refresh }) {
         </a>
       </Card>)}
     </div>
-    <h2 className="mb-2 font-semibold">Финансы за всё время</h2>
-    <InvoiceTotals totals={totals} />
+    {totals&&<><h2 className="mb-2 font-semibold">Финансы за всё время</h2><InvoiceTotals totals={totals} /></>}
     <Card className="shadow-none">
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>Контакты и реквизиты</CardTitle>

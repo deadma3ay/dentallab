@@ -9,7 +9,7 @@ function prepareBilling(PDO $db,array $order): void {
 }
 
 function billingPreparations(PDO $db,array $user): array {
-    owner($user);
+    manageClinic($user);
     return query($db,"SELECT p.order_id,p.mode,p.ready_on,to_char(p.ready_on,'YYYY-MM') AS period,
         o.number,o.title,o.total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic,
         (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id) AS issued_count
@@ -23,7 +23,7 @@ function billingPreparations(PDO $db,array $user): array {
 }
 
 function periodBillingDraft(PDO $db,array $user,array $params): array {
-    owner($user);
+    manageClinic($user);
     $lab=$user['lab_id'];
     $clinic=id($params['clinic']??null);
     $period=text($params,'period','Период',7,true);

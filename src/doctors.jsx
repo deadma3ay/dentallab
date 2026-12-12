@@ -22,7 +22,7 @@ export function DoctorChoice({ clinic }) {
     </div>:<Field label="Врач" name="doctor" maxLength={100} />}</Result>
 }
 
-export function ClinicDoctors({ id,csrf }) {
+export function ClinicDoctors({ id,csrf,owner=true }) {
   const clinics=useQuery('clinics')
   const doctors=useQuery('clinic-doctors',{clinic:id,all:'1'})
   const mutation=useMutation(csrf)
@@ -38,7 +38,7 @@ export function ClinicDoctors({ id,csrf }) {
       <Heading title="Врачи" description={clinic.name} back="#/clinics">
         <Button onClick={()=>edit({})}><Plus />Добавить врача</Button>
       </Heading>
-      <ClinicSections id={id} current="doctors" />
+      <ClinicSections id={id} current="doctors" owner={owner} />
       {!editing&&<Problem>{mutation.error}</Problem>}
       <section className="panel">
         <Result state={doctors}>{list=>list.length?<Table aria-label="Врачи клиники">

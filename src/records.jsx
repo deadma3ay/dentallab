@@ -11,9 +11,9 @@ import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { useMutation, useQuery } from './api'
-import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, rub } from './ui'
+import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
 
-export function Clinics({ csrf }) {
+export function Clinics({ csrf,owner=true }) {
   const result = useQuery('clinics')
   const mutation = useMutation(csrf)
   const [dialog, openDialog] = useState(null)
@@ -37,11 +37,12 @@ export function Clinics({ csrf }) {
           <TableCell><a className="table-link" href={clinicPath(clinic.id)}>{clinic.name}</a><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div></TableCell>
           <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
-            {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)}, {text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+            {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
             {text:'Врачи',href:clinicPath(clinic.id,'doctors')},
-            {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
-            {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}},
+            ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+              {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
+              {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}}]:[]),
           ]} /></TableCell>
         </TableRow>)}</TableBody>
       </Table> : <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
@@ -111,7 +112,7 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" onClick={()=>window.print()}><Printer />Печать</Button>
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
-        {!doc.archived&&user.role==='owner'&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
+        {!doc.archived&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
         {!doc.archived&&['owner','accountant'].includes(user.role)&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
           <DialogContent>

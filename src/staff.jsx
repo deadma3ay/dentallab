@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
-const staffRoles={accountant:'Бухгалтер',storekeeper:'Кладовщик',purchaser:'Закупщик'}
+const staffRoles={administrator:'Администратор',accountant:'Бухгалтер',storekeeper:'Кладовщик',purchaser:'Закупщик'}
 
 export function Staff({ csrf }) {
   const result=useQuery('staff')

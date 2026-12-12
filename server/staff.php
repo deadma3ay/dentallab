@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const OFFICE_ROLES=['accountant','storekeeper','purchaser'];
+const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator'];
 const INVITATION_ROLE="COALESCE(staff_role,CASE WHEN accountant_email IS NOT NULL THEN 'accountant' END)";
 
 function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
@@ -9,7 +9,7 @@ function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     $role=$accountingOnly?'accountant':null;
     return [
         'accounts'=>query($db,"SELECT id,name,email,role,disabled_at FROM users WHERE lab_id=?
-            AND role IN ('accountant','storekeeper','purchaser') AND (?::text IS NULL OR role=?) ORDER BY name,id",
+            AND role IN ('accountant','storekeeper','purchaser','administrator') AND (?::text IS NULL OR role=?) ORDER BY name,id",
             [$user['lab_id'],$role,$role])->fetchAll(),
         'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
             expires_at FROM invitations WHERE lab_id=? AND COALESCE(staff_email,accountant_email) IS NOT NULL
@@ -51,13 +51,13 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     requireValue(is_bool($enabled),'Укажите доступ сотрудника.');
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
-        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser') AND (?::text IS NULL OR role=?) RETURNING id",
+        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator') AND (?::text IS NULL OR role=?) RETURNING id",
         [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
     requireValue((bool)$found,'Сотрудник не найден.',404);
     return ['id'=>$id];
 }
 
-function supplyRoute(array $user,string $method,string $action): void {
+function officeRoute(array $user,string $method,string $action): void {
     $shared=['stock','material','purchases','purchase-workspace','purchase-batch','notifications'];
     $notifications=['notification-read','notification-read-all','notification-settings'];
     $allowed=match ([$user['role'],$method]) {
@@ -66,6 +66,13 @@ function supplyRoute(array $user,string $method,string $action): void {
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf'],
         ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-mail-queue',
             'purchase-mail-reconcile','purchase-sent','supplier-invoice','purchase-cancel'],
+        ['administrator','GET']=>['dashboard','orders','order','clinics','clinic-info','clinic-overview','clinic-branches','clinic-doctors',
+            'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','chat-photo','notifications','logistics','logistics-item',
+            'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',
+            'cad-files','cad-download'],
+        ['administrator','POST']=>[...$notifications,'clinic','clinic-branch','clinic-branch-active','clinic-doctor','clinic-doctor-active',
+            'new-order','order-catalog','status','message','clinic-chat-send','clinic-chat-read','logistics-new',
+            'issue','document-revise','period-document-issue','cad-upload'],
         default=>null,
     };
     if ($allowed!==null) requireValue(in_array($action,$allowed,true),'Действие недоступно для вашей роли.',403);

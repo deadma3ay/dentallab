@@ -5,6 +5,9 @@ function notify(PDO $db,string $lab,string $type,string $key,string $target,stri
     string $audience='owners',?string $recipient=null,?string $except=null,?string $routeDate=null): void {
     [$scope,$accounts]=match($audience) {
         'owners'=>["u.role='owner'",[]],
+        'clinic_staff'=>["u.role IN ('owner','administrator') AND u.disabled_at IS NULL",[]],
+        'clinic_and_staff'=>["(u.role IN ('owner','administrator') AND u.disabled_at IS NULL) OR
+            (u.role='clinic' AND u.clinic_id=?)",[$recipient]],
         'accountants'=>["u.role='accountant' AND u.disabled_at IS NULL",[]],
         'storekeepers'=>["u.role='storekeeper' AND u.disabled_at IS NULL",[]],
         'purchasers'=>["u.role='purchaser' AND u.disabled_at IS NULL",[]],
@@ -21,7 +24,7 @@ function notify(PDO $db,string $lab,string $type,string $key,string $target,stri
 function notifyOrder(PDO $db,array $actor,string $order,string $type,string $key): void {
     $lab=$actor['lab_id'];
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
-    $audience=$type==='message'?($actor['role']==='owner'?'clinic':'owners'):'both';
+    $audience=$type==='message'?(canManageClinic($actor)?'clinic':'clinic_staff'):'clinic_and_staff';
     notify($db,$lab,$type,$key,'order',$order,$audience,$clinic,$actor['id']);
 }
 
@@ -29,7 +32,8 @@ function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
     query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
         SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
             ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
-        FROM orders o JOIN users u ON u.lab_id=o.lab_id AND (u.role='owner' OR u.clinic_id=o.clinic_id)
+        FROM orders o JOIN users u ON u.lab_id=o.lab_id AND u.disabled_at IS NULL
+            AND (u.role IN ('owner','administrator') OR u.clinic_id=o.clinic_id)
         CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
         WHERE o.lab_id=? AND o.id=? ON CONFLICT(lab_id,user_id,event_key) DO NOTHING",[$lab,$order]);
 }

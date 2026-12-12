@@ -14,7 +14,7 @@ export function BranchChoice({ clinic, value, onChange }) {
     onValueChange={id=>onChange(rows.find(branch=>branch.id===id))} />}</Result>
 }
 
-export function ClinicBranches({ id, csrf }) {
+export function ClinicBranches({ id, csrf,owner=true }) {
   const clinics=useQuery('clinics')
   const branches=useQuery('clinic-branches',{clinic:id,all:'1'})
   const mutation=useMutation(csrf)
@@ -30,7 +30,7 @@ export function ClinicBranches({ id, csrf }) {
       <Heading title="Филиалы" description={clinic.name} back="#/clinics">
         <Button onClick={()=>edit({})}><Plus />Добавить филиал</Button>
       </Heading>
-      <ClinicSections id={id} current="branches" />
+      <ClinicSections id={id} current="branches" owner={owner} />
       {!editing&&<Problem>{mutation.error}</Problem>}
       {editing&&<Card className="mb-4 shadow-none">
         <CardHeader><CardTitle>{editing.id?'Редактирование филиала':'Новый филиал'}</CardTitle></CardHeader>

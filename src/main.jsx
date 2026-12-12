@@ -30,7 +30,7 @@ import { Material, Purchases, Stock } from './stock'
 import { MessagesWorkspace } from './inbox'
 import { NotificationLink, Notifications } from './notifications'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
-import { Field, Loading, Problem, fields } from './ui'
+import { Field, Loading, Problem, fields, managesClinics } from './ui'
 
 const navigation = [
   ['','Главная',House],
@@ -107,6 +107,7 @@ function Navigation({ user, route, onLogout }) {
       {navigation.filter(([key,,,restricted])=>user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
+          user.role==='administrator'?['','orders','clinics','messages','documents','logistics'].includes(key):
           (!restricted||user.role==='owner')).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===route.section}>
           <a href={'#/'+key} aria-current={key===route.section?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'?'Мой маршрут':label}</span></a>
@@ -135,6 +136,7 @@ function Workspace({ session, route, refresh }) {
   const { user,csrf } = session
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
+  const clinical = managesClinics(user.role)
   const {section,id,params} = route
   const technician = user.role==='technician'
   const courier=user.role==='courier'
@@ -174,12 +176,12 @@ function Workspace({ session, route, refresh }) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {
     page=<Staff csrf={csrf} />
-  } else if (section==='clinics' && owner) {
+  } else if (section==='clinics' && clinical) {
     const clinicMode=params.get('mode')
-    if (!id) page=<Clinics csrf={csrf} />
-    else if (clinicMode==='pricing') page=<ClinicPricing id={id} csrf={csrf} />
-    else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} />
-    else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} />
+    if (!id) page=<Clinics csrf={csrf} owner={owner} />
+    else if (clinicMode==='pricing'&&owner) page=<ClinicPricing id={id} csrf={csrf} />
+    else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} owner={owner} />
+    else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} owner={owner} />
     else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
@@ -188,9 +190,9 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='messages') {
     page=<MessagesWorkspace id={id} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='documents') {
-    page=id==='preparation'&&owner?<BillingPreparations csrf={csrf} />
-      : id==='new'&&owner?<NewDocument csrf={csrf} params={params} />
-      : id&&owner&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} />
+    page=id==='preparation'&&clinical?<BillingPreparations csrf={csrf} />
+      : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
+      : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='finance' && owner) {
     page=id==='reconciliation'?<Reconciliation key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
@@ -201,7 +203,8 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='suppliers' && owner) {
     page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
   } else if (section==='logistics') {
-    page=id==='routes'&&owner?<CourierPlanner csrf={csrf} />:id==='couriers'&&owner?<CourierStaff csrf={csrf} />:
+    page=id==='routes'?(owner?<CourierPlanner csrf={csrf} />:<Logistics user={user} params={params} />):
+      id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} />):
       id==='new' ? <NewLogistics user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} />
   } else page=<Dashboard />

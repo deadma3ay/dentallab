@@ -167,6 +167,14 @@ function owner(array $user): void {
     requireValue($user['role'] === 'owner', 'Доступно сотруднику лаборатории.', 403);
 }
 
+function canManageClinic(array $user): bool {
+    return in_array($user['role'],['owner','administrator'],true);
+}
+
+function manageClinic(array $user): void {
+    requireValue(canManageClinic($user),'Доступно владельцу и администратору лаборатории.',403);
+}
+
 function financeAccess(array $user): void {
     requireValue(in_array($user['role'],['owner','accountant'],true),'Раздел доступен владельцу и бухгалтеру.',403);
 }

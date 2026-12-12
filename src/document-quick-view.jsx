@@ -7,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useQuery } from './api'
 import { documentScopeLabel } from './document-preview'
 import { operationAmount, operationQuantityLabel } from './operation-billing'
-import { Actions, Result, date, docLabels, rub } from './ui'
+import { Actions, Result, date, docLabels, managesClinics, rub } from './ui'
 
 export function DocumentQuickView({ id, user, returnTo, onSelect }) {
   const result=useQuery('document',{id})
@@ -37,7 +37,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
         </section>
         {(snapshot.conditions||billing)&&<section className="space-y-2 border-t pt-4">
           <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-[650]">Условия</h3>
-            {user.role==='owner'&&<Button asChild size="sm" variant="ghost"><a href={edit}><Pencil />Изменить</a></Button>}</div>
+            {managesClinics(user.role)&&<Button asChild size="sm" variant="ghost"><a href={edit}><Pencil />Изменить</a></Button>}</div>
           {snapshot.conditions&&<p className="whitespace-pre-line text-sm text-muted-foreground">{snapshot.conditions}</p>}
           {billing&&<p className="text-sm">Скидка {billing.discount_rate/100}% · Доставка {rub(billing.delivery)}</p>}
         </section>}
@@ -73,7 +73,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
         </section>
         <DialogFooter className="flex-wrap border-t pt-4 sm:justify-start">
           <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
-          {user.role==='owner'&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
+          {managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
           <Actions label="Действия документа" items={[{text:'Открыть документ',href:full,icon:FileText}]} />
         </DialogFooter>
       </>

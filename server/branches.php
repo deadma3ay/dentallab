@@ -3,14 +3,14 @@ declare(strict_types=1);
 
 function clinicBranches(PDO $db,array $user,array $params): array {
     $clinic=$user['clinic_id']??id($params['clinic']??null);
-    $all=$user['role']==='owner'&&($params['all']??'')==='1';
+    $all=canManageClinic($user)&&($params['all']??'')==='1';
     return query($db,'SELECT id,name,address,contact,phone,opens_at,closes_at,courier_note,active FROM clinic_branches
         WHERE lab_id=? AND clinic_id=?' . ($all?'':' AND active') . ' ORDER BY active DESC,name,id',
         [$user['lab_id'],$clinic])->fetchAll();
 }
 
 function saveClinicBranch(PDO $db,array $user,array $data): array {
-    owner($user);
+    manageClinic($user);
     $lab=$user['lab_id'];
     $clinic=id($data['clinic']??null);
     requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);
@@ -37,7 +37,7 @@ function saveClinicBranch(PDO $db,array $user,array $data): array {
 }
 
 function archiveClinicBranch(PDO $db,array $user,array $data): array {
-    owner($user);
+    manageClinic($user);
     requireValue(is_bool($data['active']??null),'Укажите состояние филиала.');
     $branch=query($db,'UPDATE clinic_branches SET active=? WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id',
         [$data['active']?'true':'false',$user['lab_id'],id($data['clinic']??null),id($data['id']??null)])->fetchColumn();

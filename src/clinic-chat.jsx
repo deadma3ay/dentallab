@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useMutation, useQuery } from './api'
 import { ChatComposer, ChatPhotos } from './chat-composer'
-import { Empty, Heading, Result, SearchBox, date } from './ui'
+import { Empty, Heading, Result, SearchBox, date, managesClinics } from './ui'
 
 export const clinicChatPath = clinic => '#/messages/clinic?clinic='+clinic
 
@@ -13,7 +13,7 @@ export function ClinicChatThreads({ user }) {
   const [term,setTerm]=useState('')
   const [page,setPage]=useState(1)
   const result=useQuery('clinic-chat-threads',{q:term,page})
-  const owner=user.role==='owner'
+  const owner=managesClinics(user.role)
   return <section className="panel" aria-label="Общие чаты клиник">
     {owner&&<form className="toolbar" role="search" onSubmit={event=>{
       event.preventDefault()

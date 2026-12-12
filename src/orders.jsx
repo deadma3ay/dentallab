@@ -10,7 +10,7 @@ import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker } from './catalog'
-import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, rub, sourceLabels, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
@@ -149,12 +149,12 @@ export function Orders({ params, production=false,clinic }) {
 }
 
 export function NewOrder({ user, csrf, params }) {
-  const isOwner = user.role === 'owner'
+  const isLabStaff=managesClinics(user.role)
   const pickupId=params.get('pickup')
   const from=params.get('from')
   const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
-  const clinics = useQuery(isOwner ? 'clinics' : 'session')
+  const clinics = useQuery(isLabStaff ? 'clinics' : 'session')
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??params.get('clinic')??'')
@@ -163,7 +163,7 @@ export function NewOrder({ user, csrf, params }) {
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
     const data=fields(formElement.current)
-    return ['name','teeth','material','shade'].every(key=>!data[key+'0']) && data.quantity0==='1' && (!isOwner || data.price0==='0')
+    return ['name','teeth','material','shade'].every(key=>!data[key+'0']) && data.quantity0==='1' && (!isLabStaff || data.price0==='0')
   }
   function addCatalog(items) {
     const base=initialRowIsBlank()?[]:rows
@@ -176,7 +176,7 @@ export function NewOrder({ user, csrf, params }) {
     const form = fields(event.currentTarget)
     const items = rows.map(({catalog}, index) => ({
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price']
-        .filter(field => field !== 'price' || isOwner).map(field => [field,form[field+index]])),
+        .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
@@ -187,7 +187,7 @@ export function NewOrder({ user, csrf, params }) {
   }
   return <>
     <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back={back} />
-    <Result state={pickup}>{visit=><Result state={clinics}>{data => isOwner && !data.length
+    <Result state={pickup}>{visit=><Result state={clinics}>{data => isLabStaff && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form ref={formElement} onSubmit={submit} className="space-y-4">
@@ -195,7 +195,7 @@ export function NewOrder({ user, csrf, params }) {
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
             {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
-              {isOwner&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={rows.some(row=>row.catalog)} onValueChange={value=>{
+              {isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={rows.some(row=>row.catalog)} onValueChange={value=>{
                 setSelectedClinic(value);setBranch(null)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
               <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} />
@@ -212,9 +212,9 @@ export function NewOrder({ user, csrf, params }) {
         <Card className="gap-4 shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle>Позиции заказа</CardTitle>
-            <CatalogPicker owner={isOwner} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic}
+            <CatalogPicker owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
-              disabled={rows.length>=20||(isOwner&&!pickupId&&!selectedClinic)} />
+              disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
           <CardContent className="space-y-4">{rows.map(({key,catalog},index) => <div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
             {catalog&&<p className="mb-2 text-xs text-muted-foreground">{catalog.sku} · {catalog.unit}</p>}
@@ -224,7 +224,7 @@ export function NewOrder({ user, csrf, params }) {
             <Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />
             <Field label="Оттенок" name={'shade'+index} maxLength={40} />
             <Field label="Количество" name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
-            {(isOwner || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
+            {(isLabStaff || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
             <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
             </div>
           </div>)}

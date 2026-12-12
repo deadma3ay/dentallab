@@ -82,6 +82,6 @@ function writeClinicChat(PDO $db,array $user,string $action,array $data): array 
         [$lab,$clinic,$user['id'],$order,$body])->fetchColumn();
     insertChatPhotos($db,$lab,$message,$photos,true);
     notify($db,$lab,'clinic_message','clinic-message:'.$message,'clinic_chat',$clinic,
-        $user['role']==='owner'?'clinic':'owners',$clinic,$user['id']);
+        canManageClinic($user)?'clinic':'clinic_staff',$clinic,$user['id']);
     return ['id'=>$message];
 }

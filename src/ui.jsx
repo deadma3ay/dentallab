@@ -19,6 +19,7 @@ export const statusLabels = {
 }
 export const sourceLabels = { digital: 'Цифровой', physical: 'Физический' }
 export const docLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
+export const managesClinics = role => ['owner','administrator'].includes(role)
 export const financial = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
 export const rub = cents => financial.format(Number(cents) / 100)
 const localDate = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Yekaterinburg' })

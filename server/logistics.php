@@ -85,7 +85,7 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
     $lab = $user['lab_id'];
     if ($action === 'logistics-item') {
         $record = logisticsRecord($db,$user,id($params['id'] ?? null));
-        $record['next'] = $user['clinic_id'] ? [] : logisticsNext($record);
+        $record['next'] = $user['role']==='owner' ? logisticsNext($record) : [];
         $record['events'] = query($db,'SELECT e.status,e.note,e.created_at,u.name AS author FROM logistics_events e
             JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.request_id=? ORDER BY e.id DESC',[$lab,$record['id']])->fetchAll();
         return $record;
