@@ -25,34 +25,39 @@ function reconciliation(PDO $db,array $user,array $params): array {
     ), entries AS (
         SELECT id AS invoice_id,number,recorded_at,revision::bigint AS sequence,
             CASE WHEN revision=1 THEN 'invoice' ELSE 'revision' END AS kind,
-            CASE WHEN revision=1 THEN '' ELSE revision::text END AS reference,amount AS charged,0::bigint AS paid,0::bigint AS transferred
+            CASE WHEN revision=1 THEN '' ELSE revision::text END AS reference,amount AS charged,
+            0::bigint AS paid,0::bigint AS refunded,0::bigint AS transferred
         FROM charges WHERE revision=1 OR amount<>0
         UNION ALL
-        SELECT i.id,i.number,p.created_at,p.id,'payment',p.reference,0,p.amount,0
+        SELECT i.id,i.number,p.created_at,p.id,'payment',p.reference,0,p.amount,0,0
         FROM invoices i JOIN payments p ON p.lab_id=i.lab_id AND p.document_id=i.id
         UNION ALL
-        SELECT i.id,i.number,c.created_at,c.number::bigint,'correction',c.number::text,c.delta,0,0
+        SELECT i.id,i.number,r.created_at,r.id,'refund',r.reference,0,0,r.amount,0
+        FROM invoices i JOIN payment_refunds r ON r.lab_id=i.lab_id AND r.document_id=i.id
+        UNION ALL
+        SELECT i.id,i.number,c.created_at,c.number::bigint,'correction',c.number::text,c.delta,0,0,0
         FROM invoices i JOIN invoice_corrections c ON c.lab_id=i.lab_id AND c.invoice_id=i.id
         UNION ALL
-        SELECT i.id,i.number,t.created_at,t.id,'transfer',target.number::text,0,0,t.amount
+        SELECT i.id,i.number,t.created_at,t.id,'transfer',target.number::text,0,0,0,t.amount
         FROM invoices i JOIN payment_transfers t ON t.lab_id=i.lab_id AND t.source_id=i.id
         JOIN documents target ON target.lab_id=t.lab_id AND target.id=t.target_id
     ), journal AS (
         SELECT *, (recorded_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS day
         FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
     ), totals AS (
-        SELECT COALESCE(sum(charged-paid) FILTER (WHERE day<?::date),0) AS opening,
+        SELECT COALESCE(sum(charged-paid+refunded) FILTER (WHERE day<?::date),0) AS opening,
             COALESCE(sum(charged) FILTER (WHERE day>=?::date),0) AS charged,
             COALESCE(sum(paid) FILTER (WHERE day>=?::date),0) AS paid,
+            COALESCE(sum(refunded) FILTER (WHERE day>=?::date),0) AS refunded,
             count(*) FILTER (WHERE day>=?::date) AS count
         FROM journal
     ), period AS (
-        SELECT invoice_id,number,kind,reference,charged,paid,transferred,day,recorded_at,sequence FROM journal
+        SELECT invoice_id,number,kind,reference,charged,paid,refunded,transferred,day,recorded_at,sequence FROM journal
         WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence LIMIT 500
     )
-    SELECT opening,totals.charged,totals.paid,opening+totals.charged-totals.paid AS closing,count,
+    SELECT opening,totals.charged,totals.paid,totals.refunded,opening+totals.charged-totals.paid+totals.refunded AS closing,count,
         COALESCE((SELECT jsonb_agg(to_jsonb(p)-'recorded_at' ORDER BY recorded_at,number,kind,sequence) FROM period p),'[]') AS rows
-    FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from])->fetch();
+    FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from,$from])->fetch();
     requireValue((int)$result['count']<=500,'В периоде больше 500 записей. Сузьте период сверки.');
     $result['rows']=json_decode($result['rows'],true,16,JSON_THROW_ON_ERROR);
     $result['from']=$from;
@@ -76,14 +81,15 @@ function reconciliationPdf(array $report): never {
     foreach ($report['rows'] as $entry) {
         $description=match($entry['kind']) {
             'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
+            'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
             'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
             'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
             'transfer'=>'Перенос '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
             default=>'Счёт № '.$entry['number'],
         };
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
-            (in_array($entry['kind'],['payment','transfer'],true)?'':$money($entry['charged'])).'</td><td>'.
-            ($entry['kind']==='payment'?$money($entry['paid']):'').'</td></tr>';
+            (in_array($entry['kind'],['payment','refund','transfer'],true)?'':$money($entry['charged'])).'</td><td>'.
+            ($entry['kind']==='payment'?$money($entry['paid']):($entry['kind']==='refund'?$money(-$entry['refunded']):'')).'</td></tr>';
     }
     if ($rows==='') $rows='<tr><td colspan="4">За период операций не было.</td></tr>';
     $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>Акт сверки</title><style>
@@ -102,9 +108,9 @@ function reconciliationPdf(array $report): never {
         '</td><td><strong>Клиника</strong><br>'.$party($report['clinic']).'</td></tr></table>'.
         '<p>Сальдо на начало периода <strong>'.$money($report['opening']).' руб.</strong></p>'.
         '<table class="entries"><thead><tr><th style="width:16%">Дата</th><th style="width:44%">Операция</th>'.
-        '<th style="width:20%">Начислено, руб.</th><th style="width:20%">Оплачено, руб.</th></tr></thead><tbody>'.
+        '<th style="width:20%">Начислено, руб.</th><th style="width:20%">Оплаты и возвраты, руб.</th></tr></thead><tbody>'.
         $rows.'</tbody></table><div class="summary"><p>Начислено '.$money($report['charged']).' руб. · Оплачено '.$money($report['paid']).
-        ' руб.</p><p><strong>Сальдо на конец периода '.$money($report['closing']).' руб.</strong></p>'.
+        ' руб. · Возвращено '.$money($report['refunded']).' руб.</p><p><strong>Сальдо на конец периода '.$money($report['closing']).' руб.</strong></p>'.
         '<table><tr><td>От лаборатории __________________</td><td>От клиники __________________</td></tr></table></div></body></html>';
     streamDentalPdf($html,'dental-reconciliation-'.$report['from'].'-'.$report['to'].'.pdf');
 }

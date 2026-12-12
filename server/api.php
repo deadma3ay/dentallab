@@ -167,7 +167,7 @@ try {
                 if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish','production-reserve-request'],true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
-                if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer'],true),
+                if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
             $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);

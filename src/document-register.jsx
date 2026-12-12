@@ -26,10 +26,13 @@ function getFilters(params) {
 
 export function InvoiceTotals({ totals }) {
   const hasOverpayment=Number(totals.overpaid)>0
-  const appliedDiffers=Number(totals.applied)!==Number(totals.paid)
-  const items=[['Начислено',totals.total],['Получено',totals.paid],...(appliedDiffers?[['Учтено по счетам',totals.applied]]:[]),
+  const refunded=Number(totals.refunded??0)
+  const appliedDiffers=Number(totals.applied)!==Number(totals.paid)-refunded
+  const items=[['Начислено',totals.total],['Получено',totals.paid],...(refunded?[['Возвращено',refunded]]:[]),
+    ...(appliedDiffers?[['Учтено по счетам',totals.applied]]:[]),
     ['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
-  const columns=items.length===3?'sm:grid-cols-3':items.length===4?'sm:grid-cols-2 lg:grid-cols-4':'sm:grid-cols-2 xl:grid-cols-5'
+  const columns=items.length===3?'sm:grid-cols-3':items.length===4?'sm:grid-cols-2 lg:grid-cols-4':
+    items.length===5?'sm:grid-cols-2 xl:grid-cols-5':'sm:grid-cols-2 xl:grid-cols-6'
   return <Card className="mb-6 shadow-none"><CardContent className={'grid gap-3 '+columns}>
     {items
       .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}

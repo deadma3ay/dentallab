@@ -47,3 +47,30 @@ function invoicePaymentTransfers(PDO $db,string $lab,string $invoice): array {
         WHERE t.lab_id=? AND (t.source_id=? OR t.target_id=?) ORDER BY t.id DESC",
         [$invoice,$invoice,$lab,$invoice,$invoice])->fetchAll();
 }
+
+function registerInvoiceRefund(PDO $db,array $user,array $data): array {
+    financeAccess($user);
+    $lab=$user['lab_id'];
+    $invoiceId=id($data['id']??null);
+    $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
+    $invoice=query($db,'SELECT o.clinic_id,'.REFUNDABLE_DOCUMENT_PAYMENTS.' AS refundable '.$base,[$lab,$invoiceId])->fetch();
+    requireValue((bool)$invoice,'Счёт не найден.',404);
+    $amount=money($data['amount']??null);
+    $reference=text($data,'reference','Номер платежа возврата',100,true);
+    $reason=text($data,'reason','Основание возврата',400,true);
+    $prior=query($db,'SELECT id,amount,reason FROM payment_refunds WHERE lab_id=? AND document_id=? AND reference=?',
+        [$lab,$invoiceId,$reference])->fetch();
+    if ($prior) {
+        requireValue((int)$prior['amount']===$amount&&$prior['reason']===$reason,
+            'Возврат с этим номером уже зарегистрирован.',409);
+        return ['id'=>(string)$prior['id']];
+    }
+    requireValue($amount>0,'Укажите положительную сумму возврата.');
+    requireValue($amount<=(int)$invoice['refundable'],'Сумма превышает доступную для возврата оплату по счёту.',409);
+    $refund=query($db,'INSERT INTO payment_refunds(lab_id,document_id,amount,reference,reason,author_id)
+        VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$invoiceId,$amount,$reference,$reason,$user['id']])->fetchColumn();
+    notify($db,$lab,'payment_refund','payment-refund:'.$refund,'document',$invoiceId,'clinic',$invoice['clinic_id']);
+    notify($db,$lab,'payment_refund','payment-refund:'.$refund,'document',$invoiceId,'accountants',null,$user['id']);
+    if ($user['role']==='accountant') notify($db,$lab,'payment_refund','payment-refund:'.$refund,'document',$invoiceId);
+    return ['id'=>(string)$refund];
+}

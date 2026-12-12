@@ -150,6 +150,18 @@ CREATE TABLE IF NOT EXISTS payments (
     UNIQUE (lab_id, document_id, reference),
     FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
 );
+CREATE TABLE IF NOT EXISTS payment_refunds (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 10000000000),
+    reference text NOT NULL,
+    reason text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id, document_id, reference),
+    FOREIGN KEY (lab_id, document_id) REFERENCES documents(lab_id, id)
+);
 CREATE TABLE IF NOT EXISTS payment_transfers (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

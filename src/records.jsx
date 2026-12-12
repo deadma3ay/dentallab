@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Building2, ClipboardCopy, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -11,6 +11,7 @@ import { PartyEditor } from './party-editor'
 import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer } from './payment-transfer'
+import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
@@ -133,8 +134,6 @@ function ReserveAllowance({ csrf,initial }) {
 export function Document({ id, user, csrf, params }) {
   const version=params.get('version')
   const result = useQuery('document',version?{id,version}:{id})
-  const mutation = useMutation(csrf)
-  const [open,setOpen] = useState(false)
   const from=params.get('from')??''
   const back=user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
     isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:from==='finance'?'#/finance':'#/documents'
@@ -143,6 +142,7 @@ export function Document({ id, user, csrf, params }) {
     const data = doc.snapshot
     const paid=Number(doc.applied_paid??doc.payments.reduce((sum,p)=>sum+Number(p.amount),0))
     const balance = Number(doc.effective_total??doc.total) - paid
+    const canManagePayments=!doc.archived&&doc.kind==='invoice'&&['owner','accountant'].includes(user.role)
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
       <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
@@ -150,21 +150,7 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
         {!doc.archived&&doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
-        {!doc.archived&&['owner','accountant'].includes(user.role)&&doc.kind==='invoice'&&balance>0&&<Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
-          <DialogContent>
-            <DialogHeader><DialogTitle>Оплата счёта</DialogTitle><DialogDescription>Остаток к оплате {rub(balance)}.</DialogDescription></DialogHeader>
-            <form className="space-y-4" onSubmit={event=>{
-              event.preventDefault()
-              mutation.send('payment',{id,...fields(event.currentTarget)},()=>{setOpen(false);result.refresh()})
-            }}>
-              <Field label="Сумма, ₽" name="amount" required inputMode="decimal" defaultValue={(balance/100).toFixed(2)} />
-              <Field label="Номер платежа" name="reference" maxLength={100} required />
-              <Problem>{mutation.error}</Problem>
-              <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить</Button></DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>}
+        {canManagePayments&&<InvoicePayment id={id} balance={balance} csrf={csrf} refresh={result.refresh} />}
       </Heading>
       <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
       {user.role!=='accountant'&&<Card className="no-print mt-4 shadow-none">
@@ -189,13 +175,24 @@ export function Document({ id, user, csrf, params }) {
       {!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
-          {balance<0&&['owner','accountant'].includes(user.role)&&
-            <PaymentTransfer invoiceId={doc.id} overpayment={-balance} csrf={csrf} refresh={result.refresh} />}
+          {canManagePayments&&<div className="flex flex-wrap gap-2">
+            {balance<0&&<PaymentTransfer invoiceId={doc.id} overpayment={-balance} csrf={csrf} refresh={result.refresh} />}
+            {doc.refundable>0&&<PaymentRefund id={id} limit={Number(doc.refundable)} balance={balance} csrf={csrf} refresh={result.refresh} />}
+          </div>}
         </CardHeader>
         <CardContent>
           {doc.corrections?.length>0&&<p className="mb-2 text-sm text-muted-foreground">Начислено с корректировками {rub(doc.effective_total)}</p>}
           {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
           {doc.payments.length>0&&<ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul>}
+          {doc.payment_refunds?.length>0&&<ul className="divide-y border-t text-sm">
+            {doc.payment_refunds.map(refund=><li key={refund.reference} className="flex flex-wrap justify-between gap-3 py-2">
+              <div>
+                <p>Возврат {refund.reference} · {date(refund.created_at)}</p>
+                <p className="text-muted-foreground">{refund.reason}</p>
+              </div>
+              <strong>{rub(-refund.amount)}</strong>
+            </li>)}
+          </ul>}
           {doc.payment_transfers?.length>0&&<ul className="divide-y border-t text-sm">
             {doc.payment_transfers.map(transfer=><li key={transfer.id} className="flex flex-wrap justify-between gap-3 py-2">
               <div>

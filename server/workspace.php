@@ -20,7 +20,8 @@ const ADMIN_ORDER_STAGES = [
     'delivered'=>['closed'],
 ];
 const EFFECTIVE_DOCUMENT_TOTAL = '(d.total+COALESCE(correction.delta,0))';
-const APPLIED_DOCUMENT_PAYMENTS = '(COALESCE(paid.sum,0)+COALESCE(incoming.sum,0)-COALESCE(outgoing.sum,0))';
+const APPLIED_DOCUMENT_PAYMENTS = '(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0)+COALESCE(incoming.sum,0)-COALESCE(outgoing.sum,0))';
+const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_PAYMENTS.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -201,8 +202,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
         if ($doc['kind']==='invoice'&&empty($doc['archived'])) {
             $doc['payment_transfers']=invoicePaymentTransfers($db,$lab,$doc['id']);
-            $doc['applied_paid']=array_sum(array_column($doc['payments'],'amount'))+
-                array_sum(array_column($doc['payment_transfers'],'delta'));
+            $doc['payment_refunds']=query($db,'SELECT amount,reference,reason,created_at FROM payment_refunds
+                WHERE lab_id=? AND document_id=? ORDER BY id DESC',[$lab,$doc['id']])->fetchAll();
+            $netReceived=array_sum(array_column($doc['payments'],'amount'))-array_sum(array_column($doc['payment_refunds'],'amount'));
+            $doc['applied_paid']=$netReceived+array_sum(array_column($doc['payment_transfers'],'delta'));
+            $doc['refundable']=max(0,min($netReceived,$doc['applied_paid']));
         }
         $doc['related'] = $accountant?[]:relatedDocuments($db,$doc);
         if ($accountant) {
@@ -313,6 +317,7 @@ function orderCounts(PDO $db,array $scope,string $filter): array {
 function documentScopeSql(string $filter): string {
     return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
         LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
+        LEFT JOIN LATERAL (SELECT sum(r.amount) FROM payment_refunds r WHERE r.lab_id=d.lab_id AND r.document_id=d.id) refunded ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.target_id=d.id) incoming ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.source_id=d.id) outgoing ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
@@ -323,6 +328,7 @@ function invoiceTotals(PDO $db,string $base,array $scope): array {
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
     $applied=APPLIED_DOCUMENT_PAYMENTS;
     return query($db,"SELECT COALESCE(sum($effective),0) AS total,COALESCE(sum(paid.sum),0) AS paid,
+        COALESCE(sum(refunded.sum),0) AS refunded,
         COALESCE(sum($applied),0) AS applied,COALESCE(sum(GREATEST(0,$effective-$applied)),0) AS due,
         COALESCE(sum(GREATEST(0,$applied-$effective)),0) AS overpaid $base",$scope)->fetch();
 }
@@ -508,6 +514,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
+    if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
@@ -776,7 +783,9 @@ function addPayment(PDO $db, array $user, array $data): array {
         requireValue((int)$prior===$amount,'Платёж с этим номером уже зарегистрирован.',409);
         return ['ok'=>true];
     }
-    requireValue($amount>0 && $amount<=(int)$balance,'Сумма должна быть положительной и не превышать остаток.');
+    requireValue($amount>0,'Сумма должна быть положительной.');
+    requireValue($amount<=(int)$balance||($data['overpayment_confirmed']??false)===true,
+        'Сумма превышает остаток. Подтвердите регистрацию переплаты.');
     $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [$lab,$doc,$amount,$reference,$user['id']])->fetchColumn();
     $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id

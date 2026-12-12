@@ -44,21 +44,22 @@ function ReconciliationReport({ selected,from,to }) {
       </div>
       <Button variant="outline" asChild><a href={download}><Download />Скачать акт сверки</a></Button>
     </div>
-    <dl className="grid gap-3 border-t px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
+    <dl className="grid gap-3 border-t px-5 py-4 sm:grid-cols-2 lg:grid-cols-5">
       {[['Сальдо на начало',report.opening],['Начислено',report.charged],
-        ['Оплачено',report.paid],['Сальдо на конец',report.closing]].map(([label,amount])=><div key={label}>
+        ['Оплачено',report.paid],['Возвращено',report.refunded],['Сальдо на конец',report.closing]].map(([label,amount])=><div key={label}>
         <dt className="text-sm text-muted-foreground">{label}</dt>
         <dd className="fin-value font-semibold">{rub(amount)}</dd>
       </div>)}
     </dl>
     {report.rows.length?<Table aria-label="Операции за период" className="min-w-[590px]">
       <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Операция</TableHead>
-        <TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Оплачено</TableHead>
+        <TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Оплаты и возвраты</TableHead>
       </TableRow></TableHeader>
       <TableBody>{report.rows.map(entry=><TableRow key={entry.invoice_id+'-'+entry.kind+'-'+entry.sequence}>
         <TableCell>{date(entry.day)}</TableCell>
         <TableCell>
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
+          {entry.kind==='refund'&&('Возврат '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
           {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
           {entry.kind==='transfer'&&('Перенос '+rub(entry.transferred)+' со счёта ')}
@@ -66,8 +67,8 @@ function ReconciliationReport({ selected,from,to }) {
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>
           {entry.kind==='transfer'&&(' на счёт № '+entry.reference)}
         </TableCell>
-        <TableCell className="text-right">{['payment','transfer'].includes(entry.kind)?'—':rub(entry.charged)}</TableCell>
-        <TableCell className="text-right">{entry.kind==='payment'?rub(entry.paid):'—'}</TableCell>
+        <TableCell className="text-right">{['payment','refund','transfer'].includes(entry.kind)?'—':rub(entry.charged)}</TableCell>
+        <TableCell className="text-right">{entry.kind==='payment'?rub(entry.paid):entry.kind==='refund'?rub(-entry.refunded):'—'}</TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title="За период операций не было" />}
   </section>}</Result>
