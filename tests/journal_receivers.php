@@ -1,0 +1,155 @@
+<?php
+declare(strict_types=1);
+// No customer data. Every fixture and side effect is rolled back.
+if (PHP_SAPI!=='cli') exit(1);
+foreach (['core','staff','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
+    'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
+    'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
+
+function checked(bool $ok,string $why): void {
+    if (!$ok) throw new RuntimeException($why);
+}
+function blocked(callable $fn,int $status): void {
+    global $db;
+    $db->exec('SAVEPOINT qa');
+    try { $fn(); } catch (RequestError $e) {
+        $db->exec('ROLLBACK TO SAVEPOINT qa');
+        checked($e->getCode()===$status,$e->getMessage());
+        return;
+    }
+    throw new RuntimeException('Request accepted');
+}
+$db=db();
+$db->beginTransaction();
+try {
+    if (getenv('DENTAL_CHECK_SCHEMA')) for ($i=0;$i<2;$i++) $db->exec(file_get_contents('server/schema.sql'));
+    $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Приём оплат',true) RETURNING id")->fetchColumn();
+    $newUser=fn($role)=>query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!',?) RETURNING id",[$lab,$role])->fetchColumn();
+    $owner=['lab_id'=>$lab,'id'=>$newUser('owner'),'role'=>'owner','clinic_id'=>null];
+    $tech=$newUser('technician');
+    $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'Клиника') RETURNING id",[$lab])->fetchColumn();
+    $worker=['role'=>'technician','id'=>$tech]+$owner;
+    $doctor=query($db,"INSERT INTO clinic_doctors(lab_id,clinic_id,name) VALUES (?,?,'Врач') RETURNING id",[$lab,$clinic])->fetchColumn();
+    $item=query($db,"INSERT INTO catalog_items(lab_id,name,sku,unit,price) VALUES (?,'Коронка','QA','шт.',450000) RETURNING id",[$lab])->fetchColumn();
+    saveProductionTemplate($db,$owner,['id'=>$item,'steps'=>[['name'=>'Каркас','minutes'=>10,'technician_id'=>$tech]]]);
+    $day=journalToday();
+    $scope=['clinic'=>$clinic,'catalog_id'=>$item,'doctor_id'=>$doctor];
+    $quote=fn()=>journalRate($db,$owner,$scope);
+    $policy=fn($basis,$revision,$confirmed=true,$who=null)=>applyChange($db,$who??$owner,'journal-accrual',[
+        'clinic'=>$clinic,'basis'=>$basis,'revision'=>$revision,'confirmed'=>$confirmed]);
+    saveJournalPolicy($db,$owner,['clinic'=>$clinic,'allow_partial_handoff'=>true]);
+    $read=fn($order)=>visibleOrder($db,$owner,$order);
+    $card=fn($id)=>journalRows($db,$owner,['id'=>$id]);
+    $report=fn()=>reconciliation($db,$owner,['clinic'=>$clinic,'from'=>$day,'to'=>$day]);
+    $tasks=fn($id)=>productionTasks($db,$owner,$id);
+    $source=fn($id)=>productionWrite($db,$owner,'production-source',['order_id'=>$id,'reference'=>'QA']);
+    $finish=fn($id,$task)=>productionWrite($db,$owner,'production-finish',['order_id'=>$id,'id'=>$task['id'],'minutes'=>'10']);
+    $qc=fn($id,$task=null)=>productionWrite($db,$owner,'production-quality',['order_id'=>$id,'checked'=>true]+
+        ($task?['item_id'=>(string)$task['item_id']]:[]));
+    $deliver=fn($id,$parts)=>journalHandoff($db,$owner,['id'=>$id,'recipient'=>'QA','item_ids'=>$parts,'handed_on'=>$day]);
+    $finishAll=function($id) use ($tasks,$source,$finish,$qc) {
+        $source($id);
+        foreach ($tasks($id) as $t) $finish($id,$t);
+        $qc($id);
+    };
+    $admin=['role'=>'administrator','id'=>$newUser('administrator')]+$owner;
+    $line=fn($tooth)=>['catalog_id'=>$item,'version'=>$quote()['version'],'teeth'=>[$tooth],'kind'=>'single','shade'=>'A2','source'=>'digital'];
+    $new=fn($works,$who=null)=>applyChange($db,$who??$owner,'journal-create',[
+        'clinic'=>$clinic,'doctor_id'=>$doctor,'works'=>$works,'handover_mode'=>'self','due_on'=>$day])['id'];
+    $access=fn($enabled,$revision,$member=null,$who=null)=>applyChange($db,$who??$owner,'staff-receipt-access',
+        ['id'=>$member??$admin['id'],'enabled'=>$enabled,'revision'=>$revision]);
+    $view=fn($id)=>journalRows($db,$admin,['id'=>$id]);
+    $order=$new([$line('11'),$line('12')]);
+    $finishAll($order);
+    [$first,$second]=array_column($card($order)['items'],'id');
+    $deliver($order,[$first]);
+    $input=['clinic'=>$clinic,'order'=>$order,'amount'=>'1500','method'=>'cash','reference'=>'R1','auto'=>true,
+        'received_on'=>$day,'receipt_revision'=>1];
+    $plan=fn($req)=>applyChange($db,$admin,'receipt-plan',$req);
+    $pay=fn($req)=>applyChange($db,$admin,'receipt-confirm',$req);
+    checked(!isset($view($order)['balance'])&&!journalReceiptRevision($db,$admin),'No payment rights by default');
+    blocked(fn()=>$plan($input),403);
+    blocked(fn()=>$access(true,0,null,$admin),403);
+    blocked(fn()=>$access(true,0,$tech),409);
+    $foreign=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Другая лаборатория',true) RETURNING id")->fetchColumn();
+    $elsewhere=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!','administrator') RETURNING id",[$foreign])->fetchColumn();
+    blocked(fn()=>$access(true,0,$elsewhere),409);
+    $access(true,0);
+    $members=array_column(officeStaff($db,$owner)['accounts'],null,'id');
+    checked($members[$admin['id']]['receipt_enabled']&&$members[$admin['id']]['receipt_revision']===1,'Staff grant');
+    blocked(fn()=>$access(false,0),409);
+    $shown=$view($order);
+    checked($shown['receipt_revision']===1&&$shown['balance']===450000&&$shown['items'][0]['outstanding']===450000
+        &&!isset($shown['items'][1]['outstanding']),'Partial handoff');
+    checked(!isset(journalRows($db,$admin,[])['debt']),'No global totals');
+    blocked(fn()=>journalRows($db,$admin,['filter'=>'debt']),403);
+    blocked(fn()=>receiptTargets($db,$admin,['clinic'=>$clinic]),403);
+    blocked(fn()=>$plan(array_diff_key($input,['order'=>true])),403);
+    blocked(fn()=>$plan(['advance'=>$clinic]+$input),403);
+    blocked(fn()=>$plan(['amount'=>'4500.01']+$input),409);
+    blocked(fn()=>$plan(['auto'=>false,'lines'=>[['item_id'=>$first,'amount'=>'500']]]+$input),409);
+    blocked(fn()=>$plan(['lines'=>[['item_id'=>$second,'amount'=>'500']]]+$input),409);
+    blocked(fn()=>$plan(['received_on'=>'2024-01-01']+$input),409);
+    blocked(fn()=>journalPayment($db,$admin,['id'=>$order]),403);
+    blocked(fn()=>officeRoute($admin,'POST','payment-refund'),403);
+    blocked(fn()=>officeRoute($admin,'POST','order-price-override'),403);
+    blocked(fn()=>officeRoute($admin,'GET','reconciliation'),403);
+    $due=receiptTargets($db,$admin,$input);
+    checked($due['count']===1&&$due['rows'][0]['item_id']===$first,'Exact scope');
+    $stale=$input+['version'=>$plan($input)['version']];
+    $access(false,1);
+    blocked(fn()=>$pay($stale),403);
+    blocked(fn()=>receiptTargets($db,$admin,$input),403);
+    checked(!isset($view($order)['balance'])&&$card($order)['balance']===450000,'Revoked');
+    $access(true,2);
+    blocked(fn()=>$pay($stale),409);
+    $input['receipt_revision']=3;
+    blocked(fn()=>$pay($input+['version'=>$stale['version']]),409);
+    $request=$input+['version'=>$plan($input)['version']];
+    $receipt=$pay($request);
+    checked($pay($request)===$receipt&&$view($order)['balance']===300000,'Replay must not duplicate money');
+    checked(query($db,'SELECT author_id FROM clinic_advances WHERE lab_id=? AND id=?',[$lab,$receipt['id']])->fetchColumn()===$admin['id'],'Receiver');
+    $deliver($order,[$second]);
+    checked($view($order)['command']==='payment'&&$view($order)['balance']===750000,'Second handoff');
+    $policy('ready',0);
+    $ready=$new([$line('13')]);
+    $finishAll($ready);
+    $other=['order'=>$ready,'amount'=>'4500','reference'=>'R2']+$input;
+    blocked(fn()=>$plan(['lines'=>[['item_id'=>$first,'amount'=>'50']]]+$other),409);
+    $pay($other+['version'=>$plan($other)['version']]);
+    checked($view($ready)['balance']===0&&$view($ready)['command']==='handoff'&&$card($order)['balance']===750000,'Ready contract');
+    $pause=fn($member,$enabled)=>officeAccessWrite($db,$owner,'staff-access',['id'=>$member,'enabled'=>$enabled]);
+    $pause($admin['id'],false);
+    $pause($admin['id'],true);
+    checked(!journalReceiptRevision($db,$admin),'Re-enabling staff cannot resurrect receipt rights');
+    $linked=officeAccessWrite($db,$owner,'staff-role-add',['id'=>$tech,'role'=>'administrator'])['id'];
+    $access(true,0,$linked);
+    $alternate=['id'=>$linked]+$admin;
+    checked(journalReceiptRevision($db,$alternate)===1&&!journalReceiptRevision($db,$worker),'Additional role only');
+    $pause($tech,false);
+    $pause($tech,true);
+    checked(!journalReceiptRevision($db,$alternate),'Root login suspended');
+    checked((int)$report()['charged']===1350000&&$card($order)['balance']===750000,'Ledger');
+    // A grant also must not permit indirect discounts through an older invoice.
+    $access(true,3);
+    $old=query($db,"INSERT INTO orders(lab_id,clinic_id,number,title,case_code,doctor,source,priority,status,due_on,total)
+        VALUES (?,?,100,'Старый заказ','','Врач','digital','normal','delivered',current_date,450000) RETURNING *",[$lab,$clinic])->fetch();
+    query($db,"INSERT INTO order_items(lab_id,order_id,catalog_item_id,name,teeth,material,shade,quantity,unit_price)
+        VALUES (?,?,?,'Коронка','11','','A2',1,450000)",[$lab,$old['id'],$item]);
+    $doc=issueDocument($db,$old,['kind'=>'invoice','with_act'=>true])['id'];
+    $edit=fn($changes)=>reviseDocument($db,$admin,$changes+['id'=>$doc,'revision'=>2,'conditions'=>'Новые условия']);
+    $rows=[['original_index'=>0,'quantity'=>1]];
+    reviseDocument($db,$owner,['id'=>$doc,'revision'=>1,'items'=>$rows,'discount'=>'10','delivery'=>'100']);
+    blocked(fn()=>$edit(['discount'=>'0']),403);
+    blocked(fn()=>$edit(['delivery'=>'0']),403);
+    blocked(fn()=>$edit(['items'=>[['quantity'=>2]+$rows[0]]]),403);
+    blocked(fn()=>$edit(['items'=>[['price'=>'4000']+$rows[0]]]),403);
+    $edit(['items'=>$rows]);
+    $edit(['revision'=>3]);
+    checked((int)query($db,"SELECT count(*) FROM documents WHERE lab_id=? AND order_id=? AND revision=4 AND total=415000
+        AND snapshot->'billing'->>'discount_rate'='1000' AND snapshot->'billing'->>'delivery'='10000'
+        AND snapshot->>'conditions'='Новые условия'",[$lab,$old['id']])->fetchColumn()===2,'Discount preserved on invoice and act');
+    echo "Receipt grant OK. Roles, tenant scope, partial and ready, 1500 + 4500 received, 7500 due. Stale, replay, revocation and suspension checked.\n";
+} finally { $db->rollBack(); }

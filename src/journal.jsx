@@ -241,7 +241,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
-        {owner&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
+        {(owner||order.receipt_revision)&&!item.no_charge&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
           'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}
         {owner&&<ReviewDetails item={item} order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
       </div>)}</div>
@@ -263,7 +263,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         </section>
       })}
       {order.handover_mode&&order.planned_production&&<Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/>}
-      <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.intake?.version].join('-')}
+      <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
         <details key={'quality-'+order.checked_count}>
@@ -271,9 +271,9 @@ function CardBody({id,csrf,owner,onUpdate}) {
           <NextAction row={{...order,command:'check-item',next_action:'Проверить изделие'}} csrf={csrf}
             refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
-      {owner&&order.command!=='payment'&&order.handover_mode&&order.balance>0&&<details>
+      {(owner||order.receipt_revision)&&order.command!=='payment'&&order.handover_mode&&order.balance>0&&<details>
         <summary className="mb-2 cursor-pointer font-semibold text-primary">{order.accrual_basis==='ready'?'Учесть оплату за наряд':'Учесть оплату за выданные изделия'}</summary>
-        <NextAction key={order.balance} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+        <NextAction key={[order.balance,order.receipt_revision].join('-')} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </details>}
       <div className="flex flex-wrap gap-2">
         <OrderLabels order={order} />

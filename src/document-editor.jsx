@@ -64,9 +64,10 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
     current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)
   const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
-  const total=consolidated?current.total:base-reduction+cents(delivery)
+  const financialEdit=owner&&!consolidated
+  const total=financialEdit?base-reduction+cents(delivery):current.total
   const snapshot={...current.snapshot,...parties,conditions,
-    ...(!consolidated&&{items:lines.map(row=>({...row,unit_price:cents(row.price)})),
+    ...(financialEdit&&{items:lines.map(row=>({...row,unit_price:cents(row.price)})),
       billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)}}),
   }
   const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
@@ -82,7 +83,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   function save() {
     if (!form.current?.reportValidity() || !lines.length) return
     mutation.send('document-revise',{id:current.id,revision:current.revision,client:parties.client,...(owner&&{seller:parties.seller}),
-      ...(!consolidated&&{items:lines.map(({key,...item})=>item),discount,delivery}),
+      ...(financialEdit&&{items:lines.map(({key,...item})=>item),discount,delivery}),
       conditions,issued_on:issued,pay_due_on:due},
       ()=>{window.location.hash=full})
   }
@@ -93,12 +94,13 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   return <>
     <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
       description={consolidated?'Реквизиты и условия можно уточнить в редакции. Для изменений состава или суммы требуется корректировка.':
+        !owner?'Можно уточнить реквизиты контрагента, даты и условия. Состав и сумму меняет владелец.':
         types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
     <div className="document-editor-layout">
       <form ref={form} onSubmit={event=>{event.preventDefault();wide?save():presentPreview()}} className="min-w-0 space-y-4">
         <PartyFields title="Контрагент" party={parties.client} change={values=>setParties({...parties,client:{...parties.client,...values}})} />
         {owner&&<PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />}
-        {!consolidated&&<Card className="shadow-none">
+        {financialEdit&&<Card className="shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
             <CatalogPicker owner={owner} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
               onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
@@ -131,7 +133,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
             <div className="form-grid">
               <Field label="Дата документа" type="date" required value={issued} onChange={event=>setIssued(event.target.value)} />
               {current.kind==='invoice'&&<Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />}
-              {!consolidated&&<>
+              {financialEdit&&<>
                 <Field label="Скидка, %" inputMode="decimal" required value={discount} onChange={event=>setDiscount(event.target.value)} />
                 <Field label="Доставка, ₽" inputMode="decimal" required value={delivery} onChange={event=>setDelivery(event.target.value)} />
               </>}

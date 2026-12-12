@@ -124,8 +124,27 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
     return $rows;
 }
 
+// A delegated receipt is a new payment against one journal order only.
+function receiptAuthority(PDO $db,array $user,array $params): int {
+    if ($user['role']!=='administrator') {
+        financeAccess($user);
+        return 0;
+    }
+    $revision=journalReceiptRevision($db,$user);
+    requireValue($revision>0,'Владелец не предоставил право принимать оплату.',403);
+    requireValue(isset($params['order'],$params['clinic'])&&!isset($params['advance']),
+        'Администратор принимает оплату по одному наряду. Авансы доступны бухгалтеру.',403);
+    requireValue(in_array($params['receipt_revision']??null,[$revision,(string)$revision],true),
+        'Право на приём оплат изменилось. Откройте наряд заново.',409);
+    requireValue((bool)query($db,"SELECT 1 FROM orders o WHERE o.lab_id=? AND o.clinic_id=? AND o.id=?
+        AND o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status<>'canceled'
+        AND EXISTS(SELECT 1 FROM order_charges c WHERE c.lab_id=o.lab_id AND c.order_id=o.id)",
+        [$user['lab_id'],id($params['clinic']),id($params['order'])])->fetchColumn(),'Начисления наряда недоступны.',404);
+    return $revision;
+}
+
 function receiptTargets(PDO $db,array $user,array $params): array {
-    financeAccess($user);
+    receiptAuthority($db,$user,$params);
     $scope=clinicScope($db,$user,$params['clinic']??null);
     $rows=unpaidReceiptItems($db,$scope,isset($params['order'])?id($params['order']):null);
     $term=mb_strtolower(trim(str_replace('№','',text($params,'q','Наряд или работа',100))));
@@ -136,7 +155,7 @@ function receiptTargets(PDO $db,array $user,array $params): array {
 }
 
 function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
-    financeAccess($user);
+    $delegated=receiptAuthority($db,$user,$data);
     $scope=clinicScope($db,$user,$data['clinic']??null);
     $advance=isset($data['advance'])?id($data['advance']):null;
     $auto=$data['auto']??false;
@@ -153,6 +172,7 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     }
     $order=isset($data['order'])?id($data['order']):null;
     $input=['clinic'=>$scope[1],'advance'=>$advance,'auto'=>$auto,'items'=>$explicit,'order'=>$order];
+    if ($delegated) $input+=['receiver'=>$user['id'],'receipt_revision'=>$delegated];
     if ($advance!==null) {
         $base=clinicAdvanceScope('AND a.id=? AND v.advance_id IS NULL');
         $credit=query($db,"SELECT a.reference,a.amount-moves.used AS available $base",[...$scope,$advance])->fetch();
@@ -200,6 +220,11 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     requireValue(!$explicit,'Работа уже оплачена или отсутствует у выбранной клиники. Проверьте назначение.',409);
     $rows=array_merge($chosen,$suggested);
     requireValue(!$order||$rows,'В этом наряде нет выбранных работ с долгом. Проверьте назначение.',409);
+    if ($delegated) {
+        requireValue($free===0,'Распределите оплату в пределах долга наряда. Аванс оформляет бухгалтер.',409);
+        requireValue($date>=max(array_column($rows,'charged_on')),
+            'Для платежа раньше начисления обратитесь к бухгалтеру, чтобы оформить аванс.',409);
+    }
     requireValue($advance===null||$rows,'Выберите работы для зачёта остатка.');
     $version=documentVersion([$input,$rows],$amount);
     if (!$confirm) return ['version'=>$version,'amount'=>$amount,'reference'=>$reference,'rows'=>$rows,'free'=>$free];

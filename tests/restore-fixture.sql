@@ -50,6 +50,12 @@ INSERT INTO trial_work_transfers(lab_id,batch_number,source,organization,externa
 -- operation, effective rate, approval, statement and payout as a single chain.
 INSERT INTO users(lab_id,name,email,password_hash,role)
     SELECT id,'Synthetic tech',id::text||'@example.test','invalid','technician' FROM labs;
+UPDATE labs SET journal_enabled=true;
+INSERT INTO users(lab_id,name,email,password_hash,role)
+    SELECT id,'Synthetic administrator','admin-'||id::text||'@example.test','invalid','administrator' FROM labs;
+INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,login_revision,enabled,author_id)
+    SELECT u.lab_id,u.id,1,0,0,true,t.approved_by FROM users u JOIN trial_work_transfers t ON t.lab_id=u.lab_id
+    WHERE u.role='administrator';
 INSERT INTO piecework_codes(lab_id,code,title,basis,dispatch,author_id)
     SELECT lab_id,'CAD','Modelling','item','assign',approved_by FROM trial_work_transfers;
 INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,category,allowed,amount,valid_from,author_id)

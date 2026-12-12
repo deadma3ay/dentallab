@@ -44,7 +44,7 @@ BEGIN
     END LOOP;
     DELETE FROM labs WHERE id<>lab;
     UPDATE users SET password_hash='disabled-isolated-recovery',login_user_id=NULL,
-        disabled_at=COALESCE(disabled_at,now());
+        disabled_at=COALESCE(disabled_at,now()),auth_revision=auth_revision+1;
     IF EXISTS (SELECT 1 FROM support_messages m WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=m.author_id))
         OR EXISTS (SELECT 1 FROM support_audit a WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=a.operator_id)) THEN
         INSERT INTO users(lab_id,name,email,password_hash,role,disabled_at)

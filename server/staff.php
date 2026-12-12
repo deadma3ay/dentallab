@@ -24,8 +24,10 @@ function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     owner($user);
     $role=$accountingOnly?'accountant':null;
     return [
-        'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id
+        'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id,
+                r.revision AS receipt_revision,r.enabled AS receipt_enabled
             FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
+            LEFT JOIN dental_journal_receivers r ON r.lab_id=u.lab_id AND r.member_id=u.id
             WHERE u.lab_id=? AND u.clinic_id IS NULL AND (?::text IS NULL OR u.role=?) ORDER BY root.name,root.id,u.id<>root.id,u.role,u.id",
             [$user['lab_id'],$role,$role])->fetchAll(),
         'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
@@ -79,6 +81,16 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
 
     $enabled=$data['enabled']??null;
     requireValue(is_bool($enabled),'Укажите доступ сотрудника.');
+    if ($action==='staff-receipt-access') {
+        $revision=$data['revision']??null;
+        requireValue(is_int($revision)&&$revision>=0,'Обновите список сотрудников.');
+        $next=query($db,'INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,login_revision,enabled,author_id)
+            SELECT lab_id,member_id,revision+1,member_revision,login_revision,?,? FROM dental_journal_receivers
+            WHERE lab_id=? AND member_id=? AND revision=? AND enabled<>? ON CONFLICT DO NOTHING RETURNING revision',
+            [(int)$enabled,$user['id'],$lab,$id,$revision,(int)$enabled])->fetchColumn();
+        requireValue($next!==false,'Доступ изменился или сотрудник недоступен. Обновите список.',409);
+        return ['revision'=>$next,'enabled'=>$enabled];
+    }
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
         WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier')
@@ -101,12 +113,13 @@ function officeRoute(array $user,string $method,string $action): void {
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','chat-photo','notifications','logistics','logistics-item',
             'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',
             'cad-files','cad-download','correction-pdf','journal','journal-archive','journal-quote','journal-draft','journal-suggestions','journal-reference',
-            'journal-sample-options','journal-sample-orders','fittings'],
+            'journal-sample-options','journal-sample-orders','fittings','receipt-targets'],
         ['administrator','POST']=>[...$notifications,'clinic','clinic-branch','clinic-branch-active','clinic-doctor','clinic-doctor-active',
             'new-order','order-catalog','status','message','clinic-chat-send','clinic-chat-read','logistics-new','shipment-incident',
             'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link',
-            'fitting-new','fitting-move','fitting-cancel','fitting-feedback','fitting-handoff','fitting-receive'],
+            'fitting-new','fitting-move','fitting-cancel','fitting-feedback','fitting-handoff','fitting-receive',
+            'receipt-plan','receipt-confirm'],
         default=>null,
     };
     if ($allowed!==null) requireValue(in_array($action,$allowed,true),'Действие недоступно для вашей роли.',403);

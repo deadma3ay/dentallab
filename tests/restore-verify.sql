@@ -7,6 +7,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_work_transfers)<>2
         OR (SELECT count(*) FROM pilot_observations)<>3
         OR (SELECT count(*) FROM clinic_accrual_rules)<>2 OR (SELECT count(*) FROM ready_handoff_items)<>2
+        OR (SELECT count(*) FROM dental_journal_receivers WHERE enabled)<>2
         OR (SELECT count(*) FROM free_handoff_items)<>2 OR (SELECT count(*) FROM order_price_events WHERE no_charge)<>2
         OR (SELECT count(*) FROM order_handoff_items WHERE amount=0)<>2
         OR EXISTS(SELECT 1 FROM free_handoff_items JOIN dental_charge_events USING(lab_id,order_id,item_id))
@@ -47,6 +48,7 @@ SELECT jsonb_build_object(
     'labs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM labs t),
     'clinics',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinics t),
     'users',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM users t),
+    'receipt_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM journal_receipt_access t),
     'shipments',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM logistics_shipments t),
     'incidents',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM shipment_incidents t),
     'orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t),

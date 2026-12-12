@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
@@ -12,10 +13,12 @@ export function Staff({ csrf }) {
   const mutation=useMutation(csrf)
   const [link,setLink]=useState(null)
   const [grant,setGrant]=useState(null)
+  const [receiver,setReceiver]=useState(null)
   function change(action,data) {
     mutation.send(action,data,response=>{
       setLink(response.token?{url:location.origin+'/#/activate/'+response.token,email:data.email.toLowerCase()}:null)
       setGrant(null)
+      setReceiver(null)
       result.refresh()
     })
   }
@@ -59,9 +62,14 @@ export function Staff({ csrf }) {
             const available=Object.entries(staffRoleLabels).filter(([role])=>role!=='owner'&&!assigned.includes(role))
             return <TableRow key={person.id}>
             <TableCell>{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell>{staffRoleLabels[person.role]}</TableCell>
-            <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge></TableCell>
+            <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge>
+              {person.receipt_enabled&&<span className="mt-1 block text-xs font-medium text-primary">Приём оплат</span>}
+            </TableCell>
             <TableCell className="text-right">
               <div className="flex flex-wrap justify-end gap-2">
+                {person.receipt_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
+                  onClick={()=>{mutation.setError('');setReceiver(person)}}>
+                  {person.receipt_enabled?'Отозвать приём оплат':'Разрешить приём оплат'}</Button>}
                 {person.role!=='owner'&&<Button variant="outline" size="sm" disabled={mutation.pending}
                   onClick={()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})}>
                   {person.disabled_at?'Восстановить доступ':'Приостановить доступ'}</Button>}
@@ -83,5 +91,23 @@ export function Staff({ csrf }) {
         </Table>:<Empty title="Сотрудники ещё не подключились" />}
       </section>
     </>}</Result>
+    <Dialog open={!!receiver} onOpenChange={open=>{if(!open&&!mutation.pending){setReceiver(null);mutation.setError('');result.refresh()}}}>
+      {receiver&&<DialogContent>
+        <DialogHeader>
+          <DialogTitle>{receiver.receipt_enabled?'Отозвать право принимать оплаты?':'Разрешить приём оплат по нарядам?'}</DialogTitle>
+          <DialogDescription>{receiver.name} · {receiver.email} · Администратор</DialogDescription>
+        </DialogHeader>
+        <p className="text-sm">{receiver.receipt_enabled?
+          'Сотрудник больше не сможет записать оплату, даже если уже открыл форму. Проведённые платежи сохранятся.':
+          'В журнале сотрудник увидит остаток по каждому наряду и сможет записать оплату в пределах долга. Скидки, авансы, возвраты и финансовые отчёты останутся недоступны.'}</p>
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter>
+          <Button variant="outline" disabled={mutation.pending} onClick={()=>{setReceiver(null);mutation.setError('');result.refresh()}}>Отмена</Button>
+          <Button disabled={mutation.pending} onClick={()=>change('staff-receipt-access',
+            {id:receiver.id,revision:receiver.receipt_revision,enabled:!receiver.receipt_enabled})}>
+            {receiver.receipt_enabled?'Отозвать право':'Разрешить'}</Button>
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>
   </>
 }

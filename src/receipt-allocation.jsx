@@ -26,7 +26,8 @@ export function ReceiptDialog({ clinic,credit,csrf,onSave }) {
 function WorkPicker({ clinic,order,lines,choose }) {
   const [term,setTerm]=useState('')
   const [page,setPage]=useState(1)
-  const result=useQuery('receipt-targets',{clinic,...(order?{order:order.id}:{}),q:term,page})
+  const result=useQuery('receipt-targets',{clinic,...(order?{order:order.id}:{}),
+    ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),q:term,page})
   return <div className="space-y-2">
     {!order&&<SearchBox label="Найти наряд" placeholder="Номер, бланк или работа" value={term} onChange={v=>{setTerm(v);setPage(1)}} />}
     <Result state={result}>{data=><>
@@ -74,6 +75,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   const review=event=>{
     event.preventDefault()
     const body={clinic,...(credit?{advance:credit.id}:fields(event.currentTarget)),auto,
+      ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),
       ...(order?{order:order.id}:{}),lines:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
     if(charge) {
       body.order=charge.order_id
@@ -87,6 +89,9 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
     <form hidden={Boolean(plan)} onSubmit={review}>
       <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
         {!credit&&<>
+          {order?.receipt_revision&&<p className="text-sm text-muted-foreground">
+            Можно принять до {rub(order.balance)} по наряду № {order.number}. Авансы и переплату оформляет бухгалтер.
+          </p>}
           {charge&&<p className="text-sm text-muted-foreground">По работе осталось {rub(charge.outstanding)}. Излишек останется на балансе клиники.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />

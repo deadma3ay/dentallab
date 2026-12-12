@@ -25,9 +25,29 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         requireValue(is_array($submitted),'Проверьте реквизиты.');
         $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);
     }
-    if (isset($snapshot['period'])) {
-        requireValue(!array_intersect(['items','discount','delivery'],array_keys($data)),
-            'Для изменения стоимости или состава сводного комплекта нужна отдельная корректировка.',409);
+    if (isset($snapshot['period'])||$user['role']==='administrator') {
+        if (isset($snapshot['period'])) {
+            requireValue(!array_intersect(['items','discount','delivery'],array_keys($data)),
+                'Для изменения стоимости или состава сводного комплекта нужна отдельная корректировка.',409);
+        } else {
+            // Older clients can echo the original positions. Never rebuild a financial
+            // snapshot or default an existing discount to zero for a metadata edit.
+            $locked='Состав, скидку и стоимость доставки в выпущенном документе меняет владелец.';
+            foreach (['discount'=>'discount_rate','delivery'=>'delivery'] as $field=>$key)
+                requireValue(!array_key_exists($field,$data)||money($data[$field])===(int)($snapshot['billing'][$key]??0),$locked,403);
+            if (array_key_exists('items',$data)) {
+                $rows=$data['items'];
+                requireValue(is_array($rows)&&array_is_list($rows)&&count($rows)===count($snapshot['items']),$locked,403);
+                foreach ($rows as $i=>$row) {
+                    $saved=$snapshot['items'][$i];
+                    requireValue(is_array($row)&&($row['original_index']??null)===$i&&!isset($row['catalog_id'])
+                        &&countValue($row['quantity']??null,100)===(int)$saved['quantity']
+                        &&(!isset($row['price'])||money($row['price'])===(int)$saved['unit_price']),$locked,403);
+                    foreach (['name','sku','unit','unit_price','catalog_item_id'] as $key)
+                        requireValue(!array_key_exists($key,$row)||(string)$row[$key]===(string)($saved[$key]??''),$locked,403);
+                }
+            }
+        }
         $snapshot['conditions']=text($data,'conditions','Условия поставки',1200);
         return saveDocumentRevision($db,$user,$document,$snapshot,(int)$document['total'],
             optionalDate($data,'issued_on','Дата документа'),optionalDate($data,'pay_due_on','Оплатить до'));

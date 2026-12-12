@@ -519,6 +519,9 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
         if (in_array($user['role'],STAFF_ROLES,true)) account($db);
+        // Check the grant after taking the lab lock, including idempotent replays.
+        if ($user['role']==='administrator'&&in_array($action,['receipt-plan','receipt-confirm'],true))
+            receiptAuthority($db,$user,$data);
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
@@ -612,7 +615,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
-    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add'],true))
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))

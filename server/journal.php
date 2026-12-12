@@ -12,6 +12,12 @@ function journalEnabled(PDO $db,array $user): bool {
     return canManageClinic($user) && journalPilot($db,$user);
 }
 
+function journalReceiptRevision(PDO $db,array $user): int {
+    if ($user['role']!=='administrator') return 0;
+    return (int)query($db,'SELECT revision FROM dental_journal_receivers WHERE lab_id=? AND member_id=? AND enabled',
+        [$user['lab_id'],$user['id']])->fetchColumn();
+}
+
 // Portal orders have no journal handover policy. Quote and accept the very same lines
 // the office team reviewed, including the current catalog route for each of them.
 function portalIntake(PDO $db,array $user,array $order): ?array {
@@ -484,7 +490,9 @@ function journalPayment(PDO $db,array $user,array $data): array {
 }
 
 function journalRows(PDO $db,array $user,array $params): array {
-    $finance=$user['role']==='owner';
+    $owner=$user['role']==='owner';
+    $receiptRevision=journalReceiptRevision($db,$user);
+    $finance=$owner||$receiptRevision>0;
     $filter=$params['filter']??'open';
     $day=journalToday();
     $lab=$user['lab_id'];
@@ -495,7 +503,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         'open'=>'active OR attention'.($finance?' OR balance>0':''),
         'today'=>'due_on=today OR fitting_date=today OR handed_on=today OR visit_today',
         'attention'=>'attention',
-        'debt'=>$finance?'balance>0':throw new RequestError('Нет доступа к расчётам.',403),
+        'debt'=>$owner?'balance>0':throw new RequestError('Нет доступа к расчётам.',403),
         'all'=>'true',
         default=>throw new RequestError('Неизвестный фильтр.',422),
     };
@@ -612,7 +620,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     foreach ($rows as &$row) {
         if (!$finance) unset($row['balance'],$row['charged']);
-        [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$finance);
+        [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$owner);
     }
     unset($row);
     if ($single) {
@@ -632,8 +640,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
-        $spent=productionLotHistory($db,$scope,$finance,'item_id');
-        if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
+        if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;
+        $spent=productionLotHistory($db,$scope,$owner,'item_id');
+        if ($owner&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
         $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['first_charged_on']&&!$rows[0]['warranty'];
         $due=$showDebt?array_column(unpaidReceiptItems($db,[$lab,$rows[0]['clinic_id']],$scope[1]),'outstanding','item_id'):[];
         foreach ($rows[0]['items'] as &$item) {
@@ -653,7 +662,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
         return $rows[0];
     }
-    $list=['rows'=>$rows,'count'=>(int)$result['count']]+($finance?['debt'=>(int)$result['debt']]:[]);
+    $list=['rows'=>$rows,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
     if ($term!==''&&$page===1) $list['archive']=searchTrialOrders($db,$user,$term);
     return $list;
 }
@@ -665,7 +674,7 @@ function journalAction(array $row,bool $owner): array {
     return match (true) {
         !$row['active']&&$row['awaiting_receipt']=>['samples','Принять место','Администратор'],
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
-        !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата','Владелец']:$open,
+        !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата',$owner?'Владелец':'Администратор']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
         !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
             $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],

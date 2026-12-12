@@ -1211,6 +1211,28 @@ CREATE TABLE IF NOT EXISTS clinic_doctors (
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS journal_enabled boolean NOT NULL DEFAULT false;
+-- A grant belongs to one administrator workspace. Suspending it or its login
+-- invalidates the grant even if the account is subsequently re-enabled.
+CREATE TABLE IF NOT EXISTS journal_receipt_access (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    member_id uuid NOT NULL REFERENCES users(id),
+    revision integer NOT NULL CHECK (revision>0),
+    member_revision integer NOT NULL,
+    login_revision integer NOT NULL,
+    enabled boolean NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,member_id,revision)
+);
+CREATE OR REPLACE VIEW dental_journal_receivers AS
+    SELECT m.lab_id,m.id AS member_id,m.auth_revision AS member_revision,u.auth_revision AS login_revision,
+        COALESCE(a.revision,0) AS revision,
+        COALESCE(a.enabled AND a.member_revision=m.auth_revision AND a.login_revision=u.auth_revision,false) AS enabled
+    FROM users m JOIN users u ON u.lab_id=m.lab_id AND u.id=COALESCE(m.login_user_id,m.id)
+    JOIN labs l ON l.id=m.lab_id AND l.journal_enabled
+    LEFT JOIN LATERAL (SELECT r.* FROM journal_receipt_access r
+        WHERE r.lab_id=m.lab_id AND r.member_id=m.id ORDER BY r.revision DESC LIMIT 1) a ON true
+    WHERE m.role='administrator' AND m.clinic_id IS NULL AND u.clinic_id IS NULL AND m.disabled_at IS NULL AND u.disabled_at IS NULL;
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
