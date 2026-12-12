@@ -76,7 +76,8 @@ function rescheduleVisit(PDO $db,array $user,array $data): array {
         'Выберите другое окно визита.');
     $note=text($data,'note','Причина переноса',350,true);
     $state=$current['courier']!==''?'scheduled':'new';
-    query($db,'UPDATE logistics_requests SET status=?,visit_date=?,window_from=?,window_to=?,arrived_at=NULL,route_position=NULL
+    query($db,'UPDATE logistics_requests SET status=?,visit_date=?,window_from=?,window_to=?,arrived_at=NULL,route_position=NULL,
+        route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL
         WHERE lab_id=? AND id=?',[$state,$date,$from,$to,$user['lab_id'],$current['id']]);
     recordLogisticsEvent($db,$user,$current['id'],'rescheduled',
         $current['visit_date'].' '.substr($current['window_from'],0,5).'–'.substr($current['window_to'],0,5).
@@ -178,7 +179,8 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
     if ($status==='scheduled') {
         $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id']):null;
         $name=$courier['name']??text($data,'courier','Курьер',100,true);
-        query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL WHERE lab_id=? AND id=?',
+        query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL,
+            route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL WHERE lab_id=? AND id=?',
             [$name,$courier['id']??null,$lab,$request]);
     }
     advanceLogistics($db,$user,$current,$status,$note);

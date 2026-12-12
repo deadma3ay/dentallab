@@ -24,6 +24,7 @@ function courierRoute(PDO $db,array $user,array $params): array {
     $key=[$lab,$courier['id'],$date];
     $visible=$driver?' AND r.route_position IS NOT NULL':'';
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
+        r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
         actual.last_event_at,actual.departed_at,actual.handed_at
         FROM logistics_requests r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
@@ -43,10 +44,14 @@ function courierRoute(PDO $db,array $user,array $params): array {
     foreach($points as &$point) {
         $point['actions']=courierActions($point);
         unset($point['order_status']);
+        if ($driver) unset($point['branch_id']);
     }
     $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
-    if (!$driver) $result['versions']=query($db,'SELECT revision,created_at FROM courier_route_versions
-        WHERE lab_id=? AND courier_id=? AND visit_date=? ORDER BY revision DESC',$key)->fetchAll();
+    if (!$driver) {
+        $result['versions']=query($db,'SELECT revision,created_at FROM courier_route_versions
+            WHERE lab_id=? AND courier_id=? AND visit_date=? ORDER BY revision DESC',$key)->fetchAll();
+        $result['stop_suggestions']=courierStopSuggestions($points);
+    }
     return $result;
 }
 
@@ -70,13 +75,15 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
         requireValue($point['status']==='scheduled'||$point['id']===$order[$index],
             'Текущие, завершённые и проблемные визиты нельзя переставлять.',409);
     }
-    foreach($order as $index=>$point)
-        query($db,'UPDATE logistics_requests SET route_position=? WHERE lab_id=? AND id=?',[$index+1,$lab,$point]);
+    $stops=assignCourierStops($db,$assigned,$order,$data['groups']??null);
     $snapshot=[];
     foreach($order as $index=>$point) {
         $row=$byId[$point];
         $row['route_position']=$index+1;
-        unset($row['actions']);
+        [$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to']]=$stops[$point]??[null,null,null];
+        query($db,'UPDATE logistics_requests SET route_position=?,route_stop_id=?,route_stop_from=?,route_stop_to=?
+            WHERE lab_id=? AND id=?',[$index+1,$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to'],$lab,$point]);
+        unset($row['actions'],$row['branch_id']);
         $snapshot[]=$row;
     }
     $revision=($plan['published']['revision']??0)+1;
@@ -91,15 +98,19 @@ function courierAction(PDO $db,array $user,array $data): array {
     $visit=logisticsRecord($db,$user,id($data['id']??null));
     requireValue($visit['route_position']!==null,'Дождитесь публикации маршрута.',409);
     $action=text($data,'step','Действие',16,true);
+    requireValue(($data['route_stop_id']??null)===$visit['route_stop_id'],'Состав визита изменился. Обновите маршрут.',409);
     requireValue(in_array($action,courierActions($visit),true),'Действие недоступно для этого визита.',409);
+    $requests=courierActionRequests($db,$user,$visit,$action);
     if ($action==='arrive') {
-        query($db,'UPDATE logistics_requests SET arrived_at=now() WHERE lab_id=? AND id=?',
-            [$user['lab_id'],$visit['id']]);
-        recordLogisticsEvent($db,$user,$visit['id'],'arrived','');
+        foreach($requests as $request) {
+            query($db,'UPDATE logistics_requests SET arrived_at=now() WHERE lab_id=? AND id=?',
+                [$user['lab_id'],$request['id']]);
+            recordLogisticsEvent($db,$user,$request['id'],'arrived','');
+        }
         return ['id'=>$visit['id'],'status'=>'on_way'];
     }
     $status=match($action) { 'depart'=>'on_way','collect'=>'picked_up','deliver'=>'completed','problem'=>'failed' };
     $note=text($data,'note','Причина',500,$status==='failed');
-    advanceLogistics($db,$user,$visit,$status,$note);
+    foreach($requests as $request) advanceLogistics($db,$user,$request,$status,$note);
     return ['id'=>$visit['id'],'status'=>$status];
 }

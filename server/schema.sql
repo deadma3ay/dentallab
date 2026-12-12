@@ -836,6 +836,9 @@ CREATE INDEX IF NOT EXISTS warranty_photos_claim ON warranty_photos(lab_id,claim
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS courier_id uuid REFERENCES users(id);
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_position integer CHECK (route_position>0);
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS arrived_at timestamptz;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_id uuid;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_from time;
+ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_stop_to time;
 CREATE INDEX IF NOT EXISTS logistics_courier_day ON logistics_requests(lab_id,courier_id,visit_date,route_position);
 CREATE TABLE IF NOT EXISTS courier_route_versions (
     lab_id uuid NOT NULL REFERENCES labs(id),

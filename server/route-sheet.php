@@ -44,7 +44,12 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         'completed'=>'Выполнен','failed'=>'Проблема на точке','canceled'=>'Отменён'];
     $title='Маршрутный лист от '.$local($sheet['date'],'d.m.Y');
     $rows='';
-    foreach($sheet['points'] as $index=>$point) {
+    $stops=[];
+    $sizes=array_count_values(array_filter(array_column($sheet['points'],'route_stop_id')));
+    foreach($sheet['points'] as $point) {
+        $stop=$point['route_stop_id']??$point['id'];
+        $first=!isset($stops[$stop]);
+        $stops[$stop]??=count($stops)+1;
         $status=$point['status']==='on_way'&&!empty($point['arrived_at'])?'На месте':($states[$point['status']]??'—');
         $fact='<strong>'.$escape($status).'</strong>';
         $labels=['departed_at'=>'Выехал','arrived_at'=>'Прибыл','handed_at'=>$point['kind']==='pickup'?'Забрал':'Передал'];
@@ -54,9 +59,11 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         $window=substr($point['window_from'],0,5).'–'.substr($point['window_to'],0,5);
         $hint=empty($point['comment'])?'':'<br><span class="muted">'.nl2br($escape($point['comment']),false).'</span>';
         $order=empty($point['order_number'])?'':'<br>Заказ № '.$escape($point['order_number']);
-        $rows.='<tr><td>'.($sheet['archive']?$index+1:(int)$point['route_position']).'</td>
+        $combined=$first&&($sizes[$stop]??0)>1
+            ?'<strong>Совмещённый визит</strong><br>'.$escape(substr($point['route_stop_from'],0,5).'–'.substr($point['route_stop_to'],0,5)).'<br>':'';
+        $rows.='<tr><td>'.$stops[$stop].'</td>
             <td><strong>'.$escape($kinds[$point['kind']]??'Визит').'</strong><br>'.$escape($window).$order.'</td>
-            <td><strong>'.$escape($point['clinic']).'</strong><br>'.$escape($point['address']).'<br>'.
+            <td>'.$combined.'<strong>'.$escape($point['clinic']).'</strong><br>'.$escape($point['address']).'<br>'.
             $escape($point['contact']).$hint.'</td><td>'.$fact.'</td></tr>';
     }
     $published='Версия '.$sheet['version']['revision'].' · опубликована '.$local($sheet['version']['created_at'],'d.m.Y H:i');
