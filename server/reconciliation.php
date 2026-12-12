@@ -10,10 +10,13 @@ function reconciliation(PDO $db,array $user,array $params): array {
     $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
     requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
 
-    $result=query($db,"WITH invoices AS (
+    $result=query($db,"WITH scope AS (
+        SELECT ?::uuid AS lab_id,?::uuid AS clinic_id
+    ), invoices AS (
         SELECT d.id,d.lab_id,d.number,d.total,d.revision,d.created_at,d.revised_at
         FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
-        WHERE d.lab_id=? AND o.clinic_id=? AND d.kind='invoice'
+        JOIN scope s ON s.lab_id=d.lab_id AND s.clinic_id=o.clinic_id
+        WHERE d.kind='invoice'
     ), versions AS (
         SELECT i.id,i.number,r.revision,r.total,r.valid_from AS recorded_at
         FROM invoices i JOIN document_revisions r ON r.lab_id=i.lab_id AND r.document_id=i.id
@@ -41,6 +44,16 @@ function reconciliation(PDO $db,array $user,array $params): array {
         SELECT i.id,i.number,t.created_at,t.id,'transfer',target.number::text,0,0,0,t.amount
         FROM invoices i JOIN payment_transfers t ON t.lab_id=i.lab_id AND t.source_id=i.id
         JOIN documents target ON target.lab_id=t.lab_id AND target.id=t.target_id
+        UNION ALL
+        SELECT NULL,NULL,a.created_at,0,'advance_receive',a.reference,0,a.amount,0,0
+        FROM clinic_advances a JOIN scope s ON s.lab_id=a.lab_id AND s.clinic_id=a.clinic_id
+        UNION ALL
+        SELECT m.invoice_id,i.number,m.created_at,m.id,'advance_'||m.kind,COALESCE(m.reference,a.reference),0,0,
+            CASE WHEN m.kind='refund' THEN m.amount ELSE 0 END,
+            CASE WHEN m.kind<>'refund' THEN m.amount ELSE 0 END
+        FROM clinic_advance_moves m JOIN scope s ON s.lab_id=m.lab_id AND s.clinic_id=m.clinic_id
+        JOIN clinic_advances a ON a.lab_id=m.lab_id AND a.clinic_id=m.clinic_id AND a.id=m.advance_id
+        LEFT JOIN invoices i ON i.id=m.invoice_id
     ), journal AS (
         SELECT *, (recorded_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS day
         FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
@@ -53,10 +66,10 @@ function reconciliation(PDO $db,array $user,array $params): array {
         FROM journal
     ), period AS (
         SELECT invoice_id,number,kind,reference,charged,paid,refunded,transferred,day,recorded_at,sequence FROM journal
-        WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence LIMIT 500
+        WHERE day>=?::date ORDER BY recorded_at,number,kind,sequence,reference LIMIT 500
     )
     SELECT opening,totals.charged,totals.paid,totals.refunded,opening+totals.charged-totals.paid+totals.refunded AS closing,count,
-        COALESCE((SELECT jsonb_agg(to_jsonb(p)-'recorded_at' ORDER BY recorded_at,number,kind,sequence) FROM period p),'[]') AS rows
+        COALESCE((SELECT jsonb_agg(to_jsonb(p)-'recorded_at' ORDER BY recorded_at,number,kind,sequence,reference) FROM period p),'[]') AS rows
     FROM totals",[$scope[0],$scope[1],$to,$from,$from,$from,$from,$from,$from])->fetch();
     requireValue((int)$result['count']<=500,'В периоде больше 500 записей. Сузьте период сверки.');
     $result['rows']=json_decode($result['rows'],true,16,JSON_THROW_ON_ERROR);
@@ -85,11 +98,15 @@ function reconciliationPdf(array $report): never {
             'revision'=>'Редакция '.$entry['reference'].' счёта № '.$entry['number'],
             'correction'=>'Корректировка № '.$entry['reference'].' по счёту № '.$entry['number'],
             'transfer'=>'Перенос '.$money($entry['transferred']).' со счёта № '.$entry['number'].' на счёт № '.$entry['reference'],
+            'advance_receive'=>'Аванс '.$entry['reference'],
+            'advance_allocate'=>'Зачёт аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) по счёту № '.$entry['number'],
+            'advance_release'=>'Снятие зачёта аванса '.$entry['reference'].' ('.$money($entry['transferred']).' руб.) со счёта № '.$entry['number'],
+            'advance_refund'=>'Возврат аванса '.$entry['reference'],
             default=>'Счёт № '.$entry['number'],
         };
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
-            (in_array($entry['kind'],['payment','refund','transfer'],true)?'':$money($entry['charged'])).'</td><td>'.
-            ($entry['kind']==='payment'?$money($entry['paid']):($entry['kind']==='refund'?$money(-$entry['refunded']):'')).'</td></tr>';
+            (in_array($entry['kind'],['invoice','revision','correction'],true)?$money($entry['charged']):'').'</td><td>'.
+            ($entry['paid']?$money($entry['paid']):($entry['refunded']?$money(-$entry['refunded']):'')).'</td></tr>';
     }
     if ($rows==='') $rows='<tr><td colspan="4">За период операций не было.</td></tr>';
     $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>Акт сверки</title><style>

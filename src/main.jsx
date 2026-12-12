@@ -20,6 +20,7 @@ import { PurchaseBatch, Supplier, SupplierRegister } from './procurement'
 import { ProductionQueue, Technicians } from './production'
 import { BillingPreparations } from './billing'
 import { Reconciliation } from './reconciliation'
+import { ClinicAdvances } from './clinic-advances'
 import { Profitability } from './profitability'
 import { Support } from './support'
 import { Staff } from './staff'
@@ -178,6 +179,7 @@ function Workspace({ session, route, refresh }) {
   } else if (accountant) {
     page=section==='documents'&&id&&id!=='new'&&id!=='preparation'?<Document id={id} user={user} csrf={csrf} params={params} />:
       section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly key={params.toString()} params={params} />:
+      section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply) {
     if (section==='stock') page=id?<Material id={id} csrf={csrf} role={user.role} />:<Stock csrf={csrf} role={user.role} />
@@ -214,6 +216,7 @@ function Workspace({ session, route, refresh }) {
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='finance' && owner) {
     page=id==='reconciliation'?<Reconciliation key={params.toString()} params={params} />:
+      id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
       id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
   } else if (section==='stock' && owner) {
     page=id?<Material id={id} csrf={csrf} />:<Stock csrf={csrf} />

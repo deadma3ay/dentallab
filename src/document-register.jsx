@@ -28,7 +28,7 @@ export function InvoiceTotals({ totals }) {
   const hasOverpayment=Number(totals.overpaid)>0
   const refunded=Number(totals.refunded??0)
   const appliedDiffers=Number(totals.applied)!==Number(totals.paid)-refunded
-  const items=[['Начислено',totals.total],['Получено',totals.paid],...(refunded?[['Возвращено',refunded]]:[]),
+  const items=[['Начислено',totals.total],['Получено по счетам',totals.paid],...(refunded?[['Возвращено',refunded]]:[]),
     ...(appliedDiffers?[['Учтено по счетам',totals.applied]]:[]),
     ['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
   const columns=items.length===3?'sm:grid-cols-3':items.length===4?'sm:grid-cols-2 lg:grid-cols-4':
@@ -69,6 +69,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   return <>
     {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
+      {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Авансы клиник</a></Button>}
       {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
         <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Создать заказ-наряд</a></Button>

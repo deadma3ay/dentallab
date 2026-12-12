@@ -55,7 +55,7 @@ function ReconciliationReport({ selected,from,to }) {
       <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Операция</TableHead>
         <TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Оплаты и возвраты</TableHead>
       </TableRow></TableHeader>
-      <TableBody>{report.rows.map(entry=><TableRow key={entry.invoice_id+'-'+entry.kind+'-'+entry.sequence}>
+      <TableBody>{report.rows.map(entry=><TableRow key={[entry.invoice_id,entry.kind,entry.sequence,entry.reference].join('-')}>
         <TableCell>{date(entry.day)}</TableCell>
         <TableCell>
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
@@ -63,12 +63,16 @@ function ReconciliationReport({ selected,from,to }) {
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
           {entry.kind==='correction'&&('Корректировка № '+entry.reference+' по счёту ')}
           {entry.kind==='transfer'&&('Перенос '+rub(entry.transferred)+' со счёта ')}
-          <a className="table-link" href={'#/documents/'+entry.invoice_id}>
-            {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>
+          {entry.kind==='advance_receive'&&('Аванс '+entry.reference)}
+          {entry.kind==='advance_allocate'&&('Зачёт аванса '+entry.reference+' · '+rub(entry.transferred)+' по счёту ')}
+          {entry.kind==='advance_release'&&('Снятие зачёта аванса '+entry.reference+' · '+rub(entry.transferred)+' со счёта ')}
+          {entry.kind==='advance_refund'&&('Возврат аванса '+entry.reference)}
+          {entry.invoice_id&&<a className="table-link" href={'#/documents/'+entry.invoice_id}>
+            {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>}
           {entry.kind==='transfer'&&(' на счёт № '+entry.reference)}
         </TableCell>
-        <TableCell className="text-right">{['payment','refund','transfer'].includes(entry.kind)?'—':rub(entry.charged)}</TableCell>
-        <TableCell className="text-right">{entry.kind==='payment'?rub(entry.paid):entry.kind==='refund'?rub(-entry.refunded):'—'}</TableCell>
+        <TableCell className="text-right">{['invoice','correction','revision'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
+        <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title="За период операций не было" />}
   </section>}</Result>

@@ -179,6 +179,38 @@ CREATE TABLE IF NOT EXISTS payment_transfers (
 );
 CREATE INDEX IF NOT EXISTS payment_transfers_source ON payment_transfers(lab_id,source_id);
 CREATE INDEX IF NOT EXISTS payment_transfers_target ON payment_transfers(lab_id,target_id);
+CREATE TABLE IF NOT EXISTS clinic_advances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 1000000000),
+    reference text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,clinic_id,id),
+    UNIQUE (lab_id,clinic_id,reference),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
+);
+CREATE TABLE IF NOT EXISTS clinic_advance_moves (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    advance_id uuid NOT NULL,
+    invoice_id uuid,
+    kind text NOT NULL CHECK (kind IN ('allocate','release','refund')),
+    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 1000000000),
+    reference text,
+    reason text NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((kind='refund' AND invoice_id IS NULL AND reference IS NOT NULL)
+        OR (kind IN ('allocate','release') AND invoice_id IS NOT NULL AND reference IS NULL)),
+    FOREIGN KEY (lab_id,clinic_id,advance_id) REFERENCES clinic_advances(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS clinic_advance_moves_advance ON clinic_advance_moves(lab_id,clinic_id,advance_id);
+CREATE INDEX IF NOT EXISTS clinic_advance_moves_invoice ON clinic_advance_moves(lab_id,invoice_id);
+CREATE UNIQUE INDEX IF NOT EXISTS clinic_advance_refund_reference ON clinic_advance_moves(lab_id,clinic_id,reference) WHERE kind='refund';
 CREATE TABLE IF NOT EXISTS requests (
     user_id uuid NOT NULL REFERENCES users(id),
     key uuid NOT NULL,

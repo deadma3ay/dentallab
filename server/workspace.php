@@ -20,8 +20,9 @@ const ADMIN_ORDER_STAGES = [
     'delivered'=>['closed'],
 ];
 const EFFECTIVE_DOCUMENT_TOTAL = '(d.total+COALESCE(correction.delta,0))';
-const APPLIED_DOCUMENT_PAYMENTS = '(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0)+COALESCE(incoming.sum,0)-COALESCE(outgoing.sum,0))';
-const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_PAYMENTS.'))';
+const APPLIED_DOCUMENT_CASH = '(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0)+COALESCE(incoming.sum,0)-COALESCE(outgoing.sum,0))';
+const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.sum,0))';
+const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
     if ($action==='notifications') return readNotifications($db,$user,$params);
@@ -45,6 +46,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
     if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
+    if ($action==='clinic-advances') return clinicAdvances($db,$user,$params);
+    if ($action==='advance-moves') return advanceMoves($db,$user,$params);
+    if ($action==='advance-options') return advanceOptions($db,$user,$params);
     if (in_array($action,['staff','accounting-staff'],true)) return officeStaff($db,$user,$action==='accounting-staff');
     if ($action==='finance-clinics') {
         financeAccess($user);
@@ -205,8 +209,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $doc['payment_refunds']=query($db,'SELECT amount,reference,reason,created_at FROM payment_refunds
                 WHERE lab_id=? AND document_id=? ORDER BY id DESC',[$lab,$doc['id']])->fetchAll();
             $netReceived=array_sum(array_column($doc['payments'],'amount'))-array_sum(array_column($doc['payment_refunds'],'amount'));
-            $doc['applied_paid']=$netReceived+array_sum(array_column($doc['payment_transfers'],'delta'));
-            $doc['refundable']=max(0,min($netReceived,$doc['applied_paid']));
+            $doc['advance_moves']=invoiceAdvanceMoves($db,$lab,$doc['id']);
+            $appliedCash=$netReceived+array_sum(array_column($doc['payment_transfers'],'delta'));
+            $doc['applied_paid']=$appliedCash+array_sum(array_column($doc['advance_moves'],'delta'));
+            $doc['refundable']=max(0,min($netReceived,$appliedCash));
+            $doc['transferable']=max(0,min($appliedCash,$doc['applied_paid']-($doc['effective_total']??$doc['total'])));
         }
         $doc['related'] = $accountant?[]:relatedDocuments($db,$doc);
         if ($accountant) {
@@ -320,6 +327,8 @@ function documentScopeSql(string $filter): string {
         LEFT JOIN LATERAL (SELECT sum(r.amount) FROM payment_refunds r WHERE r.lab_id=d.lab_id AND r.document_id=d.id) refunded ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.target_id=d.id) incoming ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.source_id=d.id) outgoing ON true
+        LEFT JOIN LATERAL (SELECT sum(CASE WHEN m.kind='allocate' THEN m.amount ELSE -m.amount END)
+            FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id) advances ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
         WHERE d.lab_id=? $filter";
 }
@@ -515,6 +524,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
+    if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);
+    if (in_array($action,['advance-allocate','advance-release','advance-refund'],true)) return moveClinicAdvance($db,$user,$action,$data);
     if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
@@ -783,13 +794,15 @@ function addPayment(PDO $db, array $user, array $data): array {
         requireValue((int)$prior===$amount,'Платёж с этим номером уже зарегистрирован.',409);
         return ['ok'=>true];
     }
+    $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
+    requireValue(!query($db,'SELECT 1 FROM clinic_advances WHERE lab_id=? AND clinic_id=? AND reference=?',
+        [$lab,$clinic,$reference])->fetchColumn(),'Этот платёж уже учтён как аванс клиники.',409);
     requireValue($amount>0,'Сумма должна быть положительной.');
     requireValue($amount<=(int)$balance||($data['overpayment_confirmed']??false)===true,
         'Сумма превышает остаток. Подтвердите регистрацию переплаты.');
     $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [$lab,$doc,$amount,$reference,$user['id']])->fetchColumn();
-    $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
-        WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
     notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'clinic',$clinic);
     notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'accountants',null,$user['id']);
     if ($user['role']==='accountant') notify($db,$lab,'payment','payment:'.$payment,'document',$doc);

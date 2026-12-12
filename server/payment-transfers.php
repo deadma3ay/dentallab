@@ -4,7 +4,9 @@ declare(strict_types=1);
 function transferableInvoice(PDO $db,array $user,string $invoiceId): array {
     $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
     $balance=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
-    $invoice=query($db,"SELECT d.id,d.number,o.clinic_id,$balance AS balance $base",[$user['lab_id'],$invoiceId])->fetch();
+    $cash=APPLIED_DOCUMENT_CASH;
+    $invoice=query($db,"SELECT d.id,d.number,o.clinic_id,$balance AS balance,
+        GREATEST(0,LEAST(-($balance),$cash)) AS transferable $base",[$user['lab_id'],$invoiceId])->fetch();
     requireValue((bool)$invoice,'Счёт не найден.',404);
     return $invoice;
 }
@@ -12,7 +14,7 @@ function transferableInvoice(PDO $db,array $user,string $invoiceId): array {
 function paymentTransferTargets(PDO $db,array $user,array $params): array {
     financeAccess($user);
     $source=transferableInvoice($db,$user,id($params['id']??null));
-    if ($source['balance']>=0) return [];
+    if ($source['transferable']<=0) return [];
     $term=text($params,'q','Номер счёта',20);
     $balance=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
     $base=documentScopeSql(" AND d.kind='invoice' AND o.clinic_id=? AND d.id<>?
@@ -30,7 +32,7 @@ function transferInvoicePayment(PDO $db,array $user,array $data): array {
         'Выберите другой счёт этой же клиники.',409);
     $amount=money($data['amount']??null);
     requireValue($amount>0,'Укажите положительную сумму переноса.');
-    requireValue($amount<=-(int)$source['balance'],'Сумма превышает доступную переплату.',409);
+    requireValue($amount<=(int)$source['transferable'],'Сумма превышает доступную переплату.',409);
     requireValue($amount<=(int)$target['balance'],'Сумма превышает остаток счёта, на который переносится оплата.',409);
     $reason=text($data,'reason','Основание переноса',400,true);
     $id=query($db,'INSERT INTO payment_transfers(lab_id,clinic_id,source_id,target_id,amount,reason,author_id)
@@ -65,6 +67,8 @@ function registerInvoiceRefund(PDO $db,array $user,array $data): array {
             'Возврат с этим номером уже зарегистрирован.',409);
         return ['id'=>(string)$prior['id']];
     }
+    requireValue(!query($db,"SELECT 1 FROM clinic_advance_moves WHERE lab_id=? AND clinic_id=? AND reference=? AND kind='refund'",
+        [$lab,$invoice['clinic_id'],$reference])->fetchColumn(),'Этот возврат уже учтён по авансу клиники.',409);
     requireValue($amount>0,'Укажите положительную сумму возврата.');
     requireValue($amount<=(int)$invoice['refundable'],'Сумма превышает доступную для возврата оплату по счёту.',409);
     $refund=query($db,'INSERT INTO payment_refunds(lab_id,document_id,amount,reference,reason,author_id)

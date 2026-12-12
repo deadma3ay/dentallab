@@ -12,6 +12,7 @@ import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer } from './payment-transfer'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
+import { InvoiceAdvances } from './clinic-advances'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
@@ -176,7 +177,7 @@ export function Document({ id, user, csrf, params }) {
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
           {canManagePayments&&<div className="flex flex-wrap gap-2">
-            {balance<0&&<PaymentTransfer invoiceId={doc.id} overpayment={-balance} csrf={csrf} refresh={result.refresh} />}
+            {doc.transferable>0&&<PaymentTransfer invoiceId={doc.id} overpayment={Number(doc.transferable)} csrf={csrf} refresh={result.refresh} />}
             {doc.refundable>0&&<PaymentRefund id={id} limit={Number(doc.refundable)} balance={balance} csrf={csrf} refresh={result.refresh} />}
           </div>}
         </CardHeader>
@@ -204,7 +205,8 @@ export function Document({ id, user, csrf, params }) {
               <strong>{transfer.delta>0?'+':''}{rub(transfer.delta)}</strong>
             </li>)}
           </ul>}
-          {!doc.payments.length&&!doc.payment_transfers?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
+          <InvoiceAdvances key={id} invoice={doc} balance={balance} csrf={csrf} refresh={result.refresh} editable={canManagePayments} />
+          {!doc.payments.length&&!doc.payment_transfers?.length&&!doc.advance_moves?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
       {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={user.role==='owner'} refresh={result.refresh} />}
