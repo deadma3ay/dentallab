@@ -633,6 +633,37 @@ CREATE TABLE IF NOT EXISTS purchase_receipts (
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (lab_id, batch_id) REFERENCES purchase_batches(lab_id, id)
 );
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS invoice_unit_cost bigint CHECK (invoice_unit_cost BETWEEN 0 AND 1000000000);
+ALTER TABLE purchase_batches ADD COLUMN IF NOT EXISTS invoice_extra bigint NOT NULL DEFAULT 0 CHECK (invoice_extra BETWEEN 0 AND 1000000000);
+CREATE TABLE IF NOT EXISTS purchase_waybills (
+    lab_id uuid NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    author_id uuid NOT NULL REFERENCES users(id),
+    supplier_id uuid,
+    batch_id uuid,
+    purchase_id uuid,
+    number text NOT NULL CHECK (length(number) BETWEEN 1 AND 80),
+    issued_on date NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,id),
+    FOREIGN KEY (lab_id,supplier_id) REFERENCES suppliers(lab_id,id),
+    FOREIGN KEY (lab_id,batch_id) REFERENCES purchase_batches(lab_id,id),
+    FOREIGN KEY (purchase_id) REFERENCES purchase_orders(id),
+    CHECK ((supplier_id IS NOT NULL AND batch_id IS NOT NULL AND purchase_id IS NULL)
+        OR (supplier_id IS NULL AND batch_id IS NULL AND purchase_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS waybill_once_per_supplier ON purchase_waybills(lab_id,supplier_id,issued_on,lower(number))
+    WHERE supplier_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS waybill_once_per_purchase ON purchase_waybills(lab_id,purchase_id,issued_on,lower(number))
+    WHERE purchase_id IS NOT NULL;
+ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS waybill_id uuid;
+ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS cost_review text NOT NULL DEFAULT '';
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='purchase_receipts'::regclass AND conname='receipt_waybill') THEN
+        ALTER TABLE purchase_receipts ADD CONSTRAINT receipt_waybill FOREIGN KEY (lab_id,waybill_id)
+            REFERENCES purchase_waybills(lab_id,id);
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS purchase_short_settlements (
     lab_id uuid NOT NULL,
     batch_id uuid NOT NULL,

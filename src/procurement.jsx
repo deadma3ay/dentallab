@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
-import { StockLotFields } from './stock-lot-fields'
+import { StockLotFields, WaybillFields } from './stock-lot-fields'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
@@ -152,6 +152,61 @@ export function ProcurementOverview({ role='owner' }) {
   </div>}</Result>
 }
 
+function ReceiptForm({batch,mutation,role,refresh}) {
+  const pending=batch.items.filter(row=>Number(row.quantity)>Number(row.received))
+  const [values,setValues]=useState({})
+  const [reviewed,setReviewed]=useState(false)
+  const price=row=>Number(row.invoice_unit_cost??row.item.unit_price)
+  const diffs=pending.flatMap(row=>{
+    const actual=Number((values['actual-'+row.id]||'0').replace(',','.'))
+    const raw=values['unit_cost-'+row.id]?.trim()
+    if (!(actual>0)||!raw||!/^\d{1,8}([.,]\d{1,2})?$/.test(raw)) return []
+    const cost=Math.round(Number(raw.replace(',','.'))*100)
+    return cost===price(row)?[]:[{...row,cost}]
+  })
+  const review=batch.review_invoice||diffs.length>0
+  function submit(event) {
+    event.preventDefault()
+    const {waybill_number,waybill_date,checked,cost_review,note,...form}=fields(event.currentTarget)
+    const quantities=Object.fromEntries(pending.map(row=>[row.id,form['actual-'+row.id]]))
+    const lots=Object.fromEntries(pending.map(row=>[row.id,{
+      lot:form['lot-'+row.id],expires_on:form['expires_on-'+row.id],unit_cost:form['unit_cost-'+row.id],
+    }]))
+    mutation.send('purchase-check',{id:batch.id,checked:checked==='on',quantities,lots,note,
+      waybill_number,waybill_date,reviewed:review&&reviewed,cost_review},refresh)
+  }
+  return <form className="space-y-4" onSubmit={submit} onChange={event=>{
+    if (/^(actual-|unit_cost-|waybill_|lot-|expires_on-)/.test(event.target.name)) {
+      setValues(fields(event.currentTarget))
+      setReviewed(false)
+    }
+  }}>
+    <WaybillFields />
+    <div className="form-grid">{pending.map(row=><div key={row.id} className="space-y-2 rounded-lg border p-3">
+      <h3 className="font-medium">{row.item.name}</h3>
+      <p className="text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit} ·
+        {row.invoice_unit_cost==null?' По листу ':' По счёту '}{rub(price(row))} за {row.item.unit}</p>
+      <Field label={'Проверено по факту, '+row.item.unit} name={'actual-'+row.id} inputMode="decimal" required />
+      <StockLotFields suffix={'-'+row.id} unit={row.item.unit} unitCost={(price(row)/100).toFixed(2)} />
+    </div>)}</div>
+    {review&&<section className="space-y-3 rounded-lg border border-amber-300 p-4 text-sm" role="status">
+      <h3 className="font-semibold">Расхождение стоимости</h3>
+      {batch.review_invoice&&<p>Итог счёта отличается от закупочного листа. Цены позиций счёта не указаны.</p>}
+      {diffs.map(row=><p key={row.id}>{row.item.name} · {row.invoice_unit_cost==null?'по листу':'по счёту'} {rub(price(row))}
+        {' · по факту '}{rub(row.cost)} · Разница {rub(row.cost-price(row))} за {row.item.unit}</p>)}
+      {role==='owner'?<>
+        <Field label="Основание принятой цены" name="cost_review" maxLength={500} required />
+        <Label className="gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setReviewed(v===true)} />
+          Сверил документы и подтверждаю фактические цены</Label>
+      </>:<p>Передайте накладную владельцу для сверки. До подтверждения цены приход не проведён.</p>}
+    </section>}
+    <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
+    <Label className="gap-2"><Checkbox name="checked" required />Фактические количества проверены</Label>
+    <Problem>{mutation.error}</Problem>
+    <Button type="submit" disabled={mutation.pending||(review&&!reviewed)}>Подтвердить приёмку</Button>
+  </form>
+}
+
 export function PurchaseBatch({ id,csrf,role='owner' }) {
   const result=useQuery('purchase-batch',{id})
   const mutation=useMutation(csrf)
@@ -167,6 +222,14 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
     event.preventDefault()
     if (reading||mutation.pending) return
     const { invoice_pdf:file,...data }=fields(event.currentTarget)
+    if (action==='supplier-invoice') {
+      data.invoice_prices={}
+      for (const row of result.data.items) {
+        const key='price-'+row.id
+        data.invoice_prices[row.id]=data[key]
+        delete data[key]
+      }
+    }
     if (!file?.name) {
       await mutation.send(action,{id,...data},result.refresh)
       return
@@ -210,7 +273,9 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
             <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}</TableCell>
             <TableCell>{qty(row.received)} {row.item.unit}</TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
-            <TableCell>{rub(row.item.unit_price)}</TableCell>
+            <TableCell>{rub(row.item.unit_price)}
+              {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
+            </TableCell>
           </TableRow>)}</TableBody>
         </Table>
       </section>
@@ -220,7 +285,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <span>Заказ № {row.number}</span>}
           <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
         </li>)}</ul></CardContent></Card>}
-      <Problem>{mutation.error}</Problem>
+      {(role==='purchaser'||!['paid','partial'].includes(batch.status))&&<Problem>{mutation.error}</Problem>}
       {batch.status==='prepared'&&<Card className="shadow-none">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
         <CardContent className="space-y-3">
@@ -251,6 +316,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
       </Card>}
       {batch.invoice_number&&<Card className="shadow-none"><CardHeader><CardTitle>Входящий счёт и оплата</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm"><p>Счёт № {batch.invoice_number} от {date(batch.invoice_date)} · {rub(batch.invoice_amount)}</p>
+          {Number(batch.invoice_extra)>0&&<p>Дополнительные расходы · {rub(batch.invoice_extra)}</p>}
           {batch.invoice_source&&<p>Источник · {batch.invoice_source}</p>}
           {batch.paid_on&&<p>Оплата {date(batch.paid_on)} · {batch.payment_reference}</p>}
           {batch.invoice_file?<div className="flex flex-wrap items-center gap-2">
@@ -283,6 +349,15 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             {inboxId==='upload'&&<Field label="Источник счёта" name="invoice_source"
               placeholder="Например, письмо поставщика от 12.12" maxLength={240} />}
           </div>
+          <div className="space-y-3 rounded-lg border p-3">
+            <h3 className="font-medium">Цены по входящему счёту</h3>
+            <p className="text-sm text-muted-foreground">Сверьте цены из закупочного листа со счётом. Доставка и другие расходы входят в итог счёта отдельно от стоимости партий.</p>
+            <div className="form-grid">{batch.items.map(row=><Field key={row.id}
+              label={row.item.name+' · '+qty(row.quantity)+' '+row.item.unit+' · цена за '+row.item.unit+', ₽'}
+              name={'price-'+row.id} required inputMode="decimal" defaultValue={(row.item.unit_price/100).toFixed(2)} />)}
+              <Field label="Дополнительные расходы, ₽" name="invoice_extra" required inputMode="decimal" defaultValue="0" />
+            </div>
+          </div>
           {inboxId==='upload'&&<Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" />}
           <Button type="submit" disabled={reading||mutation.pending}>Сохранить входящий счёт</Button>
         </form></CardContent></Card>}
@@ -294,27 +369,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         </form></CardContent></Card>}
       {role!=='purchaser'&&['paid','partial'].includes(batch.status)&&<Card className="shadow-none">
         <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>
-        <CardContent><form key={batch.receipts.length} className="space-y-4" onSubmit={event=>{
-          const values=fields(event.currentTarget)
-          const pending=batch.items.filter(row=>Number(row.quantity)>Number(row.received))
-          const quantities=Object.fromEntries(pending.map(row=>[row.id,values['actual-'+row.id]]))
-          const lots=Object.fromEntries(pending.map(row=>[row.id,{
-            lot:values['lot-'+row.id],expires_on:values['expires_on-'+row.id],unit_cost:values['unit_cost-'+row.id],
-          }]))
-          event.preventDefault()
-          mutation.send('purchase-check',{id,checked:values.checked==='on',quantities,lots,note:values.note},result.refresh)
-        }}>
-          <div className="form-grid">{batch.items.filter(row=>Number(row.quantity)>Number(row.received)).map(row=><div key={row.id} className="rounded-lg border p-3">
-            <h3 className="font-medium">{row.item.name}</h3>
-            <p className="my-1 text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit}</p>
-            <Field label={'Проверено по факту, '+row.item.unit} name={'actual-'+row.id} inputMode="decimal" required />
-            <div className="mt-2"><StockLotFields suffix={'-'+row.id} unit={row.item.unit}
-              unitCost={(Number(row.item.unit_price)/100).toFixed(2)} /></div>
-          </div>)}</div>
-          <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
-          <Label className="gap-2"><Checkbox name="checked" required />Фактические количества проверены</Label>
-          <Button type="submit" disabled={mutation.pending}>Подтвердить приёмку</Button>
-        </form></CardContent>
+        <CardContent><ReceiptForm key={batch.id+'-'+batch.receipts.length} batch={batch} role={role} mutation={mutation} refresh={result.refresh} /></CardContent>
       </Card>}
       {batch.discrepancy&&<Card className="shadow-none">
         <CardHeader><CardTitle>Письмо о недопоставке</CardTitle></CardHeader>
@@ -337,11 +392,15 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
       </Card>}
       {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
         <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
-          <p className="font-medium">{date(receipt.created_at,true)}</p>
+          <p className="font-medium">{receipt.waybill_number?'Накладная № '+receipt.waybill_number+' от '+date(receipt.waybill_date):'Приёмка'}</p>
+          <p className="text-muted-foreground">{date(receipt.created_at,true)} · {receipt.author}</p>
           {receipt.lines.map((line,index)=><div key={index} className="mt-1">
             <p>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
               {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
+              {line.unit_cost!=null&&' · '+rub(line.unit_cost)+' за '+line.unit}
             </p>
+            {line.agreed_cost!=null&&line.agreed_cost!==line.unit_cost&&<p className="font-medium">
+              {line.cost_source==='invoice'?'По счёту':'По листу'} {rub(line.agreed_cost)} · Фактически {rub(line.unit_cost)}</p>}
             {line.allocations?.length>0&&<ul className="ml-4 list-disc text-muted-foreground">
               {line.allocations.map(allocation=><li key={allocation.number}>
                 {allocation.id?<a className="table-link" href={'#/orders/'+allocation.id+'?tab=work'}>Заказ № {allocation.number}</a>:
@@ -350,6 +409,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
               </li>)}
             </ul>}
           </div>)}
+          {receipt.cost_review&&<p className="mt-2">Основание принятой цены · {receipt.cost_review}</p>}
           {receipt.note&&<p className="text-muted-foreground">{receipt.note}</p>}
         </div>)}</CardContent></Card>}
     </div>

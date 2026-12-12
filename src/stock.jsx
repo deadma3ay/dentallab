@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview } from './procurement'
-import { StockLotFields } from './stock-lot-fields'
+import { StockLotFields, WaybillFields } from './stock-lot-fields'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
@@ -276,7 +276,7 @@ export function Purchases({ csrf,role='owner' }) {
           mutation.send(selected.status==='draft'?'purchase-order':'purchase-receive',{id:selected.id,...fields(event.currentTarget)},()=>{select(null);result.refresh()})
         }}>
           {selected.status==='draft'?<Field label="Поставщик" name="supplier" required maxLength={160} />
-            :<><Field label={'Получено, '+selected.unit} name="quantity" required inputMode="decimal" /><StockLotFields unit={selected.unit} /></>}
+            :<><WaybillFields /><Field label={'Получено, '+selected.unit} name="quantity" required inputMode="decimal" /><StockLotFields unit={selected.unit} /></>}
           <Problem>{mutation.error}</Problem>
           <DialogFooter><Button type="submit" disabled={mutation.pending}>{selected.status==='draft'?'Подтвердить':'Зарегистрировать приход'}</Button></DialogFooter>
         </form>

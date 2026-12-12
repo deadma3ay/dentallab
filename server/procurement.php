@@ -54,11 +54,16 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','modeling','production','quality')
         GROUP BY o.id,m.id ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,m.name",[$lab,$batch['id']])->fetchAll();
-    $batch['receipts']=query($db,'SELECT id,lines,note,created_at FROM purchase_receipts
-        WHERE lab_id=? AND batch_id=? ORDER BY created_at DESC,id',[$lab,$batch['id']])->fetchAll();
+    $batch['review_invoice']=invoiceNeedsReview($batch,$batch['items']);
+    $batch['receipts']=query($db,'SELECT r.id,r.lines,r.note,r.created_at,r.cost_review,u.name AS author,
+        w.number AS waybill_number,w.issued_on AS waybill_date FROM purchase_receipts r
+        LEFT JOIN purchase_waybills w ON w.lab_id=r.lab_id AND w.id=r.waybill_id
+        JOIN users u ON u.lab_id=r.lab_id AND u.id=r.author_id
+        WHERE r.lab_id=? AND r.batch_id=? ORDER BY r.created_at DESC,r.id',[$lab,$batch['id']])->fetchAll();
     $includeOrderLinks=$user['role']==='owner';
     foreach($batch['receipts'] as &$receipt) {
         $receipt['lines']=json_decode($receipt['lines'],true,16,JSON_THROW_ON_ERROR);
+        if ($receiving) unset($receipt['cost_review']);
         if ($includeOrderLinks) continue;
         foreach($receipt['lines'] as &$line) {
             if (!isset($line['allocations'])) continue;
@@ -73,7 +78,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             unset($batch['waiting_orders'][$index]['id'],$batch['waiting_orders'][$index]['title']);
         }
     }
-    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts']));
+    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice']));
     if ($batch['status']==='sent') $batch['invoice_inbox']=query($db,'SELECT id,sender,original_name,received_at
         FROM purchase_invoice_inbox WHERE lab_id=? AND batch_id=? ORDER BY received_at DESC,id',[$lab,$batch['id']])->fetchAll();
     $batch['invoice_file']=query($db,'SELECT original_name,created_at FROM supplier_invoice_files
@@ -152,7 +157,7 @@ function purchasePdfSource(PDO $db,array $user,array $params): array {
 }
 
 function purchaseLines(PDO $db,string $lab,string $batch): array {
-    $lines=query($db,'SELECT p.id,p.material_id,p.quantity,p.received,p.item_snapshot
+    $lines=query($db,'SELECT p.id,p.material_id,p.quantity,p.received,p.item_snapshot,p.invoice_unit_cost
         FROM purchase_orders p WHERE p.lab_id=? AND p.batch_id=? ORDER BY p.created_at,p.id',[$lab,$batch])->fetchAll();
     foreach($lines as &$line) {
         $line['item']=json_decode($line['item_snapshot'],true,16,JSON_THROW_ON_ERROR);
@@ -182,7 +187,9 @@ function purchaseLetter(array $batch,array $lines): array {
 function purchaseDiscrepancy(array $batch,array $lines): ?array {
     if ($batch['status']!=='partial') return null;
     $subject='Расхождение при приёмке по закупочному листу № ' . $batch['number'];
-    $body="Здравствуйте!\n\nПо оплаченному счёту № " . $batch['invoice_number'] . " выявлена недопоставка:\n";
+    $rub=static fn(int $amount): string=>number_format($amount/100,2,',',' ').' ₽';
+    $body="Здравствуйте!\n\nПо счёту № ".$batch['invoice_number'].' от '.date('d.m.Y',strtotime($batch['invoice_date']))
+        .' оплачено '.$rub((int)$batch['invoice_amount']).". При приёмке выявлена недопоставка.\n";
     foreach($lines as $line) {
         $expected=(int)$line['quantity'];
         $received=(int)$line['received'];
@@ -190,7 +197,12 @@ function purchaseDiscrepancy(array $batch,array $lines): ?array {
         $item=$line['item'];
         $unit=' ' . $item['unit'];
         $body.='• ' . $item['name'] . ' (' . $item['supplier_sku'] . '): заказано ' . purchaseQuantity($expected) . $unit .
-            ', получено ' . purchaseQuantity($received) . $unit . ', разница ' . purchaseQuantity($expected-$received) . $unit . ".\n";
+            ', получено ' . purchaseQuantity($received) . $unit . ', разница ' . purchaseQuantity($expected-$received) . $unit;
+        if ($line['invoice_unit_cost']!==null) {
+            $price=(int)$line['invoice_unit_cost'];
+            $body.=' на сумму '.$rub(purchaseCost($expected,$price)-purchaseCost($received,$price)).' по цене счёта';
+        }
+        $body.=".\n";
     }
     return ['subject'=>$subject,'body'=>$body . "\nПросим подтвердить срок допоставки или согласовать корректировку."];
 }
@@ -329,6 +341,8 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         requireValue($batch['status']==='sent','Сначала отметьте отправку закупочного листа.',409);
         $date=optionalDate($data,'invoice_date','Дата счёта');
         requireValue($date!==null,'Укажите дату входящего счёта.');
+        $invoiceAmount=money($data['invoice_amount']??null);
+        $extra=recordInvoicePrices($db,$lab,$id,$data,$invoiceAmount);
         $inbox=$data['inbox_id']??'';
         requireValue(is_string($inbox)&&($inbox===''||!isset($data['attachment'])),'Выберите один источник PDF.');
         $source=text($data,'invoice_source','Источник счёта',240);
@@ -336,9 +350,9 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
             $incoming=confirmIncomingPurchaseInvoice($db,$user,$id,id($inbox));
             $source='Почта закупок · '.$incoming;
         }
-        query($db,"UPDATE purchase_batches SET status='invoiced',invoice_number=?,invoice_date=?,invoice_amount=?,invoice_source=?
-            WHERE lab_id=? AND id=?",[text($data,'invoice_number','Номер входящего счёта',80,true),$date,money($data['invoice_amount']??null),
-                $source,$lab,$id]);
+        query($db,"UPDATE purchase_batches SET status='invoiced',invoice_number=?,invoice_date=?,invoice_amount=?,invoice_extra=?,invoice_source=?
+            WHERE lab_id=? AND id=?",[text($data,'invoice_number','Номер входящего счёта',80,true),$date,$invoiceAmount,
+                $extra,$source,$lab,$id]);
         if (isset($data['attachment'])) attachSupplierInvoice($db,$user,$id,$data['attachment']);
     } elseif ($action==='supplier-invoice-attachment') {
         requireValue($batch['invoice_date']!==null,'Сначала зарегистрируйте входящий счёт.',409);
@@ -394,6 +408,52 @@ function closePurchaseShortage(PDO $db,array $user,array $batch,array $data): ar
     return ['id'=>$scope[1]];
 }
 
+function recordInvoicePrices(PDO $db,string $lab,string $batch,array $data,int $invoiceAmount): int {
+    // Older clients supplied only a total. That is not evidence of a per-line price.
+    if (!array_key_exists('invoice_prices',$data)) {
+        requireValue(!isset($data['invoice_extra']),'Для дополнительных расходов нужны цены по строкам.');
+        return 0;
+    }
+    $prices=$data['invoice_prices'];
+    $items=purchaseLines($db,$lab,$batch);
+    requireValue(is_array($prices)&&count($prices)===count($items),'Сверьте все позиции входящего счёта.');
+    $total=$extra=money($data['invoice_extra']??'0');
+    foreach ($items as $line) {
+        $cost=money($prices[$line['id']]??null);
+        $total+=purchaseCost((int)$line['quantity'],$cost);
+        query($db,'UPDATE purchase_orders SET invoice_unit_cost=? WHERE lab_id=? AND batch_id=? AND id=?',
+            [$cost,$lab,$batch,$line['id']]);
+    }
+    requireValue($total===$invoiceAmount,'Сумма позиций и дополнительных расходов не совпадает с итогом счёта. Проверьте цены.');
+    return $extra;
+}
+
+function invoiceNeedsReview(array $batch,array $items): bool {
+    return $batch['invoice_amount']!==null&&($items[0]['invoice_unit_cost']??null)===null
+        &&(int)$batch['invoice_amount']!==(int)$batch['amount'];
+}
+
+function registerWaybill(PDO $db,array $user,array $data,array $purchase,bool $batch): array {
+    $lab=$user['lab_id'];
+    if (!isset($data['waybill_number'])&&!isset($data['waybill_date'])&&!journalPilot($db,$user)) {
+        // Old clients without numbered receipts keep the old flow until the lab opts in.
+        $field=$batch?'batch_id':'purchase_id';
+        if (!query($db,"SELECT 1 FROM purchase_waybills WHERE lab_id=? AND $field=? LIMIT 1",[$lab,$purchase['id']])->fetchColumn())
+            return [null,''];
+    }
+    $raw=text($data,'waybill_number','Номер накладной',80,true);
+    $number=preg_replace('/^№|\s+/u','',$raw);
+    requireValue($number!==''&&!preg_match('/\p{C}/u',$raw),'Проверьте номер накладной.');
+    $date=optionalDate($data,'waybill_date','Дата накладной');
+    requireValue($date!==null,'Укажите дату накладной.');
+    $id=query($db,'INSERT INTO purchase_waybills(lab_id,author_id,supplier_id,batch_id,purchase_id,number,issued_on)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',
+        [$lab,$user['id'],$batch?$purchase['supplier_id']:null,$batch?$purchase['id']:null,
+            $batch?null:$purchase['id'],$number,$date])->fetchColumn();
+    requireValue((bool)$id,'Эта накладная уже принята. Проверьте историю приёмки. Остатки не изменились.',409);
+    return [$id,' · Накладная № '.$number.' от '.date('d.m.Y',strtotime($date))];
+}
+
 function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): array {
     requireValue(in_array($batch['status'],['paid','partial'],true),'Приёмка доступна после регистрации оплаты.',409);
     requireValue(($data['checked']??false)===true,'Подтвердите проверку фактических количеств.');
@@ -403,6 +463,15 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
     requireValue(is_array($lots),'Проверьте данные партий.');
     $lab=$user['lab_id'];
     $items=purchaseLines($db,$lab,$batch['id']);
+    [$waybill,$suffix]=registerWaybill($db,$user,$data,$batch,true);
+    if ($items[0]['invoice_unit_cost']!==null) requireValue($waybill!==null,'Укажите накладную по поставке.');
+    if ($waybill!==null) {
+        $open=array_column(array_filter($items,static fn($line)=>$line['received']<$line['quantity']),'id');
+        requireValue(!array_diff(array_keys($counts),$open)&&!array_diff($open,array_keys($counts))&&!array_diff(array_keys($lots),$open),
+            'Состав поставки изменился. Обновите лист и сверьте оставшиеся позиции.',409);
+    }
+    $needReview=$waybill!==null&&invoiceNeedsReview($batch,$items);
+    $accepted=[];
     $verified=[];
     $complete=true;
     foreach($items as $line) {
@@ -412,25 +481,40 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
         requireValue($actual<=$remaining,'Фактическое количество превышает незакрытый остаток позиции.',409);
         $missing=$remaining-$actual;
         $complete=$complete&&$missing===0;
-        $check=['name'=>$line['item']['name'],'unit'=>$line['item']['unit'],'expected'=>$remaining,'actual'=>$actual,'missing'=>$missing];
+        $check=['id'=>$line['id'],'material_id'=>$line['material_id'],'name'=>$line['item']['name'],
+            'unit'=>$line['item']['unit'],'expected'=>$remaining,'actual'=>$actual,'missing'=>$missing];
         if ($actual===0) {
             $verified[]=$check;
             continue;
         }
-        query($db,'UPDATE purchase_orders SET received=received+?,status=? WHERE lab_id=? AND id=?',
-            [$actual,$missing===0?'received':'ordered',$lab,$line['id']]);
         $details=$lots[$line['id']]??[];
         requireValue(is_array($details),'Проверьте данные партии.');
-        $lot=stockLotDetails($details,(int)$line['item']['unit_price'],$batch['id']);
-        $allocations=stockMovement($db,$user,$line['material_id'],null,'purchase',$actual,
-            'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name'],$lot);
-        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],
-            'unit_cost'=>$lot['unit_cost'],'allocations'=>$allocations];
+        $agreed=(int)($line['invoice_unit_cost']??$line['item']['unit_price']);
+        $lot=stockLotDetails($details,$agreed,$batch['id']);
+        $different=$lot['unit_cost']!==$agreed;
+        if ($different&&$waybill!==null) $needReview=true;
+        $accepted[count($verified)]=$lot;
+        $verified[]=$check+['lot'=>$lot['label'],'expires_on'=>$lot['expires_on'],'agreed_cost'=>$agreed,
+            'cost_source'=>$line['invoice_unit_cost']===null?'sheet':'invoice','unit_cost'=>$lot['unit_cost']];
     }
     requireValue($verified!==[],'Все позиции уже приняты.',409);
+    $reason='';
+    if ($needReview) {
+        requireValue($user['role']==='owner','Есть расхождение стоимости. Передайте накладную владельцу для сверки.',409);
+        requireValue(($data['reviewed']??false)===true,'Подтвердите сверку расхождения и укажите основание.',409);
+        $reason=text($data,'cost_review','Основание принятой цены',500,true);
+    }
+    foreach ($accepted as $index=>$lot) {
+        $line=$verified[$index];
+        query($db,'UPDATE purchase_orders SET received=received+?,status=? WHERE lab_id=? AND id=?',
+            [$line['actual'],$line['missing']===0?'received':'ordered',$lab,$line['id']]);
+        $verified[$index]['allocations']=stockMovement($db,$user,$line['material_id'],null,'purchase',$line['actual'],
+            'Закупка № ' . $batch['number'] . ' · ' . $batch['supplier_name'] . $suffix,$lot);
+    }
     query($db,'UPDATE purchase_batches SET status=? WHERE lab_id=? AND id=?',[$complete?'received':'partial',$lab,$batch['id']]);
-    $receipt=query($db,'INSERT INTO purchase_receipts(lab_id,batch_id,author_id,lines,note) VALUES (?,?,?,?,?) RETURNING id',
-        [$lab,$batch['id'],$user['id'],json_encode($verified,JSON_THROW_ON_ERROR),text($data,'note','Комментарий к приёмке',500)])->fetchColumn();
+    $receipt=query($db,'INSERT INTO purchase_receipts(lab_id,batch_id,author_id,lines,note,waybill_id,cost_review)
+        VALUES (?,?,?,?,?,?,?) RETURNING id',[$lab,$batch['id'],$user['id'],json_encode($verified,JSON_THROW_ON_ERROR),
+            text($data,'note','Комментарий к приёмке',500),$waybill,$reason])->fetchColumn();
     if (!$complete) {
         notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id']);
         notify($db,$lab,'purchase_short','purchase-receipt:'.$receipt,'purchase',$batch['id'],'purchasers');

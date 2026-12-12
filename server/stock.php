@@ -202,12 +202,13 @@ function stockWrite(PDO $db, array $user, string $action, array $data): array {
             refreshPurchaseDraft($db,$lab,$material);
         } else {
             requireValue($purchase['status']==='ordered','Приход доступен для подтверждённой закупки.',409);
+            [, $suffix]=registerWaybill($db,$user,$data,$purchase,false);
             $quantity=milliQuantity($data['quantity']??null);
             $received=(int)$purchase['received']+$quantity;
             requireValue($received<=(int)$purchase['quantity'],'Количество превышает остаток закупки.',409);
             query($db,'UPDATE purchase_orders SET received=?,status=? WHERE lab_id=? AND id=?',
                 [$received,$received===(int)$purchase['quantity']?'received':'ordered',$lab,$id]);
-            stockMovement($db,$user,$material,null,'purchase',$quantity,'Поставка от ' . $purchase['supplier'],stockLotDetails($data));
+            stockMovement($db,$user,$material,null,'purchase',$quantity,'Поставка от ' . $purchase['supplier'] . $suffix,stockLotDetails($data));
         }
         return ['ok'=>true];
     }

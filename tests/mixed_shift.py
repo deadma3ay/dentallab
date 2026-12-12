@@ -57,7 +57,7 @@ def exercise(f):
     lab.request("purchase-sent",dict(id=po))
     lab.request("supplier-invoice",dict(id=po,invoice_number=sku,invoice_date=day,invoice_amount="30"))
     lab.request("purchase-paid",dict(id=po,paid_on=day,payment_reference=sku))
-    receipt = dict(id=po,checked=True,quantities={line["id"]:"2.5"})
+    receipt = dict(id=po,checked=True,quantities={line["id"]:"2.5"},waybill_number=sku,waybill_date=day)
     key = str(uuid.uuid4())
     for _ in range(2):
         lab.request("purchase-check",receipt,key=key)
