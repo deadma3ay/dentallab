@@ -26,13 +26,15 @@ function CalendarEditor({data,csrf,reload}) {
   const mutation=useMutation(csrf)
   const staff=[['lab','Вся лаборатория'],...data.staff.map(t=>[t.id,t.name])]
   const routes=data.branches.map(b=>[b.id,b.clinic+' · '+b.name])
+  const codes=data.codes||[]
+  const rules=form.rules||[]
   const patch=values=>{set({...form,...values});confirm(false);mutation.setError('')}
   const add=(name,row)=>patch({[name]:[...form[name],row]})
   function actions(name,index) {
     const row=form[name][index]
     const update=values=>patch({[name]:form[name].map((r,i)=>i===index?{...row,...values}:r)})
     const remove=<Button type="button" className="max-lg:size-11" size="icon" variant="outline"
-      aria-label={'Удалить '+({weekly:'смену',closures:'выходной',roads:'маршрут'})[name]+' '+(index+1)}
+      aria-label={'Удалить '+({weekly:'смену',closures:'выходной',roads:'маршрут',rules:'правило'})[name]+' '+(index+1)}
       onClick={()=>patch({[name]:form[name].filter((_,i)=>i!==index)})}><Trash2/></Button>
     const assignee=<Choice label="График" value={row.tech||'lab'} options={staff}
       placeholder="Выберите сотрудника" onValueChange={v=>update({tech:v==='lab'?'':v})}/>
@@ -44,7 +46,7 @@ function CalendarEditor({data,csrf,reload}) {
       <Label className="min-h-11 cursor-pointer text-base font-semibold">
         <Checkbox checked={form.enabled} onCheckedChange={v=>patch({enabled:v===true})}/> Прогноз срока в новом наряде
       </Label>
-      <p className={muted}>Расчёт учитывает смены на 60 дней вперёд. Он не меняет срок, назначения и остатки. Дату согласует сотрудник при оформлении наряда.</p>
+      <p className={muted}>Расчёт учитывает смены на 60 дней вперёд. Дату согласует сотрудник при оформлении наряда. Правила назначения действуют независимо от показа прогноза.</p>
       <Field label="Контроль одного изделия, мин" className="sm:max-w-72" type="number" min={1} max={480} value={form.qc??''}
         onChange={e=>patch({qc:e.target.value})}/>
     </section>
@@ -68,6 +70,33 @@ function CalendarEditor({data,csrf,reload}) {
       })}
       <Button type="button" variant="outline" className="min-h-11"
         onClick={()=>add('weekly',{tech:'',days:[1,2,3,4,5],start:'09:00',end:'18:00'})}><Plus/>Добавить смену</Button>
+    </section>
+    <section className={panel}>
+      <h2 className="font-semibold">Назначение техников и оборудование</h2>
+      <p className={muted}>По умолчанию Dental предлагает исполнителя. Автоназначение действует только для новых заданий без закреплённого техника. Учитываются допуск, смена, свободное время и загрузка.</p>
+      <p className={muted}>У операций на одном станке укажите одинаковое название оборудования. Если станок не нужен, оставьте поле пустым.</p>
+      {rules.map((row,index)=>{
+        const {update,remove}=actions('rules',index)
+        const operation=codes.find(c=>c.id===row.code)
+        return <div key={index} className="space-y-2 border-t pt-3">
+          <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]">
+            <Choice label="Операция" value={row.code} options={codes.filter(c=>c.id===row.code||!rules.some(r=>r.code===c.id))
+              .map(c=>[c.id,c.code+' · '+c.title])} onValueChange={code=>update({code,automatic:false})}/>
+            <Field label="Оборудование" value={row.station} maxLength={64} placeholder="Например, фрезер 1" onChange={e=>update({station:e.target.value})}/>
+            {remove}
+          </div>
+          {operation?.dispatch==='scan'?<p className={muted}>Техник берёт задание по бирке. Здесь можно указать общий станок.</p>:
+            <Label className="min-h-11 cursor-pointer leading-5">
+              <Checkbox checked={row.automatic} disabled={!operation} onCheckedChange={v=>update({automatic:v===true})}/>
+              Назначать техника автоматически
+            </Label>}
+        </div>
+      })}
+      <div className="flex flex-wrap items-center gap-3">
+        {rules.length<codes.length&&<Button type="button" className="min-h-11" variant="outline"
+          onClick={()=>patch({rules:[...rules,{code:'',station:'',automatic:false}]})}><Plus/>Добавить правило</Button>}
+        <a href="#/piecework/settings" className="table-link text-sm">Операции и допуски</a>
+      </div>
     </section>
     <section className={panel}>
       <h2 className="font-semibold">Выходные и отпуска</h2>

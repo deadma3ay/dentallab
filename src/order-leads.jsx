@@ -3,6 +3,7 @@ import { ChevronDown, Pencil, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Choice, Field, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
+import { LeadSuggestions } from './dispatch'
 
 export function LeadChoice({value,onChange}) {
   const members=useQuery('journal-leads')
@@ -82,6 +83,8 @@ function CoordinationRow({row}) {
     </div>
     {['new','waiting'].includes(row.status)&&<p>Ожидает приёмки</p>}
     {row.status==='ready'&&<p>Готов к выдаче</p>}
+    {['accepted','production','quality'].includes(row.status)&&items.some(i=>i.operations?.some(t=>!t.started&&!t.finished&&!t.assignee))&&
+      <LeadSuggestions number={row.number}/>}
     {items.map((item,index)=><div key={index} className="space-y-1 break-words">
       <div className="flex flex-wrap justify-between gap-1"><span className="font-medium">{item.name}{item.teeth&&' · '+item.teeth}</span>
         <span className="text-muted-foreground">{itemState(item)}</span></div>

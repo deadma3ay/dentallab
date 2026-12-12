@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { Coordination } from './order-leads'
+import { guided, TechnicianDecision } from './dispatch'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { ReviewDetails, reviewProof } from './quality-review'
@@ -119,7 +120,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
           {work(step)?.dispatch==='scan'?<p className="self-end text-sm text-muted-foreground">По бирке · любой техник с допуском</p>:
           <Result state={staff}>{people=><Choice label={orderId?'Техник':'Техник по умолчанию'} name={'technician-'+index}
             value={step.technician_id||'none'} onValueChange={value=>change(index,{technician_id:value==='none'?'':value})}
-            options={[['none','Назначать в заказе'],...people.map(person=>[person.id,person.name])]} />}</Result>}
+            options={[['none',step.work_code_id?'По правилам календаря':'Назначать в заказе'],...people.map(person=>[person.id,person.name])]} />}</Result>}
           {!step.technician_id&&!step.work_code_id&&<Field label="Имя исполнителя без учётной записи" name={'assignee-'+index} value={step.assignee}
             onChange={event=>change(index,{assignee:event.target.value})} />}
           <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
@@ -251,6 +252,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
+              {!technician&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task)}
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
@@ -539,7 +541,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         {task.finished_at&&order.usage_history&&<UsageHistory task={task} history={order.usage_history} />}
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
           run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}
-        {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
+        {active&&guided(task)&&<TechnicianDecision task={task} csrf={csrf} refresh={refresh}/>}
+        {active&&!task.finished_at&&!task.started_at&&!(task.can_pause_task&&task.journal_order&&task.work_code_id)&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
           <Result state={staff}>{people=>people.length?<Choice label="Техник с доступом" name="technician_id" required
             defaultValue={task.technician_id??undefined} options={people.map(person=>[person.id,person.name])} />:
             <Field label="Исполнитель" name="assignee" defaultValue={task.assignee} required maxLength={100} />}</Result>

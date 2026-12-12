@@ -80,16 +80,18 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
 
 // Use the active queue, including other orders and the shared preparation at the
 // start of a batch. All promised work consumes capacity, even when waiting for input.
-function readinessQueue(PDO $db,string $lab,ReadinessTimeline $line,int $now,int $qc): array {
+function readinessWorkload(PDO $db,string $lab): array {
     $elapsed=ACTIVE_TASK_SECONDS;
     $tasks=query($db,"SELECT t.id,t.item_id,t.batch_task_id,t.technician_id,t.work_code_id,t.started_at,
         t.planned_minutes-CASE WHEN t.started_at IS NOT NULL THEN floor(($elapsed)/60)::int ELSE 0 END AS minutes,
-        i.quality_checked_at, t.order_id,
+        i.quality_checked_at,t.order_id,t.agreed_due_on,t.assignment_revision,t.position,t.name,i.teeth,
+        o.due_on,o.number,o.handover_mode,o.branch_snapshot->>'id' AS branch,w.dispatch,f.finish_by,f.blocked AS fitting_blocked,
         bool_or(t.started_at IS NOT NULL) OVER (PARTITION BY t.order_id) AS running,
         min(least(o.due_on+time '23:59',t.agreed_due_on+time '23:59',f.finish_by))
             OVER (PARTITION BY t.order_id) AS deadline
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
         LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id
         LEFT JOIN LATERAL (SELECT max(a.paused_at) FILTER(WHERE a.ended_at IS NULL) AS paused_at,
             max(a.order_pause_offset) FILTER(WHERE a.ended_at IS NULL) AS order_offset,sum(a.excluded) AS excluded
@@ -103,18 +105,31 @@ function readinessQueue(PDO $db,string $lab,ReadinessTimeline $line,int $now,int
         AND EXISTS (SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.item_id=i.id)
         AND NOT EXISTS (SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.item_id=i.id AND t.finished_at IS NULL)",[$lab])->fetchColumn();
     if (count($tasks)+$waiting>1500) throw new ReadinessPending('Слишком много открытых заданий для оперативного расчёта.');
+    return [$tasks,$waiting];
+}
+
+function readinessRates(PDO $db,string $lab): array {
+    return query($db,'SELECT work_code_id,technician_id,valid_from,allowed FROM piecework_rates
+        WHERE lab_id=? ORDER BY valid_from DESC,id DESC',[$lab])->fetchAll();
+}
+
+function projectWorkload(ReadinessTimeline $line,int $now,int $qc,array $tasks,int $waiting,?string $inspect=null): array {
     for ($i=0;$i<$waiting;$i++) $line->place('qc',null,$qc,$now,true);
-    $finish=$items=[];
+    $finish=$items=$placements=$options=$checks=[];
     foreach ($tasks as $task) {
         if ($task['minutes']<=0) throw new ReadinessPending('Активная операция превысила норматив. Уточните остаток работы.');
         $item=$task['item_id'];
-        $after=max($now,$items[$item]??0,$finish[$task['batch_task_id']]??0);
-        [,$end]=$line->place($task['technician_id'],$task['work_code_id'],$task['minutes'],$after,true);
+        $after=max($now,$items[$item]??0,$finish[$task['batch_task_id']??'']??0);
+        if ($task['id']===$inspect) $options=$line->options(null,$task['work_code_id'],$task['minutes'],$after);
+        $slot=$line->place($task['technician_id'],$task['work_code_id'],$task['minutes'],$after,true);
+        $placements[$task['id']]=$slot;
+        $end=$slot[1];
         $items[$item]=$finish[$task['id']]=$end;
     }
     asort($items);
-    foreach ($items as $end) $line->place('qc',null,$qc,$end,true);
-    return ['queue'=>count($tasks),'checks'=>$waiting+count($items)];
+    foreach ($items as $item=>$end) $checks[$item]=$line->place('qc',null,$qc,$end,true)[1];
+    return ['load'=>['queue'=>count($tasks),'checks'=>$waiting+count($items)],
+        'placements'=>$placements,'options'=>$options,'checks'=>$checks];
 }
 
 function readinessMaterials(PDO $db,string $lab,array $needs): void {
@@ -162,12 +177,11 @@ function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $
     }
     $works=readinessWorks($db,$lab,$data);
     [$inputs,$sample,$assumeScan]=readinessInputs($data,$works,$now,$road);
-    $staff=query($db,"SELECT id FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL",[$lab])->fetchAll(PDO::FETCH_COLUMN);
-    $rates=query($db,'SELECT work_code_id,technician_id,valid_from,allowed FROM piecework_rates
-        WHERE lab_id=? ORDER BY valid_from DESC,id DESC',[$lab])->fetchAll();
+    $staff=array_column(journalLeadOptions($db,$lab),'id');
+    $rates=readinessRates($db,$lab);
     $timeline=new ReadinessTimeline($now,$calendar,$staff,$rates);
     $qc=$calendar['qc'];
-    $load=readinessQueue($db,$lab,$timeline,$now,$qc);
+    $load=projectWorkload($timeline,$now,$qc,...readinessWorkload($db,$lab))['load'];
     $batches=$needs=$stages=$ends=[];
     $minutes=0;
     $unit=0;

@@ -47,6 +47,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='piecework') return pieceworkReport($db,$user,$params);
     if ($action==='production-coordination') return orderLeadBoard($db,$user,$params);
+    if (in_array($action,['production-dispatch','production-advice'],true)) {
+        $db->beginTransaction();
+        try {
+            $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            return $action==='production-advice'?coordinatorAdvice($db,$user,$params):taskDecision($db,$user,$params);
+        } finally {
+            $db->rollBack();
+        }
+    }
     if ($action==='piecework-settings') return pieceworkSettings($db,$user);
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true,

@@ -155,7 +155,7 @@ try {
         } else {
             doctorRoute($user,$method,$action);
             officeRoute($user,$method,$action);
-            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','piecework','cad-files','cad-download','notifications'],true),
+            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','production-advice','piecework','cad-files','cad-download','notifications'],true),
                 'Раздел недоступен технику.',403);
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',

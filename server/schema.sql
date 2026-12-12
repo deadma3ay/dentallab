@@ -940,6 +940,22 @@ CREATE TABLE IF NOT EXISTS piecework_codes (
 );
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS work_code_id uuid;
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS batch_task_id uuid;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS assignment_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS production_assignment_history (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    technician_id uuid NOT NULL REFERENCES users(id),
+    technician_name text NOT NULL,
+    method text NOT NULL CHECK (method IN ('rule','review')),
+    changed_by uuid NOT NULL REFERENCES users(id),
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    reason text NOT NULL DEFAULT '',
+    snapshot jsonb NOT NULL,
+    PRIMARY KEY (lab_id,task_id,revision),
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id) ON DELETE CASCADE
+);
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='production_tasks'::regclass AND conname='production_work_code') THEN
         ALTER TABLE production_tasks ADD CONSTRAINT production_work_code FOREIGN KEY(lab_id,work_code_id)

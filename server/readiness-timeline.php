@@ -21,11 +21,16 @@ final class ReadinessTimeline {
     private array $crew=[];
     private array $used=[];
     private array $permits=[];
+    private array $equipment=[];
 
     public function __construct(private int $now,array $calendar,array $staff,array $rates) {
         foreach ($calendar['weekly'] as $shift)
             foreach ($shift['days'] as $day) $this->weekly[$shift['tech']][$day][]=[$shift['start'],$shift['end']];
         foreach ($calendar['closures'] as $holiday) $this->closed[$holiday['tech']][]=$holiday;
+        foreach ($calendar['rules']??[] as $rule) {
+            $name=mb_strtolower(trim($rule['station']));
+            if ($name!=='') $this->equipment[$rule['code']]='station:'.$name;
+        }
         foreach ($staff as $key) $this->crew[$key]=true;
         foreach ($rates as $rate)
             $this->permits[$rate['work_code_id']][$rate['technician_id']][]=$rate;
@@ -52,7 +57,8 @@ final class ReadinessTimeline {
     }
 
     public function delivery(int $ready,array $branch,int $minutes): ?int {
-        foreach ($this->slots('dispatch') as [$from,$to,$day]) {
+        $this->free['dispatch']??=$this->slots('dispatch');
+        foreach ($this->free['dispatch'] as [$from,$to,$day]) {
             $start=readinessTime($from)->modify($branch['opens_at'])->getTimestamp();
             $end=readinessTime($from)->modify($branch['closes_at'])->getTimestamp();
             $depart=max($from,$ready,$start-$minutes*60);
@@ -68,38 +74,76 @@ final class ReadinessTimeline {
         return false;
     }
 
-    public function place(?string $tech,?string $code,int $minutes,int $after,bool $existing=false): array {
-        if ($minutes<1) throw new ReadinessPending('Не указан норматив операции.');
-        $candidates=$tech!==null?[$tech]:array_keys($this->permits[$code]??[]);
-        $best=null;
-        $permitted=false;
+    public function eligible(string $code): array {
+        $today=readinessTime($this->now)->format('Y-m-d');
+        return array_values(array_filter(array_keys($this->permits[$code]??[]),
+            fn($who)=>isset($this->crew[$who])&&$this->authorized($code,$who,$today)));
+    }
+
+    // Only the projection consumes these slots. No technicians or machines are
+    // booked by an estimate. Different codes can share the same physical station.
+    public function options(?string $tech,?string $code,int $minutes,int $after): array {
+        $candidates=$tech!==null?[$tech]:($code?$this->eligible($code):[]);
+        $station=$code!==null?($this->equipment[$code]??null):null;
+        if ($station) $this->free[$station]??=$this->slots($station);
+        $options=[];
         foreach ($candidates as $who) {
             if ($who!=='qc'&&!isset($this->crew[$who])) continue;
             $this->free[$who]??=$this->slots($who);
-            if (!$code) $permitted=true;
+            $machineIndex=0;
+            $delayed=false;
             foreach ($this->free[$who] as $idx=>[$from,$to,$day]) {
                 if ($code&&!$this->authorized($code,$who,$day)) continue;
-                $permitted=true;
                 $start=max($this->now,$after,$from);
-                $end=$start+$minutes*60;
-                if ($end>$to) continue;
-                $option=[$end,$this->used[$who]??0,$who,$start,$idx];
-                if (!$best||$option<$best) $best=$option;
+                if ($start+$minutes*60>$to) continue;
+                if ($station) {
+                    $found=false;
+                    while (isset($this->free[$station][$machineIndex])) {
+                        [$left,$right]=$this->free[$station][$machineIndex];
+                        if ($right<=$start) {$machineIndex++;continue;}
+                        if ($left>=$to) break;
+                        $joint=max($left,$start);
+                        if ($joint+$minutes*60<=min($right,$to)) {
+                            $found=true;
+                            $delayed=$delayed||$start!==$joint;
+                            $start=$joint;
+                            break;
+                        }
+                        if ($right>=$to) break;
+                        $machineIndex++;
+                    }
+                    if (!$found) {$delayed=true;continue;}
+                }
+                $options[]=[$start+$minutes*60,$this->used[$who]??0,$who,$start,$idx,$station,$machineIndex,$delayed];
                 break;
             }
         }
-        if (!$best) {
-            $prefix=$existing?'В очереди есть операция. ':'';
-            throw new ReadinessPending($prefix.(!$permitted?'Нужен действующий техник с допуском и сменой.':
-                'В ближайшие '.READINESS_DAYS.' дней нет свободного окна на '.$minutes.' мин.'));
-        }
-        [$end,$load,$who,$start,$idx]=$best;
-        [$from,$to,$day]=$this->free[$who][$idx];
+        sort($options);
+        return $options;
+    }
+
+    private function occupy(string $resource,int $idx,int $start,int $end): void {
+        [$from,$to,$day]=$this->free[$resource][$idx];
         $remaining=[];
         if ($from<$start) $remaining[]=[$from,$start,$day];
         if ($end<$to) $remaining[]=[$end,$to,$day];
-        array_splice($this->free[$who],$idx,1,$remaining);
+        array_splice($this->free[$resource],$idx,1,$remaining);
+    }
+
+    public function place(?string $tech,?string $code,int $minutes,int $after,bool $existing=false): array {
+        if ($minutes<1) throw new ReadinessPending('Не указан норматив операции.');
+        $best=$this->options($tech,$code,$minutes,$after)[0]??null;
+        if (!$best) {
+            $prefix=$existing?'В очереди есть операция. ':'';
+            $permitted=$tech==='qc'||($tech!==null&&isset($this->crew[$tech]))||($code&&$this->eligible($code));
+            throw new ReadinessPending($prefix.(!$permitted?'Нужен действующий техник с допуском и сменой.':
+                'В ближайшие '.READINESS_DAYS.' дней нет свободного окна на '.$minutes.' мин.'.
+                ($code&&isset($this->equipment[$code])?' Проверьте занятость оборудования.':'')));
+        }
+        [$end,$load,$who,$start,$idx,$station,$slot,$delayed]=$best;
+        $this->occupy($who,$idx,$start,$end);
+        if ($station) $this->occupy($station,$slot,$start,$end);
         $this->used[$who]=$load+$minutes;
-        return [$start,$end];
+        return [$start,$end,$who,$load,$delayed];
     }
 }

@@ -73,6 +73,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $materials=[];
     $assigned=[];
     $batches=[];
+    $created=[];
     foreach($lines as $line) {
         $batch=null;
         foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
@@ -112,6 +113,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
                     $order['warranty']||($step['billing_included']??true)?'true':'false',
                     $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null,
                     $workCode,$batch])->fetchColumn();
+            $created[$task]=$candidate===null&&$workCode!==null;
             foreach ($step['extra_materials']??[] as $index=>$supply) {
                 $mid=$supply['material_id'];
                 if (!array_key_exists($mid,$materials)) $materials[$mid]=plannedMaterialUnitCost($db,$scope[0],$mid);
@@ -126,6 +128,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
         }
     }
     foreach(array_keys($materials) as $material) allocateProductionMaterial($db,$user,$material,false);
+    if (in_array(true,$created,true)) autoAssignNewTasks($db,$user,$order,$created);
 }
 
 function unplannedProductionOrders(PDO $db,array $user): array {
@@ -241,7 +244,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         $lead
         i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
         CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
-          encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.material_revision,
+          encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.assignment_revision,t.material_revision,
             CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN o.digital_source_ref END,
             CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
               FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v) END,
@@ -479,6 +482,11 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return changeProductionReserve($db,$user,$order,$task,$action,$data);
     if ($action==='production-assign') {
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
+        if ($order['handover_mode']&&$task['work_code_id']&&journalPilot($db,$user)) {
+            requireValue($task['work_dispatch']==='assign','Эту операцию техник берёт по бирке.',409);
+            applyTaskDecision($db,$user,$task,$data);
+            return ['id'=>$taskId];
+        }
         $technician=null;
         if (($data['technician_id']??'')!=='') {
             $technician=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='technician' AND disabled_at IS NULL",

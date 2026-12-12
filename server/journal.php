@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/readiness.php';
+require_once __DIR__.'/production-dispatch.php';
 require_once __DIR__.'/journal-queue.php';
 require_once __DIR__.'/clarifications.php';
 require_once __DIR__.'/order-waits.php';

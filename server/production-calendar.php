@@ -14,6 +14,7 @@ function readProductionCalendar(PDO $db,array $user): array {
     owner($user);
     $lab=$user['lab_id'];
     return ['calendar'=>productionCalendar($db,$lab),
+        'codes'=>query($db,'SELECT id,code,title,dispatch FROM piecework_codes WHERE lab_id=? ORDER BY code',[$lab])->fetchAll(),
         'staff'=>query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL
             ORDER BY name,id",[$lab])->fetchAll(),
         'branches'=>query($db,"SELECT b.id,b.revision,c.name AS clinic,b.name,b.address,b.opens_at,b.closes_at
@@ -63,7 +64,18 @@ function saveProductionCalendar(PDO $db,array $user,array $data): array {
         }
         $weekly[]=['tech'=>$who,'days'=>$days,'start'=>$start,'end'=>$end];
     }
-    requireValue(!$enabled||isset($seen['']),'Для прогноза нужна хотя бы одна смена лаборатории.');
+    $rules=[];
+    $codes=array_column($current['codes'],null,'id');
+    foreach (calendarRows($data,'rules',200) as $rule) {
+        $code=id($rule['code']??null);
+        $auto=$rule['automatic']??null;
+        requireValue(isset($codes[$code])&&!isset($rules[$code])&&is_bool($auto),'Проверьте правила операций.');
+        requireValue(!$auto||$codes[$code]['dispatch']==='assign','Для разбора по бирке автоназначение недоступно.');
+        $station=text($rule,'station','Оборудование',64);
+        requireValue($auto||$station!=='','Укажите оборудование или включите автоназначение для операции.');
+        $rules[$code]=['code'=>$code,'automatic'=>$auto,'station'=>$station];
+    }
+    requireValue(!($enabled||$rules)||isset($seen['']),'Для расчёта нужна хотя бы одна смена лаборатории.');
     foreach (calendarRows($data,'closures',150) as $row) {
         $from=optionalDate($row,'from','С');
         $until=optionalDate($row,'until','По');
@@ -78,8 +90,9 @@ function saveProductionCalendar(PDO $db,array $user,array $data): array {
         $roads[$branch]=['branch'=>$branch,'revision'=>$row['revision'],
             'outbound'=>countValue($row['outbound']??null,1440),'inbound'=>countValue($row['inbound']??null,1440)];
     }
-    $qc=(!$enabled&&empty($data['qc']))?null:countValue($data['qc']??null,480);
-    $config=['enabled'=>$enabled,'weekly'=>$weekly,'closures'=>$closures,'roads'=>array_values($roads),'qc'=>$qc];
+    $qc=(!$enabled&&!$rules&&empty($data['qc']))?null:countValue($data['qc']??null,480);
+    $config=['enabled'=>$enabled,'weekly'=>$weekly,'closures'=>$closures,'roads'=>array_values($roads),'qc'=>$qc,
+        'rules'=>array_values($rules)];
     $result=query($db,'INSERT INTO production_calendars(lab_id,revision,configuration,changed_by)
         VALUES (?,1,?,?) ON CONFLICT(lab_id) DO UPDATE SET revision=production_calendars.revision+1,
         configuration=excluded.configuration,changed_by=excluded.changed_by,changed_at=now()

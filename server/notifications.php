@@ -50,6 +50,10 @@ function notificationsFilter(array $user): array {
     $scope=[$user['lab_id'],$user['id']];
     if ($user['role']==='technician') {
         $states=LEAD_OPEN_STATES;
+        $where.=" AND (type<>'task' OR EXISTS(SELECT 1 FROM production_tasks t
+            WHERE t.lab_id=notifications.lab_id AND t.order_id=notifications.reference_id
+            AND t.technician_id=notifications.user_id AND notifications.event_key='task:'||t.id||
+            CASE WHEN t.assignment_revision=0 THEN '' ELSE ':'||t.assignment_revision END))";
         $where.=" AND (type<>'order_lead' OR EXISTS(SELECT 1 FROM dental_order_leads h
             JOIN labs l ON l.id=h.lab_id JOIN orders o ON o.lab_id=h.lab_id AND o.id=h.order_id
             WHERE h.lab_id=notifications.lab_id AND h.order_id=notifications.reference_id
