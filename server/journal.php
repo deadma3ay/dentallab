@@ -179,7 +179,7 @@ function journalSuggestions(PDO $db,array $user,array $params): array {
         FROM clinic_doctors d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id";
     if ($term!=='') {
         return ['doctors'=>query($db,"$base WHERE d.lab_id=? AND d.active
-            AND strpos(lower(d.name||' '||d.specialty||' '||c.name||' '||c.inn),lower(?))>0
+            AND strpos(dental_fold(d.name||' '||d.specialty||' '||c.name||' '||c.inn),dental_fold(?))>0
             ORDER BY d.name,c.name,d.id LIMIT 30",[$lab,$term])->fetchAll()];
     }
     $recent="WITH recent AS (SELECT id,number,doctor_id,clinic_id FROM orders
@@ -294,7 +294,7 @@ function requireNewClinicWork(PDO $db,array $scope,string $reference,string $cas
     $prior=query($db,"SELECT 1 FROM clinic_openings c
         CROSS JOIN LATERAL jsonb_array_elements(c.snapshot->'payer'->'billed') b
         WHERE c.lab_id=? AND c.clinic_id=? AND
-          (lower(b->>'number')=lower(NULLIF(?,'')) OR lower(b->>'case')=lower(NULLIF(?,''))) LIMIT 1",
+          (dental_fold(b->>'number')=dental_fold(NULLIF(?,'')) OR dental_fold(b->>'case')=dental_fold(NULLIF(?,''))) LIMIT 1",
         [...$scope,$reference,$case])->fetchColumn();
     requireValue(!$prior,'Этот наряд уже учтён при переносе расчётов. Проверьте прежний номер в архиве.',409);
 }
@@ -306,7 +306,7 @@ function journalReference(PDO $db,array $user,array $params): array {
     requireValue($raw===''||($reference!==''&&!preg_match('/\p{C}/u',$raw)),'Проверьте номер клиники.');
     // Orders are numbered monotonically. Another acceptance invalidates the previously shown list.
     $matches=$reference===''?[]:query($db,"SELECT id,number,case_code,doctor,due_on FROM orders
-        WHERE lab_id=? AND clinic_id=? AND clinic_reference<>'' AND lower(clinic_reference)=lower(?)
+        WHERE lab_id=? AND clinic_id=? AND clinic_reference<>'' AND dental_fold(clinic_reference)=dental_fold(?)
         ORDER BY number DESC LIMIT 10",[$lab,$clinic,$reference])->fetchAll();
     return ['reference'=>$reference,'matches'=>$matches,'confirmation'=>$matches?
         hash('sha256',json_encode([$lab,$clinic,$reference,array_column($matches,'id')],JSON_THROW_ON_ERROR)):null];
@@ -526,15 +526,15 @@ function journalRows(PDO $db,array $user,array $params): array {
     $args=array_slice($scope,0,2);
     if ($finance) array_push($args,$lab,$lab,$lab);
     array_push($args,...array_slice($scope,2));
-    $result=query($db,"WITH input AS (SELECT ?::date AS today,lower(?::text) AS term), base AS (
+    $result=query($db,"WITH input AS (SELECT ?::date AS today,dental_fold(?::text) AS term), base AS (
         SELECT o.id,o.number,o.title,o.case_code,o.clinic_reference,o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
             o.due_on,o.handover_mode,o.warranty,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             fit.visit_date AS fitting_date,left(fit.window_from::text,5) AS fitting_time,fit.status AS fitting_status,
             fit.conflict AS fitting_conflict,fit.can_pack AS fitting_ready,least(o.due_on,fit.visit_date) AS control_date,
             o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
-            CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
-                WHEN inp.term<>'' AND lower(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
+            CASE WHEN o.number::text=inp.term OR dental_fold(o.case_code)=inp.term AND inp.term<>'' THEN 2
+                WHEN inp.term<>'' AND dental_fold(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
             o.allow_partial_handoff,o.accrual_basis,o.accrual_revision,h.handed_on,h.first_handed_on,
             charges.first_charged_on,
             COALESCE(charges.amount,CASE WHEN charges.handed_count>0 THEN 0 END) AS charged,
@@ -602,9 +602,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
             FROM dental_production_demands WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
         WHERE o.lab_id=? $extra AND (inp.term='' OR o.number::text=regexp_replace(inp.term,'^№ *','')
-            OR strpos(lower(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
+            OR strpos(dental_fold(concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes)),inp.term)>0
             OR EXISTS (SELECT 1 FROM trial_work_transfers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
-                AND strpos(lower(concat_ws(' ',t.prior_case,t.external_key)),inp.term)>0)
+                AND strpos(dental_fold(concat_ws(' ',t.prior_case,t.external_key)),inp.term)>0)
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))
     ), flagged AS (
         SELECT *,need_return OR awaiting_receipt OR active AND (control_date<today OR status IN ('new','waiting','quality','ready')

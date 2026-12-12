@@ -547,7 +547,7 @@ function registerWaybill(PDO $db,array $user,array $data,array $purchase,bool $b
             return [null,''];
     }
     $raw=text($data,'waybill_number','Номер накладной',80,true);
-    $number=preg_replace('/^№|\s+/u','',$raw);
+    $number=preg_replace('/^№+/u','',preg_replace('/\s+/u','',$raw));
     requireValue($number!==''&&!preg_match('/\p{C}/u',$raw),'Проверьте номер накладной.');
     $date=optionalDate($data,'waybill_date','Дата накладной');
     requireValue($date!==null,'Укажите дату накладной.');

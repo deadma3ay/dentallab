@@ -55,6 +55,20 @@ def exercise(f):
     assert not owner.request("journal-draft")["body"]
     print("OK private draft, competing tab, clinic isolation, failed acceptance rollback, single order on replay, independent discard")
 
+    # An unlinked pickup must never silently override another selected clinic.
+    other=owner.request("clinic",dict(name="Другой заказчик"))["id"]
+    branch=owner.request("clinic-branch",dict(clinic=f["clinic"],name="Север",address="Тестовая, 12"))["id"]
+    pickup=admin.request("logistics-new",dict(clinic=f["clinic"],branch=f["branch"],kind="pickup",
+        visit_date=day,window_from="14:00",window_to="16:00",contact="Стойка"))["id"]
+    base=dict(title="Физическая модель",pickup=pickup,priority="normal",source="physical",
+        due_on=day,doctor_id=f["doctors"][0],items=[dict(catalog_id=f["catalog"],quantity=1)])
+    admin.request("new-order",dict(base,clinic=other),expect=409)
+    admin.request("new-order",dict(base,clinic=f["clinic"],branch=branch),expect=409)
+    assert not admin.request("logistics-item",id=pickup)["order_id"]
+    correct=admin.request("new-order",dict(base,clinic=f["clinic"],branch=f["branch"]))["id"]
+    assert admin.request("logistics-item",id=pickup)["order_id"]==correct
+    print("UX17 OK. Mismatched clinic and branch rejected, correct pickup linked once.")
+
 
 if __name__=="__main__":
     f=setup()

@@ -74,8 +74,8 @@ function transferBalance(PDO $db,array $user,array $data,bool $confirm): array {
     $billed=json_encode($payer['billed'],JSON_THROW_ON_ERROR);
     $overlap=query($db,"SELECT o.number FROM orders o LEFT JOIN trial_work_transfers t ON t.lab_id=o.lab_id AND t.order_id=o.id
         JOIN jsonb_to_recordset(?::jsonb) AS b(number text,\"case\" text,key text)
-          ON lower(o.clinic_reference)=lower(b.number) AND b.number<>''
-          OR lower(o.case_code)=lower(b.\"case\") OR lower(t.prior_case)=lower(b.\"case\")
+          ON dental_fold(o.clinic_reference)=dental_fold(b.number) AND b.number<>''
+          OR dental_fold(o.case_code)=dental_fold(b.\"case\") OR dental_fold(t.prior_case)=dental_fold(b.\"case\")
           OR (t.source=? AND t.organization=? AND t.external_key=b.key)
         WHERE o.lab_id=? AND o.clinic_id=? ORDER BY o.number LIMIT 1",[$billed,$file['source'],$file['organization'],...$scope])->fetchColumn();
     if ($overlap) $errors[]='Номер или случай уже есть в рабочем наряде № '.$overlap.'. Проверьте прежние начисления.';

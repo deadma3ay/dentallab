@@ -121,9 +121,15 @@ try {
     $correct($update());
     checked($intake()['priced']&&$card($order)['command']==='accept','free decision before intake');
     blocked(fn()=>$approve($rev),409);
+    $peer=['id'=>$newUser('owner')]+$owner;
+    $older=['prices'=>['150'],'no_charge_items'=>[]]+$update();
     $correct(['no_charge_items'=>[],'prices'=>['200']]+$update());
+    blocked(fn()=>$correct($older,$peer),409);
     checked(!$card($order)['items'][0]['no_charge']&&$read($order)['total']===20000,'replace free with paid');
     $correct($update());
+    blocked(fn()=>$correct($older,$peer),409);
+    checked($card($order)['items'][0]['no_charge']&&count($history($order))===3,'price conflict after value restored');
+    echo "OR13 OK. Two authorized identities, stale price rejected even after restoring the old amount.\n";
     $approve($intake()['version']);
     checked(count($history($order))===3&&$read($order)['handover_mode']==='self','portal free acceptance');
     echo "OR12 OK. Missing price, authority, reason, stale price, missing plan, review, intake, reprice, QC, two split handoffs, acts and 9000 RUB in charges.\n";

@@ -6,9 +6,9 @@ function requireUnusedReference(PDO $db,array $scope,string $reference): void {
     $duplicate=query($db,'SELECT 1 FROM payments p
         LEFT JOIN documents d ON d.lab_id=p.lab_id AND d.id=p.document_id
         JOIN orders o ON o.lab_id=p.lab_id AND o.id=COALESCE(p.order_id,d.order_id)
-        WHERE p.lab_id=? AND o.clinic_id=? AND lower(trim(p.reference))=lower(?)
+        WHERE p.lab_id=? AND o.clinic_id=? AND dental_fold(trim(p.reference))=dental_fold(?)
         UNION ALL SELECT 1 FROM clinic_advances
-        WHERE lab_id=? AND clinic_id=? AND lower(trim(reference))=lower(?) LIMIT 1',
+        WHERE lab_id=? AND clinic_id=? AND dental_fold(trim(reference))=dental_fold(?) LIMIT 1',
         [...$scope,$reference,...$scope,$reference])->fetchColumn();
     requireValue(!$duplicate,'Поступление с таким основанием уже учтено у этой клиники. Проверьте сверку.',409);
 }

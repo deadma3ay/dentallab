@@ -1,0 +1,151 @@
+"""Run v3 release checks with the real PHP entry point and disposable PostgreSQL.
+
+No network listener, live database, browser fixture or provider is needed. A
+browser UX17 run and lab sign-off are separate. Run this file as a CLI program.
+"""
+import argparse
+import contextlib
+import email.parser
+import io
+import os
+from pathlib import Path
+import runpy
+import secrets
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+import urllib.response
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "https://dental.invalid"
+CASES = {
+    "journal_draft.py": "UX17 (draft and pickup)",
+    "free_price.php": "OR12 OR13",
+    "resume_scope.php": "OR12 (archive)",
+    "portal_intake.py": "OR12 OR13 PR01",
+    "branch_revision.py": "CR04",
+    "branch_visits.php": "CR04 (route)",
+    "physical_inputs.py": "LG01 LG04",
+    "shift_dispatch.py": "LG02",
+    "partial_delivery.py": "LG03",
+    "quality_rework.py": "PR02",
+    "partial_cancel.py": "PR03",
+    "production_lots.py": "PR15 ST02",
+    "journal_warranty.py": "PR19",
+    "purchase_receipts.py": "ST16 ST18",
+    "receipt_allocation.php": "FN01",
+    "finance_reversal.php": "FN02",
+    "billing_lookup.php": "FN11",
+    "profitability.py": "FN20",
+}
+
+
+def run(*cmd, **kwargs):
+    return subprocess.run(cmd, check=True, **kwargs)
+
+
+def cgi_open(handler, req):
+    # Keep CookieJar, CSRF, POST, response headers, status and JSON handling
+    # identical to smoke.Client. Dispatch this test origin over stdin only.
+    path = urllib.parse.urlsplit(req.full_url)
+    if req.full_url != ORIGIN + "/api.php?" + path.query:
+        raise ValueError("Unexpected test URL")
+    env = dict(os.environ, REDIRECT_STATUS="200", GATEWAY_INTERFACE="CGI/1.1",
+               REQUEST_METHOD=req.get_method(), SCRIPT_NAME=path.path,
+               SCRIPT_FILENAME=str(Path("server/api.php").resolve()), QUERY_STRING=path.query,
+               HTTP_HOST=path.hostname, SERVER_NAME=path.hostname, HTTPS="on", SERVER_PORT="443",
+               REQUEST_URI=req.selector, SERVER_PROTOCOL="HTTP/1.1", REMOTE_ADDR="127.0.0.1")
+    for key, value in req.header_items():
+        key = key.upper().replace("-", "_")
+        env[key if key in ("CONTENT_TYPE", "CONTENT_LENGTH") else "HTTP_" + key] = value
+    raw = run("php-cgi8.5", env=env, input=req.data or b"", stdout=subprocess.PIPE, timeout=30).stdout
+    head, body = raw.split(b"\r\n\r\n", 1)
+    headers = email.parser.BytesHeaderParser().parsebytes(head + b"\r\n\r\n")
+    status = headers.get("Status", "200 OK")
+    response = urllib.response.addinfourl(io.BytesIO(body), headers, req.full_url, int(status.split()[0]))
+    response.msg = status.partition(" ")[2]
+    return response
+
+
+def check_margin():
+    from smoke import Client, owner_token
+    import profitability
+    owner, buyer = Client(), Client()
+    secret = secrets.token_urlsafe(24)
+    owner.register("Проверка себестоимости", owner_token(), secret)
+    clinic = owner.request("clinic", dict(name="Отдельная клиника"))["id"]
+    buyer.register("Клиника", owner.request("invite", dict(id=clinic))["token"], secret)
+    buyer.session()
+    profitability.exercise(owner, buyer)
+
+
+def configure(db):
+    Path("server/private/database.php").write_text(
+        "<?php return ['dsn'=>'pgsql:host=" + os.environ["PGHOST"] + ";port=5432;dbname=" + db
+        + "','user'=>'qa','password'=>''];\n", encoding="ascii")
+
+
+def check(case):
+    db = "test_" + Path(case).stem
+    run("createdb", "--template=baseline", db)
+    configure(db)
+    if case.endswith(".php"):
+        run("php8.5", "tests/" + case)
+    elif case == "profitability.py":
+        check_margin()
+    else:
+        runpy.run_path(str(ROOT / "tests" / case), run_name="__main__")
+    print("PASS", CASES[case], case, flush=True)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pg-bin", required=True, type=Path)
+    parser.add_argument("--case", choices=CASES, action="append")
+    args = parser.parse_args()
+    if not __debug__ or os.geteuid() == 0:
+        raise RuntimeError("Run as an ordinary user with assertions enabled")
+    pg = args.pg_bin.resolve()
+    cases = args.case or list(CASES)
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, raise_exit)
+    # No settings or data from server/private or the hosting environment.
+    with tempfile.TemporaryDirectory(prefix="dental-check-", dir="/tmp") as tmp, contextlib.chdir(tmp):
+        work = Path(tmp)
+        for directory in ("socket", "server/private/cad", "server/private/pdf", "server/private/sessions", "tests"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+        for source in [*(ROOT / "server").glob("*.php"), ROOT / "server/schema.sql", *(ROOT / "tests").glob("*.php")]:
+            shutil.copyfile(source, source.relative_to(ROOT))
+        Path("vendor").symlink_to(ROOT / "vendor", target_is_directory=True)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, LANG="C.UTF-8",
+                   DENTAL_TEST_ORIGIN=ORIGIN, PGHOST=str(work / "socket"), PGPORT="5432",
+                   PGUSER="qa", PGDATABASE="postgres", NO_PROXY="*")
+        with patch.dict(os.environ, env, clear=True), patch.object(urllib.request.HTTPSHandler, "https_open", cgi_open):
+            run(pg / "initdb", "-D", "data", "-U", "qa", "--encoding=UTF8", "--locale=C",
+                "--auth-local=trust", "--auth-host=reject", stdout=subprocess.DEVNULL)
+            ctl = [pg / "pg_ctl", "-D", "data", "-w"]
+            try:
+                run(*ctl, "start", "-l", "postgres.log", "-o", "-c listen_addresses='' -k " + env["PGHOST"])
+                run("createdb", "baseline")
+                configure("baseline")
+                run("php8.5", "server/admin.php", "migrate")
+                start = time.monotonic()
+                for case in cases:
+                    print("Checking", case, flush=True)
+                    check(case)
+                print(f"PASS {len(cases)} suites in {time.monotonic()-start:.1f} s. Browser checks are separate.")
+            finally:
+                if Path("data/postmaster.pid").exists():
+                    run(*ctl, "stop", "-m", "fast")
+
+
+def raise_exit(*_):
+    raise SystemExit(143)
+
+
+if __name__ == "__main__":
+    main()

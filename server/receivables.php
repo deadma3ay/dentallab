@@ -41,7 +41,7 @@ function receivables(PDO $db,array $user,array $params,bool $full=false): array 
     $term=text($params,'q','Номер или работа',100);
     $exact=preg_match('/^№\s*(\d+)$/uD',$term,$number)===1;
     if ($exact) $term=$number[1];
-    $search=$exact?'number::text=term':"(term='' OR strpos(lower(concat_ws(' ',number,clinic_reference,name,teeth,invoice_number)),term)>0)";
+    $search=$exact?'number::text=term':"(term='' OR strpos(dental_fold(concat_ws(' ',number,clinic_reference,name,teeth,invoice_number)),term)>0)";
     $filter=match($state) {
         'all'=>'true','open'=>'outstanding>0','paid'=>'outstanding=0','overdue'=>'overdue',
         'disputed'=>'disputed','unbilled'=>'invoice_id IS NULL','review'=>'review',
@@ -59,7 +59,7 @@ function receivables(PDO $db,array $user,array $params,bool $full=false): array 
         SELECT doctor_key AS key,COALESCE(NULLIF((array_agg(doctor ORDER BY charged_on DESC,number DESC))[1],''),'Врач не указан') AS label
         FROM period GROUP BY doctor_key
     ), selected AS (
-        SELECT p.* FROM period p CROSS JOIN (SELECT ?::text AS employee, lower(?::text) AS term) args
+        SELECT p.* FROM period p CROSS JOIN (SELECT ?::text AS employee, dental_fold(?::text) AS term) args
         WHERE (employee='all' OR employee=p.doctor_key) AND ($filter) AND ($search)
     ), listed AS (
         SELECT * FROM selected ORDER BY $sort $slice

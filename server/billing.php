@@ -46,14 +46,14 @@ function billingSearch(PDO $db,string $sql,array $scope,array $params,bool $prep
     $scope[]=($doctor??'')==='all'?'':($doctor??'');
     $id=$preparations?'order_id':'id';
     $result=query($db,"WITH eligible AS ($sql),
-        inp AS (SELECT lower(?::text) AS term,?::uuid AS pinned,?::text AS month,?::text AS staff),
+        inp AS (SELECT dental_fold(?::text) AS term,?::uuid AS pinned,?::text AS month,?::text AS staff),
         filtered AS (
             SELECT e.*,CASE WHEN e.$id=inp.pinned THEN 3
                 WHEN e.number::text=regexp_replace(inp.term,'^№ *','') THEN 2
-                WHEN inp.term<>'' AND inp.term IN (lower(e.clinic_reference),lower(e.case_code)) THEN 1 ELSE 0 END AS relevance
+                WHEN inp.term<>'' AND inp.term IN (dental_fold(e.clinic_reference),dental_fold(e.case_code)) THEN 1 ELSE 0 END AS relevance
             FROM eligible e CROSS JOIN inp WHERE $filter AND
                 (inp.term='' OR e.number::text=regexp_replace(inp.term,'^№ *','')
-                 OR strpos(lower(concat_ws(' ',e.number,e.title,e.clinic,e.doctor,e.case_code,e.clinic_reference)),inp.term)>0)
+                 OR strpos(dental_fold(concat_ws(' ',e.number,e.title,e.clinic,e.doctor,e.case_code,e.clinic_reference)),inp.term)>0)
         ), page AS (SELECT * FROM filtered ORDER BY relevance DESC,$sort LIMIT $limit OFFSET $offset)
         SELECT (SELECT count(*) FROM filtered) AS count,
             (SELECT jsonb_agg(to_jsonb(p)-'relevance' ORDER BY relevance DESC,$sort) FROM page p) AS rows

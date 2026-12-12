@@ -27,7 +27,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
     if ($user['clinic_id'] || ($params['active'] ?? '')==='1') $where .= ' AND i.active';
     $term = text($params,'q','Поиск',100);
     if ($term !== '') {
-        $where .= " AND strpos(lower(i.name || ' ' || i.sku),lower(?))>0";
+        $where .= " AND strpos(dental_fold(i.name || ' ' || i.sku),dental_fold(?))>0";
         $args[] = $term;
     }
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));

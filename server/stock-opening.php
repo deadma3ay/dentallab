@@ -162,7 +162,7 @@ function openingTarget(PDO $db,array $batch,array $group): ?array {
     $lab=$batch['lab_id'];
     $sku=$group['sku'];
     $rows=query($db,'SELECT id,name,sku,unit,stock,reserved,minimum,target FROM materials
-        WHERE lab_id=? AND lower(sku)=lower(?)',[$lab,$sku])->fetchAll();
+        WHERE lab_id=? AND dental_fold(sku)=dental_fold(?)',[$lab,$sku])->fetchAll();
     requireValue(count($rows)<=1&&(!$rows||$rows[0]['sku']===$sku),'Уточните написание SKU. Есть совпадение без учёта регистра.',409);
     $material=$rows[0]??null;
     $used=query($db,'SELECT batch_number FROM stock_opening_materials WHERE lab_id=? AND

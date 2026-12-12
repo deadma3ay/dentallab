@@ -376,7 +376,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     $search = text($params,'q','Поиск',100);
     if ($search !== '') {
-        $filter .= " AND strpos(lower(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),lower(?))>0";
+        $filter .= " AND strpos(dental_fold(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),dental_fold(?))>0";
         $scope[] = $search;
     }
     $status = text($params,'status','Статус',20);
@@ -466,11 +466,11 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     if ($keyword!=='') {
         $orderTitle=$accountant?"''":'o.title';
         $snapshotTitle=$accountant?"''":"entry->>'title'";
-        $where .= " AND (strpos(lower(concat_ws(' ',d.number,o.number,$orderTitle,d.snapshot->>'period',d.snapshot->'client'->>'name',
+        $where .= " AND (strpos(dental_fold(concat_ws(' ',d.number,o.number,$orderTitle,d.snapshot->>'period',d.snapshot->'client'->>'name',
             d.snapshot->'client'->>'inn',to_char($created,'DD.MM.YYYY'),(d.total::numeric/100)::numeric(14,2)::text,
-            ($effective::numeric/100)::numeric(14,2)::text)),lower(?))>0";
+            ($effective::numeric/100)::numeric(14,2)::text)),dental_fold(?))>0";
         $where .= " OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(d.snapshot->'orders','[]'::jsonb)) entry
-            WHERE strpos(lower(concat_ws(' ',entry->>'number',$snapshotTitle)),lower(?))>0))";
+            WHERE strpos(dental_fold(concat_ws(' ',entry->>'number',$snapshotTitle)),dental_fold(?))>0))";
         $scope[]=str_replace(',','.',$keyword);
         $scope[]=$keyword;
     }
@@ -811,6 +811,9 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
             [$lab,$pickup['id']])->fetchColumn(),'Места этой заявки уже связаны с нарядами. Используйте журнал.',409);
         requireValue($pickup['kind']==='pickup'&&!$pickup['order_id']&&!in_array($pickup['status'],['failed','canceled'],true),
             'Эта заявка недоступна для нового заказа.',409);
+        requireValue((($data['clinic']??'')===''||$data['clinic']===$pickup['clinic_id'])
+            &&(($data['branch']??'')===''||$data['branch']===($pickup['branch']['id']??null)),
+            'Клиника или филиал не совпадают с заявкой на забор. Откройте нужную заявку заново.',409);
     }
     $clinic = $user['clinic_id'] ?? ($pickup['clinic_id']??id($data['clinic']??null));
     requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),

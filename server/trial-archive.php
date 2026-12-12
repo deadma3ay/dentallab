@@ -16,8 +16,8 @@ function searchTrialOrders(PDO $db,array $user,string $term): array {
     return query($db,"SELECT a.batch_number,a.external_key,a.legacy_number,a.case_code,a.title
         FROM trial_archive_orders a JOIN trial_import_batches b ON b.lab_id=a.lab_id AND b.number=a.batch_number
         WHERE a.lab_id=? AND b.reverted_at IS NULL AND
-          strpos(lower(concat_ws(' ',a.legacy_number,a.external_key,a.case_code,a.title)),lower(?))>0
-        ORDER BY lower(a.legacy_number)=lower(?) DESC,a.legacy_number,a.external_key",
+          strpos(dental_fold(concat_ws(' ',a.legacy_number,a.external_key,a.case_code,a.title)),dental_fold(?))>0
+        ORDER BY dental_fold(a.legacy_number)=dental_fold(?) DESC,a.legacy_number,a.external_key",
         [$user['lab_id'],$term,$term])->fetchAll();
 }
 

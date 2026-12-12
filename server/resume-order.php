@@ -154,7 +154,7 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
     requireNewClinicWork($db,[$lab,$clinic],$ref['reference'],$old['case']);
     requireValue(!$ref['matches']&&!query($db,"SELECT 1 FROM orders o LEFT JOIN trial_work_transfers t
         ON t.lab_id=o.lab_id AND t.order_id=o.id WHERE o.lab_id=? AND o.clinic_id=?
-        AND (lower(t.prior_case)=lower(?) OR lower(o.case_code)=lower(?)) LIMIT 1",[$lab,$clinic,$old['case'],$old['case']])->fetchColumn(),
+        AND (dental_fold(t.prior_case)=dental_fold(?) OR dental_fold(o.case_code)=dental_fold(?)) LIMIT 1",[$lab,$clinic,$old['case'],$old['case']])->fetchColumn(),
         'Такой номер или код случая уже есть у клиники. Проверьте возможный дубль в журнале.',409);
     [$doctor,$doctorName]=orderDoctor($db,$lab,$clinic,$data);
     requireValue((bool)$doctor,'Выберите врача клиники.');

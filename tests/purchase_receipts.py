@@ -76,6 +76,7 @@ def exercise(f):
     result=receiver.request("purchase-check",receipt,key=key)
     assert result==receiver.request("purchase-check",receipt,key=key)
     owner.request("purchase-check",dict(receipt,waybill_number="аб- 001"),expect=409)
+    owner.request("purchase-check",dict(receipt,waybill_number="\u00a0№ аБ-0\u202f01"),expect=409)
     receiver.request("purchase-check",dict(receipt,quantities={line:"0.5"}),expect=409)
     assert len(read()["receipts"])==1 and stock()["stock"]==1000
     second=dict(receipt,waybill_number="АБ-002",lots={line:dict(lot="QA-B",unit_cost="12")})

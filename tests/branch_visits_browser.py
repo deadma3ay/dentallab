@@ -95,6 +95,41 @@ with tempfile.TemporaryDirectory(prefix="branch-visits-",ignore_cleanup_errors=T
     expect(field("body")).to_have_value("")
     assert field("photo").evaluate("e => e.files.length")==0
     print("UX17 OK. Cleared manual fields, visit contents, order, chat text and attachment on clinic switch.")
+
+    # Two authorized browser sessions review the very same price revision.
+    order=post("new-order",clinic=fixture["clinic"],branch=fixture["branch"],doctor_id=fixture["doctors"][0],
+        source="digital",priority="normal",title="Цены "+tag,due_on=day,
+        items=[dict(name="Модель",price="2500",quantity=1)])["id"]
+    second,_=login()
+    def price_editor(page,value,reason):
+        page.goto(ORIGIN+"/#/orders/"+order)
+        button(page,"Скорректировать цены").click()
+        dialog=page.get_by_role("dialog")
+        dialog.get_by_label("Модель, ₽ за ед.").fill(value)
+        dialog.get_by_label("Причина корректировки").fill(reason)
+        return dialog
+    before=get("order",id=order)
+    first=price_editor(owner,"2400","По договору")
+    stale=price_editor(second,"2100","Уточнение тарифа")
+    button(first,"Сохранить цены").click()
+    expect(first).to_have_count(0)
+    with second.expect_response(lambda r: "action=order-price-override" in r.url) as reply:
+        button(stale,"Сохранить цены").click()
+    assert reply.value.status==409
+    expect(stale.get_by_text("Изменились цены",exact=False)).to_be_visible()
+    expect(stale.get_by_label("Модель, ₽ за ед.")).to_have_value("2100")
+    stale.screenshot(path=folder/"Dental-price-conflict.png")
+    button(stale,"Загрузить сохранённые цены").click()
+    expect(stale).to_have_count(0)
+    expect(second.get_by_role("table",name="Позиции заказа")).to_contain_text(re.compile(r"2\s*400,00"))
+    second.get_by_role("tab",name="История",exact=True).click()
+    expect(second.get_by_role("region",name="История цен")).to_contain_text("По договору")
+    after=get("order",id=order)
+    assert after["total"]==240000 and after["intake"]["version"]!=before["intake"]["version"]
+    assert len(after["price_history"])==len(before["price_history"])+1
+    assert after["price_history"][0]["reason"]=="По договору"
+    second.context.close()
+    print("OR13 OK. 2500 to 2400 saved, stale 2100 rejected and previous decision visible after reload.")
     courier,_=login(post("invite-courier")["token"])
     driver=read(courier,"session")["user"]["id"]
     details=dict(name="Центральный",clinic=clinic,address="Тестовая, 1",contact="Регистратура",
@@ -102,6 +137,26 @@ with tempfile.TemporaryDirectory(prefix="branch-visits-",ignore_cleanup_errors=T
     branch=post("clinic-branch",**details)
     visit=post("logistics-new",kind="pickup",clinic=clinic,branch=branch["id"],visit_date=day,
         window_from="14:00",window_to="16:00",shipment_count=1)["id"]
+    goto("logistics/"+visit)
+    p.get_by_role("link",name="Создать по заявке",exact=True).click()
+    saved=p.get_by_text("Черновик сохранён",exact=False)
+    expect(saved).to_be_visible()
+    initial=get("journal-draft")["body"]
+    assert initial["pickup"]==visit and initial["branch"]==branch["id"]
+    pick("Клиника",b)
+    with p.expect_response(lambda r: "action=journal-draft-save" in r.url) as changed:
+        button(p.get_by_role("dialog"),"Очистить форму").click()
+    assert changed.value.ok and "pickup=" not in p.url
+    expect(saved).to_be_visible()
+    p.reload()
+    expect(p.get_by_role("combobox",name="Клиника",exact=True)).to_contain_text(b)
+    fresh=get("journal-draft")["body"]
+    assert fresh["clinic"]==other and not fresh.get("branch") and not fresh.get("pickup")
+    assert visit not in json.dumps(fresh) and not get("logistics-item",id=visit)["order_id"]
+    button(p,"Удалить черновик").click()
+    button(p.get_by_role("dialog"),"Удалить").click()
+    expect(p.get_by_role("dialog")).to_have_count(0)
+    print("UX17 OK. Switched from a real pickup draft and reopened without its branch or pickup.")
     post("logistics-status",id=visit,status="scheduled",courier_id=driver)
     scope=dict(courier=driver,date=day)
     post("courier-publish",**scope,points=[visit],validator=get("courier-route",**scope)["validator"])

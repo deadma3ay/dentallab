@@ -722,9 +722,16 @@ CREATE TABLE IF NOT EXISTS purchase_waybills (
     CHECK ((supplier_id IS NOT NULL AND batch_id IS NOT NULL AND purchase_id IS NULL)
         OR (supplier_id IS NULL AND batch_id IS NULL AND purchase_id IS NOT NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS waybill_once_per_supplier ON purchase_waybills(lab_id,supplier_id,issued_on,lower(number))
+-- A restore into a cluster using LC_CTYPE=C must preserve Cyrillic identifiers.
+CREATE OR REPLACE FUNCTION dental_fold(text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT lower(translate($1,
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ',
+        'abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя'))
+$$;
+CREATE UNIQUE INDEX IF NOT EXISTS waybill_supplier_folded ON purchase_waybills(lab_id,supplier_id,issued_on,dental_fold(ltrim(number,'№')))
     WHERE supplier_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS waybill_once_per_purchase ON purchase_waybills(lab_id,purchase_id,issued_on,lower(number))
+CREATE UNIQUE INDEX IF NOT EXISTS waybill_purchase_folded ON purchase_waybills(lab_id,purchase_id,issued_on,dental_fold(ltrim(number,'№')))
     WHERE purchase_id IS NOT NULL;
 ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS waybill_id uuid;
 ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS cost_review text NOT NULL DEFAULT '';
@@ -1360,7 +1367,7 @@ DO $$ BEGIN
             REFERENCES orders(lab_id,id);
     END IF;
 END $$;
-CREATE INDEX IF NOT EXISTS journal_clinic_reference ON orders(lab_id,clinic_id,lower(clinic_reference),number DESC)
+CREATE INDEX IF NOT EXISTS journal_clinic_reference_folded ON orders(lab_id,clinic_id,dental_fold(clinic_reference),number DESC)
     WHERE clinic_reference<>'';
 CREATE TABLE IF NOT EXISTS doctor_rates (
     lab_id uuid NOT NULL,
@@ -2193,7 +2200,7 @@ CREATE TABLE IF NOT EXISTS trial_archive_orders (
     PRIMARY KEY (lab_id,batch_number,external_key),
     FOREIGN KEY (lab_id,batch_number) REFERENCES trial_import_batches(lab_id,number)
 );
-CREATE INDEX IF NOT EXISTS trial_archive_number ON trial_archive_orders(lab_id,batch_number,lower(legacy_number));
+CREATE INDEX IF NOT EXISTS trial_archive_number_folded ON trial_archive_orders(lab_id,batch_number,dental_fold(legacy_number));
 -- A reverted trial batch must never detach a live case or make it importable again.
 CREATE TABLE IF NOT EXISTS trial_work_transfers (
     lab_id uuid NOT NULL,
