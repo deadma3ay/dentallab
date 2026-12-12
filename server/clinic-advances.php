@@ -44,7 +44,8 @@ function advanceMoves(PDO $db,array $user,array $params): array {
             concat_ws(' ',i.name,NULLIF(i.teeth,'')),r.created_at
         FROM order_payment_allocations x JOIN orders o ON o.lab_id=x.lab_id AND o.id=x.order_id
         JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
-        LEFT JOIN documents d ON d.lab_id=x.lab_id AND d.order_id=x.order_id AND d.kind='invoice'
+        LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+        LEFT JOIN documents d ON d.lab_id=x.lab_id AND d.order_id=COALESCE(b.anchor_order_id,x.order_id) AND d.kind='invoice'
         LEFT JOIN order_allocation_reversals r ON r.lab_id=x.lab_id AND r.clinic_id=x.clinic_id AND r.allocation_id=x.id
         WHERE x.lab_id=? AND x.clinic_id=? AND x.advance_id=? ORDER BY created_at DESC,id DESC",
         [...$scope,$id,...$scope,$id])->fetchAll();

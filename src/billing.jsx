@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -27,8 +28,9 @@ export function BillingPreparations({ csrf,journal }) {
   const [doctor,setDoctor]=useState('all')
   const [chosen,setChosen]=useState([])
   const [open,setOpen]=useState(false)
-  const monthly=mode==='monthly'
-  const search=useBillingSearch('billing-preparations',{mode,...(monthly&&{period,doctor})})
+  const grouped=mode==='monthly'||mode==='handoff'
+  const handoff=mode==='handoff'
+  const search=useBillingSearch('billing-preparations',{mode,...(grouped&&{period,doctor})})
   const selection=new Set(chosen.map(row=>row.order_id))
   const first=chosen[0]
   const compatible=row=>!first||first.clinic_id===row.clinic_id&&first.period===row.period
@@ -50,22 +52,24 @@ export function BillingPreparations({ csrf,journal }) {
       {mode==='handoff'&&<p className="text-sm text-muted-foreground">Полностью сданные наряды, включая наряды с актом. Указана дата последней выдачи и полная сумма начислений.</p>}
       <BillingSearch search={search} />
     </div>
-    {monthly&&first&&<section className="panel mb-4 space-y-2 p-4">
+    {grouped&&first&&<section className="panel mb-4 space-y-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>{first.clinic} · {first.period}</strong>
         <span className="text-sm">Выбрано {chosen.length} из 50 · {rub(chosen.reduce((sum,row)=>sum+Number(row.total),0))}</span>
       </div>
       <p className="break-words text-sm text-muted-foreground">В комплекте {chosen.map(row=>'№ '+row.number).join(', ')}</p>
+      {handoff&&<MatchingOrders clinic={first.clinic_id} period={first.period} doctor={doctor}
+        selection={selection} add={rows=>setChosen([...chosen,...rows].slice(0,50))} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={()=>setOpen(true)}>Предпросмотр комплекта</Button>
+        <Button type="button" onClick={()=>setOpen(true)}>{handoff?'Предпросмотр общего счёта':'Предпросмотр комплекта'}</Button>
         <Button type="button" variant="outline" onClick={()=>setChosen([])}>Очистить выбор</Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        {open&&<PeriodPreview csrf={csrf} params={{clinic:first.clinic_id,period:first.period,orders:chosen.map(row=>row.order_id).join(',')}} />}
+        {open&&<PeriodPreview csrf={csrf} params={{mode,clinic:first.clinic_id,period:first.period,orders:chosen.map(row=>row.order_id).join(',')}} />}
       </Dialog>
     </section>}
     <Result state={search.result}>{({rows,periods,doctors})=><>
-      {monthly&&<>
+      {grouped&&<>
         <div className="mb-3 grid max-w-2xl gap-3 sm:grid-cols-2">
           <Choice label="Период" value={period} onValueChange={value=>{change(setPeriod,value);setDoctor('all')}}
             options={[[ 'all','Все месяцы' ],...periods.map(value=>[value,value])]} />
@@ -75,35 +79,53 @@ export function BillingPreparations({ csrf,journal }) {
         <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 заказов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение периода или врача очищает его.</p>
       </>}
       {!rows.length?<section className="panel"><Empty title={search.query?'По вашему запросу заказы не найдены':'Комплектов для подготовки пока нет'} /></section>:
-        <section className="panel"><PreparationTable rows={rows} selection={monthly?selection:null} toggle={toggle} compatible={compatible} /></section>}
+        <section className="panel"><PreparationTable rows={rows} selection={grouped?selection:null} toggle={toggle} compatible={compatible} /></section>}
     </>}</Result>
   </>
 }
 
+function MatchingOrders({ clinic,period,doctor,selection,add }) {
+  const result=useQuery('billing-preparations',{mode:'handoff',suggest_clinic:clinic,period,doctor})
+  return <Result state={result}>{data=>{
+    const extra=data.rows.filter(row=>!selection.has(row.order_id)).slice(0,50-selection.size)
+    if (!extra.length) return data.count>50?<p className="text-sm">Остальные наряды можно включить в следующий счёт.</p>:null
+    return <Button type="button" className="h-auto whitespace-normal p-0" variant="link" onClick={()=>add(extra)}>
+      Добавить ещё {extra.length} за этот месяц · {rub(extra.reduce((n,r)=>n+Number(r.total),0))}
+    </Button>
+  }}</Result>
+}
+
 function PeriodPreview({ csrf,params }) {
-  const result=useQuery('period-document-preview',params)
+  const handoff=params.mode==='handoff'
+  const [credit,setCredit]=useState(true)
+  const request=handoff?{...params,use_credit:credit?'1':'0'}:params
+  const result=useQuery('period-document-preview',request)
   const mutation=useMutation(csrf)
   const [due,setDue]=useState('')
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[940px]">
-    <DialogHeader><DialogTitle>Комплект за {params.period}</DialogTitle>
-      <DialogDescription>Счёт, акт и детализация для выбранных заказов.</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>{handoff?'Общий счёт':'Комплект'} за {params.period}</DialogTitle>
+      <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт, акт и детализация для выбранных заказов.'}</DialogDescription></DialogHeader>
     <Result state={result}>{draft=><>
-      <Tabs defaultValue="invoice">
+      {draft.offered?.length>0&&<Label className="items-start leading-normal">
+        <Checkbox checked={credit} onCheckedChange={v=>setCredit(v===true)} />
+        Зачесть аванс клиники · {draft.offered.map(r=>r.reference+' — '+rub(r.amount)).join(', ')}
+      </Label>}
+      {handoff?<DocumentPaper snapshot={draft.snapshot} total={draft.total} kind="invoice" title={'Счёт за '+params.period} />:<Tabs defaultValue="invoice">
         <TabsList aria-label="Документы комплекта">{Object.entries(billingDocLabels).map(([kind,label])=><TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}</TabsList>
         {Object.entries(billingDocLabels).map(([kind,label])=><TabsContent key={kind} value={kind}>
           <DocumentPaper snapshot={draft.snapshot} total={draft.total} kind={kind} title={label+' за '+params.period} />
         </TabsContent>)}
-      </Tabs>
+      </Tabs>}
       <form className="space-y-3" onSubmit={event=>{
         event.preventDefault()
-        mutation.send('period-document-issue',{...params,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
+        mutation.send('period-document-issue',{...request,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
           window.location.hash='/documents/'+response.id
         })
       }}>
         <Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />
         <Problem>{mutation.error}</Problem>
         <DialogFooter><DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
-          <Button type="submit" disabled={mutation.pending}>Выпустить комплект</Button></DialogFooter>
+          <Button type="submit" disabled={mutation.pending}>{handoff?'Выпустить счёт':'Выпустить комплект'}</Button></DialogFooter>
       </form>
     </>}</Result>
   </DialogContent>
@@ -121,7 +143,7 @@ function PreparationTable({ rows,selection,toggle,compatible }) {
         <small className="block text-muted-foreground">{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
-      <TableCell>{!selection?<Button variant="outline" size="sm" asChild>
+      <TableCell>{(!selection||row.mode==='handoff')?<Button variant="outline" size="sm" asChild>
         <a href={'#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1')}>{row.mode==='handoff'?'Подготовить счёт':'Открыть комплект'}</a>
       </Button>:<a className="table-link" href={'#/orders/'+row.order_id}>Открыть заказ</a>}</TableCell>
     </TableRow>)}</TableBody>

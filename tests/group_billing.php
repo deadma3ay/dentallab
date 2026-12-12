@@ -1,0 +1,108 @@
+<?php
+declare(strict_types=1);
+// Synthetic multi-order invoice and all related movements are rolled back.
+if (PHP_SAPI!=='cli') exit(1);
+foreach (['core','parties','document-edit','operation-billing','notifications','invoice-corrections','reconciliation','payment-transfers'] as $name)
+    require_once 'server/'.$name.'.php';
+foreach (['billing','workspace','journal','clinic-advances','receipt-allocation','work-order','doctors'] as $name)
+    require_once __DIR__.'/../server/'.$name.'.php';
+function checkGroup(bool $ok,string $label): void {
+    if (!$ok) throw new RuntimeException($label);
+}
+function rejectGroup(callable $fn,int $code=409): void {
+    try { $fn(); } catch (RequestError $e) { checkGroup($e->getCode()===$code,$e->getMessage()); return; }
+    throw new RuntimeException('Unexpected acceptance');
+}
+$db=db();
+$db->beginTransaction();
+try {
+    $lab=query($db,"INSERT INTO labs(name) VALUES ('QA общий счёт') RETURNING id")->fetchColumn();
+    $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA клиника') RETURNING id",[$lab])->fetchColumn();
+    $other=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'Другая клиника') RETURNING id",[$lab])->fetchColumn();
+    $uid=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!','owner') RETURNING id",[$lab])->fetchColumn();
+    $u=['lab_id'=>$lab,'id'=>$uid,'clinic_id'=>null,'role'=>'owner'];
+    $d1=query($db,"INSERT INTO clinic_doctors(lab_id,clinic_id,name) VALUES (?,?,'Ким') RETURNING id",[$lab,$clinic])->fetchColumn();
+    $d2=query($db,"INSERT INTO clinic_doctors(lab_id,clinic_id,name) VALUES (?,?,'Иванова') RETURNING id",[$lab,$clinic])->fetchColumn();
+    query($db,"INSERT INTO orders(lab_id,clinic_id,number,title,case_code,clinic_reference,doctor,doctor_id,source,priority,status,due_on,total,handover_mode)
+        SELECT ?::uuid,?::uuid,n,'QA','QA-'||n,'Бланк-'||n,CASE WHEN n=2 THEN 'Иванова' ELSE 'Ким' END,
+            CASE WHEN n=2 THEN ?::uuid ELSE ?::uuid END,'physical','normal','delivered','2026-02-01',10000,'self'
+        FROM generate_series(1,5) n",[$lab,$clinic,$d2,$d1]);
+    query($db,"INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,quality_checked_at)
+        SELECT lab_id,id,title,n::text,'','A2',1,5000,now() FROM orders CROSS JOIN generate_series(11,12) n WHERE lab_id=? ORDER BY number,n",[$lab]);
+    query($db,"INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id)
+        SELECT lab_id,id,'QA','2026-02-01',?::uuid FROM orders WHERE lab_id=?",[$uid,$lab]);
+    query($db,"INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount)
+        SELECT i.lab_id,i.order_id,i.id,h.id,i.unit_price FROM order_items i JOIN order_handoffs h USING(lab_id,order_id) WHERE i.lab_id=?",[$lab]);
+    $orders=query($db,'SELECT * FROM orders WHERE lab_id=? ORDER BY number',[$lab])->fetchAll();
+    $ids=array_column($orders,'id');
+    $f=['clinic'=>$clinic,'period'=>'2026-02','mode'=>'handoff','orders'=>implode(',',array_reverse($ids))];
+    $day=journalToday();
+    $report=fn()=>reconciliation($db,$u,['clinic'=>$clinic,'from'=>'2026-01-01','to'=>$day]);
+    $draft=fn($p)=>periodBillingDraft($db,$u,$p);
+    $paper=fn($id)=>readWorkspace($db,$u,'document',['id'=>$id]);
+    $act=issueDocument($db,$orders[1],['kind'=>'act'])['id'];
+    $adminList=billingPreparations($db,$u,['mode'=>'handoff','doctor'=>$d2,'period'=>'2026-02','page'=>1]);
+    checkGroup((int)$adminList['count']===1&&$adminList['rows'][0]['order_id']===$ids[1],'doctor filter with act');
+    $old=$draft($f);
+    rejectGroup(fn()=>$draft(['clinic'=>$other]+$f));
+    rejectGroup(fn()=>$draft(['period'=>'2026-03']+$f));
+    rejectGroup(fn()=>$draft(['orders'=>$ids[0].','.$ids[0]]+$f),422);
+    journalPayment($db,$u,['id'=>$ids[3],'received_on'=>$day,'amount'=>'25','reference'=>'direct']);
+    $items=unpaidReceiptItems($db,[$lab,$clinic],$ids[4]);
+    $p=['clinic'=>$clinic,'received_on'=>$day,'method'=>'bank','amount'=>'100','reference'=>'advance','auto'=>true,
+        'lines'=>[['item_id'=>$items[0]['item_id'],'amount'=>'20']]];
+    $credit=planReceipt($db,$u,$p+['version'=>planReceipt($db,$u,$p,false)['version']],true);
+    $offers=billingPreparations($db,$u,['mode'=>'handoff','suggest_clinic'=>$clinic,'period'=>'2026-02']);
+    checkGroup((int)$offers['count']===5&&count($offers['rows'])===5,'automatic clinic/month proposal');
+    $unassigned=receiveClinicAdvance($db,$u,['clinic'=>$clinic,'amount'=>'10','reference'=>'QA-advance'])['id'];
+    $before=$report();
+    rejectGroup(fn()=>issuePeriodDocuments($db,$u,$f+['preview_hash'=>$old['preview_hash']]));
+    $fresh=$draft($f);
+    checkGroup($fresh['total']===50000&&$fresh['snapshot']['paid_before_issue']===12500,'paid before issue');
+    $f['use_credit']='1';
+    $funded=$draft($f);
+    checkGroup($funded['apply'][0]['id']===$unassigned&&$funded['snapshot']['paid_before_issue']===13500,'proposed advance');
+    rejectGroup(fn()=>issuePeriodDocuments($db,$u,$f+['preview_hash'=>$fresh['preview_hash']]));
+    $cmd=$f+['preview_hash'=>$funded['preview_hash'],'pay_due_on'=>'2027-01-02'];
+    $issue=issuePeriodDocuments($db,$u,$cmd);
+    $id=$issue['id'];
+    $doc=$paper($id);
+    checkGroup(array_keys($issue['documents'])===['invoice']&&count($doc['snapshot']['items'])===10&&
+        count($doc['snapshot']['orders'])===5&&(int)$doc['applied_paid']===13500,'one invoice, five orders, no duplicate acts');
+    checkGroup((int)clinicAdvances($db,$u,['clinic'=>$clinic])['available']===0&&count($doc['advance_moves'])===1,'advance applied once');
+    checkGroup(!billingPreparations($db,$u,['mode'=>'handoff']),'exclude billed');
+    checkGroup($before['charged']===$report()['charged']&&$before['closing']===$report()['closing'],'no additional charge');
+    rejectGroup(fn()=>issuePeriodDocuments($db,$u,$cmd));
+    rejectGroup(fn()=>issueDocument($db,$orders[2],['kind'=>'invoice']));
+    $afterAct=issueDocument($db,$orders[0],['kind'=>'act'])['id'];
+    $single=$paper($afterAct);
+    checkGroup(!isset($single['snapshot']['period'])&&count($single['snapshot']['items'])===2,'individual act after grouping');
+    checkGroup(in_array($id,array_column($paper($act)['related'],'id'),true)&&count($paper($id)['related'])===2,'related acts');
+    $doctor=['role'=>'clinic','clinic_id'=>$clinic,'clinic_doctor_id'=>$d1]+$u;
+    rejectGroup(fn()=>readWorkspace($db,$doctor,'document',['id'=>$id]),404);
+    $visible=readWorkspace($db,$doctor,'order-documents',['id'=>$ids[0]]);
+    checkGroup(array_column($visible,'id')===[$afterAct],'only individual act for doctor');
+    $balances=function() use($db,$lab,$clinic) {
+        $base=journalInvoiceShares(true);
+        return array_map('intval',query($db,"SELECT s.due FROM ($base) s JOIN orders o ON o.id=s.order_id ORDER BY o.number",
+            [$lab,$clinic])->fetchAll(PDO::FETCH_COLUMN));
+    };
+    checkGroup($balances()===[1000,10000,10000,7500,8000],'preserve both types of prepayments');
+    journalPayment($db,$u,['id'=>$ids[2],'received_on'=>$day,'amount'=>'10','reference'=>'after issue']);
+    addPayment($db,$u,['id'=>$id,'amount'=>'40','reference'=>'untagged']);
+    checkGroup($balances()===[0,7000,9000,7500,8000],'assigned and unassigned cash');
+    $changes=['id'=>$id,'order_id'=>$ids[2],'direction'=>'increase','amount'=>'5','reason'=>'QA'];
+    issueInvoiceCorrection($db,$u,$changes);
+    checkGroup($balances()===[0,7000,9500,7500,8000],'specific correction');
+    $due=fn()=>array_sum(array_column(unpaidReceiptItems($db,[$lab,$clinic]),'outstanding'));
+    checkGroup($due()===32000&&$due()===(int)$report()['closing']&&$due()===array_sum($balances()),'item, order, clinic agree');
+    $free=['clinic'=>$clinic,'reference'=>'prepaid','amount'=>'320'];
+    $adv=receiveClinicAdvance($db,$u,$free)['id'];
+    moveClinicAdvance($db,$u,'advance-allocate',['advance'=>$adv,'invoice'=>$id,'amount'=>'320']);
+    checkGroup($due()===0&&array_sum($balances())===0&&(int)$report()['closing']===0,'settled');
+    checkGroup($paper($id)['snapshot']['paid_before_issue']===13500,'immutable snapshot');
+    echo "Group OK. 5 orders, 10 charges, two doctors, prepayments, both acts, permissions, correction, advance, no second debt.\n";
+} finally {
+    $db->rollBack();
+}

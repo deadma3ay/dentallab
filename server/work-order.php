@@ -57,15 +57,19 @@ function documentBillingAnchor(PDO $db,string $lab,string $order): string {
 function relatedDocuments(PDO $db,array $doc,?string $doctor=null): array {
     $lab=$doc['lab_id'];
     $anchor=documentBillingAnchor($db,$lab,$doc['order_id']);
-    $scope=[$lab,$doc['id'],$anchor];
+    $scope=[$lab,$doc['id'],$doc['order_id'],$anchor];
     $extra='';
-    if ($doc['kind']!=='work_order') {
-        $extra="OR (d.kind='work_order' AND (d.order_id=? OR EXISTS(SELECT 1 FROM period_invoice_orders p
-            WHERE p.lab_id=d.lab_id AND p.order_id=d.order_id AND p.anchor_order_id=?)))";
-        array_push($scope,$anchor,$anchor);
+    if ($doc['kind']==='invoice') {
+        $extra="OR EXISTS(SELECT 1 FROM period_invoice_orders p
+            WHERE p.lab_id=d.lab_id AND p.order_id=d.order_id AND p.anchor_order_id=?)";
+        $scope[]=$anchor;
+    } elseif ($doc['kind']!=='work_order'&&$doc['handoff_id']===null) {
+        $extra="OR (d.kind='work_order' AND EXISTS(SELECT 1 FROM period_invoice_orders p
+            WHERE p.lab_id=d.lab_id AND p.order_id=d.order_id AND p.anchor_order_id=?))";
+        $scope[]=$anchor;
     }
     if ($doctor) $scope[]=$doctor;
     return query($db,"SELECT d.id,d.kind,d.number,d.created_at,d.issued_on,d.total FROM documents d
-        WHERE d.lab_id=? AND d.id<>? AND ((d.kind<>'work_order' AND d.order_id=?) $extra)".
+        WHERE d.lab_id=? AND d.id<>? AND (d.order_id=? OR (d.order_id=? AND d.snapshot->>'period' IS NOT NULL) $extra)".
         ($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY d.kind DESC,d.number',$scope)->fetchAll();
 }

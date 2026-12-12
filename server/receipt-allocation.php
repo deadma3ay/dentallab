@@ -14,26 +14,61 @@ function requireUnusedReference(PDO $db,array $scope,string $reference): void {
 }
 
 function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
-    return query($db,"SELECT x.id,x.amount,a.reference,x.created_at,concat_ws(' ',i.name,NULLIF(i.teeth,'')) AS item
+    return query($db,"SELECT x.id,x.amount,a.reference,x.created_at,concat_ws(' ',
+        CASE WHEN b.order_id IS NOT NULL THEN '№ '||o.number END,i.name,NULLIF(i.teeth,'')) AS item
         FROM dental_open_allocations x JOIN clinic_advances a
         ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
         JOIN order_items i ON i.lab_id=x.lab_id AND i.order_id=x.order_id AND i.id=x.item_id
-        WHERE x.lab_id=? AND x.order_id=? ORDER BY x.created_at,x.id",[$lab,$order])->fetchAll();
+        JOIN orders o ON o.lab_id=x.lab_id AND o.id=x.order_id
+        LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+        WHERE x.lab_id=? AND COALESCE(b.anchor_order_id,x.order_id)=? ORDER BY x.created_at,x.id",[$lab,$order])->fetchAll();
+}
+
+// One invoice may cover several orders. Reserve earmarked credits first, then
+// settle the remaining orders by number. An overpayment belongs to the invoice
+// and is displayed once, on its anchor order. Refunds cannot consume item credits.
+function journalInvoiceShares(bool $oneClinic): string {
+    $base=documentScopeSql("AND d.kind='invoice' AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
+        SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))".
+        ($oneClinic?' AND o.clinic_id=?':''));
+    $bill=EFFECTIVE_DOCUMENT_TOTAL;
+    $paid=APPLIED_DOCUMENT_PAYMENTS;
+    $cash=APPLIED_DOCUMENT_CASH;
+    return "WITH invoices AS (
+        SELECT d.id,d.lab_id,d.order_id AS anchor,d.number AS invoice_number,d.pay_due_on,
+            $bill AS amount,$bill-$paid AS due,$cash AS cash $base
+    ), shares AS (
+        SELECT f.*,o.id AS order_id,o.number,
+            CASE WHEN b.order_id IS NULL THEN f.amount ELSE b.amount+COALESCE((
+                SELECT sum(c.delta) FROM invoice_corrections c WHERE c.lab_id=f.lab_id AND c.invoice_id=f.id AND c.order_id=o.id
+            ),0) END AS value,
+            COALESCE((SELECT sum(x.amount) FROM dental_open_allocations x WHERE x.lab_id=f.lab_id AND x.order_id=o.id),0) AS credits,
+            COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.lab_id=f.lab_id AND p.document_id=f.id AND p.order_id=o.id),0) AS direct
+        FROM invoices f LEFT JOIN period_invoice_orders b ON b.lab_id=f.lab_id AND b.anchor_order_id=f.anchor
+        JOIN orders o ON o.lab_id=f.lab_id AND o.id=COALESCE(b.order_id,f.anchor)
+    ), rooms AS (
+        SELECT *,GREATEST(0,value-credits-LEAST(direct,GREATEST(0,cash-COALESCE(
+            sum(direct) OVER (PARTITION BY id ORDER BY number ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)))) AS room
+        FROM shares
+    )
+    SELECT id,order_id,invoice_number,pay_due_on,value AS amount,
+        CASE WHEN due<0 AND order_id=anchor THEN due ELSE LEAST(room,GREATEST(0,due-COALESCE(
+            sum(room) OVER (PARTITION BY id ORDER BY number ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0))) END AS due
+    FROM rooms";
 }
 
 // Apply item-specific credits first. Untagged invoice/legacy cash settles the earliest
 // remaining positions, capped by both the individual charge and the order balance.
 function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
-    $base=documentScopeSql("AND d.kind='invoice' AND o.clinic_id=? AND o.handover_mode IS NOT NULL");
-    $due=EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS;
+    $bills=journalInvoiceShares(true);
     $filter=$order?' AND o.id=?':'';
     $args=[...$scope,...$scope];
     if ($order) $args[]=$order;
-    return query($db,"WITH invoices AS (
-        SELECT d.order_id,d.number AS invoice_number,d.pay_due_on,$due AS due $base
-    ), items AS (
+    return query($db,"WITH invoices AS ($bills), charges AS (
         SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
-            c.amount-COALESCE(tagged.amount,0) AS remaining,h.handed_on,
+            c.amount-COALESCE(tagged.amount,0) AS unassigned,h.handed_on,
+            COALESCE(d.amount-o.total,0) AS adjustment,
+            row_number() OVER (PARTITION BY o.id ORDER BY h.handed_on DESC,i.id DESC) AS reverse_position,
             COALESCE(d.pay_due_on,h.handed_on) AS due_on,d.invoice_number,d.due
         FROM orders o JOIN order_charges c ON c.lab_id=o.lab_id AND c.order_id=o.id
         JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id
@@ -42,6 +77,9 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         LEFT JOIN LATERAL (SELECT sum(x.amount) AS amount FROM dental_open_allocations x
             WHERE x.lab_id=c.lab_id AND x.order_id=c.order_id AND x.item_id=c.item_id) tagged ON true
         WHERE o.lab_id=? AND o.clinic_id=? AND o.handover_mode IS NOT NULL $filter
+    ), items AS (
+        SELECT *,unassigned+CASE WHEN reverse_position=1 THEN GREATEST(adjustment,0) ELSE 0 END AS remaining
+        FROM charges
     ), balances AS (
         SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)-COALESCE(p.paid,0)) AS balance,
             COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY handed_on,item_id
@@ -49,7 +87,7 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         FROM items i LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments
             WHERE lab_id=? AND document_id IS NULL GROUP BY order_id) p USING(order_id)
     )
-    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,due_on,invoice_number,
+    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,due_on,invoice_number,adjustment,
         LEAST(remaining,balance-later)::bigint AS outstanding
     FROM balances b WHERE remaining>0 AND balance>later ORDER BY due_on,number,b.item_id",
         [...$args,$scope[0]])->fetchAll();

@@ -227,6 +227,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
+        if ($order['handover_mode']) $doc['editable']=false;
         if ($doc['kind']==='work_order') $doc['editable']=in_array($order['status'],WORK_ORDER_STATUSES,true);
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
         if ($doc['kind']==='invoice'&&empty($doc['archived'])&&isset($doc['snapshot']['period'])) {
@@ -263,8 +264,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
-        requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
+        requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(!$order['handover_mode']||in_array($order['status'],['delivered','closed'],true),
             'Для частичной выдачи откройте акт в журнале. Общий счёт доступен после сдачи наряда.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
@@ -300,7 +301,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $doctor=$user['clinic_doctor_id']??null;
         if ($doctor) $scope[]=$doctor;
         return query($db,"SELECT id,kind,number FROM documents d WHERE lab_id=? AND
-            ((kind='work_order' AND order_id=?) OR (kind<>'work_order' AND order_id=?))
+            (order_id=? OR (order_id=? AND kind<>'work_order' AND snapshot->>'period' IS NOT NULL))
             ".($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY created_at DESC',$scope)->fetchAll();
     }
     $scope = $clinic ? [$lab,$clinic] : [$lab];
@@ -383,7 +384,8 @@ function documentScopeSql(string $filter): string {
             FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id
             UNION ALL
             SELECT x.amount FROM dental_open_allocations x
-            WHERE x.lab_id=d.lab_id AND x.order_id=d.order_id AND d.kind='invoice'
+            LEFT JOIN period_invoice_orders b ON b.lab_id=x.lab_id AND b.order_id=x.order_id
+            WHERE x.lab_id=d.lab_id AND COALESCE(b.anchor_order_id,x.order_id)=d.order_id AND d.kind='invoice'
         ) credits) advances ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
         WHERE d.lab_id=? $filter";
@@ -827,7 +829,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     requireValue(!isset($data['handoff_id'])||$byReceipt,'Выдачу можно указать только для акта.');
     requireValue(!$order['handover_mode']||$byReceipt||in_array($order['status'],['delivered','closed'],true),'Сначала подтвердите получение наряда.',409);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
-    requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
+    requireValue($byReceipt||!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
     requireValue($byReceipt||in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
     if (!$byReceipt&&$order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
@@ -912,6 +914,7 @@ function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
 function documentSnapshot(PDO $db, array $order): array {
     $lab = $order['lab_id'];
     $prior = query($db,"SELECT snapshot FROM documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
+        AND snapshot->>'by_handoff' IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) {
         $snapshot=json_decode($prior,true,16,JSON_THROW_ON_ERROR);

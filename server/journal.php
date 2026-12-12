@@ -344,8 +344,9 @@ function journalPayment(PDO $db,array $user,array $data): array {
     $ref=text($data,'reference','Номер платежа',100,true);
     $day=optionalDate($data,'received_on','Дата оплаты');
     requireValue($amount>0 && $day && $day<=journalToday() && $day>=$handoff,'Проверьте сумму и дату поступления.');
-    $doc=query($db,"SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
-    $prior=query($db,'SELECT amount,received_on FROM payments WHERE lab_id=? AND (order_id=? OR document_id=?) AND reference=?',
+    $doc=query($db,"SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind='invoice'",
+        [$scope[0],documentBillingAnchor($db,...$scope)])->fetchColumn();
+    $prior=query($db,'SELECT amount,received_on FROM payments WHERE lab_id=? AND (order_id=? OR (order_id IS NULL AND document_id=?)) AND reference=?',
         [...$scope,$doc?:null,$ref])->fetch();
     if ($prior) {
         requireValue((int)$prior['amount']===$amount && $prior['received_on']===$day,'Платёж уже зарегистрирован с другими данными.',409);
@@ -356,6 +357,9 @@ function journalPayment(PDO $db,array $user,array $data): array {
         WHERE p.lab_id=? AND o.clinic_id=? AND p.reference=? LIMIT 1',[$scope[0],$order['clinic_id'],$ref])->fetchColumn(),
         'Платёж с этим номером уже учтён в другом наряде. Проверьте сверку.',409);
     if ($doc) {
+        $bills=journalInvoiceShares(true);
+        $due=query($db,"SELECT due FROM ($bills) billed WHERE order_id=?",[$scope[0],$order['clinic_id'],$order['id']])->fetchColumn();
+        requireValue($due!==false&&$amount<=(int)$due,'Сумма превышает остаток по наряду.',409);
         addPayment($db,$user,['id'=>$doc,'amount'=>$data['amount'],'reference'=>$ref]);
         query($db,'UPDATE payments SET received_on=?,order_id=? WHERE lab_id=? AND document_id=? AND reference=?',
             [$day,$order['id'],$scope[0],$doc,$ref]);
@@ -396,11 +400,8 @@ function journalRows(PDO $db,array $user,array $params): array {
         $where='true';
         $offset=0;
     }
-    $invoice=documentScopeSql("AND d.kind='invoice' AND NOT EXISTS
-        (SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id)");
-    $money=$finance?'COALESCE(inv.amount-inv.paid,charges.amount-COALESCE(cash.paid,0)-COALESCE(credits.paid,0),0)':'NULL::bigint';
-    $ledger=$finance?'LEFT JOIN (SELECT d.order_id,d.id,'.EFFECTIVE_DOCUMENT_TOTAL.' AS amount,'.APPLIED_DOCUMENT_PAYMENTS.' AS paid '.
-        $invoice.') inv ON inv.order_id=o.id
+    $money=$finance?'COALESCE(inv.due,charges.amount-COALESCE(cash.paid,0)-COALESCE(credits.paid,0),0)':'NULL::bigint';
+    $ledger=$finance?'LEFT JOIN ('.journalInvoiceShares(false).') inv ON inv.order_id=o.id
         LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments WHERE lab_id=? AND document_id IS NULL GROUP BY order_id)
             cash ON cash.order_id=o.id
         LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM dental_open_allocations WHERE lab_id=? GROUP BY order_id)
@@ -515,7 +516,9 @@ function journalRows(PDO $db,array $user,array $params): array {
         if ($rows[0]['warranty']) $rows[0]['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
             JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
         $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
-        $rows[0]['documents']=query($db,'SELECT id,kind,number,handoff_id FROM documents WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        $rows[0]['documents']=query($db,"SELECT id,kind,number,handoff_id FROM documents
+            WHERE lab_id=? AND (order_id=? OR (order_id=? AND kind='invoice')) ORDER BY id",
+            [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
         return $rows[0];
     }
     return ['rows'=>$rows,'count'=>(int)$result['count']]+($finance?['debt'=>(int)$result['debt']]:[]);

@@ -9,7 +9,8 @@ import { Choice, Field, Problem, Result, SearchBox, date, fields, rub } from './
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const amountText=cents=>(Number(cents)/100).toFixed(2)
-const workTitle=r=>['№ '+r.number,r.clinic_reference,r.name,r.teeth].filter(Boolean).join(' · ')
+const workTitle=r=>['№ '+r.number,r.clinic_reference,r.name,r.teeth,
+  Number(r.adjustment)!==0&&'с учётом корректировки наряда'].filter(Boolean).join(' · ')
 
 export function ReceiptDialog({ clinic,credit,csrf,onSave }) {
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
