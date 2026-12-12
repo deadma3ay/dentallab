@@ -104,11 +104,11 @@ function unplannedProductionOrders(PDO $db,array $user): array {
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
-function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true): array {
+function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true,?string $silentTask=null): array {
     $lab=$user['lab_id'];
     $row=stockMaterial($db,$lab,$material);
     $available=max(0,usableStock($row)-(int)$row['reserved']);
-    $tasks=query($db,"SELECT t.id,t.order_id,t.technician_id,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
+    $tasks=query($db,"SELECT t.id,t.order_id,t.technician_id,t.material_revision,o.number,t.required_quantity-t.reserved_quantity AS missing FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
             AND o.status IN ('accepted','modeling','production','quality')
@@ -122,8 +122,8 @@ function allocateProductionMaterial(PDO $db,array $user,string $material,bool $n
         $order=$task['order_id'];
         $allocated[$order]??=['id'=>$order,'number'=>(int)$task['number'],'quantity'=>0];
         $allocated[$order]['quantity']+=$amount;
-        if ($notifyTechnicians&&$task['technician_id']&&$amount===(int)$task['missing'])
-            notify($db,$lab,'task_material_reserved','task-material-reserved:'.$task['id'],'production',
+        if ($notifyTechnicians&&$task['id']!==$silentTask&&$task['technician_id']&&$amount===(int)$task['missing'])
+            notify($db,$lab,'task_material_reserved','task-material-reserved:'.$task['id'].($task['material_revision']?':'.$task['material_revision']:''),'production',
                 $order,'account',$task['technician_id']);
         $available-=$amount;
     }
@@ -166,6 +166,63 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
 function productionStatus(PDO $db,array $user,array $order,string $next): void {
     query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$user['lab_id'],$order['id']]);
     addEvent($db,$user,$order['id'],$next);
+}
+
+function changeProductionMaterial(PDO $db,array $user,array $order,array $task,array $data): array {
+    requireActiveProduction($order);
+    requireValue(!$task['started_at'],'Материал можно изменить до запуска операции.',409);
+    $revision=(int)$task['material_revision'];
+    requireValue(($data['material_revision']??null)===$revision,'План материала изменился. Обновите заказ.',409);
+    $reason=text($data,'reason','Причина изменения',300,true);
+    $lab=$user['lab_id'];
+    $previous=$task['material_id'];
+    $choice=text($data,'material_id','Материал',36);
+    $next=$choice===''?null:id($choice);
+    $material=$next?stockMaterial($db,$lab,$next):null;
+    if (in_array($task['billing_unit'],['gram','ml'],true))
+        requireValue(($material['unit']??null)===OPERATION_BILLING_UNITS[$task['billing_unit']],
+            'Для тарифа по расходу выберите складской материал с той же единицей учёта.');
+    $required=$next?milliQuantity($data['quantity']??null):0;
+    $previousRequired=(int)$task['required_quantity'];
+    requireValue($previous!==$next||$previousRequired!==$required,'Укажите новый материал или измените норматив.');
+    $reserved=(int)$task['reserved_quantity'];
+    $keep=$previous===$next?min($reserved,$required):0;
+    $unitCost=$previous===$next?$task['material_cost_unit']:($next?plannedMaterialUnitCost($db,$lab,$next):null);
+    $newRevision=$revision+1;
+    query($db,'UPDATE production_tasks SET material_id=?,required_quantity=?,reserved_quantity=?,
+        material_cost_unit=?,material_revision=? WHERE lab_id=? AND id=?',
+        [$next,$required,$keep,$unitCost,$newRevision,$lab,$task['id']]);
+    if ($reserved>$keep)
+        stockMovement($db,$user,$previous,$order['id'],'release',$reserved-$keep,'Изменён план материала · '.$task['name']);
+    if ($previous&&$previous!==$next) allocateProductionMaterial($db,$user,$previous);
+    if ($next) allocateProductionMaterial($db,$user,$next,true,$task['id']);
+    $newReserve=(int)query($db,'SELECT reserved_quantity FROM production_tasks WHERE lab_id=? AND id=?',
+        [$lab,$task['id']])->fetchColumn();
+    $before=['id'=>$previous,'name'=>$task['material'],'sku'=>$task['material_sku'],'unit'=>$task['unit'],
+        'quantity'=>$previousRequired,'reserved'=>$reserved];
+    $after=['id'=>$next,'name'=>$material['name']??null,'sku'=>$material['sku']??null,'unit'=>$material['unit']??null,
+        'quantity'=>$required,'reserved'=>$newReserve];
+    query($db,'INSERT INTO production_material_changes
+        (lab_id,order_id,task_id,revision,before_change,after_change,reason,author_id) VALUES (?,?,?,?,?,?,?,?)',
+        [$lab,$order['id'],$task['id'],$newRevision,json_encode($before,JSON_THROW_ON_ERROR),
+            json_encode($after,JSON_THROW_ON_ERROR),$reason,$user['id']]);
+    if ($task['technician_id'])
+        notify($db,$lab,'task_material_changed','task-material-changed:'.$task['id'].':'.$newRevision,'production',
+            $order['id'],'account',$task['technician_id']);
+    return ['id'=>$task['id'],'material_revision'=>$newRevision];
+}
+
+function readProductionMaterialChanges(PDO $db,array $scope): array {
+    $rows=query($db,'SELECT c.id,c.reason,c.created_at,c.before_change,c.after_change,u.name AS author,
+        t.name AS operation,i.name AS item_name FROM production_material_changes c
+        JOIN users u ON u.lab_id=c.lab_id AND u.id=c.author_id
+        JOIN production_tasks t ON t.id=c.task_id AND t.lab_id=c.lab_id AND t.order_id=c.order_id
+        JOIN order_items i ON i.id=t.item_id WHERE c.lab_id=? AND c.order_id=? ORDER BY c.id DESC LIMIT 100',$scope)->fetchAll();
+    foreach($rows as &$row) {
+        $row['before_change']=json_decode($row['before_change'],true,8,JSON_THROW_ON_ERROR);
+        $row['after_change']=json_decode($row['after_change'],true,8,JSON_THROW_ON_ERROR);
+    }
+    return $rows;
 }
 
 function prepareDeliveryDraft(PDO $db,array $order): void {
@@ -255,6 +312,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireValue($task!==null,'Задание не найдено.',404);
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
+    if ($action==='production-material-change') return changeProductionMaterial($db,$user,$order,$task,$data);
     if ($action==='production-assign') {
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
         $technician=null;
@@ -270,6 +328,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return ['id'=>$taskId];
     }
     requireActiveProduction($order);
+    requireValue(($data['material_revision']??0)===(int)$task['material_revision'],
+        'План материала изменился. Обновите задание перед работой.',409);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
     requireValue((int)$task['reserved_quantity']===(int)$task['required_quantity'],'Для операции не хватает материала.',409);

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
 import { ProductionTimer } from './production-timer'
@@ -178,10 +179,11 @@ function TaskWork({ task,pending,run }) {
   if (task.finished_at||!task.source_ready||task.prior_open||deficit(task)!==0||!task.assignee) return null
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
-    run('production-finish',task,fields(event.currentTarget))
+    run('production-finish',task,{...fields(event.currentTarget),material_revision:Number(task.material_revision)})
   }}>
     {timer}
-    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short} onClick={()=>run('production-start',task)}><Timer />Запустить таймер</Button>}
+    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
+      onClick={()=>run('production-start',task,{material_revision:Number(task.material_revision)})}><Timer />Запустить таймер</Button>}
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
     {task.material&&<Field label={'Фактический расход, '+task.unit} name="quantity" required inputMode="decimal" />}
     <Button type="submit" disabled={pending}>Завершить операцию</Button>
@@ -211,6 +213,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
   const mutation=useMutation(csrf)
   const staff=useQuery('technicians')
   const [planningItem,setPlanningItem]=useState(null)
+  const [materialTask,setMaterialTask]=useState(null)
   function send(action, data={}) { mutation.send(action,{order_id:order.id,...data},refresh) }
   function submit(action,event,data={}) {
     event.preventDefault()
@@ -254,6 +257,10 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           <strong>{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</strong>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{taskState(task)}</span>
+            {active&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&
+              <Button size="sm" type="button" variant="outline" onClick={()=>setMaterialTask(task)}>
+                {task.material?'Изменить материал':'Назначить материал'}
+              </Button>}
             {task.finished_at&&<Button size="sm" type="button" variant="outline"
               onClick={()=>onCorrectTime({task_id:task.id,minutes:task.actual_minutes,
                 name:[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')})}>
@@ -286,5 +293,43 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         </li>)}
       </ul>
     </section>}
+    <Dialog open={Boolean(materialTask)} onOpenChange={open=>{if (!open) setMaterialTask(null)}}>
+      {materialTask&&<ProductionMaterialForm key={materialTask.id} orderId={order.id} task={materialTask} csrf={csrf}
+        onSaved={()=>{setMaterialTask(null);refresh()}} />}
+    </Dialog>
   </section>
+}
+
+function ProductionMaterialForm({ orderId,task,csrf,onSaved }) {
+  const stock=useQuery('stock',{options:'1'})
+  const mutation=useMutation(csrf)
+  const [materialId,setMaterialId]=useState(task.material_id||'none')
+  const [quantity,setQuantity]=useState(qty(task.required_quantity))
+  const billedByMaterial=['gram','ml'].includes(task.billing_unit)
+  return <DialogContent>
+    <DialogHeader><DialogTitle>План материала</DialogTitle>
+      <DialogDescription>{[task.name,task.item_name].join(' · ')}</DialogDescription>
+    </DialogHeader>
+    <Result state={stock}>{materials=>{
+      const options=materials.filter(row=>!billedByMaterial||row.unit===(task.billing_unit==='gram'?'г':'мл'))
+      const selected=options.find(row=>row.id===materialId)
+      return <form className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('production-material-change',{order_id:orderId,id:task.id,
+          material_id:materialId==='none'?'':materialId,material_revision:Number(task.material_revision),
+          quantity,reason:fields(event.currentTarget).reason},onSaved)
+      }}>
+        <Choice label="Складской материал" name="material" value={materialId} onValueChange={value=>{
+          setMaterialId(value)
+          setQuantity(value===task.material_id?qty(task.required_quantity):'')
+        }} options={[...(billedByMaterial?[]:[['none','Без материала']]),
+          ...options.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
+        {selected&&<Field label={'Норма на всё задание, '+selected.unit} value={quantity}
+          inputMode="decimal" required onChange={event=>setQuantity(event.target.value)} />}
+        <Field label="Причина изменения" name="reason" maxLength={300} required />
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter><Button type="submit" disabled={mutation.pending||(materialId!=='none'&&!selected)}>Сохранить</Button></DialogFooter>
+      </form>
+    }}</Result>
+  </DialogContent>
 }

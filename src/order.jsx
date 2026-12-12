@@ -207,6 +207,18 @@ export function Order({ id, params, user, csrf }) {
             </TableRow>)}</TableBody>
           </Table>
         </section>}
+        {Boolean(order.material_change_history?.length)&&<section className="border-t" aria-label="Изменения материалов">
+          <h2 className="px-5 py-3 font-semibold">Изменения материалов</h2>
+          <Table><TableHeader><TableRow><TableHead>Операция и причина</TableHead><TableHead>До изменения</TableHead>
+            <TableHead>После изменения</TableHead><TableHead>Автор и дата</TableHead></TableRow></TableHeader>
+            <TableBody>{order.material_change_history.map(event=><TableRow key={event.id}>
+              <TableCell className="whitespace-normal">{event.operation} · {event.item_name}
+                <small className="block text-muted-foreground">{event.reason}</small></TableCell>
+              <MaterialChangeCell snapshot={event.before_change} /><MaterialChangeCell snapshot={event.after_change} />
+              <TableCell>{event.author} · {date(event.created_at,true)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </section>}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
           <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
@@ -274,6 +286,13 @@ export function Order({ id, params, user, csrf }) {
       </DialogContent>
     </Dialog>
   </>}</Result>
+}
+
+function MaterialChangeCell({ snapshot }) {
+  return <TableCell className="whitespace-normal">{snapshot.name?<>{snapshot.name} · {snapshot.sku}
+    <small className="block text-muted-foreground">
+      Резерв {quantity(snapshot.reserved)} из {quantity(snapshot.quantity)} {snapshot.unit}
+    </small></>:'Без материала'}</TableCell>
 }
 
 function OrderTotals({ order }) {
