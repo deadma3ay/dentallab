@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
+require_once __DIR__.'/accrual.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -23,17 +24,20 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
         ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
         ->fetchAll(PDO::FETCH_KEY_PAIR);
     $revision=query($db,'SELECT max(id) FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+    $rule=clinicAccrualRule($db,$scope[0],$order['clinic_id']);
     $lines=[];
+    $extra=false;
     $missing=0;
     $priced=$items!==[];
     foreach ($items as $item) {
         $template=$routes[$item['id']]??'[]';
+        if (in_array(false,array_column(json_decode($template,true,16,JSON_THROW_ON_ERROR),'billing_included'),true)) $extra=true;
         if ($template==='[]') $missing++;
         if ((int)$item['unit_price']<=0) $priced=false;
         $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],$template];
     }
-    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines],JSON_THROW_ON_ERROR)),
-        'priced'=>$priced,'missing_plans'=>$missing];
+    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule],JSON_THROW_ON_ERROR)),
+        'priced'=>$priced,'missing_plans'=>$missing,'extra_operations'=>$extra]+$rule;
 }
 
 function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $accept): bool {
@@ -42,6 +46,20 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
     requireValue(($data['intake_version']??null)===$intake['version'],
         'Изменились цены, состав или план работ. Обновите заявку и проверьте изменения.',409);
     if ($accept) requireValue($intake['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
+    if ($accept && $intake['accrual_revision']>0) {
+        requireValue($intake['accrual_basis']!=='review','Владелец должен сверить договор и выбрать основание начисления.',409);
+        requireValue(!$intake['extra_operations'],'Для согласованного договора нужны операции, включённые в цену изделий.',409);
+        $mode=$data['handover_mode']??null;
+        requireValue(in_array($mode,['self','delivery'],true),'Укажите способ выдачи в журнале.');
+        requireValue($mode!=='delivery'||!empty($order['branch_snapshot']),'Для доставки нужен филиал клиники.');
+        $code=trim($order['case_code']);
+        if ($code==='') $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
+        requireValue(!query($db,'SELECT 1 FROM orders WHERE lab_id=? AND handover_mode IS NOT NULL AND case_code=?',
+            [$user['lab_id'],$code])->fetchColumn(),'В журнале уже есть наряд с таким кодом случая.',409);
+        query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=?,case_code=?
+            WHERE lab_id=? AND id=?',[$mode,(int)$intake['allow_partial_handoff'],$intake['accrual_basis'],
+            $intake['accrual_revision'],$code,$user['lab_id'],$order['id']]);
+    }
     return true;
 }
 
@@ -69,6 +87,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
     return match ($action) {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
+        'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
@@ -133,9 +152,9 @@ function journalRate(PDO $db,array $user,array $data): array {
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
     $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
     $quote['currency']='RUB';
-    $quote['allow_partial_handoff']=(bool)query($db,'SELECT allow_partial_handoff FROM clinics WHERE lab_id=? AND id=?',
-        [$scope[0],$scope[1]])->fetchColumn();
+    $quote+=clinicAccrualRule($db,$scope[0],$scope[1]);
     $reason=match (true) {
+        $quote['accrual_basis']==='review'=>'Владелец должен сверить договор и выбрать основание начисления в разделе «Клиники».',
         $price<=0=>'Нужна оценка. Укажите положительную цену у врача или в каталоге.',
         !$template=>'Владелец должен добавить шаблон производства в каталоге.',
         in_array(false,array_column($template,'billing_included'),true)=>'Для наряда выберите работу с включёнными операциями.',
@@ -191,7 +210,7 @@ function journalComposition(PDO $db,array $user,array $data,string $mode): array
         $catalog=id($work['catalog_id']);
         $rate=$rates[$catalog]??=journalRate($db,$user,$scope+['catalog_id'=>$catalog]);
         requireValue(hash_equals($rate['version'],text($work,'version','Версия цены',64,true)),
-            "Работа № $position. Изменились врач, тариф, правило выдачи или шаблон. Обновите расчёт.",409);
+            "Работа № $position. Изменились врач, тариф, условия клиники или шаблон. Обновите расчёт.",409);
         requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
         unset($rate['rate'],$rate['reason']);
         $teeth=$work['teeth']??null;
@@ -325,7 +344,8 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
     $complete=count($remaining)===count($selected);
     if ($complete) requireValue(in_array($order['status'],['ready','transferred'],true)&&$order['quality_checked_at'],
         'Проверьте готовность наряда.',409);
-    if (!$order['warranty']) requireOpenPostingDay($db,[$scope[0],$order['clinic_id']],$date);
+    if (!$order['warranty']&&!readyContract($order)) requireOpenPostingDay($db,[$scope[0],$order['clinic_id']],$date);
+    if ($complete && readyContract($order)) requireValue(hasReadyAccrual($db,$order),'Проверьте начисление по готовности.',409);
     $handoff=query($db,'INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [...$scope,$recipient,$date,$user['id']])->fetchColumn();
     foreach ($selected as $item) {
@@ -333,11 +353,13 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
         if ($order['warranty']) {
             requireValue((int)$item['amount']===0,'У гарантийного изделия не должно быть цены.',409);
             query($db,'INSERT INTO warranty_handoff_items(lab_id,order_id,item_id,handoff_id) VALUES (?,?,?,?)',$params);
+        } elseif (readyContract($order)) {
+            query($db,'INSERT INTO ready_handoff_items(lab_id,order_id,item_id,handoff_id,amount) VALUES (?,?,?,?,?)',[...$params,$item['amount']]);
         } else {
             query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount) VALUES (?,?,?,?,?)',[...$params,$item['amount']]);
         }
     }
-    return ['id'=>$order['id'],'handoff_id'=>$handoff,'charged'=>array_sum(array_column($selected,'amount')),'complete'=>$complete];
+    return ['id'=>$order['id'],'handoff_id'=>$handoff,'charged'=>readyContract($order)?0:array_sum(array_column($selected,'amount')),'complete'=>$complete];
 }
 
 function cancelJournalRemainder(PDO $db,array $user,array $data): array {
@@ -348,6 +370,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     requireValue($order['handover_mode']&&$order['allow_partial_handoff']&&
         in_array($order['status'],['production','quality','ready','transferred'],true),
         'Для этого наряда отмена остатка недоступна.',409);
+    requireValue(!hasReadyAccrual($db,$order),'Наряд уже начислен по готовности. Изменение суммы требует корректировки.',409);
     $reason=text($data,'reason','Причина отмены',350,true);
     $ids=$data['item_ids']??null;
     requireValue(is_array($ids)&&array_is_list($ids)&&$ids!==[]&&count($ids)<=20,'Подтвердите состав отмены.');
@@ -380,6 +403,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     foreach (array_unique($materials) as $material) allocateProductionMaterial($db,$user,$material);
     addEvent($db,$user,$order['id'],'delivered');
     includePiecework($db,$scope);
+    postReadyAccrual($db,$user,$order);
     return ['id'=>$order['id'],'canceled_items'=>$remaining,'total'=>$charged];
 }
 
@@ -388,8 +412,8 @@ function journalPayment(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['id']??null);
     $scope=[$user['lab_id'],$order['id']];
     requireValue(!$order['warranty'],'По гарантии оплата не требуется.',409);
-    $handoff=query($db,'SELECT min(handed_on) FROM order_handoffs WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
-    requireValue((bool)$handoff,'Сначала подтвердите получение изделий.',409);
+    $handoff=query($db,'SELECT min(charged_on) FROM dental_charge_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+    requireValue((bool)$handoff,readyContract($order)?'Сначала завершите ОТК всего наряда.':'Сначала подтвердите получение изделий.',409);
     $amount=money($data['amount']??null);
     $ref=text($data,'reference','Номер платежа',100,true);
     $day=optionalDate($data,'received_on','Дата оплаты');
@@ -470,7 +494,8 @@ function journalRows(PDO $db,array $user,array $params): array {
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
                 WHEN inp.term<>'' AND lower(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
-            o.allow_partial_handoff,h.handed_on,h.first_handed_on,charges.amount AS charged,$money AS balance,
+            o.allow_partial_handoff,o.accrual_basis,o.accrual_revision,h.handed_on,h.first_handed_on,
+            charges.first_charged_on,charges.amount AS charged,$money AS balance,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
             o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
@@ -494,8 +519,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             ORDER BY f.visit_date,f.window_from,f.id LIMIT 1) fit ON true
         LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on
             FROM order_handoffs WHERE lab_id=o.lab_id AND order_id=o.id) h ON true
-        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,count(*) AS handed_count FROM order_handoff_items
-            WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
+        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,min(charged_on) AS first_charged_on,
+            (SELECT count(*) FROM order_handoff_items handed WHERE handed.lab_id=o.lab_id AND handed.order_id=o.id) AS handed_count
+            FROM dental_charge_events WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
         $ledger
         LEFT JOIN LATERAL (SELECT
             count(*)=0 AS unassigned_samples,
@@ -573,11 +599,11 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
         $spent=productionLotHistory($db,$scope,$finance,'item_id');
         if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
-        $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['handed_count']&&!$rows[0]['warranty'];
+        $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['first_charged_on']&&!$rows[0]['warranty'];
         $due=$showDebt?array_column(unpaidReceiptItems($db,[$lab,$rows[0]['clinic_id']],$scope[1]),'outstanding','item_id'):[];
         foreach ($rows[0]['items'] as &$item) {
             $item['used_lots']=$spent[$item['id']]??[];
-            if ($showDebt&&$item['handoff_id']) $item['outstanding']=(int)($due[$item['id']]??0);
+            if ($showDebt&&($item['handoff_id']||$rows[0]['accrual_basis']==='ready')) $item['outstanding']=(int)($due[$item['id']]??0);
         }
         unset($item);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);

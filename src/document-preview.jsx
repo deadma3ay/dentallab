@@ -28,6 +28,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
     <CardHeader className="border-b">
       <CardTitle className="text-xl">{title}</CardTitle>
       <p className="text-sm text-muted-foreground">{documentScopeLabel(snapshot)}</p>
+      {kind!=='act'&&snapshot.charge_label&&<p className="text-sm text-muted-foreground">{snapshot.charge_label}</p>}
       {kind==='detail'&&snapshot.doctor&&<p className="text-sm text-muted-foreground">Врач · {snapshot.doctor}</p>}
     </CardHeader>
     <CardContent className="space-y-6">
@@ -112,7 +113,7 @@ export function NewDocument({ csrf, params }) {
     <Heading title={workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
     <div className="mb-4 max-w-3xl"><BillingSearch search={search} onEdit={()=>setId('')} /></div>
     <Result state={search.result}>{({rows})=>{
-      const selected=rows.some(row=>row.id===id)
+      const selected=rows.find(row=>row.id===id)
       const form=fields=><Card className="min-w-0 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
       <CardContent className="space-y-4">
@@ -127,25 +128,26 @@ export function NewDocument({ csrf, params }) {
       </Empty></Card>
       if (!selected) return form(null)
       if (workOrder) return form(<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />)
-      return <IssueDocuments key={id} orderId={id} csrf={csrf} from={back} prepared={params?.get('prepared')==='1'} wrapForm={form} />
+      return <IssueDocuments key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={params?.get('prepared')==='1'} wrapForm={form} />
     }}</Result>
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm }) {
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,separateAct=false }) {
   const [kind,setKind]=useState(initialKind)
-  const [act,setAct]=useState(prepared)
+  const [act,setAct]=useState(prepared&&!separateAct)
   const [detail,setDetail]=useState(prepared)
   const [due,setDue]=useState('')
   const [open,setOpen]=useState(false)
   const wide=useDocumentPanel(setOpen,Boolean(wrapForm))
-  const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]]
+  const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]].filter(([key])=>key!=='act'||!separateAct)
   const inputs=<form className="space-y-3" onSubmit={event=>{event.preventDefault();if(!wide)setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
-        {!handoffId&&<Choice label="Тип документа" options={Object.entries(billingDocLabels)} value={kind} onValueChange={setKind} />}
+        {!handoffId&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
         {!wide&&<Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId?'Предпросмотр акта':'Предпросмотр'}</Button>}
       </div>
+      {separateAct&&<p className="text-sm text-muted-foreground">Акты оформляются по фактическим выдачам в журнале.</p>}
       {kind==='invoice'&&<div className="flex flex-wrap gap-4">
         {secondary.map(([key,label,checked,select])=><Label key={key} className="gap-2">
           <Checkbox checked={checked} onCheckedChange={value=>select(value===true)} />{label}

@@ -251,7 +251,7 @@ function Workspace({ session, route, refresh }) {
     page=<Staff csrf={csrf} />
   } else if (section==='clinics' && clinical) {
     const clinicMode=params.get('mode')
-    if (!id) page=<Clinics csrf={csrf} owner={owner} />
+    if (!id) page=<Clinics csrf={csrf} owner={owner} journal={user.journal} />
     else if (clinicMode==='pricing'&&owner) page=<ClinicPricing id={id} csrf={csrf} />
     else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} owner={owner} />
     else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} owner={owner} />

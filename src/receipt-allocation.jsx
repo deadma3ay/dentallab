@@ -35,7 +35,7 @@ function WorkPicker({ clinic,order,lines,choose }) {
           <Checkbox className="mt-1" checked={Boolean(lines[r.item_id])} onCheckedChange={v=>choose(r,v===true)} />
           <span className="min-w-0 flex-1 break-words">{workTitle(r)}
             <span className="block text-xs text-muted-foreground">{r.opening?'Начальный долг на ':
-              (r.invoice_number?'Счёт № '+r.invoice_number:'Без счёта')+' · '+(r.due_on===r.handed_on?'сдача ':'срок оплаты ')}{date(r.due_on)}</span>
+              (r.invoice_number?'Счёт № '+r.invoice_number:'Без счёта')+' · '+(r.due_on===r.charged_on?(r.charge_kind==='readiness'?'ОТК ':'сдача '):'срок оплаты ')}{date(r.due_on)}</span>
           </span>
           <span className="whitespace-nowrap">{rub(r.outstanding)}</span>
         </Label>)}

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/pilot-observations.php';
+require_once __DIR__.'/accrual.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -292,8 +293,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
-        requireValue(!$order['handover_mode']||in_array($order['status'],['delivered','closed'],true),
-            'Для частичной выдачи откройте акт в журнале. Общий счёт доступен после сдачи наряда.',409);
+        requireValue(billableAfterAcceptance($db,$order),
+            'Для частичной выдачи откройте акт в журнале. Счёт доступен после полного начисления.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
         if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
         $snapshot = documentDraftSnapshot($db,$order,$params['kind']??'invoice');
@@ -315,9 +316,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $eligible=($params['kind']??'')==='work_order'
             ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
             : "NOT o.warranty AND o.status IN ('ready','transferred','delivered','closed')
-                AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed'))
+                AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
+                    (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
-        return billingSearch($db,"SELECT o.id,o.number,o.title,c.name AS clinic,o.doctor,o.case_code,o.clinic_reference
+        return billingSearch($db,"SELECT o.id,o.number,o.title,c.name AS clinic,o.doctor,o.case_code,o.clinic_reference,
+            (o.accrual_basis='ready' AND o.status IN ('ready','transferred')) AS separate_act
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             WHERE o.lab_id=? $clinicFilter AND ($eligible)",$scope,$params,false);
     }
@@ -676,6 +679,9 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         if ($next!=='canceled') requireActiveProduction($order);
         elseif ($order['handover_mode']) noOpenFitting($db,[$lab,$order['id']]);
+        if ($next==='canceled' && $order['handover_mode']) requireValue(!hasReadyAccrual($db,$order)
+            && !query($db,'SELECT 1 FROM order_handoffs WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
+            'У наряда есть выдача или начисление. Проверьте остаток и расчёты в журнале.',409);
         if ($next==='canceled'&&$order['planned_production']) requireValue(!array_intersect(
             array_column(orderPositionDelivery($db,$order),'delivery_status'),['on_way','completed','failed']),
             'Часть заказа уже передана в доставку. Сначала разберите связанные визиты.',409);
@@ -694,6 +700,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             }
         }
         $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
+        if ($portal) $order=visibleOrder($db,$user,$order['id']);
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
         if ($next==='accepted') {
             buildProductionPlan($db,$user,$order);
@@ -837,8 +844,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         insertOrderLine($db,$lab,$order,$line,$acceptance['units'][$index]??null);
     }
     if ($acceptance) {
-        query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=? WHERE lab_id=? AND id=?',
-            [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$lab,$order]);
+        $rule=clinicAccrualRule($db,$lab,$clinic);
+        requireValue($rule['accrual_basis']!=='review','Сначала проверьте договор клиники.',409);
+        query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',
+            [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$rule['accrual_basis'],$rule['accrual_revision'],$lab,$order]);
     }
     addEvent($db,$user,$order,'new');
     return ['id'=>$order]+($acceptance?['total'=>$total]:[]);
@@ -852,6 +861,7 @@ function handoffDraft(PDO $db,array $order,array $data): array {
         $scope[]=id($data['handoff_id']);
     }
     $matches=query($db,'SELECT id,recipient,handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?'.$filter,$scope)->fetchAll();
+    requireValue($matches!==[],'Акт появится после фактической выдачи. Счёт можно выпустить отдельно.',409);
     requireValue(count($matches)===1,'Выберите конкретную выдачу в карточке наряда.',409);
     $receipt=$matches[0]+['mode'=>$order['handover_mode']];
     $scope=[$order['lab_id'],$order['id'],$receipt['id']];
@@ -864,7 +874,7 @@ function handoffDraft(PDO $db,array $order,array $data): array {
         $snapshot['handoff']=$receipt;
         $snapshot['items']=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,
             i.quantity,i.unit_price,i.sku,i.unit,i.catalog_item_id,c.amount
-            FROM order_charges c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
+            FROM order_handoff_items c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
             WHERE c.lab_id=? AND c.order_id=? AND c.handoff_id=? ORDER BY i.id",$scope)->fetchAll();
         $snapshot['operations']=[];
         $total=array_sum(array_column($snapshot['items'],'amount'));
@@ -879,7 +889,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
     $byReceipt=$order['handover_mode']&&$kind==='act';
     requireValue(!isset($data['handoff_id'])||$byReceipt,'Выдачу можно указать только для акта.');
-    requireValue(!$order['handover_mode']||$byReceipt||in_array($order['status'],['delivered','closed'],true),'Сначала подтвердите получение наряда.',409);
+    requireValue($byReceipt||billableAfterAcceptance($db,$order),'Сначала подтвердите основание начисления по наряду.',409);
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue($byReceipt||!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
@@ -960,6 +970,16 @@ function releasedAdjustment(PDO $db,array $order): int {
 
 function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
     $snapshot=documentSnapshot($db,$order);
+    if ($order['handover_mode']) {
+        $snapshot['accrual_basis']=$order['accrual_basis'];
+        $snapshot['accrual_revision']=$order['accrual_revision'];
+        if (readyContract($order)) {
+            $posted=query($db,'SELECT min(charged_on) FROM dental_charge_events WHERE lab_id=? AND order_id=?',
+                [$order['lab_id'],$order['id']])->fetchColumn();
+            requireValue((bool)$posted,'Сначала завершите ОТК всего наряда.',409);
+            $snapshot['charge_label']='Начислено после ОТК всего наряда · '.(new DateTimeImmutable($posted))->format('d.m.Y');
+        }
+    }
     if ($order['handover_mode']&&($delta=releasedAdjustment($db,$order))) $snapshot['prior_correction']=$delta;
     if (!$order['handover_mode']||$kind!=='invoice') return $snapshot;
     $scope=[$order['lab_id'],$order['id']];
@@ -983,13 +1003,20 @@ function documentSnapshot(PDO $db, array $order): array {
         unset($snapshot['paid_before_issue'],$snapshot['prior_correction']);
         return $snapshot;
     }
+    // Keep individual crowns distinguishable on the invoice and its breakdown.
+    // Only the FDI codes belong here, never a case note or other free text.
+    $itemName=$order['handover_mode']?"concat_ws(' · ',name,CASE WHEN teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN teeth END)":'name';
+    $operationName=$order['handover_mode']?"concat_ws(' · ',op.name,(SELECT i.teeth FROM production_tasks t
+        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        WHERE t.lab_id=op.lab_id AND t.order_id=op.order_id AND t.id=op.production_task_id
+        AND i.teeth ~ '^[1-4][1-8]( [1-4][1-8])*$'))":'op.name';
     return [
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items
+        'items'=>query($db,'SELECT '.$itemName.' AS name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',[$lab,$order['id']])->fetchAll(),
-        'operations'=>query($db,'SELECT name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations op
+        'operations'=>query($db,'SELECT '.$operationName.' AS name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations op
             WHERE lab_id=? AND order_id=? AND NOT EXISTS(SELECT 1 FROM production_tasks t
                 JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
                 WHERE t.lab_id=op.lab_id AND t.order_id=op.order_id AND t.id=op.production_task_id AND i.canceled_at IS NOT NULL)

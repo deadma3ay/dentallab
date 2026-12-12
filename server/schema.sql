@@ -1233,6 +1233,23 @@ DO $$ BEGIN
 END $$;
 ALTER TABLE clinics ADD COLUMN IF NOT EXISTS allow_partial_handoff boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS allow_partial_handoff boolean NOT NULL DEFAULT false;
+-- Revision zero is the original pilot policy. No previously accepted job is revalued.
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS accrual_basis text NOT NULL DEFAULT 'handoff'
+    CHECK (accrual_basis IN ('handoff','ready','review'));
+ALTER TABLE clinics ADD COLUMN IF NOT EXISTS accrual_revision integer NOT NULL DEFAULT 0 CHECK (accrual_revision>=0);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS accrual_basis text NOT NULL DEFAULT 'handoff'
+    CHECK (accrual_basis IN ('handoff','ready'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS accrual_revision integer NOT NULL DEFAULT 0 CHECK (accrual_revision>=0);
+CREATE TABLE IF NOT EXISTS clinic_accrual_rules (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    basis text NOT NULL CHECK (basis IN ('handoff','ready','review')),
+    author_id uuid NOT NULL REFERENCES users(id),
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id,revision),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
+);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DEFAULT '';
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS implant_system text NOT NULL DEFAULT '' CHECK (length(implant_system)<=100);
@@ -1488,8 +1505,39 @@ CREATE TABLE IF NOT EXISTS warranty_handoff_items (
     FOREIGN KEY (lab_id,order_id,handoff_id) REFERENCES order_handoffs(lab_id,order_id,id),
     FOREIGN KEY (lab_id,order_id) REFERENCES warranty_claims(lab_id,child_order_id)
 );
+-- Under a readiness contract there may be a partial handoff before final QC,
+-- or an invoice before any custody change. Store the two facts independently.
+CREATE TABLE IF NOT EXISTS ready_handoff_items (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    handoff_id uuid NOT NULL,
+    amount bigint NOT NULL CHECK (amount>0),
+    PRIMARY KEY (lab_id,order_id,item_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,order_id,handoff_id) REFERENCES order_handoffs(lab_id,order_id,id)
+);
+ALTER TABLE order_charges ADD COLUMN IF NOT EXISTS ready_at timestamptz;
+ALTER TABLE order_charges ADD COLUMN IF NOT EXISTS ready_by uuid REFERENCES users(id);
+ALTER TABLE order_charges ALTER COLUMN handoff_id DROP NOT NULL;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='order_charges'::regclass
+            AND conname='charge_origin') THEN
+        ALTER TABLE order_charges ADD CONSTRAINT charge_origin CHECK (
+            (handoff_id IS NOT NULL AND ready_at IS NULL AND ready_by IS NULL) OR
+            (handoff_id IS NULL AND ready_at IS NOT NULL AND ready_by IS NOT NULL));
+    END IF;
+END $$;
+CREATE OR REPLACE VIEW dental_charge_events AS
+    SELECT c.lab_id,c.order_id,c.item_id,c.amount,c.handoff_id,
+        COALESCE((c.ready_at AT TIME ZONE 'Asia/Yekaterinburg')::date,h.handed_on) AS charged_on,
+        COALESCE(c.ready_at,h.created_at) AS entered_at,COALESCE(c.ready_by,h.author_id) AS author_id,
+        CASE WHEN c.ready_at IS NULL THEN 'handoff' ELSE 'readiness' END AS kind
+    FROM order_charges c LEFT JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id;
 CREATE OR REPLACE VIEW order_handoff_items AS
-    SELECT lab_id,order_id,item_id,handoff_id,amount FROM order_charges
+    SELECT lab_id,order_id,item_id,handoff_id,amount FROM order_charges WHERE handoff_id IS NOT NULL
+    UNION ALL
+    SELECT lab_id,order_id,item_id,handoff_id,amount FROM ready_handoff_items
     UNION ALL
     SELECT lab_id,order_id,item_id,handoff_id,0::bigint FROM warranty_handoff_items;
 CREATE TABLE IF NOT EXISTS warranty_photos (

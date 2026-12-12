@@ -73,7 +73,8 @@ export function Order({ id, params, user, csrf }) {
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
-          onSelect: () => value==='canceled' ? setShowCancel(true) : save('status',{status:value,intake_version:order.intake?.version}),
+          onSelect: () => value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.accrual_revision>0?
+            window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version}),
         }))} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
@@ -375,8 +376,8 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||['delivered','closed'].includes(order.status))&&canIssue.includes(order.status)&&
-        <IssueDocuments orderId={order.id} csrf={csrf} from={from} />}
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.accrual_basis==='ready'||['delivered','closed'].includes(order.status))&&canIssue.includes(order.status)&&
+        <IssueDocuments orderId={order.id} csrf={csrf} from={from} separateAct={order.accrual_basis==='ready'&&!['delivered','closed'].includes(order.status)} />}
     </div>
   </>
 }

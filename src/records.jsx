@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DocumentPaper, documentScopeLabel } from './document-preview'
 import { PartyEditor } from './party-editor'
-import { ClinicBillingRule } from './billing'
+import { ClinicAccrualRule, ClinicBillingRule, accrualLabels } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
 import { CancelInvoice, CancelledInvoice } from './invoice-cancellation'
@@ -17,11 +17,12 @@ import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
 
-export function Clinics({ csrf,owner=true }) {
+export function Clinics({ csrf,owner=true,journal=false }) {
   const result = useQuery('clinics')
   const mutation = useMutation(csrf)
   const [dialog, openDialog] = useState(null)
   const [billing,setBilling] = useState(null)
+  const [accrual,setAccrual] = useState(null)
   const [invite, setInvite] = useState(null)
   const [membershipClinic,setMembershipClinic]=useState(null)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
@@ -32,7 +33,8 @@ export function Clinics({ csrf,owner=true }) {
       <Result state={result}>{clinics=>clinics.length ? <Table aria-label="Клиники" className="min-w-[590px]">
         <TableHeader><TableRow><TableHead>Клиника</TableHead><TableHead>Адрес</TableHead><TableHead>Контакт</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{clinics.map(clinic=><TableRow key={clinic.id}>
-          <TableCell><a className="table-link" href={clinicPath(clinic.id)}>{clinic.name}</a><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div></TableCell>
+          <TableCell><a className="table-link" href={clinicPath(clinic.id)}>{clinic.name}</a><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div>
+            {journal&&clinic.accrual_revision>0&&<div className={clinic.accrual_basis==='review'?'text-xs font-medium text-amber-800':'text-xs text-muted-foreground'}>{accrualLabels[clinic.accrual_basis]}</div>}</TableCell>
           <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
@@ -41,6 +43,7 @@ export function Clinics({ csrf,owner=true }) {
             ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>setInvite(clinic)},
               {text:'Подключённые кабинеты',icon:Link2,onSelect:()=>setMembershipClinic(clinic)},
               {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
+              ...(journal?[{text:'Основание начисления',icon:FileText,onSelect:()=>setAccrual(clinic)}]:[]),
               {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}}]:[]),
           ]} /></TableCell>
         </TableRow>)}</TableBody>
@@ -57,6 +60,7 @@ export function Clinics({ csrf,owner=true }) {
         <PartyEditor party={dialog} mutation={mutation} onSave={()=>{openDialog(null);result.refresh()}} />
       </DialogContent>}
     </Dialog>
+    {accrual&&<ClinicAccrualRule clinic={accrual} csrf={csrf} close={()=>{setAccrual(null);result.refresh()}} />}
     <Dialog open={Boolean(billing)} onOpenChange={open=>{if(!open)setBilling(null)}}>
       {billing&&<DialogContent>
         <DialogHeader><DialogTitle>Правило подготовки для «{billing.name}»</DialogTitle>

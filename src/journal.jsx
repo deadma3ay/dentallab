@@ -134,7 +134,8 @@ function Amount({row}) {
     {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
       row.balance<0?<span className={muted}>Переплата {rub(-row.balance)}</span>:
-      row.charged?<span className={muted}>{row.active?'Выданное оплачено':'Оплачено'}</span>:
+      row.charged?<span className={muted}>{row.active&&row.accrual_basis!=='ready'?'Выданное оплачено':'Оплачено'}</span>:
+      row.accrual_basis==='ready'&&row.active?<span className={muted}>{row.first_charged_on?'После ОТК':'До ОТК без начисления'}</span>:
       row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
 }
 
@@ -217,6 +218,11 @@ function CardBody({id,csrf,owner,onUpdate}) {
       {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
       </p>}
+      {order.handover_mode&&!order.warranty&&<p className="text-sm text-muted-foreground">
+        Начисление {order.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'}
+        {order.accrual_revision>0&&' · версия '+order.accrual_revision}
+        {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
+      </p>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
       {order.original_order&&<a className="table-link block text-sm" href={link(order.original_order.id)}>Исходный наряд № {order.original_order.number}</a>}
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
@@ -265,7 +271,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
             refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
       {owner&&order.command!=='payment'&&order.handover_mode&&order.balance>0&&<details>
-        <summary className="mb-2 cursor-pointer font-semibold text-primary">Учесть оплату за выданные изделия</summary>
+        <summary className="mb-2 cursor-pointer font-semibold text-primary">{order.accrual_basis==='ready'?'Учесть оплату за наряд':'Учесть оплату за выданные изделия'}</summary>
         <NextAction key={order.balance} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </details>}
       <div className="flex flex-wrap gap-2">
@@ -275,7 +281,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
         {owner&&<Button asChild variant="outline" size="sm"><a href={'#/finance/reconciliation?'+new URLSearchParams({
-          clinic:order.clinic_id,from:order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
+          clinic:order.clinic_id,from:order.first_charged_on||order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
       </div>
       <div className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Документы</h3>
@@ -285,10 +291,10 @@ function CardBody({id,csrf,owner,onUpdate}) {
         </div>)}
         {!['new','waiting','canceled'].includes(order.status)&&!order.documents.some(d=>d.kind==='work_order')&&
           <IssueWorkOrder orderId={id} csrf={csrf} from={link(id)} />}
-        {!order.warranty&&order.handed_on&&!order.active&&!order.documents.some(d=>d.kind==='invoice')&&
-          <IssueDocuments orderId={id} csrf={csrf} from={link(id)} />}
+        {!order.warranty&&order.first_charged_on&&(!order.active||order.accrual_basis==='ready'&&['ready','transferred'].includes(order.status))&&!order.documents.some(d=>d.kind==='invoice')&&
+          <IssueDocuments orderId={id} csrf={csrf} from={link(id)} separateAct={order.active||order.handoffs.length!==1} />}
       </div>
-      {owner&&order.active&&order.handed_count>0&&order.allow_partial_handoff&&
+      {owner&&order.active&&order.handed_count>0&&order.allow_partial_handoff&&!(order.accrual_basis==='ready'&&order.first_charged_on)&&
         <CancelRemainder key={order.handed_count} row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
     </div>}</Result>
   </>
@@ -305,7 +311,8 @@ function CancelRemainder({row,csrf,refresh}) {
       action.send('journal-cancel-remainder',{id:row.id,item_ids:remaining.map(i=>i.id),reason:fields(event.currentTarget).reason},refresh)
     }}>
       <ul>{remaining.map(i=><li key={i.id}>{[i.name,i.teeth].filter(Boolean).join(' · ')}</li>)}</ul>
-      <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.charged)}.</p>
+      <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.items.filter(i=>i.handoff_id).reduce((s,i)=>s+i.quantity*i.unit_price,0))}.</p>
+      {row.accrual_basis==='ready'&&<p>После отмены останутся только проверенные и выданные изделия. Их стоимость будет начислена сейчас.</p>}
       <Field name="reason" label="Причина отмены" required maxLength={350} />
       <Label className="leading-normal"><Checkbox checked={checked} onCheckedChange={v=>setChecked(v===true)} />
         Подтверждаю отмену всех перечисленных изделий</Label>
@@ -321,15 +328,20 @@ function NextAction({row,csrf,refresh}) {
   const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id)
   const choose=row.allow_partial_handoff&&available.length>1
   const [picked,setPicked]=useState([])
+  const [mode,setMode]=useState('')
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
   if (row.command==='accept') return <div className="space-y-3">
+    {row.intake?.accrual_revision>0&&(row.intake.accrual_basis==='review'?<Problem>Владелец должен сверить договор в разделе «Клиники».</Problem>:
+      <><p className="text-sm">Начисление {row.intake.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'} · версия {row.intake.accrual_revision}</p>
+        <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
+          options={[[ 'self','Самовывоз' ],...(row.branch?[[ 'delivery','Доставка в филиал' ]]:[])]}/></>)}
     {row.intake?.missing_plans>0&&<p className="text-sm">Без шаблона · {row.intake.missing_plans}. После приёмки владелец задаёт операции вручную.</p>}
     <Problem>{action.error}</Problem>
     {action.error?<Button variant="outline" onClick={refresh}>Обновить заявку</Button>:
-      <Button disabled={action.pending||!row.intake?.priced}
-        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version},refresh)}>Принять заказ</Button>}
+      <Button disabled={action.pending||!row.intake?.priced||row.intake.accrual_revision>0&&!mode}
+        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version,handover_mode:mode},refresh)}>Принять заказ</Button>}
   </div>
   if (row.command==='price'||row.command==='plan') return <div className="space-y-3 text-sm">
     <p>{row.command==='price'?'Владелец должен назначить цену каждой позиции до приёмки.':
@@ -364,6 +376,9 @@ function NextAction({row,csrf,refresh}) {
   const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю',
     source:'Исходник проверен и подходит для работы'}[row.command]
   return <form className="panel space-y-3 p-4" onSubmit={submit}>
+    {row.accrual_basis==='ready'&&['quality','check-item','handoff'].includes(row.command)&&
+      <p className="text-sm text-muted-foreground">{row.first_charged_on?'Стоимость уже начислена. Повторного начисления не будет.':
+        'Весь наряд будет начислен после проверки последнего изделия.'}</p>}
     {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
     {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
       [i.id,[i.name,i.teeth].filter(Boolean).join(' · ')])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}

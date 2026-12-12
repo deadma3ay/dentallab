@@ -4,6 +4,7 @@ require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/task-supplies.php';
 require_once __DIR__.'/production-review.php';
 require_once __DIR__.'/piecework.php';
+require_once __DIR__.'/accrual.php';
 
 function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
     requireValue(is_array($steps)&&array_is_list($steps)&&count($steps)<=12,'Добавьте до 12 операций.');
@@ -75,6 +76,8 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     foreach($lines as $line) {
         $batch=null;
         foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
+            if (!empty($order['handover_mode'])&&!$order['warranty'])
+                requireValue($step['billing_included']??true,'В наряде журнала стоимость операций уже включена в цену изделия.',409);
             $workCode=$step['work_code_id']??null;
             $shared=($step['work_basis']??null)==='order';
             $factor=$shared?1:$line['quantity'];
@@ -415,6 +418,7 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
         query($db,'UPDATE orders SET quality_checked_at=now(),quality_checked_by=? WHERE lab_id=? AND id=?',[$user['id'],...$scope]);
         productionStatus($db,$user,$order,'ready');
+        postReadyAccrual($db,$user,$order);
         includePiecework($db,$scope);
         prepareBilling($db,$order);
     }

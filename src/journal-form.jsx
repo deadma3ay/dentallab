@@ -305,6 +305,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
           return <p key={rate.catalog_id}>{rate.name} · {priceSources[old.source]} {rub(old.price)} → {priceSources[rate.source]} {rub(rate.price)}</p>
         })}
         {outdated.rates[selected].allow_partial_handoff!==q.allow_partial_handoff&&<p>Изменилось правило выдачи клиники.</p>}
+        {outdated.rates[selected].accrual_revision!==q.accrual_revision&&<p>Изменились условия начисления по договору.</p>}
         {outdated.rate&&proposal&&<>
           <p>Сохранённый тариф врача · {q.rate?rub(q.rate.price)+' с '+q.rate.valid_from+(q.rate.valid_to?' по '+q.rate.valid_to:''):'нет'}</p>
           <p>Моя правка · {proposal.price} ₽ с {proposal.valid_from}{proposal.valid_to?' по '+proposal.valid_to:''}</p>
@@ -317,6 +318,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
       <p className="text-sm text-muted-foreground">{q.allow_partial_handoff?
         'Клиника принимает готовые изделия по отдельности. Мост выдаётся целиком.':
         'Выдача только полным комплектом.'}</p>
+      {q.accrual_basis!=='review'&&<p className="text-sm text-muted-foreground">Начисление {q.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'}{q.accrual_revision>0&&' · версия '+q.accrual_revision}</p>}
       {owner&&<details className="text-sm">
         <summary className="cursor-pointer font-medium text-primary">Правило выдачи клиники</summary>
         <p className="my-2 text-muted-foreground">Изменение применяется ко всем новым нарядам этой клиники. Условия принятых нарядов сохранятся.</p>

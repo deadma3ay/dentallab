@@ -10,6 +10,32 @@ import { DocumentPaper } from './document-preview'
 import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub, date } from './ui'
 import { BillingSearch, useBillingSearch } from './billing-search'
 
+export const accrualLabels={handoff:'При получении изделий',ready:'После ОТК всего наряда',review:'Договор на проверке'}
+
+export function ClinicAccrualRule({ clinic,csrf,close }) {
+  const [basis,choose]=useState(clinic.accrual_basis)
+  const [confirmed,confirm]=useState(false)
+  const mutation=useMutation(csrf)
+  return <Dialog open onOpenChange={open=>!open&&!mutation.pending&&close()}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Основание начисления</DialogTitle>
+        <DialogDescription>{clinic.name} · {clinic.accrual_revision?'версия '+clinic.accrual_revision:'по умолчанию'}</DialogDescription>
+      </DialogHeader>
+      <Choice label="Когда возникает долг" options={Object.entries(accrualLabels)} value={basis}
+        onValueChange={v=>{choose(v);confirm(false)}} />
+      <p className="text-sm">{basis==='ready'?'Весь наряд начисляется после проверки последнего изделия. Счёт доступен до вручения. Акт оформляется при каждой выдаче.':
+        basis==='review'?'Приёмка новых нарядов приостановится, пока владелец не сверит условия договора.':
+        'При каждой выдаче начисляется только стоимость полученных изделий.'}</p>
+      <p className="text-sm text-muted-foreground">Изменение действует при приёмке новых нарядов в журнале. У принятых нарядов сохраняется прежнее правило.</p>
+      {basis!=='review'&&<Label className="items-start leading-normal"><Checkbox checked={confirmed} onCheckedChange={v=>confirm(v===true)}/>Я сверил основание начисления с договором</Label>}
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter><Button variant="outline" disabled={mutation.pending} onClick={close}>Отмена</Button>
+        <Button disabled={mutation.pending||(basis===clinic.accrual_basis&&clinic.accrual_revision>0)||(basis!=='review'&&!confirmed)}
+          onClick={()=>mutation.send('journal-accrual',{clinic:clinic.id,basis,confirmed,revision:clinic.accrual_revision},close)}>Сохранить</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
+
 export function ClinicBillingRule({ clinic, mutation, onSave }) {
   return <form className="space-y-4" onSubmit={event=>{
     event.preventDefault()
@@ -33,7 +59,7 @@ export function BillingPreparations({ csrf,journal }) {
   const search=useBillingSearch('billing-preparations',{mode,...(grouped&&{period,doctor})})
   const selection=new Set(chosen.map(row=>row.order_id))
   const first=chosen[0]
-  const compatible=row=>!first||first.clinic_id===row.clinic_id&&first.period===row.period
+  const compatible=row=>!first||first.clinic_id===row.clinic_id&&first.period===row.period&&first.accrual_basis===row.accrual_basis
   function toggle(row,checked) {
     if (!checked) setChosen(list=>list.filter(entry=>entry.order_id!==row.order_id))
     else if (compatible(row)) setChosen(list=>list.length>=50||list.some(entry=>entry.order_id===row.order_id)?list:[...list,row])
@@ -47,9 +73,9 @@ export function BillingPreparations({ csrf,journal }) {
     <div className="mb-4 space-y-4">
       <div className="max-w-sm">
         <Choice label="Комплекты" value={mode} onValueChange={value=>change(setMode,value)}
-          options={[[ 'handoff','Выданные наряды без счёта' ],[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
+          options={[[ 'handoff','Начисления без счёта' ],[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
       </div>
-      {mode==='handoff'&&<p className="text-sm text-muted-foreground">Полностью сданные наряды, включая наряды с актом. Указана дата последней выдачи и полная сумма начислений.</p>}
+      {mode==='handoff'&&<p className="text-sm text-muted-foreground">Наряды с полным начислением, включая наряды с актом. В один счёт можно включить работы одной клиники за один месяц с одинаковым основанием начисления.</p>}
       <BillingSearch search={search} />
     </div>
     {grouped&&first&&<section className="panel mb-4 space-y-2 p-4">
@@ -58,7 +84,7 @@ export function BillingPreparations({ csrf,journal }) {
         <span className="text-sm">Выбрано {chosen.length} из 50 · {rub(chosen.reduce((sum,row)=>sum+Number(row.total),0))}</span>
       </div>
       <p className="break-words text-sm text-muted-foreground">В комплекте {chosen.map(row=>'№ '+row.number).join(', ')}</p>
-      {handoff&&<MatchingOrders clinic={first.clinic_id} period={first.period} doctor={doctor}
+      {handoff&&<MatchingOrders clinic={first.clinic_id} period={first.period} doctor={doctor} basis={first.accrual_basis}
         selection={selection} add={rows=>setChosen([...chosen,...rows].slice(0,50))} />}
       <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={()=>setOpen(true)}>{handoff?'Предпросмотр общего счёта':'Предпросмотр комплекта'}</Button>
@@ -84,8 +110,8 @@ export function BillingPreparations({ csrf,journal }) {
   </>
 }
 
-function MatchingOrders({ clinic,period,doctor,selection,add }) {
-  const result=useQuery('billing-preparations',{mode:'handoff',suggest_clinic:clinic,period,doctor})
+function MatchingOrders({ clinic,period,doctor,selection,add,basis }) {
+  const result=useQuery('billing-preparations',{mode:'handoff',suggest_clinic:clinic,period,doctor,basis})
   return <Result state={result}>{data=>{
     const extra=data.rows.filter(row=>!selection.has(row.order_id)).slice(0,50-selection.size)
     if (!extra.length) return data.count>50?<p className="text-sm">Остальные наряды можно включить в следующий счёт.</p>:null
@@ -140,7 +166,7 @@ function PreparationTable({ rows,selection,toggle,compatible }) {
       {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
         disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
       <TableCell>№ {row.number} · {row.title}
-        <small className="block text-muted-foreground">{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
+        <small className="block text-muted-foreground">{row.accrual_basis&&accrualLabels[row.accrual_basis]+' · '}{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
       <TableCell>{(!selection||row.mode==='handoff')?<Button variant="outline" size="sm" asChild>

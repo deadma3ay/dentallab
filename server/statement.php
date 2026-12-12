@@ -80,6 +80,7 @@ function documentPdfSource(array $document): array {
         $details .= ' · Оплатить до ' . $escape((new DateTimeImmutable($document['pay_due_on']))->format('d.m.Y'));
     }
     if ($kind==='detail'&&!empty($snapshot['doctor'])) $details.='<br>Врач · '.$escape($snapshot['doctor']);
+    if ($kind!=='act'&&!empty($snapshot['charge_label'])) $details.='<br>'.$escape($snapshot['charge_label']);
     if ((int)$document['revision']>1 || !empty($document['archived'])) $details.=' · Редакция ' . (int)$document['revision'];
     if (!empty($snapshot['conditions'])) $details.='<br><strong>Условия поставки</strong><br>' . nl2br($escape($snapshot['conditions']),false);
     $billing='';

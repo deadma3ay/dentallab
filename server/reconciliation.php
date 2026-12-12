@@ -36,11 +36,10 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
             NULL::timestamptz AS entered_at,NULL::uuid AS author_id,NULL::uuid AS order_id
         FROM charges WHERE revision=1 OR amount<>0
         UNION ALL
-        SELECT NULL,o.number,h.handed_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',c.item_id,'handoff',
-            concat_ws(' ',i.name,NULLIF(i.teeth,'')),c.amount,0,0,0,h.created_at,h.author_id,o.id
-        FROM order_handoffs h JOIN orders o ON o.lab_id=h.lab_id AND o.id=h.order_id
+        SELECT NULL,o.number,c.charged_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',c.item_id,c.kind,
+            concat_ws(' ',i.name,NULLIF(i.teeth,'')),c.amount,0,0,0,c.entered_at,c.author_id,o.id
+        FROM dental_charge_events c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
         JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
-        JOIN order_charges c ON c.lab_id=h.lab_id AND c.order_id=h.order_id AND c.handoff_id=h.id
         JOIN order_items i ON i.id=c.item_id AND i.lab_id=c.lab_id AND i.order_id=c.order_id
         UNION ALL
         SELECT NULL,o.number,p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.id,'order_payment',p.reference,0,p.amount,0,0,
@@ -207,6 +206,7 @@ function reconciliationDescription(array $entry): string {
     $money=static fn(mixed $amount): string => number_format((int)$amount/100,2,',',' ');
     return match($entry['kind']) {
         'handoff'=>'Сдача наряда № '.$entry['number'].' · '.$entry['reference'],
+        'readiness'=>'ОТК полного наряда № '.$entry['number'].' · '.$entry['reference'],
         'order_payment'=>'Оплата '.$entry['reference'].' по наряду № '.$entry['number'],
         'payment'=>'Оплата '.$entry['reference'].' по счёту № '.$entry['number'],
         'refund'=>'Возврат '.$entry['reference'].' по счёту № '.$entry['number'],
@@ -276,7 +276,7 @@ function reconciliationPdf(array $report): never {
     foreach ($report['rows'] as $entry) {
         $description=reconciliationDescription($entry);
         $rows.='<tr><td>'.$date($entry['day']).'</td><td>'.$escape($description).'</td><td>'.
-            (in_array($entry['kind'],['invoice','revision','correction','handoff'],true)?$money($entry['charged']):'').'</td><td>'.
+            (in_array($entry['kind'],['invoice','revision','correction','handoff','readiness'],true)?$money($entry['charged']):'').'</td><td>'.
             ($entry['paid']?$money($entry['paid']):($entry['refunded']?$money(-$entry['refunded']):'')).'</td></tr>';
     }
     if ($rows==='') $rows='<tr><td colspan="4">За период операций не было.</td></tr>';

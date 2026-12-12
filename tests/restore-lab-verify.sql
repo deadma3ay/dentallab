@@ -1,7 +1,14 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
         OR (SELECT id FROM labs) IS DISTINCT FROM '10000000-0000-4000-8000-000000000001'::uuid
-        OR (SELECT count(*) FROM orders)<>2 OR (SELECT count(*) FROM clinics)<>1
+        OR (SELECT count(*) FROM orders)<>3 OR (SELECT count(*) FROM clinics)<>1
+        OR (SELECT count(*) FROM clinic_accrual_rules)<>1
+        OR (SELECT count(*) FROM dental_charge_events)<>1
+        OR (SELECT count(*) FROM ready_handoff_items)<>1
+        OR NOT EXISTS(SELECT 1 FROM dental_charge_events c JOIN order_handoff_items i USING(lab_id,order_id,item_id)
+            JOIN order_handoffs h ON h.lab_id=i.lab_id AND h.order_id=i.order_id AND h.id=i.handoff_id
+            WHERE c.kind='readiness' AND c.charged_on='2025-01-31' AND h.handed_on='2025-02-01'
+                AND c.amount=450000 AND i.amount=c.amount)
         OR (SELECT count(*) FROM trial_import_batches)<>1 OR (SELECT count(*) FROM trial_archive_orders)<>2
         OR (SELECT count(*) FROM trial_document_files)<>1 OR (SELECT count(*) FROM trial_work_transfers)<>1
         OR (SELECT count(*) FROM trial_stock_imports)<>1 OR (SELECT count(*) FROM stock_opening_materials)<>1

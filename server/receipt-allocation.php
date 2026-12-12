@@ -66,12 +66,13 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
     if ($order) $args[]=$order;
     $rows=query($db,"WITH invoices AS ($bills), charges AS (
         SELECT o.id AS order_id,o.number,o.clinic_reference,i.id AS item_id,i.name,i.teeth,
-            c.amount-COALESCE(tagged.amount,0) AS unassigned,h.handed_on,
+            c.amount-COALESCE(tagged.amount,0) AS unassigned,c.charged_on,c.kind AS charge_kind,h.handed_on,
             COALESCE(d.amount-o.total,adj.delta,0) AS adjustment,
-            row_number() OVER (PARTITION BY o.id ORDER BY h.handed_on DESC,i.id DESC) AS reverse_position,
-            COALESCE(d.pay_due_on,h.handed_on) AS due_on,d.invoice_number,d.due
-        FROM orders o JOIN order_charges c ON c.lab_id=o.lab_id AND c.order_id=o.id
-        JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id
+            row_number() OVER (PARTITION BY o.id ORDER BY c.charged_on DESC,i.id DESC) AS reverse_position,
+            COALESCE(d.pay_due_on,c.charged_on) AS due_on,d.invoice_number,d.due
+        FROM orders o JOIN dental_charge_events c ON c.lab_id=o.lab_id AND c.order_id=o.id
+        LEFT JOIN ready_handoff_items r ON r.lab_id=c.lab_id AND r.order_id=c.order_id AND r.item_id=c.item_id
+        LEFT JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=COALESCE(c.handoff_id,r.handoff_id)
         JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
         LEFT JOIN invoices d ON d.order_id=o.id
         LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
@@ -83,18 +84,18 @@ function unpaidReceiptItems(PDO $db,array $scope,?string $order=null): array {
         FROM charges
     ), balances AS (
         SELECT i.*,COALESCE(i.due,sum(i.remaining) OVER (PARTITION BY order_id)+LEAST(adjustment,0)-COALESCE(p.paid,0)) AS balance,
-            COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY handed_on,item_id
+            COALESCE(sum(i.remaining) OVER (PARTITION BY order_id ORDER BY charged_on,item_id
                 ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0) AS later
         FROM items i LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments
             WHERE lab_id=? AND document_id IS NULL GROUP BY order_id) p USING(order_id)
     )
-    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,due_on,invoice_number,adjustment,
+    SELECT order_id,number,clinic_reference,item_id::text,name,teeth,handed_on,charged_on,charge_kind,due_on,invoice_number,adjustment,
         LEAST(remaining,balance-later)::bigint AS outstanding
     FROM balances b WHERE remaining>0 AND balance>later ORDER BY due_on,number,b.item_id",
         [...$args,$scope[0]])->fetchAll();
     if ($order) return $rows;
     $prior=query($db,"SELECT NULL AS order_id,l.legacy_number AS number,l.external_key AS clinic_reference,
-        'b'||l.id AS item_id,l.title AS name,'' AS teeth,o.as_of AS handed_on,o.as_of AS due_on,
+        'b'||l.id AS item_id,l.title AS name,'' AS teeth,NULL::date AS handed_on,o.as_of AS due_on,
         NULL AS invoice_number,0 AS adjustment,true AS opening,(l.balance-COALESCE(sum(x.amount),0))::bigint AS outstanding
         FROM clinic_opening_lines l JOIN clinic_openings o USING(lab_id,clinic_id)
         LEFT JOIN clinic_opening_allocations x ON x.lab_id=l.lab_id AND x.clinic_id=l.clinic_id

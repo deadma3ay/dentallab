@@ -200,3 +200,21 @@ INSERT INTO production_usage_corrections(lab_id,order_id,task_id,material_id,rev
         jsonb_build_array(jsonb_build_object('id',l.id::text,'label',l.label,'quantity',250,'cost',l.unit_cost/4)),
         s.id,s.author_id,s.note FROM stock_movements s JOIN stock_lots l USING(lab_id,material_id)
     WHERE s.kind='usage_return';
+
+-- Delivery and accrual are separate facts on a readiness contract.
+INSERT INTO clinic_accrual_rules(lab_id,clinic_id,revision,basis,author_id)
+    SELECT lab_id,clinic_id,1,'ready',approved_by FROM trial_work_transfers;
+UPDATE clinics SET accrual_basis='ready',accrual_revision=1;
+INSERT INTO orders(lab_id,clinic_id,number,title,case_code,doctor,source,priority,status,due_on,total,
+    handover_mode,accrual_basis,accrual_revision,quality_checked_at,quality_checked_by)
+    SELECT lab_id,clinic_id,7,'QC invoice','DL-102030405060','QA','digital','normal','delivered',
+        '2025-02-01',450000,'self','ready',1,'2025-01-31 16:00+05',author_id FROM clinic_accrual_rules;
+INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,quality_checked_at,quality_checked_by)
+    SELECT lab_id,id,'Crown','21','Zr','A2',1,450000,quality_checked_at,quality_checked_by FROM orders WHERE number=7;
+INSERT INTO order_charges(lab_id,order_id,item_id,amount,ready_at,ready_by)
+    SELECT i.lab_id,i.order_id,i.id,i.unit_price,i.quality_checked_at,i.quality_checked_by
+    FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id WHERE o.number=7;
+INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id)
+    SELECT lab_id,id,'QA','2025-02-01',quality_checked_by FROM orders WHERE number=7;
+INSERT INTO ready_handoff_items(lab_id,order_id,item_id,handoff_id,amount)
+    SELECT c.lab_id,c.order_id,c.item_id,h.id,c.amount FROM order_charges c JOIN order_handoffs h USING(lab_id,order_id);

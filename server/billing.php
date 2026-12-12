@@ -17,6 +17,10 @@ function billingSearch(PDO $db,string $sql,array $scope,array $params,bool $prep
     if ($preparations&&($params['mode']??'')==='handoff'&&isset($params['suggest_clinic'])) {
         $sql="SELECT * FROM ($sql) choices WHERE choices.clinic_id=?";
         $scope[]=id($params['suggest_clinic']);
+        if (isset($params['basis'])) {
+            $sql.=' AND choices.accrual_basis=?';
+            $scope[]=text($params,'basis','Основание',12,true);
+        }
         $limit=50;
         $offset=0;
         $paged=true;
@@ -63,14 +67,14 @@ function billingPreparations(PDO $db,array $user,array $params=[]): array {
     $mode=$params['mode']??'';
     requireValue(in_array($mode,['','monthly','per_order','handoff'],true),'Укажите режим подготовки.');
     if ($mode==='handoff') return billingSearch($db,"SELECT o.id AS order_id,'handoff' AS mode,
-        h.ready_on,to_char(h.ready_on,'YYYY-MM') AS period,o.case_code,o.clinic_reference,
+        h.ready_on,to_char(h.ready_on,'YYYY-MM') AS period,o.case_code,o.clinic_reference,o.accrual_basis,o.accrual_revision,
         o.number,o.title,h.total+COALESCE(adj.delta,0) AS total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic
         FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
-        JOIN LATERAL (SELECT max(r.handed_on) AS ready_on,sum(a.amount) AS total FROM order_charges a
-            JOIN order_handoffs r ON r.lab_id=a.lab_id AND r.order_id=a.order_id AND r.id=a.handoff_id
+        JOIN LATERAL (SELECT max(a.charged_on) AS ready_on,sum(a.amount) AS total FROM dental_charge_events a
             WHERE a.lab_id=o.lab_id AND a.order_id=o.id) h ON h.total=o.total
-        WHERE o.lab_id=? AND o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status IN ('delivered','closed')
+        WHERE o.lab_id=? AND o.handover_mode IS NOT NULL AND NOT o.warranty
+        AND (o.status IN ('delivered','closed') OR (o.accrual_basis='ready' AND o.status IN ('ready','transferred')))
         AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
         AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)",
         [$user['lab_id']],$params,true);
@@ -93,21 +97,23 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
     $lab=$user['lab_id'];
     $in=implode(',',array_fill(0,count($ids),'?'));
     $orders=query($db,"SELECT o.id,o.number,o.title,o.total+COALESCE(adj.delta,0) AS total,o.doctor,h.ready_on,
-        COALESCE(adj.delta,0) AS prior_correction,
+        COALESCE(adj.delta,0) AS prior_correction,o.accrual_basis,o.accrual_revision,
         COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.lab_id=o.lab_id AND p.order_id=o.id AND p.document_id IS NULL),0)
         +COALESCE((SELECT sum(x.amount) FROM dental_open_allocations x WHERE x.lab_id=o.lab_id AND x.order_id=o.id),0) AS paid_before_issue
         FROM orders o LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
         JOIN LATERAL (
-            SELECT max(r.handed_on) AS ready_on,sum(c.amount) AS total FROM order_charges c
-            JOIN order_handoffs r ON r.lab_id=c.lab_id AND r.order_id=c.order_id AND r.id=c.handoff_id
+            SELECT max(c.charged_on) AS ready_on,sum(c.amount) AS total FROM dental_charge_events c
             WHERE c.lab_id=o.lab_id AND c.order_id=o.id
         ) h ON h.total=o.total
         WHERE o.lab_id=? AND o.clinic_id=? AND o.id IN ($in) AND o.handover_mode IS NOT NULL AND NOT o.warranty
-        AND o.status IN ('delivered','closed') AND to_char(h.ready_on,'YYYY-MM')=?
+        AND (o.status IN ('delivered','closed') OR (o.accrual_basis='ready' AND o.status IN ('ready','transferred')))
+        AND to_char(h.ready_on,'YYYY-MM')=?
         AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
         AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,...$ids,$period])->fetchAll();
-    requireValue(count($orders)===count($ids),'Выберите полностью сданные наряды одной клиники за один месяц без выставленного счёта.',409);
+    requireValue(count($orders)===count($ids),'Выберите наряды одной клиники с полным начислением за один месяц без выставленного счёта.',409);
+    requireValue(count(array_unique(array_column($orders,'accrual_basis')))===1,
+        'У нарядов разные основания начисления. Подготовьте отдельные счета.',409);
     $items=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,i.quantity,i.unit_price,i.sku,i.unit,i.teeth,o.number AS order_number,
         c.item_id::text,c.handoff_id,c.amount FROM order_charges c
         JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
@@ -121,7 +127,10 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
         'Проверьте начисления по выбранным нарядам.',409);
     foreach ($items as $item) requireValue($item['quantity']*$item['unit_price']===(int)$item['amount'],
         'Стоимость работы отличается от начисления. Проверьте наряд № '.$item['order_number'].'.',409);
-    $snapshot=['order_number'=>$orders[0]['number'],'title'=>'Сданные работы за '.$period,'period'=>$period,
+    $ready=$orders[0]['accrual_basis']==='ready';
+    $snapshot=['order_number'=>$orders[0]['number'],'title'=>($ready?'Работы после ОТК за ':'Сданные работы за ').$period,'period'=>$period,
+        'accrual_basis'=>$orders[0]['accrual_basis'],
+        'charge_label'=>$ready?'Начислено после ОТК полных нарядов':'Начислено при получении изделий',
         'by_handoff'=>true,'orders'=>$orders,'prior_correction'=>$previous,'paid_before_issue'=>array_sum(array_column($orders,'paid_before_issue')),
         'seller'=>query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT '.partyColumns('clinic').' FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetch(),

@@ -81,6 +81,7 @@ function ReconciliationReport({ selected,from,to,page,csrf }) {
         <TableCell>{date(entry.day)}</TableCell>
         <TableCell>
           {entry.kind==='handoff'&&<>Сдача наряда <OrderNumber entry={entry} report={report} /> · {entry.reference}</>}
+          {entry.kind==='readiness'&&<>ОТК полного наряда <OrderNumber entry={entry} report={report} /> · {entry.reference}</>}
           {entry.kind==='order_payment'&&<>Оплата {entry.reference} по наряду <OrderNumber entry={entry} report={report} /></>}
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
           {entry.kind==='refund'&&('Возврат '+entry.reference+' по счёту ')}
@@ -107,7 +108,7 @@ function ReconciliationReport({ selected,from,to,page,csrf }) {
             Внесено {date(entry.entered_at,true)}{entry.author&&' · '+entry.author}
           </div>}
         </TableCell>
-        <TableCell className="text-right">{['invoice','correction','revision','handoff'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
+        <TableCell className="text-right">{['invoice','correction','revision','handoff','readiness'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
         <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title={page>1?'На этой странице нет операций':'За период операций не было'} />}
