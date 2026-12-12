@@ -145,6 +145,7 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
             requireValue($confirm&&$prior['request_hash']===$fingerprint,'Поступление с таким основанием уже зарегистрировано.',409);
             return ['id'=>$prior['id']];
         }
+        requireOpenPostingDay($db,$scope,$date);
         requireUnusedReference($db,$scope,$reference);
     }
     requireValue($amount>0,'Нет суммы для распределения.');

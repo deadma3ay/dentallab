@@ -1426,6 +1426,22 @@ CREATE TABLE IF NOT EXISTS courier_marks (
 CREATE INDEX IF NOT EXISTS courier_marks_review ON courier_marks(lab_id,received_at)
     WHERE conflict IS NOT NULL AND closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS courier_marks_visit ON courier_marks(lab_id,visit_id,received_at);
+CREATE TABLE IF NOT EXISTS finance_period_events (
+    id bigserial PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    through_on date NOT NULL,
+    reopens_id bigint UNIQUE,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+    snapshot jsonb NOT NULL,
+    UNIQUE (lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,clinic_id,reopens_id) REFERENCES finance_period_events(lab_id,clinic_id,id),
+    CHECK (extract(day FROM through_on+1)=1)
+);
+CREATE INDEX IF NOT EXISTS finance_period_history ON finance_period_events(lab_id,clinic_id,id DESC);
 CREATE INDEX IF NOT EXISTS logistics_events_request_sequence ON logistics_events(lab_id,request_id,id);
 CREATE TABLE IF NOT EXISTS cad_series (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

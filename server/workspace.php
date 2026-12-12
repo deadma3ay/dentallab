@@ -615,6 +615,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);
     if ($action==='receipt-plan'||$action==='receipt-confirm') return planReceipt($db,$user,$data,$action==='receipt-confirm');
+    if ($action==='finance-period-close'||$action==='finance-period-reopen')
+        return changeFinancePeriod($db,$user,$data,$action==='finance-period-reopen');
     if ($action==='allocation-reverse'||$action==='receipt-void') return reverseReceipt($db,$user,$data,$action);
     if (in_array($action,['advance-allocate','advance-release','advance-refund'],true)) return moveClinicAdvance($db,$user,$action,$data);
     if ($action==='invoice-correction') return issueInvoiceCorrection($db,$user,$data);

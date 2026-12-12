@@ -9,6 +9,7 @@ const LAB_EXPORT_TABLES = [
     'operation_timers','operation_time_corrections','production_tasks','production_quality_events','production_task_pauses','production_material_changes','production_reserve_requests','order_cost_entries',
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','invoice_cancellations','payments','payment_transfers','payment_refunds',
     'clinic_advances','clinic_advance_moves','order_payment_allocations','order_allocation_reversals','clinic_receipt_voids',
+    'finance_period_events',
     'lab_subscriptions','subscription_events',
     'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits','stock_lot_reviews',
     'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_waybills','purchase_short_settlements',

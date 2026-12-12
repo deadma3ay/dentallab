@@ -3,12 +3,13 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
 import { clinicPath } from './clinic-sections'
+import { FinancePeriod } from './finance-period'
 import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
 
 const route='#/finance/reconciliation'
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 
-export function Reconciliation({ params, financeOnly=false }) {
+export function Reconciliation({ params, csrf, financeOnly=false }) {
   const clinics=useQuery('finance-clinics')
   const selected=params.get('clinic')??''
   const from=params.get('from')??''
@@ -29,11 +30,12 @@ export function Reconciliation({ params, financeOnly=false }) {
         <Field label="По" name="to" type="date" defaultValue={to||end} max={end} required />
         <Button type="submit">Сформировать</Button>
       </form>:<Empty title="Добавьте клинику для сверки расчётов" />}</Result>
-    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} page={Math.max(1,Number(params.get('page'))||1)} />}
+    {selected&&from&&to&&<ReconciliationReport selected={selected} from={from} to={to} csrf={csrf}
+      page={Math.max(1,Number(params.get('page'))||1)} />}
   </>
 }
 
-function ReconciliationReport({ selected,from,to,page }) {
+function ReconciliationReport({ selected,from,to,page,csrf }) {
   const result=useQuery('reconciliation',{clinic:selected,from,to,page})
   const link=value=>route+'?'+new URLSearchParams({clinic:selected,from,to,page:value})
   const download='/api.php?'+new URLSearchParams({action:'reconciliation-pdf',clinic:selected,from,to})
@@ -55,6 +57,7 @@ function ReconciliationReport({ selected,from,to,page }) {
         <dd className="fin-value font-semibold">{rub(amount)}</dd>
       </div>)}
     </dl>
+    {report.period&&<FinancePeriod key={report.period.version} csrf={csrf} clinic={selected} report={report} refresh={result.refresh} />}
     {report.rows.length?<Table aria-label="Операции за период" className="min-w-[590px]">
       <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Операция</TableHead>
         <TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Оплаты и возвраты</TableHead>
@@ -62,8 +65,8 @@ function ReconciliationReport({ selected,from,to,page }) {
       <TableBody>{report.rows.map(entry=><TableRow key={[entry.invoice_id,entry.kind,entry.sequence,entry.reference].join('-')}>
         <TableCell>{date(entry.day)}</TableCell>
         <TableCell>
-          {entry.kind==='handoff'&&('Сдача наряда № '+entry.number+' · '+entry.reference)}
-          {entry.kind==='order_payment'&&('Оплата '+entry.reference+' по наряду № '+entry.number)}
+          {entry.kind==='handoff'&&<>Сдача наряда <OrderNumber entry={entry} report={report} /> · {entry.reference}</>}
+          {entry.kind==='order_payment'&&<>Оплата {entry.reference} по наряду <OrderNumber entry={entry} report={report} /></>}
           {entry.kind==='payment'&&('Оплата '+entry.reference+' по счёту ')}
           {entry.kind==='refund'&&('Возврат '+entry.reference+' по счёту ')}
           {entry.kind==='revision'&&('Редакция '+entry.reference+' счёта ')}
@@ -75,7 +78,7 @@ function ReconciliationReport({ selected,from,to,page }) {
           {entry.kind==='receipt'&&('Поступление '+entry.reference)}
           {entry.kind==='receipt_void'&&('Сторно поступления '+entry.reference)}
           {['order_allocate','order_reverse'].includes(entry.kind)&&
-            ((entry.kind==='order_allocate'?'Зачёт ':'Сторно зачёта ')+rub(entry.transferred)+' по наряду № '+entry.number+' · '+entry.reference)}
+            <>{entry.kind==='order_allocate'?'Зачёт ':'Сторно зачёта '}{rub(entry.transferred)} по наряду <OrderNumber entry={entry} report={report} /> · {entry.reference}</>}
           {entry.kind==='advance_allocate'&&('Зачёт аванса '+entry.reference+' · '+rub(entry.transferred)+' по счёту ')}
           {entry.kind==='advance_release'&&('Снятие зачёта аванса '+entry.reference+' · '+rub(entry.transferred)+' со счёта ')}
           {entry.kind==='advance_refund'&&('Возврат аванса '+entry.reference)}
@@ -83,6 +86,9 @@ function ReconciliationReport({ selected,from,to,page }) {
             {entry.kind==='invoice'?'Счёт № ':'№ '}{entry.number}</a>}
           {['transfer','transfer_reversal'].includes(entry.kind)&&(' на счёт № '+entry.reference)}
           {entry.kind==='invoice_cancel'&&' · '+entry.reference}
+          {entry.entered_at&&<div className="mt-1 text-xs text-muted-foreground">
+            Внесено {date(entry.entered_at,true)}{entry.author&&' · '+entry.author}
+          </div>}
         </TableCell>
         <TableCell className="text-right">{['invoice','correction','revision','handoff'].includes(entry.kind)?rub(entry.charged):'—'}</TableCell>
         <TableCell className="text-right">{entry.paid?rub(entry.paid):entry.refunded?rub(-entry.refunded):'—'}</TableCell>
@@ -94,4 +100,10 @@ function ReconciliationReport({ selected,from,to,page }) {
       {page*report.page_size<report.count&&<Button variant="outline" asChild><a href={link(page+1)}>Далее</a></Button>}
     </nav>}
   </section>}</Result>
+}
+
+function OrderNumber({entry,report}) {
+  const label='№ '+entry.number
+  return entry.order_id&&report.period?.can_open_order?
+    <a className="table-link" href={'#/journal/'+entry.order_id}>{label}</a>:label
 }

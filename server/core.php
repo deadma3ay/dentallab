@@ -218,6 +218,24 @@ function financeAccess(array $user): void {
     requireValue(in_array($user['role'],['owner','accountant'],true),'Раздел доступен владельцу и бухгалтеру.',403);
 }
 
+function closedFinancePeriod(PDO $db,array $scope): ?array {
+    return query($db,'SELECT e.id,e.through_on FROM finance_period_events e
+        WHERE e.lab_id=? AND e.clinic_id=? AND e.reopens_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM finance_period_events u WHERE u.reopens_id=e.id)
+        ORDER BY e.id DESC LIMIT 1',$scope)->fetch()?:null;
+}
+
+// All other ledger events take their posting time from the server. These
+// three backdatable paths are checked under the same lab lock as closing.
+function requireOpenPostingDay(PDO $db,array $scope,string $day): void {
+    $cutoff=closedFinancePeriod($db,$scope)['through_on']??null;
+    if ($cutoff&&$day<=$cutoff) {
+        $fmt=static fn($value)=>(new DateTimeImmutable($value))->format('d.m.Y');
+        throw new RequestError('Дата '.$fmt($day).' входит в закрытый период по '.$fmt($cutoff).
+            '. Для исправления попросите владельца открыть период в сверке расчётов.',409);
+    }
+}
+
 function supplyAccess(array $user,string ...$roles): void {
     requireValue(in_array($user['role'],['owner',...$roles],true),'Действие недоступно для вашей роли.',403);
 }

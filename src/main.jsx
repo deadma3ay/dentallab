@@ -226,7 +226,7 @@ function Workspace({ session, route, refresh }) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
   } else if (accountant) {
     page=section==='documents'&&id&&id!=='new'&&id!=='preparation'?<Document id={id} user={user} csrf={csrf} params={params} />:
-      section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly key={params.toString()} params={params} />:
+      section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly csrf={csrf} key={params.toString()} params={params} />:
       section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply) {
@@ -265,7 +265,7 @@ function Workspace({ session, route, refresh }) {
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='finance' && owner) {
-    page=id==='reconciliation'?<Reconciliation key={params.toString()} params={params} />:
+    page=id==='reconciliation'?<Reconciliation csrf={csrf} key={params.toString()} params={params} />:
       id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
       id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
   } else if (section==='stock' && owner) {

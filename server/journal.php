@@ -311,6 +311,7 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
     $complete=count($remaining)===count($selected);
     if ($complete) requireValue(in_array($order['status'],['ready','transferred'],true)&&$order['quality_checked_at'],
         'Проверьте готовность наряда.',409);
+    if (!$order['warranty']) requireOpenPostingDay($db,[$scope[0],$order['clinic_id']],$date);
     $handoff=query($db,'INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id) VALUES (?,?,?,?,?) RETURNING id',
         [...$scope,$recipient,$date,$user['id']])->fetchColumn();
     foreach ($selected as $item) {
@@ -387,6 +388,7 @@ function journalPayment(PDO $db,array $user,array $data): array {
         requireValue((int)$prior['amount']===$amount && $prior['received_on']===$day,'Платёж уже зарегистрирован с другими данными.',409);
         return ['ok'=>true];
     }
+    requireOpenPostingDay($db,[$scope[0],$order['clinic_id']],$day);
     requireValue(!query($db,'SELECT 1 FROM payments p LEFT JOIN documents d ON d.id=p.document_id AND d.lab_id=p.lab_id
         JOIN orders o ON o.lab_id=p.lab_id AND o.id=COALESCE(p.order_id,d.order_id)
         WHERE p.lab_id=? AND o.clinic_id=? AND p.reference=? LIMIT 1',[$scope[0],$order['clinic_id'],$ref])->fetchColumn(),
