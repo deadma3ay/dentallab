@@ -2,7 +2,7 @@ DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>2 OR (SELECT count(*) FROM orders WHERE number=1)<>2
         OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
-        OR (SELECT count(*) FROM cad_versions)<>1 OR (SELECT count(*) FROM warranty_photos)<>1
+        OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1
         OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 2050

@@ -2,16 +2,19 @@
 set -eu
 umask 077
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: sh scripts/verify-database-restore.sh /path/to/pg-server-bin /path/to/schema-source.dump" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "Usage: sh scripts/verify-database-restore.sh /path/to/pg-server-bin [/path/to/schema-source.dump]" >&2
     exit 2
 fi
 
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 server_bin=$(realpath -- "$1")
-archive=$(realpath -- "$2")
+archive=
+if [ "$#" -eq 2 ]; then
+    archive=$(realpath -- "$2")
+    test -r "$archive"
+fi
 php_bin=${PHP_BIN:-php}
-test -r "$archive"
 for path in initdb pg_ctl postgres; do test -x "$server_bin/$path"; done
 
 work=$(mktemp -d /tmp/dental-restore.XXXXXXXX)
@@ -41,12 +44,19 @@ export PGHOST PGPORT PGUSER
 psql -X -v ON_ERROR_STOP=1 -d postgres -q <<'SQL'
 CREATE DATABASE fixture;
 CREATE DATABASE restored;
+CREATE DATABASE scoped;
 SQL
-pg_restore --schema-only --no-owner --no-acl --single-transaction --exit-on-error -d fixture "$archive"
+if [ -n "$archive" ]; then
+    pg_restore --schema-only --no-owner --no-acl --single-transaction --exit-on-error -d fixture "$archive"
+else
+    psql -X -v ON_ERROR_STOP=1 --single-transaction -d fixture -q -f "$project/server/schema.sql" >/dev/null
+fi
 psql -X -v ON_ERROR_STOP=1 --single-transaction -d fixture -q -f "$project/tests/restore-fixture.sql"
 
 # Run the regular application backup entry point with a private test configuration.
-cp "$project/server/admin.php" "$project/server/core.php" "$project/server/backup.php" "$work/"
+for file in admin.php core.php backup.php support.php notifications.php subscription.php; do
+    cp "$project/server/$file" "$work/$file"
+done
 cat >"$work/private/database.php" <<PHP
 <?php
 return [
@@ -58,15 +68,19 @@ return [
 ];
 PHP
 relative="cad/10000000-0000-4000-8000-000000000001/70000000-0000-4000-8000-000000000002"
-mkdir -p "$work/private/$(dirname "$relative")"
+other="cad/10000000-0000-4000-8000-000000000002/70000000-0000-4000-8000-000000000004"
+mkdir -p "$work/private/$(dirname "$relative")" "$work/private/$(dirname "$other")"
 printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' >"$work/private/$relative"
+cp "$work/private/$relative" "$work/private/$other"
 printf 'Not referenced by a CAD version' >"$work/private/$(dirname "$relative")/unreferenced"
 mesh_bytes=$(wc -c <"$work/private/$relative" | tr -d ' ')
 mesh_digest=$(sha256sum "$work/private/$relative" | cut -d ' ' -f 1)
 psql -X -v ON_ERROR_STOP=1 -v "mesh_bytes=$mesh_bytes" -v "mesh_digest=$mesh_digest" -d fixture -q <<'SQL'
 INSERT INTO cad_versions (id,lab_id,series_id,version,bytes,sha256,author_id) VALUES
     ('70000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001',
-     '70000000-0000-4000-8000-000000000001',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000001');
+     '70000000-0000-4000-8000-000000000001',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000001'),
+    ('70000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000002',
+     '70000000-0000-4000-8000-000000000003',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000002');
 SQL
 "$php_bin" "$work/admin.php" backup-bundle
 set -- "$work/private/backups/"dental-*
@@ -78,7 +92,7 @@ pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d restored 
 mkdir -p "$work/restored-storage/$(dirname "$relative")"
 cp "$bundle/$relative" "$work/restored-storage/$relative"
 cmp "$work/private/$relative" "$work/restored-storage/$relative"
-restored_digest=$(psql -X -v ON_ERROR_STOP=1 -At -d restored -c 'SELECT sha256 FROM cad_versions')
+restored_digest=$(psql -X -v ON_ERROR_STOP=1 -At -d restored -c "SELECT sha256 FROM cad_versions WHERE id='70000000-0000-4000-8000-000000000002'")
 test "$mesh_digest" = "$restored_digest"
 
 fingerprint() {
@@ -88,6 +102,19 @@ before=$(fingerprint fixture)
 after=$(fingerprint restored)
 test -n "$before"
 test "$before" = "$after"
+PHP_BIN="$php_bin" sh "$project/scripts/recover-lab-backup.sh" "$server_bin" "$bundle" \
+    "10000000-0000-4000-8000-000000000001" "$work/scope"
+test ! -e "$work/scope/$other"
+cmp "$work/scope/$relative" "$work/private/$relative"
+pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d scoped "$work/scope/database.dump"
+psql -X -v ON_ERROR_STOP=1 --single-transaction -d scoped -q -f "$project/tests/restore-lab-verify.sql"
+if PHP_BIN="$php_bin" sh "$project/scripts/recover-lab-backup.sh" "$server_bin" "$bundle" \
+    "10000000-0000-4000-8000-000000000009" "$work/absent-lab" >"$work/absent.log" 2>&1; then
+    echo "A non-existent laboratory was recovered." >&2
+    exit 1
+fi
+grep -q 'Requested lab was not found' "$work/absent.log"
+test ! -e "$work/absent-lab"
 sed '1s/v 0/v 9/' "$work/private/$relative" >"$bundle/$relative"
 if "$php_bin" "$work/admin.php" verify-bundle "$bundle" >"$work/rejected.log" 2>&1; then
     echo "A modified CAD file passed verification." >&2
@@ -102,4 +129,10 @@ fi
 grep -q 'Backup file is missing or differs from its manifest' "$work/missing.log"
 set -- "$work/private/backups/"dental-*
 test "$#" -eq 1
-echo "Restored database and CAD file match the synthetic source. Missing and modified files are rejected."
+if [ -n "${RECOVERY_QA_COPY:-}" ]; then
+    test ! -e "$RECOVERY_QA_COPY"
+    test ! -L "$RECOVERY_QA_COPY"
+    cp -R -- "$work/scope" "$RECOVERY_QA_COPY"
+    "$php_bin" "$work/admin.php" verify-bundle "$RECOVERY_QA_COPY"
+fi
+echo "Full and tenant recovery verified. Other laboratory data and CAD are excluded from the scoped bundle."

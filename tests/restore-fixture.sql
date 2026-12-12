@@ -7,6 +7,13 @@ INSERT INTO clinics (id,lab_id,name) VALUES
 INSERT INTO users (id,lab_id,name,email,password_hash,role) VALUES
     ('30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      'Synthetic owner','restore@example.test','not-a-valid-password-hash','owner');
+INSERT INTO users (id,lab_id,clinic_id,name,email,password_hash,role) VALUES
+    ('30000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002',
+     '20000000-0000-4000-8000-000000000002','External actor','external@example.test','not-a-valid-password-hash','clinic');
+INSERT INTO users (id,lab_id,clinic_id,name,email,password_hash,role,login_user_id) VALUES
+    ('30000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',
+     '20000000-0000-4000-8000-000000000001','Linked actor','linked@workspace.invalid','', 'clinic',
+     '30000000-0000-4000-8000-000000000002');
 INSERT INTO orders (id,lab_id,clinic_id,number,title,due_on,source,priority,status,total) VALUES
     ('40000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '20000000-0000-4000-8000-000000000001',1,'Synthetic order A','2090-02-01','digital','urgent','delivered',25000),
@@ -26,7 +33,22 @@ INSERT INTO payments (lab_id,document_id,amount,reference,author_id) VALUES
      10000,'Synthetic partial payment','30000000-0000-4000-8000-000000000001');
 INSERT INTO cad_series (id,lab_id,order_id,title,format,current_version) VALUES
     ('70000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
-     '40000000-0000-4000-8000-000000000001','Synthetic model','obj',1);
+     '40000000-0000-4000-8000-000000000001','Synthetic model','obj',1),
+    ('70000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000002',
+     '40000000-0000-4000-8000-000000000002','Excluded model','obj',1);
+INSERT INTO support_tickets(id,lab_id,requester_id,subject) VALUES
+    ('90000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000001','Synthetic ticket A'),
+    ('90000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002',
+      '30000000-0000-4000-8000-000000000002','Excluded ticket B');
+INSERT INTO support_messages(ticket_id,author_id,side,body) VALUES
+    ('90000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002','operator','Synthetic external operator reply'),
+    ('90000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','requester','Excluded message');
+INSERT INTO support_audit(operator_id,ticket_id,action) VALUES
+    ('30000000-0000-4000-8000-000000000002','90000000-0000-4000-8000-000000000001','reply'),
+    ('30000000-0000-4000-8000-000000000002',NULL,'operations_overview');
+INSERT INTO support_photos(message_id,position,jpeg_base64)
+    SELECT id,0,'/9j/2Q==' FROM support_messages;
 INSERT INTO warranty_claims (id,lab_id,original_order_id,reason,items,reported_by) VALUES
     ('80000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000001','Synthetic claim','[]','30000000-0000-4000-8000-000000000001');
