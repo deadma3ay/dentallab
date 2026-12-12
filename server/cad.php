@@ -200,6 +200,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     $db->beginTransaction();
     try {
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
+        requireSubscriptionWrite($db,$user,'cad-upload',[]);
         requireValue(cadMayChange(cadOrder($db,$user,$order['id'])),'Файлы фиксируются после готовности заказа.',409);
         $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
         if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) {

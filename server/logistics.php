@@ -141,6 +141,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
     $lab = $user['lab_id'];
     $note = '';
     if ($action === 'logistics-new') {
+        if ($pickupChannel!==null) requireSubscriptionWrite($db,$user,$action,$data);
         $orderId = ($data['order_id'] ?? '') === '' ? null : id($data['order_id']);
         requireValue(empty($user['clinic_doctor_id'])||$orderId!==null,'Для забора выберите свой заказ.',403);
         $order = $orderId ? visibleOrder($db,$user,$orderId) : null;

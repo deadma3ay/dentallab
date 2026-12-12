@@ -117,6 +117,7 @@ try {
             $user=null;
         }
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
+        if ($user) $result['subscription_state']=subscriptionState($db,$user['lab_id']);
         if ($user&&$user['role']==='clinic') $result['workspaces']=clinicWorkspaces($db,$user);
     } elseif ($method==='GET'&&$action==='workspace-invite') {
         $result=clinicWorkspaceInvitation($db,account($db),$_GET);
@@ -175,6 +176,7 @@ try {
                     'advance-receive','advance-allocate','advance-release','advance-refund'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
+            if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
         }
     }

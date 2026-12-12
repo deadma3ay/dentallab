@@ -32,7 +32,8 @@ function supersedeRouteCalculation(PDO $db,string $lab,string $day,?string $cour
 function queueRouteReplan(PDO $db,string $lab,string $day,string $reason): void {
     if ($day<(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d')) return;
     $owner=query($db,"SELECT u.id,u.lab_id,u.role FROM users u WHERE u.lab_id=? AND u.role='owner'
-        AND u.disabled_at IS NULL AND EXISTS (SELECT 1 FROM courier_route_versions v WHERE v.lab_id=u.lab_id AND v.visit_date=?)
+        AND u.disabled_at IS NULL AND dental_subscription_state(u.lab_id)<>'expired'
+        AND EXISTS (SELECT 1 FROM courier_route_versions v WHERE v.lab_id=u.lab_id AND v.visit_date=?)
         ORDER BY u.id LIMIT 1",[$lab,$day])->fetch();
     if (!$owner) return;
     $snapshot=routingInputSnapshot($db,$owner,['date'=>$day]);
@@ -282,6 +283,7 @@ function claimRouteCalculation(PDO $db,?string $only=null,bool $resume=false): ?
         :"state='queued'";
     $job=query($db,"WITH next AS (
         SELECT id FROM route_calculations WHERE ($eligible) AND input_ready AND available_at<=clock_timestamp()
+            AND dental_subscription_state(lab_id)<>'expired'
             AND (?::uuid IS NULL OR id=?::uuid)
         ORDER BY sequence FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE route_calculations j SET state='running',lease_until=now()+interval '10 minutes'

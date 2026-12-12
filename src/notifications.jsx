@@ -30,6 +30,7 @@ const descriptions={
   advance_allocate:'Аванс зачтён в оплату счёта',advance_release:'Зачёт аванса снят со счёта',
   cad_uploaded:'Загружена новая версия исходника',cad_approved:'Исходник согласован',cad_rejected:'Исходник отклонён',
   support_reply:'Поддержка ответила на обращение',support_status:'Статус обращения изменён',
+  subscription_payment:'Оплата подписки подтверждена',subscription_renewal_failed:'Продление подписки не удалось',
 }
 
 function target(row) {
@@ -47,6 +48,7 @@ function target(row) {
   if (row.target==='document') return '#/documents/'+ref
   if (row.target==='clinic_chat') return '#/messages/clinic?clinic='+ref
   if (row.target==='support') return '#/support/'+ref
+  if (row.target==='subscription') return '#/subscription'
   return '#/notifications'
 }
 

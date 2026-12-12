@@ -50,6 +50,7 @@ function pickupBotWorkspaces(PDO $db,string $root): array {
         JOIN labs l ON l.id=member.lab_id JOIN clinics c ON c.lab_id=member.lab_id AND c.id=member.clinic_id
         WHERE account.id=? AND account.role='clinic' AND account.disabled_at IS NULL
             AND member.role='clinic' AND member.disabled_at IS NULL AND member.clinic_doctor_id IS NULL
+            AND dental_subscription_state(member.lab_id)<>'expired'
         ORDER BY l.name,c.name,member.id",[$root])->fetchAll();
 }
 

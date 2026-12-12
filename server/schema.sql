@@ -16,6 +16,38 @@ CREATE TABLE IF NOT EXISTS clinics (
     contact text NOT NULL DEFAULT '',
     UNIQUE (lab_id, id)
 );
+CREATE TABLE IF NOT EXISTS subscription_plan (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    price bigint CHECK (price BETWEEN 1 AND 1000000000),
+    trial_days int NOT NULL DEFAULT 14 CHECK (trial_days BETWEEN 1 AND 180),
+    billing_days int NOT NULL DEFAULT 30 CHECK (billing_days BETWEEN 1 AND 366),
+    grace_days int NOT NULL DEFAULT 7 CHECK (grace_days BETWEEN 0 AND 30)
+);
+INSERT INTO subscription_plan(singleton) VALUES (true) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS lab_subscriptions (
+    lab_id uuid PRIMARY KEY REFERENCES labs(id),
+    trial_until timestamptz NOT NULL,
+    paid_until timestamptz,
+    grace_until timestamptz,
+    renewal_stopped_at timestamptz
+);
+CREATE OR REPLACE FUNCTION dental_subscription_state(p_lab uuid) RETURNS text
+LANGUAGE sql STABLE AS $$
+    SELECT COALESCE((SELECT CASE
+        WHEN paid_until>now() THEN 'active'
+        WHEN grace_until>now() THEN 'grace'
+        WHEN paid_until IS NULL AND trial_until>now() THEN 'trial'
+        ELSE 'expired' END FROM lab_subscriptions WHERE lab_id=p_lab),'pilot');
+$$;
+CREATE OR REPLACE FUNCTION dental_initialize_trial() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO lab_subscriptions(lab_id,trial_until)
+        SELECT NEW.id,NEW.created_at+make_interval(days=>trial_days) FROM subscription_plan;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS dental_initialize_trial ON labs;
+CREATE TRIGGER dental_initialize_trial AFTER INSERT ON labs FOR EACH ROW EXECUTE FUNCTION dental_initialize_trial();
 CREATE TABLE IF NOT EXISTS users (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL REFERENCES labs(id),
@@ -27,6 +59,21 @@ CREATE TABLE IF NOT EXISTS users (
     CHECK ((role = 'clinic') = (clinic_id IS NOT NULL)),
     FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id)
 );
+CREATE TABLE IF NOT EXISTS subscription_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL REFERENCES lab_subscriptions(lab_id),
+    kind text NOT NULL CHECK (kind IN ('payment','renewal_failed','renewal_stopped')),
+    reference text NOT NULL,
+    amount bigint CHECK (amount BETWEEN 1 AND 1000000000),
+    cycle_reference text,
+    paid_until timestamptz,
+    author_id uuid REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (lab_id,kind,reference),
+    CHECK ((kind='payment')=(amount IS NOT NULL AND paid_until IS NOT NULL)),
+    CHECK ((kind='renewal_failed')=(cycle_reference IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subscription_payment_reference ON subscription_events(reference) WHERE kind='payment';
 CREATE TABLE IF NOT EXISTS invitations (
     token_hash text PRIMARY KEY,
     lab_id uuid REFERENCES labs(id),

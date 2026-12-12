@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/core.php';
 require __DIR__ . '/backup.php';
 require __DIR__ . '/support.php';
+require __DIR__ . '/notifications.php';
 
 if (PHP_SAPI !== 'cli') exit(1);
 switch ($argv[1] ?? '') {
@@ -30,6 +31,30 @@ switch ($argv[1] ?? '') {
         echo json_encode(query(db(),'SELECT operator_id,ticket_id,action,occurred_at FROM support_audit ORDER BY id DESC LIMIT 100')
             ->fetchAll(),JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
         break;
+    case 'subscription-plan':
+    case 'subscription-payment':
+    case 'subscription-renewal-failed':
+        try {
+            $db=db();
+            if ($argv[1]==='subscription-plan') {
+                $price=money($argv[2]??null);
+                $trial=countValue($argv[3]??null,180);
+                $billing=countValue($argv[4]??null,366);
+                $grace=$argv[5]??null;
+                requireValue($price>0&&is_string($grace)&&ctype_digit($grace)&&(int)$grace<=30,
+                    'Укажите положительную цену и льготный период от 0 до 30 дней.');
+                $result=query($db,'UPDATE subscription_plan SET price=?,trial_days=?,billing_days=?,grace_days=?
+                    WHERE singleton RETURNING price,trial_days,billing_days,grace_days',[$price,$trial,$billing,$grace])->fetch();
+            } else {
+                $result=recordSubscriptionEvent($db,$argv[2]??'',
+                    $argv[1]==='subscription-payment'?'payment':'renewal_failed',$argv[3]??'',$argv[4]??null);
+            }
+            echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
+        } catch (RequestError $error) {
+            fwrite(STDERR,$error->getMessage().PHP_EOL);
+            exit(1);
+        }
+        break;
     case 'backup':
         $archive=backupDirectory().'/'.backupName().'.dump';
         $temporary=$archive.'.pending';
@@ -50,6 +75,9 @@ switch ($argv[1] ?? '') {
         printf("Backup verified (%d CAD files)\n",verifyBackupBundle($argv[2]??''));
         break;
     default:
-        fwrite(STDERR,"Usage: php admin.php migrate|invite|backup|backup-bundle|verify-bundle <directory>|support-grant <email>|support-revoke <email>|support-audit\n");
+        fwrite(STDERR,"Usage: php admin.php migrate|invite|backup|backup-bundle|verify-bundle <directory>|support-grant <email>|support-revoke <email>|support-audit\n"
+            ."  subscription-plan <price-rub> <trial-days> <billing-days> <grace-days>\n"
+            ."  subscription-payment <lab-id> <payment-reference> <amount-rub>\n"
+            ."  subscription-renewal-failed <lab-id> <attempt-reference> <cycle-payment-reference>\n");
         exit(1);
 }

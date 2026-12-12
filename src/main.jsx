@@ -23,6 +23,7 @@ import { Reconciliation } from './reconciliation'
 import { ClinicAdvances } from './clinic-advances'
 import { Profitability } from './profitability'
 import { Support } from './support'
+import { Subscription, SubscriptionNotice } from './subscription'
 import { Staff } from './staff'
 import { CadFiles } from './cad'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
@@ -52,6 +53,7 @@ const navigation = [
   ['finance','Финансы',Wallet,true],
   ['staff','Сотрудники',Wrench,true],
   ['settings','Настройки',Settings2,true],
+  ['subscription','Подписка',Wallet,true],
   ['support','Поддержка',Headset],
   ['support-desk','Очередь поддержки',Headset,true],
 ]
@@ -205,6 +207,8 @@ function Workspace({ session, route, refresh }) {
     else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='settings' && owner) {
     page=<Settings csrf={csrf} refreshSession={refresh} />
+  } else if (section==='subscription' && owner) {
+    page=<Subscription csrf={csrf} refreshSession={refresh} />
   } else if (section==='catalog' && owner) {
     page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
   } else if (section==='messages') {
@@ -251,6 +255,7 @@ function Workspace({ session, route, refresh }) {
         <NotificationLink unread={summary.data?.unread??0} /></header>
       <div className="workspace-content" key={section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
+        {section!=='subscription'&&<SubscriptionNotice state={session.subscription_state} owner={owner} />}
         {page}
       </div>
     </SidebarInset>

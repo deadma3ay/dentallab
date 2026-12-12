@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/subscription.php';
 
 final class RequestError extends RuntimeException {}
 

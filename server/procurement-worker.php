@@ -24,12 +24,13 @@ if ($mode!=='--dispatch'||!$from) {
 $suppliers=query($db,"SELECT DISTINCT s.lab_id,s.id FROM suppliers s JOIN supplier_materials sm
     ON s.lab_id=sm.lab_id AND s.id=sm.supplier_id AND sm.preferred JOIN purchase_orders p
     ON sm.lab_id=p.lab_id AND sm.material_id=p.material_id AND p.status='draft'
-    WHERE s.auto_email AND s.email<>'' ORDER BY s.lab_id,s.id LIMIT 20")->fetchAll();
+    WHERE s.auto_email AND s.email<>'' AND dental_subscription_state(s.lab_id)<>'expired' ORDER BY s.lab_id,s.id LIMIT 20")->fetchAll();
 foreach($suppliers as $supplier) {
     $db->beginTransaction();
     try {
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$supplier['lab_id']]);
-        preparePurchase($db,$supplier['lab_id'],$supplier['id'],true);
+        if (query($db,"SELECT dental_subscription_state(?)<>'expired'",[$supplier['lab_id']])->fetchColumn())
+            preparePurchase($db,$supplier['lab_id'],$supplier['id'],true);
         $db->commit();
     } catch (Throwable $failure) {
         $db->rollBack();
@@ -37,12 +38,14 @@ foreach($suppliers as $supplier) {
     }
 }
 
-$pending=query($db,"SELECT id,lab_id FROM purchase_mail WHERE state='queued' ORDER BY created_at,id LIMIT 20")->fetchAll();
+$pending=query($db,"SELECT id,lab_id FROM purchase_mail WHERE state='queued' AND dental_subscription_state(lab_id)<>'expired'
+    ORDER BY created_at,id LIMIT 20")->fetchAll();
 foreach($pending as $candidate) {
     $db->beginTransaction();
     try {
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$candidate['lab_id']]);
         $message=query($db,"UPDATE purchase_mail SET state='sending',handled_at=now() WHERE lab_id=? AND id=? AND state='queued'
+            AND dental_subscription_state(lab_id)<>'expired'
             RETURNING id,lab_id,batch_id,recipient,subject,body,handled_at",[$candidate['lab_id'],$candidate['id']])->fetch();
         $db->commit();
     } catch (Throwable $failure) {

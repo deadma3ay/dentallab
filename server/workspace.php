@@ -25,6 +25,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='subscription') return readSubscription($db,$user);
     if ($action==='notifications') return readNotifications($db,$user,$params);
     if ($action==='pickup-bot-settings') return pickupBotSettings($db,$user);
     $lab = $user['lab_id'];
@@ -446,6 +447,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
             $result = json_decode($prior['result'],true,16,JSON_THROW_ON_ERROR);
         } else {
+            requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['invite','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
@@ -483,6 +485,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
     if ($action==='production-reserve-allowance') return setProductionReserveAllowance($db,$user,$data);
     if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);

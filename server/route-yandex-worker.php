@@ -48,6 +48,7 @@ function processYandexRouting(PDO $db,string $id,array $permit,callable $transpo
         $reserved=query($db,"UPDATE route_calculations SET provider_dispatches=provider_dispatches+1,
             provider_next_poll_at=clock_timestamp()+interval '30 seconds'
             WHERE id=? AND state='running' AND lease_until=? AND lease_until>now() AND provider_dispatches<?
+            AND dental_subscription_state(lab_id)<>'expired'
             AND (provider_dispatches=0 OR provider_id IS NOT NULL)
             AND (provider_next_poll_at IS NULL OR provider_next_poll_at<=clock_timestamp())",
             [$id,$job['lease_until'],$limit])->rowCount();
