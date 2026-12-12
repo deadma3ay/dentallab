@@ -809,6 +809,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS production_tasks_scope ON production_tasks(lab
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS production_reserve_allowance smallint NOT NULL DEFAULT 0
     CHECK (production_reserve_allowance BETWEEN 0 AND 100);
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS base_material_quantity bigint CHECK (base_material_quantity>=0);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS timer_seconds bigint CHECK (timer_seconds>=0);
+CREATE TABLE IF NOT EXISTS production_task_pauses (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
+    paused_by uuid NOT NULL REFERENCES users(id),
+    paused_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    order_pause_offset interval NOT NULL,
+    ended_by uuid REFERENCES users(id),
+    ended_at timestamptz,
+    outcome text CHECK (outcome IN ('resumed','canceled')),
+    excluded interval CHECK (excluded>=interval '0 seconds'),
+    CHECK (ended_at IS NULL OR ended_at>=paused_at),
+    CHECK (num_nonnulls(ended_at,ended_by,outcome,excluded) IN (0,4)),
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_task_pause ON production_task_pauses(task_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS task_pause_history ON production_task_pauses(lab_id,order_id,task_id,paused_at DESC);
 CREATE TABLE IF NOT EXISTS production_reserve_requests (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

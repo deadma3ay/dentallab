@@ -179,7 +179,7 @@ try {
                 doctorRoute($user,$method,$action);
                 officeRoute($user,$method,$action);
                 $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
-                if ($user['role']==='technician') requireValue($notification||in_array($action,['production-start','production-finish','production-reserve-request'],true),
+                if ($user['role']==='technician') requireValue($notification||in_array($action,TECH_TASK_COMMANDS,true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund',

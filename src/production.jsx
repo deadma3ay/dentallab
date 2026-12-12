@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
+import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -16,9 +16,10 @@ const reserveStates={pending:'На согласовании',approved:'Согл�
 
 function taskBlocker(task) {
   if (task.order_paused) return 'Заказ на паузе'
+  if (task.task_paused_at) return 'Задание на паузе'
   if (deficit(task)>0) return 'Дефицит '+qty(deficit(task))+' '+task.unit
   if (task.expired_short&&!task.started_at) return 'Недостаточно партий с действующим сроком'
-  if (task.samples_ready===false) return 'Ожидает проверки слепка'
+  if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
   if (!task.assignee) return 'Нужен исполнитель'
@@ -157,6 +158,7 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{date(task.due_on)}{task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
             <TableCell>{task.assignee||'Не назначен'}</TableCell><TableCell>{taskState(task)}
+              {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               <ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />
               {technician&&<TaskWork task={task} pending={mutation.pending} run={run} />}</TableCell>
           </TableRow>)}</TableBody>
@@ -240,15 +242,48 @@ function ReserveControl({ task,pending,error,run,reviewer }) {
   </div>
 }
 
+function TaskPause({task,pending,run}) {
+  const [open,setOpen]=useState(false)
+  const [reason,setReason]=useState('')
+  const [error,setError]=useState('')
+  return <Dialog open={open} onOpenChange={v=>{setOpen(v);setError('')}}>
+    <DialogTrigger asChild><Button type="button" variant="outline" disabled={pending}><Pause />Пауза</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Приостановить задание</DialogTitle>
+        <DialogDescription>№ {task.number} · {[task.item_name,task.item_teeth,task.name].filter(Boolean).join(' · ')}.
+          Остальные задания продолжат работу. Резерв сохранится.</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-4" onSubmit={async event=>{
+        event.preventDefault()
+        event.stopPropagation()
+        const result=await run('production-task-pause',task,{reason:reason.trim(),last_pause_id:task.pauses?.[0]?.id})
+        if (result) {setOpen(false);setReason('')}
+        else setError('Не удалось подтвердить паузу. Обновите задание и проверьте его состояние.')
+      }}>
+        <Field label="Причина паузы" value={reason} onChange={event=>setReason(event.target.value)} required maxLength={300}
+          placeholder="Например, ждём согласования врача" />
+        <Problem>{error}</Problem>
+        <DialogFooter><Button type="button" variant="outline" onClick={()=>setOpen(false)}>Отмена</Button>
+          <Button type="submit" disabled={!reason.trim()||pending}>Приостановить</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+}
+
 function TaskWork({ task,pending,run }) {
-  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={task.order_paused} />
+  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} paused={!!(task.order_paused||task.task_paused_at)} />
   if (task.order_paused) return timer
+  if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
+    {timer}<Button type="button" variant="outline" disabled={pending}
+      onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
+  </div>
   if (task.finished_at||!task.source_ready||task.prior_open||(!task.started_at&&deficit(task)!==0)||!task.assignee) return timer
   return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
     run('production-finish',task,{...fields(event.currentTarget),material_revision:Number(task.material_revision)})
   }}>
     {timer}
+    {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
     {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short}
       onClick={()=>run('production-start',task,{material_revision:Number(task.material_revision)})}><Timer />Запустить таймер</Button>}
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
@@ -310,13 +345,15 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
       {selected&&<ProductionTemplate key={selected.id} item={selected} orderId={order.id} csrf={csrf}
         onSaved={()=>{setPlanningItem(null);refresh()}} />}
     </section>}
-    {order.planned_production&&active&&order.source==='digital'&&order.has_cad_files&&!order.tasks.every(task=>task.source_ready)&&
+    {order.planned_production&&active&&order.source==='digital'&&order.has_cad_files&&order.tasks.some(task=>!task.scan_ready)&&
       <p className="text-sm text-muted-foreground">Согласуйте текущие версии на вкладке «Файлы».</p>}
-    {order.planned_production&&active&&order.source==='digital'&&!order.has_cad_files&&!order.tasks.every(task=>task.source_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
+    {order.planned_production&&active&&order.source==='digital'&&!order.has_cad_files&&order.tasks.some(task=>!task.scan_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
       <Field label="Ссылка или номер проверенного исходного файла" name="reference" required maxLength={240} />
       <Button type="submit" variant="outline" disabled={mutation.pending}>Подтвердить получение файла</Button>
     </form>}
-    {order.planned_production&&active&&order.source==='physical'&&order.tasks.some(task=>!task.source_ready)&&
+    {order.planned_production&&active&&order.tasks.some(task=>task.input_kind&&task.samples_ready===false)&&
+      <p className="text-sm text-muted-foreground">Примите и проверьте нужные образцы в карточке наряда.</p>}
+    {order.planned_production&&active&&order.source==='physical'&&order.tasks.some(task=>!task.input_kind&&!task.source_ready)&&
       <p className="text-sm text-muted-foreground">Производство откроется после завершения забора и передачи слепка в лабораторию.</p>}
     {order.tasks?.map(task=>{
       return <article key={task.id} className="space-y-3 rounded-lg border p-4">
@@ -339,7 +376,16 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           {task.material&&(' · '+task.material+' ('+task.material_sku+') · '+(task.finished_at?'списано '+qty(task.actual_quantity):'резерв '+qty(task.reserved_quantity)+' из '+qty(task.required_quantity))+' '+task.unit)}
           {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
+          {task.timer_seconds!=null&&' · По таймеру '+Math.floor(task.timer_seconds/60)+' мин. '+task.timer_seconds%60+' сек.'}
         </p>
+        {task.pauses?.length>0&&<details className="text-sm" open={!!task.task_paused_at}>
+          <summary className="cursor-pointer font-medium">Паузы задания · {task.pauses.length}</summary>
+          <ul className="divide-y">{task.pauses.map(p=><li className="break-words py-2" key={p.id}>
+            <p>{p.reason}</p>
+            <p className="text-muted-foreground">{date(p.paused_at,true)} · {p.author}</p>
+            {p.ended_at&&<p className="text-muted-foreground">{p.outcome==='canceled'?'Отмена':'Возобновлено'} · {date(p.ended_at,true)} · {p.ended_by}</p>}
+          </li>)}</ul>
+        </details>}
         <TaskDigitalSource task={task} />
         {active&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} reviewer
           run={(action,selected,data)=>send(action,{...data,id:selected.id})} />}

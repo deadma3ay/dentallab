@@ -544,8 +544,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     }
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add'],true))
         return officeAccessWrite($db,$user,$action,$data);
-    if (in_array($action,['production-plan','production-plan-position','production-source','production-assign','production-start','production-finish',
-        'production-quality','production-material-change','production-reserve-request','production-reserve-review'],true))
+    if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
+        'production-quality','production-material-change','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
@@ -641,6 +641,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             if ($next==='canceled') {
                 if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);
                 endProductionPause($db,$user,$order,'canceled');
+                closeTaskPauses($db,$user,$order['id']);
                 cancelPendingOrderVisits($db,$user,$order['id']);
                 query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
             }
