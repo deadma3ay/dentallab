@@ -215,6 +215,7 @@ try {
             if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=match ($action) {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
+                'journal-forecast'=>previewReadiness($db,$user,$data),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),
             };

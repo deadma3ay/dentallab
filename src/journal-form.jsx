@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
 import { LeadChoice } from './order-leads'
+import { Readiness } from './readiness'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { SamplePlan, samplePayload } from './samples'
@@ -169,6 +170,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
   const [current,select]=useState(works[0].key)
   const [due,setDue]=useState(saved.due||'')
+  const [available,setAvailable]=useState(saved.available_at||'')
   const [lead,setLead]=useState(saved.lead_id||null)
   const check=useClinicReference(clinic,saved.reference)
   const {reference}=check
@@ -184,8 +186,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead})})
-  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead])
+    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available})})
+  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead,available])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -227,6 +229,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
+    {ids&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
+      plan={plan} mode={mode} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}

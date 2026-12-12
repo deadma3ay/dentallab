@@ -845,6 +845,13 @@ SELECT l.lab_id,l.id,l.order_id,i.id FROM legacy l JOIN order_items i ON i.lab_i
 ON CONFLICT DO NOTHING;
 UPDATE logistics_requests SET position_delivery=false WHERE position_delivery IS NULL;
 ALTER TABLE logistics_requests ALTER COLUMN position_delivery SET NOT NULL;
+CREATE TABLE IF NOT EXISTS production_calendars (
+    lab_id uuid PRIMARY KEY REFERENCES labs(id) ON DELETE CASCADE,
+    revision integer NOT NULL CHECK (revision>0),
+    configuration jsonb NOT NULL,
+    changed_by uuid NOT NULL REFERENCES users(id),
+    changed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS production_tasks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

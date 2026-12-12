@@ -128,6 +128,12 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
             [$scope[0],$body['lead_id']])->fetchColumn(),'Техник недоступен.',404);
     } else unset($body['lead_id']);
     if (isset($body['reference'])) $body['reference']=text($body,'reference','Номер клиники',80);
+    if (!empty($raw['available_at'])) {
+        $input=text($raw,'available_at','Готовность исходников',16,true);
+        $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,new DateTimeZone(PRODUCTION_ZONE));
+        requireValue($at&&$at->format('Y-m-d\TH:i')===$input,'Проверьте время готовности исходников.');
+        $body['available_at']=$input;
+    }
     foreach (['doctor','branch','due','mode','pickup'] as $field)
         requireValue(is_string($body[$field]??''),'Проверьте поля черновика.');
     foreach (['branch'=>'clinic_branches','doctor'=>'clinic_doctors','pickup'=>'logistics_requests'] as $field=>$table)

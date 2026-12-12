@@ -118,7 +118,9 @@ export function Settings({ csrf, refreshSession, journal }) {
   const mutation = useMutation(csrf)
   const [saved, setSaved] = useState(false)
   return <>
-    <Heading title="Настройки" />
+    <Heading title="Настройки">
+      {journal&&<Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>}
+    </Heading>
     <Result state={result}>{lab=><><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Реквизиты лаборатории</CardTitle></CardHeader>
       <CardContent>

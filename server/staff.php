@@ -140,7 +140,7 @@ function officeRoute(array $user,string $method,string $action): void {
             'clinic-chat-send','clinic-chat-read','logistics-new','shipment-incident',
             'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link','journal-lead',
-            'journal-batch-review','journal-batch-create','journal-unpack',
+            'journal-batch-review','journal-batch-create','journal-unpack','journal-forecast',
             'fitting-new','fitting-move','fitting-cancel','fitting-feedback','fitting-handoff','fitting-receive',
             'receipt-plan','receipt-confirm'],
         default=>null,

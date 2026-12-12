@@ -30,6 +30,8 @@ CASES = {
     "journal_draft.py": "UX17 (draft and pickup)",
     "journal_works.py": "04 (multiple works and sources)",
     "journal_repeat.py": "04 (repeat and reprice)",
+    "readiness_slots.php": "04 (shift capacity and skill validity)",
+    "readiness.py": "04 (readiness and handover)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",
