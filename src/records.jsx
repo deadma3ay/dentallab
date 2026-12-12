@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Building2, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -15,10 +15,22 @@ import { InvoiceAdvances } from './clinic-advances'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
-import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
+import { Actions, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, managesClinics, rub } from './ui'
 
-export function Clinics({ csrf,owner=true,journal=false }) {
-  const result = useQuery('clinics')
+function ExistingClinicEditor({id,mutation,onSave}) {
+  const info=useQuery('clinic-overview',{clinic:id})
+  return <Result state={info}>{data=><PartyEditor party={data.party} mutation={mutation} onSave={onSave}/>}</Result>
+}
+
+export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
+  const [term,setTerm]=useState(search.q)
+  const result=useQuery('clinic-directory',search,0,csrf)
+  const pending=term.trim()!==search.q||result.dataKey&&result.dataKey!==JSON.stringify(search)
+  useEffect(()=>{
+    if (term.trim()===search.q) return
+    const timer=setTimeout(()=>onSearch({q:term.trim(),page:1}),160)
+    return ()=>clearTimeout(timer)
+  },[term,search.q,onSearch])
   const mutation = useMutation(csrf)
   const [dialog, openDialog] = useState(null)
   const [billing,setBilling] = useState(null)
@@ -26,16 +38,35 @@ export function Clinics({ csrf,owner=true,journal=false }) {
   const [invite, setInvite] = useState(null)
   const [membershipClinic,setMembershipClinic]=useState(null)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
+  function saved() { openDialog(null);result.refresh() }
+  function clearSearch() { setTerm('');onSearch({q:'',page:1}) }
   return <>
     <Heading title="Клиники" description="Контрагенты лаборатории, адреса и контакты"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
     {!dialog && <Problem>{mutation.error}</Problem>}
-    <section className="panel" aria-label="Реестр клиник">
-      <Result state={result}>{clinics=>clinics.length ? <Table aria-label="Клиники" className="min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Клиника</TableHead><TableHead>Адрес</TableHead><TableHead>Контакт</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
-        <TableBody>{clinics.map(clinic=><TableRow key={clinic.id}>
-          <TableCell><a className="table-link" href={clinicPath(clinic.id)}>{clinic.name}</a><div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name || (clinic.inn && 'ИНН ' + clinic.inn)}</div>
+    <section className="panel clinic-directory" aria-label="Реестр клиник">
+      <div className="flex flex-wrap items-center gap-3 p-4 sm:px-5">
+        <div className="flex w-full max-w-[28rem]">
+          <SearchBox label="Найти клинику" value={term} maxLength={160} placeholder="Название, реквизиты, врач или филиал"
+            onChange={event=>setTerm(event.target.value)} />
+        </div>
+        <span className="text-sm text-muted-foreground" role="status">{pending||result.loading?'Поиск…':
+          result.data&&(search.q?'Найдено · ':'Всего · ')+result.data.count}</span>
+        {term&&<Button size="sm" variant="link" onClick={clearSearch}>Сбросить</Button>}
+      </div>
+      <Result state={pending?{loading:true}:result}>{data=>data.rows.length ? <>
+        <Table aria-label="Клиники" className="table-fixed">
+        <TableHeader><TableRow><TableHead className="w-[36%]">Клиника</TableHead><TableHead>Юридический адрес</TableHead><TableHead>Контакты</TableHead><TableHead className="w-24 text-right">Действия</TableHead></TableRow></TableHeader>
+        <TableBody>{data.rows.map(clinic=><TableRow key={clinic.id}>
+          <TableCell><a className="table-link font-semibold" href={clinicPath(clinic.id)}>{clinic.name}</a>
+            {clinic.legal_name&&clinic.legal_name!==clinic.name&&<div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name}</div>}
+            {clinic.inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {clinic.inn}</div>}
+            {clinic.category&&<a className="mt-1 block text-sm text-primary hover:underline"
+              href={clinicPath(clinic.id,clinic.category==='doctor'?'doctors':'branches')}>
+              {clinic.category==='doctor'?'Врач':'Филиал'} · {clinic.label}{clinic.archived?' · В архиве':''}
+            </a>}
             {journal&&clinic.accrual_revision>0&&<div className={clinic.accrual_basis==='review'?'text-xs font-medium text-amber-800':'text-xs text-muted-foreground'}>{accrualLabels[clinic.accrual_basis]}</div>}</TableCell>
-          <TableCell>{clinic.address || '—'}</TableCell><TableCell>{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
+          <TableCell data-label="Юридический адрес">{clinic.address || '—'}</TableCell>
+          <TableCell data-label="Контакты">{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
@@ -47,7 +78,14 @@ export function Clinics({ csrf,owner=true,journal=false }) {
               {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}}]:[]),
           ]} /></TableCell>
         </TableRow>)}</TableBody>
-      </Table> : <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
+      </Table>
+        {data.count>data.size&&<div className="flex flex-wrap items-center justify-end gap-3 border-t px-5 py-3 text-sm">
+          <Button size="sm" variant="outline" disabled={data.page<=1} onClick={()=>onSearch({...search,page:data.page-1})}>Назад</Button>
+          <span>{data.page} из {Math.ceil(data.count/data.size)}</span>
+          <Button size="sm" variant="outline" disabled={data.page*data.size>=data.count} onClick={()=>onSearch({...search,page:data.page+1})}>Далее</Button>
+        </div>}
+      </> : search.q?<Empty icon={Building2} title="Клиники не найдены" message="Попробуйте другую часть названия, ИНН или фамилию врача." />:
+      <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
         <Button onClick={()=>edit({})}><Plus />Добавить клинику</Button>
       </Empty>}</Result>
     </section>
@@ -57,7 +95,8 @@ export function Clinics({ csrf,owner=true,journal=false }) {
     <Dialog open={dialog!==null} onOpenChange={open=>{if(!open)openDialog(null)}}>
       {dialog && <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[560px]">
         <DialogHeader><DialogTitle>{dialog.id ? 'Карточка клиники' : 'Новая клиника'}</DialogTitle><DialogDescription>Контакты и реквизиты для заказов и документов.</DialogDescription></DialogHeader>
-        <PartyEditor party={dialog} mutation={mutation} onSave={()=>{openDialog(null);result.refresh()}} />
+        {dialog.id?<ExistingClinicEditor id={dialog.id} mutation={mutation} onSave={saved} />:
+          <PartyEditor party={dialog} mutation={mutation} onSave={created=>{window.location.hash=clinicPath(created.id)}} />}
       </DialogContent>}
     </Dialog>
     {accrual&&<ClinicAccrualRule clinic={accrual} csrf={csrf} close={()=>{setAccrual(null);result.refresh()}} />}

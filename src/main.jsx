@@ -183,6 +183,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
 
 function Workspace({ session, route, refresh }) {
   const { user,csrf } = session
+  const [clinicSearch,setClinicSearch]=useState({q:'',page:1})
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
   const clinical = managesClinics(user.role)
@@ -241,7 +242,7 @@ function Workspace({ session, route, refresh }) {
     page=<Staff csrf={csrf} />
   } else if (section==='clinics' && clinical) {
     const clinicMode=params.get('mode')
-    if (!id) page=<Clinics csrf={csrf} owner={owner} journal={user.journal} />
+    if (!id) page=<Clinics csrf={csrf} owner={owner} journal={user.journal} search={clinicSearch} onSearch={setClinicSearch} />
     else if (clinicMode==='pricing'&&owner) page=<ClinicPricing id={id} csrf={csrf} />
     else if (clinicMode==='doctors') page=<ClinicDoctors id={id} csrf={csrf} owner={owner} />
     else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} owner={owner} />

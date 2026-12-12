@@ -72,10 +72,10 @@ export function Result({ state, children }) {
   return children(state.data)
 }
 
-export function SearchBox({ value, onChange, placeholder, label='Поиск заказов' }) {
+export function SearchBox({ value, onChange, placeholder, maxLength, label='Поиск заказов' }) {
   return <InputGroup className="min-w-52 flex-1">
     <InputGroupAddon><Search /></InputGroupAddon>
-    <InputGroupInput type="search" aria-label={label} value={value} onChange={onChange} placeholder={placeholder} />
+    <InputGroupInput type="search" aria-label={label} value={value} onChange={onChange} placeholder={placeholder} maxLength={maxLength} />
   </InputGroup>
 }
 

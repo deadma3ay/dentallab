@@ -28,12 +28,14 @@ export async function api(action = 'session', params = {}, options = {}) {
     throw new Error('Сервер вернул неожиданный ответ.')
   }
   if (!response.ok) {
-    throw Object.assign(new Error(result.error ?? 'Запрос не выполнен.'), { status: response.status })
+    throw Object.assign(new Error(result.error ?? 'Запрос не выполнен.'), {
+      status: response.status, clinicMatches: result.clinic_matches,
+    })
   }
   return result
 }
 
-export function useQuery(action, params = {}, pollMs = 0) {
+export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null) {
   const key = JSON.stringify(params)
   const [version, setVersion] = useState(0)
   const [result, setResult] = useState({ loading: true })
@@ -49,7 +51,9 @@ export function useQuery(action, params = {}, pollMs = 0) {
     }
     async function load() {
       try {
-        const data=await api(action, JSON.parse(key), { signal: controller.signal })
+        const data=bodyCsrf
+          ? await api(action, {}, { signal:controller.signal, data:JSON.parse(key), csrf:bodyCsrf })
+          : await api(action, JSON.parse(key), { signal: controller.signal })
         if (!controller.signal.aborted) setResult({ data, dataKey: key })
       } catch (error) {
         if (controller.signal.aborted) return
@@ -60,7 +64,7 @@ export function useQuery(action, params = {}, pollMs = 0) {
     }
     load()
     return () => {controller.abort();clearTimeout(timer)}
-  }, [action, key, version, pollMs])
+  }, [action, key, version, pollMs, bodyCsrf])
   return { ...result, refresh: () => setVersion(v => v + 1) }
 }
 

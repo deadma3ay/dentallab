@@ -211,12 +211,19 @@ try {
                     'Действие недоступно бухгалтеру.',403);
             }
             if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);
-            $result=$action==='cad-upload'?uploadCadFile($db,$user,$_POST,$_FILES):writeWorkspace($db,$user,$action,$data,$raw);
+            $result=match ($action) {
+                'clinic-directory'=>clinicDirectory($db,$user,$data),
+                'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
+                default=>writeWorkspace($db,$user,$action,$data,$raw),
+            };
         }
     }
     $encoded=json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     header('Server-Timing: app;dur='.number_format((hrtime(true)-$startedAt)/1000000,2,'.',''));
     echo $encoded;
+} catch (ClinicConflict $e) {
+    http_response_code(409);
+    echo json_encode(['error'=>$e->getMessage(),'clinic_matches'=>$e->review],JSON_UNESCAPED_UNICODE);
 } catch (RequestError $e) {
     http_response_code($e->getCode());
     echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);

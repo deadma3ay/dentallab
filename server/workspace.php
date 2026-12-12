@@ -109,6 +109,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $scope=clinicScope($db,$user,$params['clinic']??null);
         if ($action==='clinic-info') return query($db,'SELECT id,name FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
         $party=query($db,'SELECT * FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
+        $party['party_version']=clinicEditVersion($party);
         $overview=['party'=>$party,'orders'=>orderCounts($db,$scope,' AND o.clinic_id=?')];
         if ($user['role']==='owner') $overview['totals']=invoiceTotals($db,documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope);
         return $overview;

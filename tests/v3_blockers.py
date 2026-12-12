@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
+    "clinic_directory.py": "02 (clinic search and duplicates)",
     "journal_draft.py": "UX17 (draft and pickup)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",

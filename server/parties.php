@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/clinic-directory.php';
 
 const PARTY_FIELDS = [
     'name'=>'Название',
@@ -57,6 +58,7 @@ function saveParty(PDO $db,array $user,string $kind,array $data): array {
         $data += $existing;
     }
     $values = partyValues($data,$kind);
+    if ($kind==='clinic') checkClinicMatches($db,$user,$data,$values,$existing??null);
     if ($kind==='supplier'&&$key&&$existing['email']!==$values['email']) $values['auto_email']='false';
     if ($key) {
         $changes = implode(',',array_map(static fn(string $column): string => "$column=?",array_keys($values)));
