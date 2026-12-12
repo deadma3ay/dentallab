@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Undo2 } from 'lucide-react'
+import { Check, Plus, Trash2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -7,42 +7,98 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useMutation } from './api'
 import { Choice, Field, Problem, date, fields } from './ui'
 
-export const reviewProof=items=>({
+const checks=item=>item.review_source?.checks??[]
+const marked=(item,answers={})=>answers[item.review_version]??[]
+export const completeReview=(items,answers)=>items.length>0&&items.every(item=>
+  checks(item).every((_,index)=>marked(item,answers).includes(index)))
+
+export const reviewProof=(items,answers)=>({
   review_tasks:Object.fromEntries(items.filter(i=>i.review_task).map(i=>[i.id,i.review_task])),
   review_versions:Object.fromEntries(items.filter(i=>i.review_version).map(i=>[i.id,i.review_version])),
+  quality_checks:Object.fromEntries(items.filter(i=>checks(i).length).map(i=>
+    [i.id,checks(i).filter((_,index)=>marked(i,answers).includes(index))])),
 })
 const name=item=>[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')
 const qty=amount=>String(Number(amount)/1000).replace('.',',')
 
+export function CheckEditor({rows,onChange,manual}) {
+  return <section className="space-y-3 rounded-lg border p-4" aria-label="Пункты контроля">
+    <h3 className="font-semibold">{manual?'Дополнительные проверки':'Контроль качества'}</h3>
+    <p className="text-sm text-muted-foreground">{manual?
+      'Эти пункты дополнят проверки из каталога только для выбранного изделия.':
+      'Каждый пункт нужно будет подтвердить отдельно для каждого изделия. Изменения действуют для новых планов.'}</p>
+    {rows.map((entry,index)=><div key={entry.key} className="flex items-end gap-2">
+      <Field className="min-w-0 flex-1" label={'Пункт '+(index+1)} value={entry.label} required maxLength={180}
+        placeholder="Например, сверить маркировку с нарядом"
+        onChange={event=>onChange(rows.map((row,i)=>i===index?{...row,label:event.target.value}:row))}/>
+      <Button type="button" size="icon" variant="outline" aria-label={'Удалить пункт '+(index+1)}
+        onClick={()=>onChange(rows.filter((_,i)=>i!==index))}><Trash2/></Button>
+    </div>)}
+    <Button type="button" variant="outline" size="sm" disabled={rows.length>=24}
+      onClick={()=>onChange([...rows,{key:crypto.randomUUID(),label:''}])}><Plus/>Добавить пункт</Button>
+  </section>
+}
+
+export function ReviewFields({items,answers,onChange}) {
+  return items.map(item=>{
+    const source=item.review_source
+    const product=source?.product??item
+    const labels=checks(item)
+    const selected=marked(item,answers)
+    return <fieldset key={item.review_version??item.id} className="min-w-0 space-y-3 rounded-lg border p-3 text-sm">
+      <legend className="max-w-full break-words px-1 font-semibold">{name(product)}</legend>
+      <div className="space-y-1 break-words">
+        <p>{[product.material,product.implant_system,product.quantity&&[product.quantity,product.unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
+        {product.technical_note&&<p>{product.technical_note}</p>}
+        <ReviewSources source={source}/>
+      </div>
+      {labels.length>0&&<p className="text-muted-foreground" aria-live="polite">Проверено {selected.length} из {labels.length}</p>}
+      {labels.map((label,index)=><Label key={index} className="items-start leading-normal">
+        <Checkbox className="mt-0.5 shrink-0" checked={selected.includes(index)} onCheckedChange={value=>{
+          const next=value===true?[...selected,index]:selected.filter(i=>i!==index)
+          onChange({...answers,[item.review_version]:next})
+        }}/><span className="min-w-0 break-words">{label}</span>
+      </Label>)}
+    </fieldset>
+  })
+}
+
 export function ReviewDetails({item,order,csrf,refresh}) {
   const events=item.quality_history||[]
   const source=item.review_source
-  const canRepeat=item.review_steps?.length&&!order.paused&&!order.production_paused_at&&
+  const canCheck=item.review_steps?.length&&!order.paused&&!order.production_paused_at&&
     ['production','quality','ready'].includes(order.status)
-  if (!canRepeat&&!events.length) return null
+  const canRepeat=canCheck&&Boolean(order.handover_mode)
+  if (!canCheck&&!events.length) return null
   return <section className="mt-2 space-y-2 text-sm">
     {item.review_repeat&&!item.quality_checked_at&&<p className="font-medium text-amber-800">
       {item.needs_check||item.production_state==='finished'?'Нужен повторный контроль':'На доработке'}</p>}
     {events[0]?.repeat_task&&<p className="break-words">{events[0].stage} · {events[0].reason}</p>}
-    {canRepeat&&<ReviewSources source={source} />}
+    {canCheck&&<ReviewSources source={source} />}
     {events.length>0&&<details><summary className="cursor-pointer text-muted-foreground">История контроля · {events.length}</summary>
       <ul className="divide-y">{events.map(event=><li className="break-words py-2" key={event.id}>
         <p>{event.repeat_task?'Возврат · '+event.stage+' · '+event.reason:'Контроль пройден'}</p>
         <p className="text-muted-foreground">{date(event.created_at,true)} · {event.author}</p>
+        {event.source_snapshot?.product&&<p>{name(event.source_snapshot.product)}</p>}
         <ReviewSources source={event.source_snapshot} />
+        {!event.repeat_task&&event.source_snapshot?.checks?.length>0&&<ul className="mt-1 space-y-1">
+          {event.source_snapshot.checks.map(text=><li key={text} className="flex gap-2">
+            <Check className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true"/><span className="min-w-0 break-words">{text}</span>
+          </li>)}
+        </ul>}
         {event.prior_check&&<p>Предыдущее решение отменено · {date(event.prior_check,true)} · {event.prior_checker}</p>}
       </li>)}</ul>
     </details>}
-    {canRepeat&&<div className="flex flex-wrap gap-2">
-      {item.needs_check&&<InspectItem item={item} order={order} csrf={csrf} refresh={refresh} />}
-      <ReturnStep item={item} order={order} csrf={csrf} refresh={refresh} />
+    {canCheck&&<div className="flex flex-wrap gap-2">
+      {(item.needs_check||item.production_state==='finished')&&<InspectItem key={item.review_version} item={item} order={order} csrf={csrf} refresh={refresh} />}
+      {canRepeat&&<ReturnStep item={item} order={order} csrf={csrf} refresh={refresh} />}
     </div>}
   </section>
 }
 
 function ReviewSources({source}) {
   if (!source) return null
-  return <div className="text-sm text-muted-foreground">
+  return <div className="break-words text-sm text-muted-foreground">
     {source.reference&&<p>Исходник · {source.reference}</p>}
     {source.versions?.map(v=><a key={v.id} className="table-link block"
       href={'/api.php?action=cad-download&id='+v.id}>{v.title}.{v.format} · версия {v.version}</a>)}
@@ -53,23 +109,24 @@ function ReviewSources({source}) {
 function InspectItem({item,order,csrf,refresh}) {
   const [open,setOpen]=useState(false)
   const [checked,confirm]=useState(false)
+  const [answers,setAnswers]=useState({})
+  const ready=completeReview([item],answers)
   const form=useMutation(csrf)
-  return <Dialog open={open} onOpenChange={v=>{if(!form.pending){setOpen(v);confirm(false);form.setError('')}}}>
+  return <Dialog open={open} onOpenChange={v=>{if(!form.pending){setOpen(v);confirm(false);setAnswers({});form.setError('')}}}>
     <DialogTrigger asChild><Button type="button" size="sm" aria-label={'Контроль · '+name(item)}>
       {item.review_repeat?'Повторный контроль':'Проверить изделие'}</Button></DialogTrigger>
-    <DialogContent>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>Контроль качества</DialogTitle>
         <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription>
       </DialogHeader>
       {item.quality_history[0]?.repeat_task&&<p>Доработка · {item.quality_history[0].reason}</p>}
-      <ReviewSources source={item.review_source} />
-      {item.technical_note&&<p className="break-words text-sm">{item.technical_note}</p>}
-      <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={checked} onCheckedChange={v=>confirm(v===true)} />
+      <ReviewFields items={[item]} answers={answers} onChange={values=>{setAnswers(values);confirm(false)}}/>
+      <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked} onCheckedChange={v=>confirm(v===true)} />
         Сверил изделие с нарядом и исходниками. Качество подтверждаю.</Label>
       <Problem>{form.error}</Problem>
       <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={()=>setOpen(false)}>Отмена</Button>
-        <Button type="button" disabled={form.pending||!checked} onClick={()=>form.send('production-quality',
-          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item])},()=>{setOpen(false);refresh()})}>
+        <Button type="button" disabled={form.pending||!checked||!ready} onClick={()=>form.send('production-quality',
+          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers)},()=>{setOpen(false);refresh()})}>
           Подтвердить качество</Button></DialogFooter>
     </DialogContent>
   </Dialog>

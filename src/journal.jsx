@@ -24,7 +24,7 @@ import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
-import { ReviewDetails, reviewProof } from './quality-review'
+import { ReviewDetails, ReviewFields, completeReview, reviewProof } from './quality-review'
 import { ReceiptForm } from './receipt-allocation'
 import { IntakeQuestion, LatestAnswer, elapsed } from './clarifications'
 
@@ -483,6 +483,10 @@ function NextAction({row,csrf,refresh}) {
   const [verified,verify]=useState([])
   const places=selected.filter(i=>i.pickup_place)
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
+  const [answers,setAnswers]=useState({})
+  const inspection=row.command==='quality'||row.command==='check-item'
+  const inspecting=inspection?row.items.filter(i=>i.needs_check&&(row.command==='quality'||i.id===checkId)):[]
+  const ready=!inspection||completeReview(inspecting,answers)
   const id=row.id
   if (['clarify','await-answer'].includes(row.command)) return null
   if (row.command==='accept') return <div className="space-y-3">
@@ -521,12 +525,12 @@ function NextAction({row,csrf,refresh}) {
     const input=fields(event.currentTarget)
     const [name,body]={
       source:['production-source',{order_id:id,reference:input.reference}],
-      quality:['production-quality',{order_id:id,checked,...reviewProof(row.items)}],
-      'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(row.items)}],
+      quality:['production-quality',{order_id:id,checked,...reviewProof(inspecting,answers)}],
+      'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(inspecting,answers)}],
       handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on,
         place_ids:places.map(i=>i.pickup_place.id).filter(place=>verified.includes(place))}],
     }[row.command]
-    action.send(name,body,refresh)
+    if (ready&&checked) action.send(name,body,refresh)
   }
   const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю',
     source:'Исходник проверен и подходит для работы'}[row.command]
@@ -537,6 +541,7 @@ function NextAction({row,csrf,refresh}) {
     {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
     {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
       [i.id,[i.name,i.teeth].filter(Boolean).join(' · ')])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
+    {inspection&&<ReviewFields items={inspecting} answers={answers} onChange={values=>{setAnswers(values);setChecked(false)}}/>}
     {row.command==='handoff'&&<>
       <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
       {available.map(i=><Label key={i.id} className="leading-normal">
@@ -550,9 +555,9 @@ function NextAction({row,csrf,refresh}) {
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}
-    <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={checked} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
+    <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked&&ready} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
     <Problem>{action.error}</Problem>
-    <Button type="submit" disabled={action.pending||!checked||(row.command==='handoff'&&(!selected.length||places.some(i=>!verified.includes(i.pickup_place.id))))}>{row.next_action}</Button>
+    <Button type="submit" disabled={action.pending||!checked||!ready||(row.command==='handoff'&&(!selected.length||places.some(i=>!verified.includes(i.pickup_place.id))))}>{row.next_action}</Button>
   </form>
 }
 

@@ -6,7 +6,7 @@ import { ShiftControl, ShiftInbox } from './shift-handover'
 import { StationControl } from './equipment'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
-import { ReviewDetails, reviewProof } from './quality-review'
+import { CheckEditor, ReviewDetails } from './quality-review'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -84,6 +84,8 @@ function ExtraSupplies({step,materials,order,update}) {
 }
 
 export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
+  const [revision,setRevision]=useState(item.production_revision)
+  const [checks,setChecks]=useState(()=>(item.quality_checks??[]).map(label=>({key:crypto.randomUUID(),label})))
   const stock=useQuery('stock',{options:'1'})
   const staff=useQuery('technicians')
   const pay=useQuery('piecework-settings')
@@ -106,8 +108,12 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
     <p className="text-sm text-muted-foreground">Операции выполняются по порядку. Время и расход задаются на одну конструкцию.</p>
     <Result state={stock}>{materials=><form className="space-y-4" onSubmit={event=>{
       event.preventDefault()
-      if (orderId) mutation.send('production-plan-position',{order_id:orderId,item_id:String(item.id),steps},onSaved)
-      else mutation.send('production-template',{id:item.id,steps},()=>setSaved(true))
+      const quality_checks=checks.map(row=>row.label.trim())
+      if (orderId) mutation.send('production-plan-position',{order_id:orderId,item_id:String(item.id),steps,quality_checks},onSaved)
+      else mutation.send('production-template',{id:item.id,steps,quality_checks,production_revision:revision},saved=>{
+        setRevision(saved.production_revision)
+        setSaved(true)
+      })
     }}>
       {steps.map((step,index)=><fieldset key={step.key} className="space-y-3 rounded-lg border p-4">
         <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Операция {index+1}</legend>
@@ -156,6 +162,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
             onChange={event=>change(index,{billing_rate:event.target.value})} />
         </div>}
       </fieldset>)}
+      <CheckEditor rows={checks} manual={Boolean(orderId)} onChange={values=>{setChecks(values);setSaved(false)}} />
       <Problem>{mutation.error}</Problem>
       {pay.data?.enabled&&<a className="table-link block text-sm" href="#/piecework/settings">Операции, допуски и ставки техников</a>}
       <div className="flex flex-wrap items-center gap-2">
@@ -586,11 +593,10 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
       <h2 className="mb-2 font-semibold">Контроль качества</h2>
       <ul className="divide-y">
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
-          <div>Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
+          <div className="min-w-0 max-w-full break-words">Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
             <ReviewDetails item={item} order={order} csrf={csrf} refresh={refresh} /></div>
           {item.fitting_id?<span className="text-sm text-muted-foreground">Ожидает завершения примерки</span>:
-            item.production_state==='finished'?<Button size="sm" variant="outline" disabled={mutation.pending||Boolean(order.production_paused_at)}
-            onClick={()=>send('production-quality',{checked:true,item_id:String(item.id),...reviewProof([item])})}>Подтвердить качество</Button>:
+            item.production_state==='finished'?<span className="text-sm text-muted-foreground">Ожидает контроля</span>:
             <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':item.production_state==='unplanned'?'Нужен план':'Операции не завершены'}</span>}
         </li>)}
       </ul>

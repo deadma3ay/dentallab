@@ -51,6 +51,7 @@ CASES = {
     "shift_dispatch.py": "LG02",
     "partial_delivery.py": "LG03",
     "quality_rework.py": "PR02",
+    "quality_checks.py": "06 (item quality checks and revision)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "journal_warranty.py": "PR19",

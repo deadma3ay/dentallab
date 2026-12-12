@@ -42,15 +42,23 @@ function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
 function saveProductionTemplate(PDO $db,array $user,array $data): array {
     owner($user);
     $template=normalizeProductionSteps($db,$user,$data['steps']??null);
-    $item=query($db,'UPDATE catalog_items SET production_template=? WHERE lab_id=? AND id=? RETURNING id',
-        [json_encode($template,JSON_THROW_ON_ERROR),$user['lab_id'],id($data['id']??null)])->fetchColumn();
-    requireValue(is_string($item),'Позиция каталога не найдена.',404);
-    return ['id'=>$item];
+    $scope=[$user['lab_id'],id($data['id']??null)];
+    $row=query($db,'SELECT production_revision,quality_checks FROM catalog_items WHERE lab_id=? AND id=? FOR UPDATE',$scope)->fetch();
+    requireValue((bool)$row,'Позиция каталога не найдена.',404);
+    $checks=$row['quality_checks'];
+    if (array_key_exists('quality_checks',$data)||isset($data['production_revision'])) {
+        requireValue(($data['production_revision']??null)===$row['production_revision'],
+            'Шаблон уже изменён. Обновите страницу и сверьте операции и контроль.',409);
+        if (array_key_exists('quality_checks',$data))
+            $checks=json_encode(normalizeQualityChecks($data['quality_checks']),JSON_THROW_ON_ERROR);
+    }
+    return query($db,'UPDATE catalog_items SET production_template=?,quality_checks=?,production_revision=production_revision+1
+        WHERE lab_id=? AND id=? RETURNING id,production_revision',[json_encode($template,JSON_THROW_ON_ERROR),$checks,...$scope])->fetch();
 }
 
-function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[]): void {
+function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[],array $extraChecks=[]): void {
     $scope=[$user['lab_id'],$order['id']];
-    $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template FROM order_items i
+    $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template,c.quality_checks FROM order_items i
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=?
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
@@ -78,6 +86,12 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $created=[];
     foreach($lines as $line) {
         $batch=null;
+        if (!empty($stepsByLine[$line['id']])) {
+            $checks=json_decode($line['quality_checks']??'[]',true,4,JSON_THROW_ON_ERROR);
+            if ($extraChecks) $checks=normalizeQualityChecks([...$checks,...$extraChecks],48);
+            if ($checks) query($db,'UPDATE order_items SET quality_checks=? WHERE lab_id=? AND order_id=? AND id=?',
+                [json_encode($checks,JSON_THROW_ON_ERROR),...$scope,$line['id']]);
+        }
         foreach($stepsByLine[$line['id']]??[] as $position=>$step) {
             if (!empty($order['handover_mode'])&&!$order['warranty'])
                 requireValue($step['billing_included']??true,'В наряде журнала стоимость операций уже включена в цену изделия.',409);
@@ -414,15 +428,17 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
     requireValue(!query($db,"SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=? $itemFilter
         AND i.input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) LIMIT 1",
         [...$scope,...$itemScope])->fetchColumn(),'Примите и проверьте все требуемые образцы.',409);
-    $checked=query($db,"UPDATE order_items i SET quality_checked_at=now(),quality_checked_by=?
+    $checked=query($db,"SELECT i.id FROM order_items i
         WHERE i.lab_id=? AND i.order_id=? $itemFilter AND i.quality_checked_at IS NULL
         AND i.canceled_at IS NULL
         AND EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
-            AND t.item_id=i.id AND t.finished_at IS NULL) RETURNING i.id",[$user['id'],...$scope,...$itemScope])->fetchAll(PDO::FETCH_COLUMN);
+            AND t.item_id=i.id AND t.finished_at IS NULL) ORDER BY i.id FOR UPDATE", [...$scope,...$itemScope])->fetchAll(PDO::FETCH_COLUMN);
     requireValue($checked!==[],'Позиция уже проверена или её операции ещё не завершены.',409);
     recordQualityChecks($db,$user,$order,$data,$checked);
-    $remaining=query($db,'SELECT 1 FROM order_items WHERE lab_id=? AND order_id=? AND quality_checked_at IS NULL LIMIT 1',
+    query($db,'UPDATE order_items SET quality_checked_at=now(),quality_checked_by=?
+        WHERE lab_id=? AND order_id=? AND id=ANY(?::bigint[])',[$user['id'],...$scope,'{'.implode(',',$checked).'}']);
+    $remaining=query($db,'SELECT 1 FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL AND quality_checked_at IS NULL LIMIT 1',
         $scope)->fetchColumn();
     if (!$remaining) {
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
@@ -452,7 +468,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
             requireValue(is_string($itemId)&&preg_match('/^[1-9][0-9]{0,18}$/D',$itemId)===1,'Выберите позицию заказа.');
             $steps=normalizeProductionSteps($db,$user,$data['steps']??null);
             requireValue($steps!==[],'Добавьте хотя бы одну операцию.');
-            buildProductionPlan($db,$user,$order,true,$itemId,$steps);
+            buildProductionPlan($db,$user,$order,true,$itemId,$steps,normalizeQualityChecks($data['quality_checks']??[]));
         } else buildProductionPlan($db,$user,$order,true);
         return ['id'=>$id];
     }
@@ -461,8 +477,13 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
             'Подтверждение доступно для принятого заказа до готовности.',409);
         requireValue($order['source']==='digital','Физический заказ открывается после передачи слепка в лабораторию.',409);
         requireValue(!hasCadFiles($db,$order),'Согласуйте текущие версии на вкладке «Файлы».',409);
-        query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',
-            [text($data,'reference','Ссылка или номер проверенного исходного файла',240,true),...$scope]);
+        $reference=text($data,'reference','Ссылка или номер проверенного исходного файла',240,true);
+        if ($order['digital_source_ref']!==$reference) {
+            requireValue(!query($db,"SELECT 1 FROM order_items WHERE lab_id=? AND order_id=?
+                AND input_kind IS DISTINCT FROM 'physical' AND canceled_at IS NULL AND quality_checked_at IS NOT NULL LIMIT 1",
+                $scope)->fetchColumn(),'Общий исходник уже подтверждён при контроле изделия. Для замены укажите новую версию в разделе «Файлы».',409);
+            query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',[$reference,...$scope]);
+        }
         return ['id'=>$id];
     }
     requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),

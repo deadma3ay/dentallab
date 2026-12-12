@@ -34,9 +34,9 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     $scope=[$user['lab_id'],$order['id']];
     $items=$order['items']??query($db,'SELECT id,quantity,unit_price,price_adjustment,no_charge FROM order_items
         WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
-    $routes=query($db,"SELECT i.id,c.production_template FROM order_items i LEFT JOIN catalog_items c
+    $routes=query($db,"SELECT i.id,c.production_template,c.production_revision FROM order_items i LEFT JOIN catalog_items c
         ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
-        ->fetchAll(PDO::FETCH_KEY_PAIR);
+        ->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     $revision=query($db,'SELECT max(id) FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
     $rule=clinicAccrualRule($db,$scope[0],$order['clinic_id']);
     $lines=[];
@@ -44,11 +44,12 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     $missing=0;
     $priced=$items!==[];
     foreach ($items as $item) {
-        $template=$routes[$item['id']]??'[]';
+        $template=$routes[$item['id']]['production_template']??'[]';
         if (in_array(false,array_column(json_decode($template,true,16,JSON_THROW_ON_ERROR),'billing_included'),true)) $extra=true;
         if ($template==='[]') $missing++;
         if ((int)$item['unit_price']<=0&&!$item['no_charge']) $priced=false;
-        $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],(int)$item['price_adjustment'],$item['no_charge'],$template];
+        $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],(int)$item['price_adjustment'],$item['no_charge'],$template,
+            $routes[$item['id']]['production_revision']??null];
     }
     $check=intakeCheck($db,$order,$scope);
     return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check],JSON_THROW_ON_ERROR)),
@@ -177,7 +178,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $rate=query($db,'SELECT price,valid_from,valid_to,revision FROM doctor_rates
         WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=?',$scope)->fetch();
     $active=$rate && $rate['valid_from']<=$today && (!$rate['valid_to']||$rate['valid_to']>=$today);
-    $definition=query($db,'SELECT production_template,price,tariff_revision,
+    $definition=query($db,'SELECT production_template,production_revision,price,tariff_revision,
         COALESCE((SELECT max(revision) FROM clinic_price_history v WHERE v.lab_id=c.lab_id
             AND v.clinic_id=? AND v.catalog_item_id=c.id),0) AS contract_revision
         FROM catalog_items c WHERE lab_id=? AND id=?',[$scope[1],$scope[0],$scope[3]])->fetch();
@@ -201,7 +202,7 @@ function journalRate(PDO $db,array $user,array $data): array {
         in_array(false,array_column($template,'billing_included'),true)=>'Для наряда выберите работу с включёнными операциями.',
         default=>null,
     };
-    $quote['version']=hash('sha256',json_encode([$quote,$item,$template],JSON_THROW_ON_ERROR));
+    $quote['version']=hash('sha256',json_encode([$quote,$item,$template,$definition['production_revision']],JSON_THROW_ON_ERROR));
     return $quote+$policy+['can_waive'=>$user['role']==='owner'&&!$reason,
         'reason'=>$reason??($quote['base_price']<=0?'Нужна оценка. Владелец указывает цену или согласует бесплатную работу.':null),
         'rate'=>$user['role']==='owner'&&$rate?$rate:null];
@@ -605,7 +606,7 @@ function journalRows(PDO $db,array $user,array $params): array {
                 WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,
             COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at,c.handoff_id,i.canceled_at,i.cancel_reason,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id) AS fitting_id,
-            quality_checked_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id)
+            quality_checked_at IS NULL AND i.canceled_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id)
             AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
@@ -616,7 +617,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['lead_history']=orderLeadHistory($db,$scope);
         if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;
         $spent=productionLotHistory($db,$scope,$owner,'item_id');
-        if ($owner&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
+        if ($owner&&$rows[0]['planned_production']) attachQualityReviews($db,$scope,$rows[0]['items']);
         $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['first_charged_on']&&!$rows[0]['warranty'];
         $due=$showDebt?array_column(unpaidReceiptItems($db,[$lab,$rows[0]['clinic_id']],$scope[1]),'outstanding','item_id'):[];
         foreach ($rows[0]['items'] as &$item) {

@@ -1,9 +1,25 @@
 <?php
 declare(strict_types=1);
 
+function normalizeQualityChecks(mixed $values,int $limit=24): array {
+    requireValue(is_array($values)&&array_is_list($values)&&count($values)<=$limit,
+        "Укажите до $limit пунктов контроля.");
+    $checks=[];
+    foreach ($values as $value) {
+        $label=text(['label'=>$value],'label','Пункт контроля',180,true);
+        $label=trim((string)preg_replace('/\s+/u',' ',$label));
+        $key=mb_strtolower($label);
+        requireValue($label!==''&&!preg_match('/[\x00-\x1f\x7f]/u',$label),'Проверьте текст пункта контроля.');
+        requireValue(!isset($checks[$key]),'Удалите повторяющийся пункт контроля.');
+        $checks[$key]=$label;
+    }
+    return array_values($checks);
+}
+
 function qualitySources(PDO $db,array $scope): array {
     $sources=[];
-    $rows=query($db,"SELECT i.id,i.input_kind,o.digital_source_ref,
+    $rows=query($db,"SELECT i.id,i.input_kind,o.digital_source_ref,i.quality_checks,
+        i.name,i.teeth,i.material,i.shade,i.implant_system,i.technical_note,i.quantity,i.unit,
         CASE WHEN i.input_kind<>'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
             FROM dental_item_cad_versions(i.lab_id,i.order_id,i.id) v) END AS versions,
         CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
@@ -13,6 +29,8 @@ function qualitySources(PDO $db,array $scope): array {
     foreach ($rows as $row) {
         $versions=json_decode($row['versions']??'[]',true,8,JSON_THROW_ON_ERROR);
         $sources[$row['id']]=['versions'=>$versions,'reference'=>!$versions&&$row['input_kind']!=='physical'?$row['digital_source_ref']:null,
+            'product'=>array_intersect_key($row,array_flip(['name','teeth','material','shade','implant_system','technical_note','quantity','unit'])),
+            'checks'=>json_decode($row['quality_checks'],true,4,JSON_THROW_ON_ERROR),
             'samples'=>json_decode($row['samples']??'[]',true,8,JSON_THROW_ON_ERROR)];
     }
     return $sources;
@@ -76,19 +94,31 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
 }
 
 function recordQualityChecks(PDO $db,array $user,array $order,array $data,array $checked): void {
-    if (!$order['handover_mode']) return;
     $scope=[$user['lab_id'],$order['id']];
     $tasks=query($db,'SELECT DISTINCT ON(item_id) item_id,id,rework_of FROM production_tasks
         WHERE lab_id=? AND order_id=? AND item_id=ANY(?::bigint[]) ORDER BY item_id,position DESC',
         [...$scope,'{'.implode(',',$checked).'}'])->fetchAll();
     $sources=qualitySources($db,$scope);
+    $answers=$data['quality_checks']??[];
+    requireValue(is_array($answers),'Проверьте ответы по изделиям.');
+    $required=[];
     foreach ($tasks as $task) {
         $expected=$data['review_tasks'][$task['item_id']]??null;
         if ($task['rework_of']!==null||$expected!==null) requireValue($expected===$task['id'],
             'Изделие вернулось с доработки. Обновите наряд и проверьте его повторно.',409);
         $source=$sources[$task['item_id']];
-        if (isset($data['review_versions'])) requireValue(($data['review_versions'][$task['item_id']]??null)===qualityVersion($task['id'],$source),
-            'Исходники для контроля изменились. Обновите наряд и проверьте актуальные версии.',409);
+        if ($source['checks']||isset($data['review_versions']))
+            requireValue(($data['review_versions'][$task['item_id']]??null)===qualityVersion($task['id'],$source),
+                'Изделие или исходники для контроля изменились. Обновите наряд и повторите проверку.',409);
+        if ($source['checks']) {
+            $required[]=$task['item_id'];
+            requireValue(($answers[$task['item_id']]??null)===$source['checks'],
+                'Выполните каждый пункт контроля для каждого выбранного изделия.',422);
+        }
+    }
+    requireValue(!array_diff(array_keys($answers),$required),'Состав изделий изменился. Обновите наряд.',409);
+    foreach ($tasks as $task) {
+        $source=$sources[$task['item_id']];
         query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,author_id,source_snapshot)
             VALUES (?,?,?,?,?,?)',[...$scope,$task['item_id'],$task['id'],$user['id'],json_encode($source,JSON_THROW_ON_ERROR)]);
     }
@@ -120,7 +150,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     requireValue(($data['review_task']??null)===$step['latest']&&($data['checked_at']??null)===$step['quality_checked_at'],
         'Состояние контроля изменилось. Обновите наряд.',409);
     $source=qualitySources($db,$scope)[$item];
-    if (isset($data['review_version'])) requireValue($data['review_version']===qualityVersion($step['latest'],$source),
+    if ($source['checks']||isset($data['review_version'])) requireValue(($data['review_version']??null)===qualityVersion($step['latest'],$source),
         'Исходники для контроля изменились. Обновите наряд.',409);
     $material=$step['material_id'];
     $required=$material?milliQuantity($data['quantity']??null,true):0;

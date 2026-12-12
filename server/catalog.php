@@ -29,10 +29,11 @@ function catalogRead(PDO $db, array $user, array $params): array {
     $priced=catalogPriceQuery($user['role']==='owner');
     if (isset($params['id'])) {
         owner($user);
-        $row = query($db,'SELECT id,production_template FROM catalog_items WHERE lab_id=? AND id=?',
+        $row = query($db,'SELECT id,production_template,production_revision,quality_checks FROM catalog_items WHERE lab_id=? AND id=?',
             [$user['lab_id'],id($params['id'])])->fetch();
         requireValue((bool)$row,'Позиция каталога не найдена.',404);
         $row['production_template']=json_decode($row['production_template'],true,8,JSON_THROW_ON_ERROR);
+        $row['quality_checks']=json_decode($row['quality_checks'],true,8,JSON_THROW_ON_ERROR);
         return $row+query($db,"$priced WHERE i.lab_id=? AND i.id=?",[$clinic['id']??null,$user['lab_id'],$row['id']])->fetch();
     }
     $args = [$user['lab_id']];

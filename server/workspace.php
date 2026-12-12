@@ -203,7 +203,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
-            if ($user['role']==='owner'&&$order['handover_mode']) attachQualityReviews($db,$scope,$order['items']);
+            if ($user['role']==='owner') attachQualityReviews($db,$scope,$order['items']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
             if (!$clinic) $order['delivery_positions']=in_array($order['status'],['delivered','closed','canceled'],true)

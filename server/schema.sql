@@ -796,6 +796,9 @@ ALTER TABLE invitations ADD CONSTRAINT invitations_scope_check CHECK (
     )
 );
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_template jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS production_revision integer NOT NULL DEFAULT 0;
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS quality_checks jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(quality_checks)='array');
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS quality_checks jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(quality_checks)='array');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS planned_production boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS production_paused_at timestamptz;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS production_pause_total interval NOT NULL DEFAULT interval '0 seconds';
