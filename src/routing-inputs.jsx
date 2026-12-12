@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { Field, Problem, Result, fields } from './ui'
 
@@ -50,6 +51,49 @@ export function routeEta(seconds) {
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60].map(value=>String(value).padStart(2,'0')).join(':')
 }
 
+function travelTime(seconds) {
+  if (seconds==null) return '—'
+  const minutes=Math.round(seconds/60)
+  const hours=Math.floor(minutes/60)
+  return hours?hours+' ч '+minutes%60+' мин':minutes+' мин'
+}
+
+function windowCount(plan) {
+  if (plan.stops===0) return '0'
+  if (plan.covered_windows===0) return '—'
+  if (plan.covered_windows===plan.stops) return String(plan.window_violations)
+  return plan.window_violations+' · проверено '+plan.covered_windows+' из '+plan.stops
+}
+
+function RouteComparison({ rows }) {
+  if (!rows.length) return null
+  return <section className="space-y-2" aria-label="Сравнение маршрутов">
+    <h4 className="text-sm font-medium">Сравнение маршрутов</h4>
+    <Table>
+      <TableHeader><TableRow>
+        <TableHead>Курьер</TableHead>
+        <TableHead>План</TableHead>
+        <TableHead className="text-right">Остановки</TableHead>
+        <TableHead className="text-right">Время в пути</TableHead>
+        <TableHead className="text-right">Нарушения окон</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{rows.flatMap(row=>[
+        ['published',row.published?'Опубликован · версия '+row.published.revision:'Без опубликованного маршрута'],
+        ['proposed','Предложен'],
+      ].map(([kind,label])=>{
+        const plan=row[kind]
+        return <TableRow key={row.courier_id+kind}>
+          <TableCell>{row.courier}</TableCell><TableCell>{label}</TableCell>
+          <TableCell className="text-right tabular-nums">{plan?.stops??'—'}</TableCell>
+          <TableCell className="text-right tabular-nums">{travelTime(plan?.travel_seconds)}</TableCell>
+          <TableCell className="text-right tabular-nums">{plan?windowCount(plan):'—'}</TableCell>
+        </TableRow>
+      }))}</TableBody>
+    </Table>
+    <p className="text-xs text-muted-foreground">Оставшиеся остановки. Для опубликованной версии показан сохранённый прогноз, если он доступен.</p>
+  </section>
+}
+
 function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
   const params={date:day,...(courier&&{courier})}
   const state=useQuery('routing-calculation',params,15000)
@@ -69,6 +113,7 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
       </p>}
       {calculation?.result&&<>
         <p className="text-sm text-muted-foreground">Время местное. Курьер увидит только опубликованный маршрут.</p>
+        <RouteComparison rows={calculation.result.comparison??[]} />
         {calculation.result.routes.map(route=><div key={route.courier_id}>
           <h4 className="text-sm font-medium">{route.courier}</h4>
           <ol className="list-decimal space-y-1 pl-6 text-sm">

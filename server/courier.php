@@ -89,7 +89,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
         array_combine($order,range(1,count($order))),$stops,[])];
 }
 
-function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,array $positions,array $stops,array $etas): int {
+function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,array $positions,array $stops,array $etas,?array $forecast=null): int {
     $lab=$user['lab_id'];
     $courier=$plan['courier']['id'];
     $date=$plan['date'];
@@ -105,8 +105,9 @@ function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,a
         $snapshot[]=$row;
     }
     $revision=($plan['published']['revision']??0)+1;
-    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name)
-        VALUES (?,?,?,?,?,?,?)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],$plan['courier']['name']]);
+    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name,forecast)
+        VALUES (?,?,?,?,?,?,?,?::jsonb)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],
+            $plan['courier']['name'],$forecast===null?null:json_encode($forecast,JSON_THROW_ON_ERROR)]);
     notify($db,$lab,'route','route:'.$date.':'.$revision,'route',$courier,'account',$courier,null,$date);
     return $revision;
 }

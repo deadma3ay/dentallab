@@ -82,13 +82,20 @@ function yandexRoutingSolution(array $body,array $plan): array {
         $courier=$route['vehicle_id']??null;
         requireValue(is_string($courier)&&isset($plan['couriers'][$courier])&&is_array($route['route']??null),'Неизвестный курьер в ответе.');
         $stops=[];
-        foreach($route['route'] as $point) {
+        $leg=0;
+        foreach($route['route'] as $index=>$point) {
             $id=$point['node']['value']['id']??null;
-            if ($id==='lab'||(is_string($id)&&isset($plan['garages'][$id]))) continue;
+            $utility=$id==='lab'||(is_string($id)&&isset($plan['garages'][$id]));
+            $segment=routingSecondsOrNull($point['transit_duration_s']??null);
+            if ($index===0&&$utility) $segment??=0;
+            $leg=$leg!==null&&$segment!==null?$leg+$segment:null;
+            if ($utility) continue;
             requireValue(is_string($id)&&isset($plan['stops'][$id]),'Неизвестная точка в ответе.');
-            $stops[]=['stop'=>$plan['stops'][$id],'arrival_seconds'=>$point['arrival_time_s']??null];
+            $stops[]=['stop'=>$plan['stops'][$id],'arrival_seconds'=>$point['arrival_time_s']??null,
+                'waiting_seconds'=>routingSecondsOrNull($point['waiting_duration_s']??null),'travel_seconds'=>$leg];
+            $leg=0;
         }
-        $routes[]=['courier_id'=>$plan['couriers'][$courier],'stops'=>$stops];
+        $routes[]=['courier_id'=>$plan['couriers'][$courier],'stops'=>$stops,'tail_travel_seconds'=>$leg];
     }
     $excluded=[];
     foreach($solution['dropped_locations']??[] as $item) {

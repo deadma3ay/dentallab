@@ -60,6 +60,91 @@ function describeRoutingStop(array $stop,array $visits): array {
     return $stop+['address'=>$visits[$stop['visit_ids'][0]]['address'],'visits'=>$members];
 }
 
+function routingSecondsOrNull(mixed $seconds): ?int {
+    return (is_int($seconds)||is_float($seconds))&&is_finite((float)$seconds)&&$seconds>=0&&$seconds<=172800
+        ?(int)round($seconds):null;
+}
+
+function measureRoutingWindows(array $groups,array $visits,array $starts): array {
+    $known=0;
+    $violations=0;
+    foreach($groups as $ids) {
+        $times=array_values(array_unique(array_filter(array_map(static fn(string $id): ?int=>$starts[$id]??null,$ids),
+            static fn(?int $time): bool=>$time!==null)));
+        if (count($times)!==1||array_diff($ids,array_keys($starts))) continue;
+        $members=array_map(static fn(string $id): array=>$visits[$id],$ids);
+        $opening=max(array_map(static fn(array $visit): int=>routeSeconds($visit['window'][0]),$members));
+        $closing=min(array_map(static fn(array $visit): int=>routeSeconds($visit['window'][1]),$members));
+        $work=60*array_sum(array_column($members,'service_minutes'));
+        $known++;
+        if ($times[0]<$opening||$times[0]+$work>$closing) $violations++;
+    }
+    return ['stops'=>count($groups),'covered_windows'=>$known,'window_violations'=>$violations];
+}
+
+function routeForecastStarts(?array $forecast): array {
+    $starts=[];
+    foreach($forecast['stops']??[] as $stop) {
+        $start=$stop['service_start_seconds']??null;
+        if ($start===null) continue;
+        foreach($stop['visit_ids'] as $id) $starts[$id]=$start;
+    }
+    return $starts;
+}
+
+function routeForecastTravel(?array $forecast,array $remaining,?string $actualAnchor): ?int {
+    $tail=$forecast['tail_travel_seconds']??null;
+    if ($tail===null||$remaining===[]) return null;
+    $lastIds=[$forecast['anchor_id']??null];
+    $included=false;
+    foreach($forecast['stops'] as $stop) {
+        $ids=array_intersect($stop['visit_ids'],$remaining);
+        if ($ids===[]) {
+            if ($included) return null;
+            $lastIds=$stop['visit_ids'];
+            continue;
+        }
+        if (!$included&&!in_array($actualAnchor,$lastIds,true)) return null;
+        if (($stop['travel_seconds']??null)===null) return null;
+        $included=true;
+        $tail+=$stop['travel_seconds'];
+        $remaining=array_diff($remaining,$ids);
+    }
+    return $included&&$remaining===[]?$tail:null;
+}
+
+function compareCourierForecasts(PDO $db,string $lab,array $snapshot,array $routes): array {
+    $versions=query($db,'SELECT v.courier_id,v.revision,v.forecast FROM courier_route_versions v
+        JOIN jsonb_to_recordset(?::jsonb) AS current_version(courier_id uuid,revision integer)
+        ON current_version.courier_id=v.courier_id AND current_version.revision=v.revision
+        WHERE v.lab_id=? AND v.visit_date=?',
+        [json_encode($snapshot['revisions'],JSON_THROW_ON_ERROR),$lab,$snapshot['date']])->fetchAll();
+    $versions=array_column($versions,null,'courier_id');
+    $visits=array_column($snapshot['pending'],null,'id');
+    $baseline=[];
+    foreach($visits as $visit) if ($visit['position']!==null&&$visit['courier_id'])
+        $baseline[$visit['courier_id']][$visit['stop_id']??$visit['id']][]=$visit['id'];
+    $routes=array_column($routes,null,'courier_id');
+    $comparison=[];
+    foreach($snapshot['vehicles'] as $vehicle) {
+        $courier=$vehicle['id'];
+        $existing=$baseline[$courier]??[];
+        $route=$routes[$courier]??null;
+        $proposed=array_column($route['stops']??[],'visit_ids');
+        if ($existing===[]&&$proposed===[]) continue;
+        $revision=$versions[$courier]??null;
+        $before=$revision&&$revision['forecast']?json_decode($revision['forecast'],true,16,JSON_THROW_ON_ERROR):null;
+        $anchor=$vehicle['last_confirmed']['visit_id']??null;
+        $beforeStats=$revision?measureRoutingWindows($existing,$visits,routeForecastStarts($before))+
+            ['revision'=>(int)$revision['revision'],'travel_seconds'=>routeForecastTravel($before,array_merge(...array_values($existing)),$anchor)]
+            :null;
+        $afterStats=measureRoutingWindows($proposed,$visits,routeForecastStarts($route))+
+            ['travel_seconds'=>routeForecastTravel($route,array_merge(...$proposed),$anchor)];
+        $comparison[]=['courier'=>$vehicle['name'],'courier_id'=>$courier,'published'=>$beforeStats,'proposed'=>$afterStats];
+    }
+    return $comparison;
+}
+
 function readRouteCalculation(PDO $db,array $user,array $params): array {
     $snapshot=routingInputSnapshot($db,$user,$params);
     [$day,$courier]=routeCalculationScope($snapshot,$params);
@@ -74,6 +159,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
+        $result['comparison']=compareCourierForecasts($db,$lab,$snapshot,$result['routes']);
         $visits=array_column($snapshot['pending'],null,'id');
         $positions=array_column($snapshot['pending'],'position','id');
         $couriers=array_column($snapshot['vehicles'],'name','id');
@@ -168,7 +254,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
         }
         $stops=assignCourierStops($db,$points,array_column($points,'id'),$groups);
         foreach($keep as $point) if ($point['eta_seconds']!==null) $etas[$point['id']]=$point['eta_seconds'];
-        $version=saveCourierRouteVersion($db,$user,$plan,$points,$slots,$stops,$etas);
+        $version=saveCourierRouteVersion($db,$user,$plan,$points,$slots,$stops,$etas,$route);
         $revisions[]=['courier_id'=>$courier,'revision'=>$version];
     }
     requireValue($revisions!==[],'В предложении нет точек для публикации.',409);
@@ -232,16 +318,21 @@ function normalizeRouteCalculation(array $snapshot,array $solution): array {
         $last=-1;
         foreach($route['stops'] as $point) {
             $key=$point['stop']??null;
-            $eta=$point['arrival_seconds']??null;
-            requireValue(is_string($key)&&isset($stops[$key])&&is_int($eta)&&$eta>=$last&&$eta>=0&&$eta<86400,
+            $eta=routingSecondsOrNull($point['arrival_seconds']??null);
+            requireValue(is_string($key)&&isset($stops[$key])&&$eta!==null&&$eta>=$last&&$eta<86400,
                 'Повторная точка, неизвестная точка или неверное время прибытия.');
             foreach($stops[$key] as $visit)
                 requireValue(!$visit['courier_id']||$driver===$visit['courier_id'],'Расчёт сменил назначенного курьера.');
-            $rows[]=['visit_ids'=>array_column($stops[$key],'id'),'arrival_seconds'=>$eta];
+            $window=$stops[$key][0]['stop_window'];
+            $service=max($eta+(routingSecondsOrNull($point['waiting_seconds']??null)??0),routeSeconds($window[0]));
+            $rows[]=['visit_ids'=>array_column($stops[$key],'id'),'arrival_seconds'=>$eta,
+                'service_start_seconds'=>$service,'travel_seconds'=>routingSecondsOrNull($point['travel_seconds']??null)];
             $last=$eta;
             unset($stops[$key]);
         }
-        $routes[$driver]=['courier_id'=>$driver,'stops'=>$rows];
+        $routes[$driver]=['courier_id'=>$driver,'stops'=>$rows,
+            'anchor_id'=>$vehicles[$driver]['last_confirmed']['visit_id']??null,
+            'tail_travel_seconds'=>routingSecondsOrNull($route['tail_travel_seconds']??null)];
     }
     foreach($solution['excluded'] as $point) {
         $key=$point['stop']??null;

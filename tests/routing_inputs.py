@@ -161,13 +161,21 @@ def main():
     transport_fixture(retry, 1, [], "waiting")
     poll = f"/result/mvrp/{provider_id}"
     transport_fixture(retry, 2, [dict(path=poll, reply=[0, None])], "poll_unavailable")
-    point = dict(node=dict(value={"id": "visit-1"}), arrival_time_s=37800)
+    point = dict(node=dict(value={"id": "visit-1"}), arrival_time_s=37800, waiting_duration_s=300, transit_duration_s=600)
+    origin = dict(node=dict(value={"id": "lab"}))
+    lab_return = dict(node=dict(value={"id": "lab"}), transit_duration_s=400)
+    finish = dict(node=dict(value={"id": "courier-1-finish"}), transit_duration_s=200)
     dropped = dict(id="visit-2", detailed_drop_reason=[dict(reason="hard_time_window")])
-    reply = dict(id=provider_id, result=dict(routes=[dict(vehicle_id="courier-1", route=[point])], dropped_locations=[dropped]))
+    reply = dict(id=provider_id, result=dict(
+        routes=[dict(vehicle_id="courier-1", route=[origin, point, lab_return, finish])], dropped_locations=[dropped]))
     transport_fixture(retry, 4, [dict(path=poll, reply=[202, {}]), dict(path=poll, reply=[200, reply])], "ready")
     proposal = owner.request("routing-calculation", **day_scope)["calculation"]
     assert proposal["state"] == "ready"
     assert proposal["result"]["routes"][0]["stops"][0]["arrival_seconds"] == 37800
+    assert proposal["result"]["routes"][0]["stops"][0]["service_start_seconds"] == 38100
+    comparison = proposal["result"]["comparison"][0]
+    assert comparison["published"] is None
+    assert comparison["proposed"] == dict(stops=1, covered_windows=1, window_violations=0, travel_seconds=1200)
     assert proposal["result"]["excluded"][0]["visit_ids"] == [later]
     assert owner.request("courier-route", **scope)["validator"] == plan["validator"]
     uncertain = owner.request("routing-calculate", scope)["id"]
@@ -220,10 +228,16 @@ def main():
     assert {"new", "urgent", "routing_delay", "shift_changed"} <= set(replanned["replan_reasons"])
     calculation_fixture(next_job, "claim-replan")
     next_answer = dict(routes=[
-        dict(courier_id=driver["id"], stops=[dict(stop=later, arrival_seconds=55800)]),
-        dict(courier_id=second_id, stops=[dict(stop=extra, arrival_seconds=57600)]),
+        dict(courier_id=driver["id"], tail_travel_seconds=300,
+             stops=[dict(stop=later, arrival_seconds=55800, travel_seconds=1800)]),
+        dict(courier_id=second_id, tail_travel_seconds=120,
+             stops=[dict(stop=extra, arrival_seconds=57600, travel_seconds=600)]),
     ], excluded=[dict(stop=excluded, reason="time_window")])
     calculation_fixture(next_job, "finish", next_answer)
+    comparison = owner.request("routing-calculation", **day_scope)["calculation"]["result"]["comparison"]
+    first_comparison = next(row for row in comparison if row["courier_id"] == driver["id"])
+    assert first_comparison["published"]["revision"] == 1 and first_comparison["published"]["travel_seconds"] is None
+    assert first_comparison["proposed"]["travel_seconds"] == 2100
     assert second.request("courier-route", **day_scope)["points"] == []
     assert len(courier.request("courier-route", **day_scope)["points"]) == 1
     version = owner.request("routing-publish", dict(id=next_job))
@@ -241,13 +255,18 @@ def main():
         with owner.http.open(url, timeout=12) as receipt:
             assert receipt.read(5) == b"%PDF-"
 
+    owner.request("routing-visit", dict(id=later, latitude="56.84", longitude="60.63", minutes=35))
     conflicting = owner.request("routing-calculate", day_scope)["id"]
-    calculation_fixture(conflicting, "claim")
+    calculation_fixture(conflicting, "claim-replan")
     calculation_fixture(conflicting, "finish", dict(routes=next_answer["routes"][1:], excluded=[
         *next_answer["excluded"], dict(stop=later, reason="time_window"),
     ]))
-    forbidden = owner.request("routing-calculation", **day_scope)["calculation"]["result"]["published_exclusions"]
+    result = owner.request("routing-calculation", **day_scope)["calculation"]["result"]
+    forbidden = result["published_exclusions"]
     assert [stop["visit_ids"] for stop in forbidden] == [[later]]
+    first_comparison = next(row for row in result["comparison"] if row["courier_id"] == driver["id"])
+    assert first_comparison["published"] == dict(revision=2, stops=1, covered_windows=1, window_violations=1, travel_seconds=2100)
+    assert first_comparison["proposed"]["stops"] == 0 and first_comparison["proposed"]["travel_seconds"] is None
     owner.request("routing-publish", dict(id=conflicting), expect=409)
     assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
     assert second.request("courier-route", **day_scope)["published"]["revision"] == 1
@@ -260,7 +279,7 @@ def main():
     assert latest["state"] == "queued"
     assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
     check_combined_calculation(owner, courier, second_id, clinic)
-    print("OK: routing, automatic replan, combined stop, payload and ETA, independent delivery and pickup rescheduling")
+    print("OK: routing, published versus proposed travel and windows, automatic replan, combined stop and independent handoff")
 
 
 if __name__ == "__main__":
