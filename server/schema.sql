@@ -728,6 +728,8 @@ CREATE TABLE IF NOT EXISTS courier_route_versions (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (lab_id,courier_id,visit_date,revision)
 );
+ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS courier_name text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS logistics_events_request_sequence ON logistics_events(lab_id,request_id,id);
 CREATE TABLE IF NOT EXISTS cad_series (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

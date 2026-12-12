@@ -934,7 +934,7 @@ def main():
 
     driver=Client()
     second_driver=Client()
-    driver.register("Проверочный курьер А",owner.request("invite-courier",{})["token"],password)
+    courier_email=driver.register("Проверочный курьер А",owner.request("invite-courier",{})["token"],password)
     second_driver.register("Проверочный курьер Б",owner.request("invite-courier",{})["token"],password)
     driver_id=driver.session()["id"]
     second_id=second_driver.session()["id"]
@@ -947,13 +947,16 @@ def main():
     clinic_user.request("courier-route",courier=driver_id,expect=403)
     other.request("courier-route",courier=driver_id,expect=404)
     pickup_only=dict(pickup,clinic=clinic,order_id="")
-    first_stop=owner.request("logistics-new",pickup_only)["id"]
+    first_stop=owner.request("logistics-new",dict(pickup_only,address="Улица для переноса, 15"))["id"]
     second_stop=owner.request("logistics-new",dict(pickup_only,window_from="10:00",window_to="11:00"))["id"]
     second_route_stop=owner.request("logistics-new",dict(pickup_only,window_from="12:00",window_to="13:00"))["id"]
     for stop,courier in ((first_stop,driver_id),(second_stop,driver_id),(branch_delivery,driver_id),(second_route_stop,second_id)):
         owner.request("logistics-status",dict(id=stop,status="scheduled",courier_id=courier))
     day=pickup_only["visit_date"]
     assert not driver.request("courier-route",date=day)["points"]
+    driver.request("courier-route-pdf",date=day,expect=404)
+    clinic_user.request("courier-route-pdf",date=day,courier=driver_id,expect=403)
+    other.request("courier-route-pdf",date=day,courier=driver_id,expect=404)
     driver.request("courier-action",dict(id=second_route_stop,step="depart"),expect=404)
     driver.request("courier-action",dict(id=second_stop,step="depart"),expect=409)
     route=owner.request("courier-route",courier=driver_id,date=day)
@@ -961,6 +964,9 @@ def main():
     publication=dict(courier=driver_id,date=day,points=target,validator=route["validator"])
     owner.request("courier-publish",dict(publication,points=target[:2]+[second_route_stop]),expect=422)
     assert owner.request("courier-publish",publication)["revision"]==1
+    driver.request("courier-route-pdf",date=day,courier=second_id,expect=403)
+    driver.request("courier-route-pdf",date=day,version=1,expect=403)
+    owner.request("courier-route-pdf",date=day,courier=driver_id,version=100,expect=404)
     owner.request("courier-publish",publication,expect=409)
     mobile=driver.request("courier-route",courier=second_id,date=day)
     assert [point["id"] for point in mobile["points"]]==target
@@ -993,6 +999,24 @@ def main():
     for step in ("depart","arrive","deliver"):
         driver.request("courier-action",dict(id=branch_delivery,step=step))
     assert owner.request("order",id=period_order)["status"]=="delivered"
+    visited=driver.request("courier-route",date=day)
+    assert [point["id"] for point in visited["points"]]==[second_stop,branch_delivery]
+    assert all(point["arrived_at"] and point["departed_at"] and point["handed_at"] for point in visited["points"])
+    assert "versions" not in visited
+    assert owner.request("courier-route",courier=driver_id,date=day)["versions"][0]["revision"]==1
+    ref=ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="courier-route-pdf",date=day))
+    with driver.http.open(ref,timeout=20) as result:
+        route_pdf=result.read()
+        assert route_pdf.startswith(b"%PDF-") and result.headers["Cache-Control"]=="no-store"
+        assert result.headers["Content-Disposition"]==f'attachment; filename="dental-route-{day}-v-1.pdf"'
+    with owner.http.open(ref+f"&courier={driver_id}&version=1",timeout=20) as result:
+        archived_route_pdf=result.read()
+        assert archived_route_pdf.startswith(b"%PDF-") and route_pdf!=archived_route_pdf
+        assert result.headers["Content-Disposition"]==f'attachment; filename="dental-route-{day}-v-1-archive.pdf"'
+    if os.environ.get("DENTAL_ROUTE_SAMPLE"):
+        for label,content in (("current",route_pdf),("archive",archived_route_pdf)):
+            with open(os.environ["DENTAL_ROUTE_SAMPLE"]+"-"+label+".pdf","wb") as file:
+                file.write(content)
 
     mesh=b"solid fixture\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid fixture\n"
     mesh_price=owner.request("catalog",id=planned_item,clinic=clinic)["price"]
@@ -1067,7 +1091,8 @@ def main():
         filename = "server/private/browser-fixture.json"
         with open(filename, "w", encoding="utf-8") as file:
             json.dump(dict(email=email, password=password, clinic_email=clinic_email,
-                           order_id=order_id, invoice=invoice, period_invoice=period_invoice), file)
+                           order_id=order_id, invoice=invoice, period_invoice=period_invoice,
+                           courier_email=courier_email,courier_id=driver_id,route_day=day), file)
         with open("server/private/sample-invoice.pdf", "wb") as file:
             file.write(pdf)
         with open("server/private/sample-period-invoice.pdf", "wb") as file:

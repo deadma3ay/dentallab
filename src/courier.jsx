@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, ExternalLink, Phone, Printer, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, ExternalLink, Phone, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, useMutation, useQuery } from './api'
@@ -12,6 +12,7 @@ const states={scheduled:'Запланирован',on_way:'В пути',picked_u
 const steps={depart:'В путь',arrive:'На месте',collect:'Забрал',deliver:'Передал',problem:'Сообщить о проблеме'}
 const visitTime=point=>point.window_from.slice(0,5)+'–'+point.window_to.slice(0,5)
 const pointStatus=point=>point.status==='on_way'&&point.arrived_at?'На месте':states[point.status]
+const routeSheet=(plan,extra={})=>'/api.php?'+new URLSearchParams({action:'courier-route-pdf',date:plan.date,...extra})
 
 export function CourierStaff({ csrf }) {
   const people=useQuery('couriers')
@@ -69,7 +70,8 @@ function PlannerRows({ plan,csrf,refresh }) {
         <p className="text-sm text-muted-foreground">{plan.published?'Опубликована версия '+plan.published.revision:'Маршрут ожидает публикации'}</p></div>
       <div className="flex flex-wrap gap-2 no-print">
         <Button type="button" variant="outline" onClick={refresh}><RefreshCw />Обновить</Button>
-        {Boolean(points.length)&&<Button type="button" variant="outline" disabled={unpublished||edited} onClick={()=>window.print()}><Printer />Лист маршрута</Button>}
+        {plan.published&&plan.points.some(point=>point.route_position)&&<Button asChild variant="outline">
+          <a href={routeSheet(plan,{courier:plan.courier.id})}><Download />PDF маршрута</a></Button>}
         <Button type="button" disabled={!points.length||points.length>100||mutation.pending||(!unpublished&&!edited)} onClick={()=>{
           mutation.send('courier-publish',{courier:plan.courier.id,date:plan.date,validator:plan.validator,
             points:points.map(point=>point.id)},refresh)
@@ -77,6 +79,13 @@ function PlannerRows({ plan,csrf,refresh }) {
       </div>
     </div>
     <Problem>{mutation.error}</Problem>
+    {plan.versions?.length>0&&<details className="border-b px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-medium">Опубликованные версии</summary>
+      <ul className="mt-2 flex flex-wrap gap-2">{plan.versions.map(version=><li key={version.revision}>
+        <Button size="sm" variant="outline" asChild><a href={routeSheet(plan,{courier:plan.courier.id,version:version.revision})}>
+          <Download />Версия {version.revision} · {date(version.created_at,true)}</a></Button>
+      </li>)}</ul>
+    </details>}
     {points.length?<ol className="divide-y">{points.map((point,index)=><li className="flex flex-wrap items-center justify-between gap-3 p-4" key={point.id}>
       <div className="space-y-1">
         <a className="table-link font-medium" href={'#/logistics/'+point.id}>{index+1}. {point.clinic} · {kinds[point.kind]}</a>
@@ -150,6 +159,8 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
   }
   return <><Heading title="Мой маршрут">
     <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
+    {result.data?.date===day&&result.data.published&&result.data.points.length>0&&<Button asChild variant="outline">
+      <a href={routeSheet(result.data)}><Download />PDF маршрута</a></Button>}
   </Heading>
     <div className="mb-4 max-w-xs no-print"><Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} /></div>
     {result.error&&plan&&<p role="status" className="mb-3 text-sm text-muted-foreground">Показан последний сохранённый маршрут.</p>}
@@ -168,7 +179,7 @@ function CourierPoint({ point,index,disabled,submit }) {
   const phone=point.contact.match(/\+?\d[\d ()-]{7,}\d/)?.[0].replace(/[^+\d]/g,'')
   const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
   return <Card className="shadow-none">
-    <CardHeader><CardTitle>{index+1}. {kinds[point.kind]} · {point.clinic}</CardTitle>
+    <CardHeader><CardTitle>{point.route_position??index+1}. {kinds[point.kind]} · {point.clinic}</CardTitle>
       <p className="text-sm text-muted-foreground">{visitTime(point)} · {pointStatus(point)}</p></CardHeader>
     <CardContent className="space-y-3">
       <p>{point.address}</p><p className="text-sm">{point.contact}</p>

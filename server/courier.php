@@ -24,10 +24,17 @@ function courierRoute(PDO $db,array $user,array $params): array {
     $key=[$lab,$courier['id'],$date];
     $visible=$driver?' AND r.route_position IS NOT NULL':'';
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
-        r.arrived_at,o.status AS order_status,c.name AS clinic,
-        (SELECT max(e.created_at) FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) AS last_event_at
+        r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
+        actual.last_event_at,actual.departed_at,actual.handed_at
         FROM logistics_requests r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
+        CROSS JOIN LATERAL (SELECT COALESCE(max(id),0) AS id FROM logistics_events
+            WHERE lab_id=r.lab_id AND request_id=r.id AND status IN ('new','scheduled','rescheduled')) dispatch
+        CROSS JOIN LATERAL (SELECT max(e.created_at) AS last_event_at,
+            max(e.created_at) FILTER (WHERE e.id>dispatch.id AND e.status='on_way') AS departed_at,
+            max(e.created_at) FILTER (WHERE e.id>dispatch.id AND
+                e.status=CASE WHEN r.kind='pickup' THEN 'picked_up' ELSE 'completed' END) AS handed_at
+            FROM logistics_events e WHERE e.lab_id=r.lab_id AND e.request_id=r.id) actual
         WHERE r.lab_id=? AND r.courier_id=? AND r.visit_date=? AND r.status<>'canceled' $visible
         ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$key)->fetchAll();
     $latest=query($db,'SELECT revision,created_at FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
@@ -37,7 +44,10 @@ function courierRoute(PDO $db,array $user,array $params): array {
         $point['actions']=courierActions($point);
         unset($point['order_status']);
     }
-    return ['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
+    $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
+    if (!$driver) $result['versions']=query($db,'SELECT revision,created_at FROM courier_route_versions
+        WHERE lab_id=? AND courier_id=? AND visit_date=? ORDER BY revision DESC',$key)->fetchAll();
+    return $result;
 }
 
 function publishCourierRoute(PDO $db,array $user,array $data): array {
@@ -62,10 +72,16 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     }
     foreach($order as $index=>$point)
         query($db,'UPDATE logistics_requests SET route_position=? WHERE lab_id=? AND id=?',[$index+1,$lab,$point]);
-    $snapshot=array_map(static fn(string $id): array => $byId[$id],$order);
+    $snapshot=[];
+    foreach($order as $index=>$point) {
+        $row=$byId[$point];
+        $row['route_position']=$index+1;
+        unset($row['actions']);
+        $snapshot[]=$row;
+    }
     $revision=($plan['published']['revision']??0)+1;
-    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id) VALUES (?,?,?,?,?,?)',
-        [$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id']]);
+    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name)
+        VALUES (?,?,?,?,?,?,?)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],$plan['courier']['name']]);
     notify($db,$lab,'route','route:'.$date.':'.$revision,'route',$courier,'account',$courier,null,$date);
     return ['revision'=>$revision];
 }

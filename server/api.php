@@ -24,6 +24,7 @@ require __DIR__ . '/clinic-chat.php';
 require __DIR__ . '/pricing.php';
 require __DIR__ . '/warranty.php';
 require __DIR__ . '/courier.php';
+require __DIR__ . '/route-sheet.php';
 require __DIR__ . '/mesh.php';
 require __DIR__ . '/cad.php';
 require __DIR__ . '/notifications.php';
@@ -106,7 +107,7 @@ try {
             officeRoute($user,$method,$action);
             if ($user['role']==='technician') requireValue(in_array($action,['production-queue','cad-files','cad-download','notifications'],true),
                 'Раздел недоступен технику.',403);
-            if ($user['role']==='courier') requireValue(in_array($action,['courier-route','notifications'],true),'Курьеру доступны только назначенные точки.',403);
+            if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
                 'reconciliation','reconciliation-pdf','correction-pdf','payment-transfer-targets','notifications'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
@@ -118,6 +119,7 @@ try {
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
             if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
+            if ($action === 'courier-route-pdf') courierRoutePdf($db,$user,$_GET);
             $result = readWorkspace($db,$user,$action,$_GET);
         }
     } else {
