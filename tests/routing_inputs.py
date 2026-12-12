@@ -21,6 +21,79 @@ def transport_fixture(job, cap, replies, outcome, budget=None):
     calculation_fixture(job, "yandex", scenario)
 
 
+def check_combined_calculation(owner, courier, second_id, clinic):
+    day = "2038-12-02"
+    driver = courier.session()["id"]
+    for driver_id in (driver, second_id):
+        owner.request("routing-shift", dict(date=day, courier=driver_id, **{"from": "09:00", "to": "18:00"}))
+    branch_data = dict(clinic=clinic, name="QA совмещённый филиал", address="QA улица 1", contact="QA контакт",
+                       latitude="56.84", longitude="60.63")
+    branch = owner.request("clinic-branch", branch_data)["id"]
+    other_branch = owner.request("clinic-branch", dict(branch_data, name="QA соседний филиал"))["id"]
+    catalog = owner.request("catalog-item", dict(name="QA конструкция", sku="GROUPED-ROUTE", unit="шт.", price="120"))["id"]
+    owner.request("production-template", dict(id=catalog, steps=[dict(name="QA изготовление", assignee="QA техник", minutes=10)]))
+    order_id = owner.request("new-order", dict(clinic=clinic, branch=branch, title="QA готовая конструкция",
+        source="digital", priority="normal", due_on=day, items=[dict(catalog_id=catalog, quantity=1)]))["id"]
+    owner.request("status", dict(id=order_id, status="accepted"))
+    owner.request("production-source", dict(order_id=order_id, reference="QA"))
+    current_order = owner.request("order", id=order_id)
+    task = current_order["tasks"][0]
+    owner.request("production-finish", dict(order_id=order_id, id=task["id"], minutes=10))
+    owner.request("production-quality", dict(order_id=order_id, item_id=task["item_id"], checked=True))
+    base = dict(clinic=clinic, branch=branch, visit_date=day, kind="pickup", window_from="10:00", window_to="12:00")
+    pickup = owner.request("logistics-new", base)["id"]
+    delivery = owner.request("logistics-new", dict(base, kind="delivery", order_id=order_id,
+        window_from="11:00", window_to="13:00"))["id"]
+    owner.request("logistics-status", dict(id=delivery, status="scheduled", courier_id=driver))
+    neighbor = owner.request("logistics-new", dict(base, branch=other_branch))["id"]
+    wrong_window = owner.request("logistics-new", dict(base, window_from="13:30", window_to="14:30"))["id"]
+    narrow_overlap = owner.request("logistics-new", dict(base, window_to="11:05"))["id"]
+    wrong_coordinate = owner.request("logistics-new", base)["id"]
+    owner.request("routing-visit", dict(id=wrong_coordinate, latitude="56.85", longitude="60.63"))
+    other_driver = owner.request("logistics-new", base)["id"]
+    owner.request("logistics-status", dict(id=other_driver, status="scheduled", courier_id=second_id))
+
+    snapshot = owner.request("routing-inputs", date=day)
+    assert snapshot["ready"], snapshot["issues"]
+    grouped = [stop for stop in snapshot["stops"] if len(stop["visit_ids"]) > 1]
+    assert len(grouped) == 1
+    assert set(grouped[0]["visit_ids"]) == {pickup, delivery} and grouped[0]["window"] == ["11:00:00", "12:00:00"]
+    assert {stop["visit_ids"][0] for stop in snapshot["stops"] if len(stop["visit_ids"]) == 1} == {
+        neighbor, wrong_window, narrow_overlap, wrong_coordinate, other_driver,
+    }
+
+    codes = {stop["id"]: f"visit-{i}" for i, stop in enumerate(snapshot["stops"], 1)}
+    driver_tag = next(f"courier-{i}" for i, vehicle in enumerate(snapshot["vehicles"], 1) if vehicle["id"] == driver)
+    address_id = codes[grouped[0]["id"]]
+    grouped_fields = dict(id=address_id, time_window="11:00:00-12:00:00", service_duration_s=1200,
+                          required_tags=[driver_tag], can_be_merged=False, type="delivery", depot_id="lab")
+    job = owner.request("routing-calculate", dict(date=day))["id"]
+    provider_id = "45c206a8-6fac1ab2-65d71a0c-cc3891be"
+    provider_point = dict(node=dict(value={"id": address_id}), arrival_time_s=41400)
+    response = dict(id=provider_id, result=dict(routes=[dict(vehicle_id=driver_tag, route=[provider_point])],
+        dropped_locations=[dict(id=code) for code in codes.values() if code != address_id]))
+    transport_fixture(job, 2, [
+        dict(path="/add/mvrp", payload=True, expected_locations=[grouped_fields], reply=[202, {"id": provider_id}]),
+        dict(path=f"/result/mvrp/{provider_id}", reply=[200, response]),
+    ], "ready")
+    calculated = owner.request("routing-calculation", date=day)["calculation"]["result"]["routes"][0]["stops"][0]
+    assert {row["kind"] for row in calculated["visits"]} == {"pickup", "delivery"}
+    assert next(row for row in calculated["visits"] if row["id"] == delivery)["order_number"]
+    owner.request("routing-publish", dict(id=job))
+    points = {row["id"]: row for row in courier.request("courier-route", date=day)["points"]}
+    stop_id = points[pickup]["route_stop_id"]
+    assert stop_id and points[delivery]["route_stop_id"] == stop_id and points[pickup]["eta_seconds"] == 41400
+    courier.request("courier-action", dict(id=pickup, route_stop_id=stop_id, step="depart"))
+    courier.request("courier-action", dict(id=delivery, route_stop_id=stop_id, step="arrive"))
+    courier.request("courier-action", dict(id=delivery, route_stop_id=stop_id, step="deliver"))
+    courier.request("courier-action", dict(id=pickup, route_stop_id=stop_id, step="problem", note="QA слепок не готов"))
+    owner.request("logistics-reschedule", dict(id=pickup, visit_date="2038-12-03", window_from="10:00",
+        window_to="12:00", note="QA перенос забора"))
+    assert owner.request("logistics-item", id=pickup)["route_stop_id"] is None
+    assert owner.request("logistics-item", id=delivery)["route_stop_id"] == stop_id
+    assert owner.request("order", id=order_id)["status"] == "delivered"
+
+
 def main():
     with open("server/private/browser-fixture.json", encoding="utf-8") as file:
         fixture = json.load(file)
@@ -139,7 +212,8 @@ def main():
     excluded = owner.request("logistics-new", dict(revised, kind="pickup"))["id"]
     assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "needs_input"
     for visit in (extra, excluded):
-        owner.request("routing-visit", dict(id=visit, latitude="56.84", longitude="60.63", urgent=(visit == extra)))
+        owner.request("routing-visit", dict(id=visit, latitude="56.84" if visit == extra else "56.86",
+            longitude="60.63", urgent=(visit == extra)))
     replanned = owner.request("routing-calculation", **day_scope)["calculation"]
     next_job = owner.request("routing-calculate", day_scope)["id"]
     assert next_job == replanned["id"] and replanned["state"] == "queued"
@@ -185,7 +259,8 @@ def main():
     assert {"picked_up", "completed", "rescheduled", "canceled"} <= set(latest["replan_reasons"])
     assert latest["state"] == "queued"
     assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
-    print("OK: routing, multi-courier publication, automatic replan, debounce, delay replay, completion, reschedule and cancellation")
+    check_combined_calculation(owner, courier, second_id, clinic)
+    print("OK: routing, automatic replan, combined stop, payload and ETA, independent delivery and pickup rescheduling")
 
 
 if __name__ == "__main__":

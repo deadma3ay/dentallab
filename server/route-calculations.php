@@ -54,6 +54,12 @@ function routeCalculationSummary(array $row,string $fingerprint,bool $inputReady
     return ['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'replan_reasons'=>$reasons];
 }
 
+function describeRoutingStop(array $stop,array $visits): array {
+    $members=array_map(static fn(string $id): array=>array_intersect_key($visits[$id],array_flip(['id','kind','order_number'])),
+        $stop['visit_ids']);
+    return $stop+['address'=>$visits[$stop['visit_ids'][0]]['address'],'visits'=>$members];
+}
+
 function readRouteCalculation(PDO $db,array $user,array $params): array {
     $snapshot=routingInputSnapshot($db,$user,$params);
     [$day,$courier]=routeCalculationScope($snapshot,$params);
@@ -68,17 +74,15 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
-        $addresses=array_column($snapshot['pending'],'address','id');
+        $visits=array_column($snapshot['pending'],null,'id');
         $positions=array_column($snapshot['pending'],'position','id');
         $couriers=array_column($snapshot['vehicles'],'name','id');
         foreach($result['routes'] as &$route) {
             $route['courier']=$couriers[$route['courier_id']];
-            foreach($route['stops'] as &$stop) $stop['address']=$addresses[$stop['visit_ids'][0]];
-            unset($stop);
+            $route['stops']=array_map(static fn(array $stop): array=>describeRoutingStop($stop,$visits),$route['stops']);
         }
         unset($route);
-        foreach($result['excluded'] as &$stop) $stop['address']=$addresses[$stop['visit_ids'][0]];
-        unset($stop);
+        $result['excluded']=array_map(static fn(array $stop): array=>describeRoutingStop($stop,$visits),$result['excluded']);
         $result['published_exclusions']=array_values(array_filter($result['excluded'],
             static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
@@ -205,8 +209,12 @@ function claimRouteCalculation(PDO $db,?string $only=null,bool $resume=false): ?
 }
 
 function routeCalculationStops(array $snapshot): array {
+    $visits=array_column($snapshot['pending'],null,'id');
     $stops=[];
-    foreach($snapshot['pending'] as $visit) $stops[$visit['stop_id']??$visit['id']][]=$visit;
+    foreach($snapshot['stops'] as $stop) {
+        foreach($stop['visit_ids'] as $id)
+            $stops[$stop['id']][]=array_replace($visits[$id],['stop_window'=>$stop['window']]);
+    }
     return $stops;
 }
 

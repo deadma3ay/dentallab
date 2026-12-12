@@ -19,17 +19,18 @@ function yandexRoutingPlan(array $snapshot): array {
         $kinds=array_column($visits,'kind');
         $pickup=in_array('pickup',$kinds,true);
         $onlyPickup=count(array_unique($kinds))===1&&$pickup;
+        $assigned=array_values(array_filter(array_column($visits,'courier_id')))[0]??null;
         $location=['id'=>$code,'point'=>$first['point'],'type'=>$onlyPickup?'pickup':'delivery',
-            'time_window'=>implode('-',count($visits)>1?$first['stop_window']:$first['window']),'hard_window'=>true,
+            'time_window'=>implode('-',$first['stop_window']),'hard_window'=>true,'can_be_merged'=>false,
             'service_duration_s'=>60*array_sum(array_column($visits,'service_minutes'))];
-        if ($first['courier_id']) $location['required_tags']=[$couriers[$first['courier_id']]];
+        if ($assigned) $location['required_tags']=[$couriers[$assigned]];
         if (in_array(true,array_column($visits,'urgent'),true)) $location['penalty']=['drop'=>2000000];
         if ($onlyPickup) $location['pickup_must_reach_depot']=true;
         else $location['depot_id']='lab';
         // A mixed stop stays atomic and must allow physical pickups to reach the lab.
         if ($pickup) {
             foreach(array_keys($returnToLab) as $id)
-                if (!$first['courier_id']||$first['courier_id']===$id) $returnToLab[$id]=true;
+                if (!$assigned||$assigned===$id) $returnToLab[$id]=true;
         }
         $stops[$code]=$key;
         $locations[]=$location;

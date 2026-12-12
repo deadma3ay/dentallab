@@ -72,29 +72,80 @@ function routeSeconds(string $time): int {
     return $hour*3600+$minute*60+$second;
 }
 
-function routeWindowIssues(array $pending,array $vehicles): array {
+function routeVisitFitsShift(array $window,int $minutes,array $vehicles,?string $assigned): bool {
+    [$start,$end]=array_map('routeSeconds',$window);
+    foreach($vehicles as $vehicle) {
+        if ($assigned!==null&&$assigned!==$vehicle['id']) continue;
+        [$from,$to]=array_map('routeSeconds',$vehicle['window']);
+        if (min($to,$end)-max($from,$start)>=$minutes*60) return true;
+    }
+    return false;
+}
+
+function routeGroupWindow(array $members,array $vehicles): ?array {
+    $assigned=array_values(array_unique(array_filter(array_column($members,'courier_id'))));
+    if (count($assigned)>1||count(array_filter(array_column($members,'position')))>1) return null;
+    $rows=array_map(static fn(array $visit): array=>$visit+[
+        'window_from'=>$visit['window'][0],'window_to'=>$visit['window'][1],
+    ],$members);
+    $window=courierStopWindow($rows);
+    return $window&&routeVisitFitsShift($window,array_sum(array_column($members,'service_minutes')),$vehicles,$assigned[0]??null)
+        ?$window:null;
+}
+
+function planRoutingStops(array $pending,array $vehicles): array {
+    $buckets=[];
+    $proposed=[];
+    foreach($pending as $visit) {
+        if (!$visit['branch_id']||!$visit['point']||$visit['stop_id']) continue;
+        $bucket=json_encode([$visit['branch_id'],$visit['address'],$visit['point']],JSON_THROW_ON_ERROR);
+        $buckets[$bucket][]=$visit;
+    }
+    foreach($buckets as $remaining) {
+        while (count($remaining)>1) {
+            $first=array_shift($remaining);
+            foreach($remaining as $index=>$candidate) {
+                $members=[$first,$candidate];
+                $window=routeGroupWindow($members,$vehicles);
+                if ($window===null) continue;
+                unset($remaining[$index]);
+                foreach($remaining as $extraIndex=>$extra) {
+                    $extended=routeGroupWindow([...$members,$extra],$vehicles);
+                    if ($extended===null) continue;
+                    $members[]=$extra;
+                    $window=$extended;
+                    unset($remaining[$extraIndex]);
+                }
+                foreach($members as $member) $proposed[$member['id']]=[$first['id'],$window];
+                break;
+            }
+        }
+    }
     $stops=[];
-    foreach($pending as $visit) $stops[$visit['stop_id']??$visit['id']][]=$visit;
+    foreach($pending as $visit) {
+        [$key,$window]=$proposed[$visit['id']]??[$visit['stop_id']??$visit['id'],
+            $visit['stop_id']?$visit['stop_window']:$visit['window']];
+        $stops[$key]??=['id'=>$key,'window'=>$window,'visit_ids'=>[]];
+        $stops[$key]['visit_ids'][]=$visit['id'];
+    }
+    $byVisit=array_column($pending,null,'id');
+    foreach($stops as &$stop) if (count($stop['visit_ids'])===1) $stop['window']=$byVisit[$stop['visit_ids'][0]]['window'];
+    unset($stop);
+    return array_values($stops);
+}
+
+function routeWindowIssues(array $snapshot): array {
+    $vehicles=$snapshot['vehicles'];
     $issues=[];
-    foreach($stops as $items) {
+    foreach(routeCalculationStops($snapshot) as $items) {
         $head=$items[0];
         $points=array_filter(array_column($items,'point'));
         if (count(array_unique(array_map(static fn(array $point): string=>implode(',',$point),$points)))>1)
             $issues[]=['code'=>'stop_coordinates_disagree','visit_id'=>$head['id'],'address'=>$head['address']];
-        [$start,$end]=array_map('routeSeconds',count($items)>1?$head['stop_window']:$head['window']);
-        $needed=60*array_sum(array_column($items,'service_minutes'));
-        $eligible=array_values(array_filter($vehicles,static fn(array $vehicle): bool=>
-            !$head['courier_id']||$head['courier_id']===$vehicle['id']));
-        if ($eligible===[]) continue;
-        $fits=false;
-        foreach($eligible as $vehicle) {
-            [$from,$to]=array_map('routeSeconds',$vehicle['window']);
-            if (min($to,$end)-max($from,$start)>=$needed) {
-                $fits=true;
-                break;
-            }
-        }
-        if (!$fits) $issues[]=['code'=>'outside_shift','visit_id'=>$head['id'],'address'=>$head['address']];
+        $assigned=array_values(array_filter(array_column($items,'courier_id')))[0]??null;
+        if ($vehicles===[]||($assigned&&!in_array($assigned,array_column($vehicles,'id'),true))) continue;
+        if (!routeVisitFitsShift($head['stop_window'],array_sum(array_column($items,'service_minutes')),$vehicles,$assigned))
+            $issues[]=['code'=>'outside_shift','visit_id'=>$head['id'],'address'=>$head['address']];
     }
     return $issues;
 }
@@ -109,6 +160,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $depot=$profile?storedRoutePoint($profile['latitude'],$profile['longitude']):null;
     $visits=query($db,"SELECT r.id,r.kind,r.status,r.courier_id,r.address,r.window_from,r.window_to,r.route_position,r.route_stop_id,
         r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
+        r.branch_snapshot->>'id' AS branch_id,o.number AS order_number,
         (r.route_urgent OR COALESCE(o.priority='urgent',false)) AS urgent,
         r.branch_snapshot->>'latitude' AS snapshot_lat,r.branch_snapshot->>'longitude' AS snapshot_lon,
         b.latitude AS branch_lat,b.longitude AS branch_lon
@@ -129,6 +181,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $delayUntil=[];
     foreach($visits as $visit) {
         $item=['id'=>$visit['id'],'kind'=>$visit['kind'],'status'=>$visit['status'],'courier_id'=>$visit['courier_id'],
+            'branch_id'=>$visit['branch_id'],'order_number'=>$visit['order_number'],
             'position'=>$visit['route_position']===null?null:(int)$visit['route_position'],
             'address'=>$visit['address'],'window'=>[$visit['window_from'],$visit['window_to']],
             'stop_id'=>$visit['route_stop_id'],'stop_window'=>[$visit['route_stop_from'],$visit['route_stop_to']],
@@ -167,12 +220,13 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     if ($pending===[]) $issues[]=['code'=>'no_pending_visits'];
     foreach($pending as $visit) if ($visit['courier_id']&&!in_array($visit['courier_id'],$known,true))
         $issues[]=['code'=>'courier_unavailable','visit_id'=>$visit['id'],'address'=>$visit['address']];
-    $issues=[...$issues,...routeWindowIssues($pending,$vehicles)];
     $revisions=query($db,'SELECT courier_id,max(revision) AS revision FROM courier_route_versions
         WHERE lab_id=? AND visit_date=? AND (?::uuid IS NULL OR courier_id=?::uuid) GROUP BY courier_id ORDER BY courier_id',
         [$lab,$day,$courierId,$courierId])->fetchAll();
     $snapshot=['date'=>$day,'time_zone'=>'Asia/Yekaterinburg','mode'=>$courierId?'svrp':'mvrp','depot'=>$depot,'revisions'=>$revisions,
         'service_minutes'=>(int)($profile['service_minutes']??10),'vehicles'=>$vehicles,'pending'=>$pending,'fixed'=>$fixed,
-        'issues'=>$issues,'ready'=>$issues===[]];
+        'stops'=>planRoutingStops($pending,$vehicles)];
+    $issues=[...$issues,...routeWindowIssues($snapshot)];
+    $snapshot+=['issues'=>$issues,'ready'=>$issues===[]];
     return $snapshot+['fingerprint'=>hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR))];
 }

@@ -44,6 +44,8 @@ const exclusionReasons={
   unassigned:'Расчёт не разместил точку',
 }
 
+const visitKinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
+
 export function routeEta(seconds) {
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60].map(value=>String(value).padStart(2,'0')).join(':')
 }
@@ -120,10 +122,15 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
 }
 
 function CalculationVisit({ stop }) {
+  const combined=stop.visits.length>1
   return <>
-    <a className="table-link" href={'#/logistics/'+stop.visit_ids[0]}>{stop.address}</a>
-    {stop.visit_ids.slice(1).map((visit,index)=><a key={visit} className="table-link ml-2"
-      href={'#/logistics/'+visit}>Заявка {index+2}</a>)}
+    {combined&&<span className="font-medium">Совмещённый визит · </span>}
+    <span>{stop.address}</span>
+    <span className="ml-2 inline-flex flex-wrap gap-x-2">
+      {stop.visits.map(visit=><a key={visit.id} className="table-link" href={'#/logistics/'+visit.id}>
+        {visitKinds[visit.kind]}{visit.order_number?' · заказ № '+visit.order_number:''}
+      </a>)}
+    </span>
   </>
 }
 
@@ -149,6 +156,8 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
     <Problem>{mutation.error}</Problem>
     <Result state={result}>{data=>{
       const shift=data.vehicles.find(row=>row.id===courier)
+      const byId=new Map(data.pending.map(visit=>[visit.id,visit]))
+      const combined=data.stops.filter(stop=>stop.visit_ids.length>1)
       return <>
         <p className="text-sm text-muted-foreground" role="status">{data.ready?'Данные заполнены':'Нужно уточнить данные'}
           {' · заявок '+data.pending.length+' · зафиксировано '+data.fixed.length}</p>
@@ -158,6 +167,15 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
             {issue.visit_id&&<> · <a className="table-link" href={'#/logistics/'+issue.visit_id}>{issue.address}</a></>}
           </li>)}
         </ul>}
+        {combined.length>0&&<section className="space-y-2 rounded-lg border p-4" aria-label="Совмещения для расчёта">
+          <h3 className="text-sm font-semibold">Совмещения для расчёта</h3>
+          <ul className="space-y-1 text-sm">
+            {combined.map(stop=><li key={stop.id}>
+              <span className="mr-2 tabular-nums">{stop.window.map(time=>time.slice(0,5)).join('–')}</span>
+              <CalculationVisit stop={{address:byId.get(stop.visit_ids[0]).address,visits:stop.visit_ids.map(id=>byId.get(id))}} />
+            </li>)}
+          </ul>
+        </section>}
         <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
           csrf={csrf} ready={data.ready} onPublished={()=>{result.refresh();onPublished?.()}} showDay={showDay} />
         <div className="grid gap-4 lg:grid-cols-2">

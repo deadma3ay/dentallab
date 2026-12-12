@@ -12,7 +12,7 @@ require __DIR__.'/../server/route-yandex-worker.php';
 $db=db();
 $jobId=id($argv[1]??null);
 $qa=query($db,"SELECT j.id FROM route_calculations j JOIN labs l ON l.id=j.lab_id
-    WHERE j.id=? AND j.route_date='2038-12-01' AND l.name='QA маршрутизация'",[$jobId])->fetchColumn();
+    WHERE j.id=? AND j.route_date IN ('2038-12-01','2038-12-02') AND l.name='QA маршрутизация'",[$jobId])->fetchColumn();
 if (!$qa) throw new RuntimeException('Expected an isolated QA calculation.');
 if (($argv[2]??'')==='claim-replan') {
     $job=query($db,"SELECT *,available_at>=created_at+interval '30 seconds' AS debounced FROM route_calculations WHERE id=?",[$jobId])->fetch();
@@ -41,6 +41,13 @@ if (($argv[2]??'')==='yandex') {
                     throw new RuntimeException('Unexpected payload or identifying data.');
                 $mode=str_ends_with($path,'svrp')?'vehicle':'vehicles';
                 if (!isset($body[$mode])) throw new RuntimeException('Wrong solve request type.');
+                $locations=array_column($body['locations'],null,'id');
+                foreach($step['expected_locations']??[] as $expected) {
+                    $actual=$locations[$expected['id']]??[];
+                    if (array_diff_assoc(array_filter($expected,'is_scalar'),array_filter($actual,'is_scalar'))
+                        ||($actual['required_tags']??null)!==($expected['required_tags']??null))
+                        throw new RuntimeException('Wrong merged stop fields.');
+                }
             } elseif ($body!==null) {
                 throw new RuntimeException('Poll unexpectedly has a body.');
             }
