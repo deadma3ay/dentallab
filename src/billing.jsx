@@ -6,9 +6,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { DocumentPaper } from './document-preview'
-import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub } from './ui'
-
-const doctorKey = row => row.doctor_id ?? 'name:'+row.doctor
+import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub, date } from './ui'
+import { BillingSearch, useBillingSearch } from './billing-search'
 
 export function ClinicBillingRule({ clinic, mutation, onSave }) {
   return <form className="space-y-4" onSubmit={event=>{
@@ -22,71 +21,63 @@ export function ClinicBillingRule({ clinic, mutation, onSave }) {
   </form>
 }
 
-export function BillingPreparations({ csrf }) {
-  const result=useQuery('billing-preparations')
-  const [mode,setMode]=useState('per_order')
+export function BillingPreparations({ csrf,journal }) {
+  const [mode,setMode]=useState(journal?'handoff':'per_order')
   const [period,setPeriod]=useState('all')
   const [doctor,setDoctor]=useState('all')
-  return <><Heading title="Подготовка документов" back="#/documents" />
-    <Result state={result}>{rows=>{
-      const periods=[...new Set(rows.filter(row=>row.mode==='monthly').map(row=>row.period))]
-      const byPeriod=rows.filter(row=>row.mode===mode&&(mode!=='monthly'||period==='all'||period===row.period))
-      const doctors=new Map()
-      for (const row of byPeriod) {
-        const key=doctorKey(row)
-        if (row.doctor&&!doctors.has(key)) doctors.set(key,row.doctor_id?row.doctor+' · '+row.clinic:row.doctor)
-      }
-      const doctorOptions=[...doctors].sort((a,b)=>a[1].localeCompare(b[1],'ru'))
-      const visible=byPeriod.filter(row=>mode!=='monthly'||doctor==='all'||doctor===doctorKey(row))
-      const groups=new Map()
-      for (const row of visible) {
-        const key=row.clinic_id+'-'+row.period
-        if (!groups.has(key)) groups.set(key,[])
-        groups.get(key).push(row)
-      }
-      return <>
-        <div className="mb-4 grid max-w-3xl gap-3 sm:grid-cols-3">
-          <Choice label="Комплекты" value={mode} onValueChange={setMode}
-            options={[[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
-          {mode==='monthly'&&<Choice label="Период" value={period} onValueChange={value=>{setPeriod(value);setDoctor('all')}}
-            options={[[ 'all','Все месяцы' ],...periods.map(value=>[value,value])]} />}
-          {mode==='monthly'&&<Choice label="Врач" value={doctor} onValueChange={setDoctor}
-            options={[[ 'all','Все врачи' ],...doctorOptions]} />}
-        </div>
-        {!visible.length?<section className="panel"><Empty title="Комплектов для подготовки пока нет" /></section>:
-          mode==='monthly'?[...groups].map(([key,orders])=><MonthlyGroup key={key+'|'+doctor} rows={orders} csrf={csrf} />):
-            <section className="panel"><PreparationTable rows={visible} individual /></section>}
-      </>
-    }}</Result>
-  </>
-}
-
-function MonthlyGroup({ rows,csrf }) {
-  const [chosen,setChosen]=useState(()=>new Set(rows.slice(0,50).map(row=>row.order_id)))
+  const [chosen,setChosen]=useState([])
   const [open,setOpen]=useState(false)
-  const selected=rows.filter(row=>chosen.has(row.order_id))
-  const {clinic_id:clinic,period}=rows[0]
-  function toggle(order,checked) {
-    setChosen(current=>{
-      const next=new Set(current)
-      if (checked&&next.size<50) next.add(order)
-      if (!checked) next.delete(order)
-      return next
-    })
+  const monthly=mode==='monthly'
+  const search=useBillingSearch('billing-preparations',{mode,...(monthly&&{period,doctor})})
+  const selection=new Set(chosen.map(row=>row.order_id))
+  const first=chosen[0]
+  const compatible=row=>!first||first.clinic_id===row.clinic_id&&first.period===row.period
+  function toggle(row,checked) {
+    if (!checked) setChosen(list=>list.filter(entry=>entry.order_id!==row.order_id))
+    else if (compatible(row)) setChosen(list=>list.length>=50||list.some(entry=>entry.order_id===row.order_id)?list:[...list,row])
   }
-  return <section className="panel mb-4">
-    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-      <strong>{rows[0].clinic} · {period}</strong>
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm">{selected.length} из {rows.length} · {rub(selected.reduce((total,row)=>total+Number(row.total),0))}</span>
-        <Button type="button" disabled={!selected.length} onClick={()=>setOpen(true)}>Предпросмотр комплекта</Button>
+  function change(setter,value) {
+    setter(value)
+    search.setPage(1)
+    setChosen([])
+  }
+  return <><Heading title="Подготовка документов" back="#/documents" />
+    <div className="mb-4 space-y-4">
+      <div className="max-w-sm">
+        <Choice label="Комплекты" value={mode} onValueChange={value=>change(setMode,value)}
+          options={[[ 'handoff','Выданные наряды без счёта' ],[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
       </div>
+      {mode==='handoff'&&<p className="text-sm text-muted-foreground">Полностью сданные наряды, включая наряды с актом. Указана дата последней выдачи и полная сумма начислений.</p>}
+      <BillingSearch search={search} />
     </div>
-    <PreparationTable rows={rows} selection={chosen} toggle={toggle} />
-    <Dialog open={open} onOpenChange={setOpen}>
-      {open&&<PeriodPreview csrf={csrf} params={{clinic,period,orders:selected.map(row=>row.order_id).join(',')}} />}
-    </Dialog>
-  </section>
+    {monthly&&first&&<section className="panel mb-4 space-y-2 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong>{first.clinic} · {first.period}</strong>
+        <span className="text-sm">Выбрано {chosen.length} из 50 · {rub(chosen.reduce((sum,row)=>sum+Number(row.total),0))}</span>
+      </div>
+      <p className="break-words text-sm text-muted-foreground">В комплекте {chosen.map(row=>'№ '+row.number).join(', ')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={()=>setOpen(true)}>Предпросмотр комплекта</Button>
+        <Button type="button" variant="outline" onClick={()=>setChosen([])}>Очистить выбор</Button>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        {open&&<PeriodPreview csrf={csrf} params={{clinic:first.clinic_id,period:first.period,orders:chosen.map(row=>row.order_id).join(',')}} />}
+      </Dialog>
+    </section>}
+    <Result state={search.result}>{({rows,periods,doctors})=><>
+      {monthly&&<>
+        <div className="mb-3 grid max-w-2xl gap-3 sm:grid-cols-2">
+          <Choice label="Период" value={period} onValueChange={value=>{change(setPeriod,value);setDoctor('all')}}
+            options={[[ 'all','Все месяцы' ],...periods.map(value=>[value,value])]} />
+          <Choice label="Врач" value={doctor} onValueChange={value=>change(setDoctor,value)}
+            options={[[ 'all','Все врачи' ],...doctors.map(row=>[row.key,row.label])]} />
+        </div>
+        <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 заказов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение периода или врача очищает его.</p>
+      </>}
+      {!rows.length?<section className="panel"><Empty title={search.query?'По вашему запросу заказы не найдены':'Комплектов для подготовки пока нет'} /></section>:
+        <section className="panel"><PreparationTable rows={rows} selection={monthly?selection:null} toggle={toggle} compatible={compatible} /></section>}
+    </>}</Result>
+  </>
 }
 
 function PeriodPreview({ csrf,params }) {
@@ -118,18 +109,20 @@ function PeriodPreview({ csrf,params }) {
   </DialogContent>
 }
 
-function PreparationTable({ rows,individual=false,selection,toggle }) {
+function PreparationTable({ rows,selection,toggle,compatible }) {
   return <Table>
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
-      <TableHead>Заказ</TableHead><TableHead>{selection?'Врач':'Клиника'}</TableHead>
+      <TableHead>Заказ</TableHead><TableHead>Клиника и врач</TableHead>
       <TableHead>Стоимость работ и позиций</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(row=><TableRow key={row.order_id}>
       {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
-        disabled={!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row.order_id,value===true)} /></TableCell>}
-      <TableCell>№ {row.number} · {row.title}</TableCell><TableCell>{selection?(row.doctor||'—'):row.clinic}</TableCell>
+        disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
+      <TableCell>№ {row.number} · {row.title}
+        <small className="block text-muted-foreground">{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
+      <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
-      <TableCell>{individual?<Button variant="outline" size="sm" asChild>
-        <a href={'#/documents/new?order='+row.order_id+'&prepared=1'}>Открыть комплект</a>
+      <TableCell>{!selection?<Button variant="outline" size="sm" asChild>
+        <a href={'#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1')}>{row.mode==='handoff'?'Подготовить счёт':'Открыть комплект'}</a>
       </Button>:<a className="table-link" href={'#/orders/'+row.order_id}>Открыть заказ</a>}</TableCell>
     </TableRow>)}</TableBody>
   </Table>

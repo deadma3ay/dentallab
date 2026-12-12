@@ -8,18 +8,76 @@ function prepareBilling(PDO $db,array $order): void {
         ON CONFLICT(lab_id,order_id) DO NOTHING",[$order['id'],$order['lab_id'],$order['clinic_id']]);
 }
 
-function billingPreparations(PDO $db,array $user): array {
+// Search inside the authorised set, before pagination. A direct link is only a sort hint.
+function billingSearch(PDO $db,string $sql,array $scope,array $params,bool $preparations): array {
+    $q=text($params,'q','Поиск',100);
+    $paged=isset($params['page']);
+    $offset=$paged?(countValue($params['page'],100000)-1)*30:0;
+    $limit=$paged?30:($preparations?200:100);
+    $pinned=!$preparations&&$q===''&&($params['target']??'')!==''?id($params['target']):null;
+    $filter='true';
+    $facets='';
+    if ($preparations&&($params['mode']??'')==='monthly') {
+        $period=text($params,'period','Период',7);
+        $doctor=text($params,'doctor','Врач',220);
+        $facets=", (SELECT jsonb_agg(DISTINCT period ORDER BY period DESC) FROM eligible) AS periods,
+            (SELECT jsonb_agg(d ORDER BY d.label,d.key) FROM (SELECT DISTINCT
+                COALESCE(doctor_id::text,'name:'||doctor) AS key,
+                CASE WHEN doctor_id IS NULL THEN doctor ELSE doctor||' · '||clinic END AS label
+                FROM eligible WHERE doctor<>'' AND (period=inp.month OR inp.month='')) d) AS doctors";
+        $filter="(e.period=inp.month OR inp.month='') AND
+            (inp.staff='' OR COALESCE(e.doctor_id::text,'name:'||e.doctor)=inp.staff)";
+    }
+    $sort=($preparations?'ready_on DESC,':'').'number DESC';
+    $scope[]=$q;
+    $scope[]=$pinned;
+    $scope[]=($period??'')==='all'?'':($period??'');
+    $scope[]=($doctor??'')==='all'?'':($doctor??'');
+    $id=$preparations?'order_id':'id';
+    $result=query($db,"WITH eligible AS ($sql),
+        inp AS (SELECT lower(?::text) AS term,?::uuid AS pinned,?::text AS month,?::text AS staff),
+        filtered AS (
+            SELECT e.*,CASE WHEN e.$id=inp.pinned THEN 3
+                WHEN e.number::text=regexp_replace(inp.term,'^№ *','') THEN 2
+                WHEN inp.term<>'' AND inp.term IN (lower(e.clinic_reference),lower(e.case_code)) THEN 1 ELSE 0 END AS relevance
+            FROM eligible e CROSS JOIN inp WHERE $filter AND
+                (inp.term='' OR e.number::text=regexp_replace(inp.term,'^№ *','')
+                 OR strpos(lower(concat_ws(' ',e.number,e.title,e.clinic,e.doctor,e.case_code,e.clinic_reference)),inp.term)>0)
+        ), page AS (SELECT * FROM filtered ORDER BY relevance DESC,$sort LIMIT $limit OFFSET $offset)
+        SELECT (SELECT count(*) FROM filtered) AS count,
+            (SELECT jsonb_agg(to_jsonb(p)-'relevance' ORDER BY relevance DESC,$sort) FROM page p) AS rows
+            $facets FROM inp",$scope)->fetch();
+    foreach (['rows','periods','doctors'] as $key) $result[$key]=json_decode($result[$key]??'[]',true,8,JSON_THROW_ON_ERROR);
+    return $paged?$result:$result['rows'];
+}
+
+function billingPreparations(PDO $db,array $user,array $params=[]): array {
     manageClinic($user);
-    return query($db,"SELECT p.order_id,p.mode,p.ready_on,to_char(p.ready_on,'YYYY-MM') AS period,
+    $mode=$params['mode']??'';
+    requireValue(in_array($mode,['','monthly','per_order','handoff'],true),'Укажите режим подготовки.');
+    if ($mode==='handoff') return billingSearch($db,"SELECT o.id AS order_id,'handoff' AS mode,
+        h.ready_on,to_char(h.ready_on,'YYYY-MM') AS period,o.case_code,o.clinic_reference,
+        o.number,o.title,h.total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic
+        FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+        JOIN LATERAL (SELECT max(r.handed_on) AS ready_on,sum(a.amount) AS total FROM order_charges a
+            JOIN order_handoffs r ON r.lab_id=a.lab_id AND r.order_id=a.order_id AND r.id=a.handoff_id
+            WHERE a.lab_id=o.lab_id AND a.order_id=o.id) h ON h.total=o.total
+        WHERE o.lab_id=? AND o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status IN ('delivered','closed')
+        AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
+        AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)",
+        [$user['lab_id']],$params,true);
+    $scope=[$user['lab_id']];
+    if ($mode!=='') $scope[]=$mode;
+    $modeFilter=$mode!==''?'AND p.mode=?':'';
+    return billingSearch($db,"SELECT p.order_id,p.mode,p.ready_on,to_char(p.ready_on,'YYYY-MM') AS period,o.case_code,o.clinic_reference,
         o.number,o.title,o.total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic,
         (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order') AS issued_count
         FROM billing_preparations p JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
-        WHERE p.lab_id=? AND o.status IN ('ready','transferred','delivered','closed')
+        WHERE p.lab_id=? $modeFilter AND o.status IN ('ready','transferred','delivered','closed')
         AND NOT EXISTS(SELECT 1 FROM period_invoice_orders b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         AND (SELECT count(*) FROM documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
-            < CASE WHEN p.mode='monthly' THEN 1 ELSE 3 END
-        ORDER BY p.ready_on DESC,o.number DESC LIMIT 200",[$user['lab_id']])->fetchAll();
+            < CASE WHEN p.mode='monthly' THEN 1 ELSE 3 END",$scope,$params,true);
 }
 
 function periodBillingDraft(PDO $db,array $user,array $params): array {

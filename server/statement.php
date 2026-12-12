@@ -56,6 +56,13 @@ function documentPdf(array $document): never {
     $billing='';
     if (!empty($snapshot['billing']['discount'])) $billing.='<p class="amount">Скидка — ' . $money((int)$snapshot['billing']['discount']) . '</p>';
     if (!empty($snapshot['billing']['delivery'])) $billing.='<p class="amount">Доставка — ' . $money((int)$snapshot['billing']['delivery']) . '</p>';
+    $total=(int)$document['total'];
+    $summary='<p class="total">Итого '.$money($total).'</p>';
+    if ($kind==='invoice'&&isset($snapshot['paid_before_issue'])) {
+        $paid=(int)$snapshot['paid_before_issue'];
+        $summary='<p class="amount">Сумма счёта '.$money($total).'</p><p class="amount">Оплачено до выпуска '.$money($paid).
+            '</p><p class="total">К оплате на дату выпуска '.$money(max(0,$total-$paid)).'</p>';
+    }
     $signature = static function(string $heading,array $party) use ($escape): string {
         $html='<p class="signature">' . $heading . ' _____________________';
         foreach (['signer_position','signer_name','signer_authority'] as $field) {
@@ -88,7 +95,7 @@ function documentPdf(array $document): never {
         '</td><td><strong>Заказчик</strong><br>' . $party($snapshot['client']) .
         '</td></tr></table><table class="lines"><thead><tr><th style="width:39%">Позиция</th><th style="width:16%">Количество</th>' .
         '<th class="amount" style="width:21%">Тариф</th><th class="amount" style="width:24%">Сумма</th></tr></thead><tbody>' .
-        $rows . '</tbody></table>' . $billing . '<p class="total">Итого ' . $money((int)$document['total']) . '</p>' . $signatures . '</body></html>';
+        $rows . '</tbody></table>' . $billing . $summary . $signatures . '</body></html>';
 
     $revision=((int)$document['revision']>1 || !empty($document['archived']))?'-rev-' . (int)$document['revision']:'';
     streamDentalPdf($html,'dental-' . $kind . '-' . (int)$document['number'] . '-' . $when->format('Y-m-d') . $revision . '.pdf');

@@ -1,0 +1,84 @@
+<?php
+declare(strict_types=1);
+// Run with PHP CLI from the application root. All test rows are rolled back.
+if (PHP_SAPI!=='cli') exit(1);
+foreach (['core','parties','work-order','operation-billing','notifications'] as $module) require_once 'server/'.$module.'.php';
+require_once __DIR__.'/../server/billing.php';
+require_once __DIR__.'/../server/workspace.php';
+
+function checkLookup(bool $ok,string $label): void {
+    if (!$ok) throw new RuntimeException($label);
+}
+
+$db=db();
+$db->beginTransaction();
+try {
+    $lab=query($db,"INSERT INTO labs(name) VALUES ('QA поиск начислений') RETURNING id",[])->fetchColumn();
+    $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA архив') RETURNING id",[$lab])->fetchColumn();
+    $user=['lab_id'=>$lab,'clinic_id'=>null,'role'=>'owner'];
+    $author=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!','owner') RETURNING id",[$lab])->fetchColumn();
+    query($db,"INSERT INTO orders(lab_id,clinic_id,number,title,case_code,clinic_reference,doctor,source,priority,status,due_on,total,handover_mode)
+        SELECT ?::uuid,?::uuid,n,'Коронка '||n,'DL-TEST-'||n,'Бланк-'||n,CASE WHEN n%2=0 THEN 'Ким' ELSE 'Никитин' END,
+            'physical','normal','delivered','2026-02-01',450000,CASE WHEN n<=206 THEN 'self' END FROM generate_series(1,412) n",[$lab,$clinic]);
+    query($db,"INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,quality_checked_at)
+        SELECT lab_id,id,title,'11','','A2',1,total,now() FROM orders WHERE lab_id=?",[$lab]);
+    query($db,"INSERT INTO order_handoffs(lab_id,order_id,recipient,handed_on,author_id)
+        SELECT lab_id,id,'QA',CASE WHEN number=1 THEN '2026-01-01'::date ELSE '2026-02-01'::date END,?::uuid
+        FROM orders WHERE lab_id=? AND handover_mode='self'",[$author,$lab]);
+    query($db,"INSERT INTO order_charges(lab_id,order_id,item_id,handoff_id,amount)
+        SELECT i.lab_id,i.order_id,i.id,h.id,i.unit_price FROM order_items i JOIN order_handoffs h USING(lab_id,order_id) WHERE i.lab_id=?",[$lab]);
+    query($db,"INSERT INTO billing_preparations(lab_id,order_id,mode,ready_on)
+        SELECT lab_id,id,'monthly',CASE WHEN number=207 THEN '2026-01-01'::date ELSE '2026-02-01'::date END
+        FROM orders WHERE lab_id=? AND handover_mode IS NULL",[$lab]);
+    $prep=fn(array $p)=>readWorkspace($db,$user,'billing-preparations',$p+['mode'=>'handoff','page'=>1]);
+    $pick=fn(array $p)=>readWorkspace($db,$user,'document-orders',$p+['page'=>1]);
+    $first=$prep([]);
+    checkLookup((int)$first['count']===206&&count($first['rows'])===30&&$first['rows'][0]['number']===206,'handoff page 1');
+    $old=$prep(['page'=>7])['rows'][25];
+    checkLookup($old['number']===1&&$old['ready_on']==='2026-01-01','handoff last page');
+    $id=$old['order_id'];
+    checkLookup($prep(['q'=>'№ 1'])['rows'][0]['order_id']===$id,'order number');
+    checkLookup($prep(['q'=>'бланк-1'])['rows'][0]['order_id']===$id,'exact reference first');
+    checkLookup($pick(['target'=>$id])['rows'][0]['id']===$id,'direct preselection');
+    checkLookup($pick(['q'=>'DL-test-1'])['rows'][0]['id']===$id,'case code');
+    checkLookup($pick(['q'=>'%_'])['rows']===[],'literal search');
+    $order=visibleOrder($db,$user,$id);
+    query($db,"INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,handoff_id)
+        SELECT lab_id,order_id,'act',1,'{}',450000,id FROM order_handoffs WHERE lab_id=? AND order_id=?",[$lab,$id]);
+    checkLookup((int)$prep([])['count']===206,'act alone must not hide a charge');
+    $preview=readWorkspace($db,$user,'document-preview',['id'=>$id,'kind'=>'invoice']);
+    checkLookup($preview['total']===450000&&$preview['snapshot']['order_number']===1,'old invoice preview');
+    $request=['kind'=>'invoice','preview_hash'=>$preview['preview_hash']];
+    query($db,"INSERT INTO payments(lab_id,order_id,amount,reference,received_on,author_id)
+        VALUES (?,?,150000,'FIRST',current_date,?)",[$lab,$id,$author]);
+    try {
+        issueDocument($db,$order,$request);
+        throw new RuntimeException('stale preview accepted');
+    } catch (RequestError $error) {
+        checkLookup(str_contains($error->getMessage(),'предпросмотр'),'stale preview rejection');
+    }
+    $fresh=readWorkspace($db,$user,'document-preview',['id'=>$id,'kind'=>'invoice']);
+    checkLookup($fresh['snapshot']['paid_before_issue']===150000&&$fresh['total']===450000,'separate payment and total');
+    $request['preview_hash']=$fresh['preview_hash'];
+    $invoice=issueDocument($db,$order,$request)['id'];
+    query($db,"INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,100000,'LATE',?)",[$lab,$invoice,$author]);
+    $again=readWorkspace($db,$user,'document-preview',['id'=>$id,'kind'=>'invoice']);
+    checkLookup($again['preview_hash']===$fresh['preview_hash']&&$again['snapshot']['paid_before_issue']===150000,'later payment changed original');
+    checkLookup(!isset(readWorkspace($db,$user,'document-preview',['id'=>$id,'kind'=>'detail'])['snapshot']['paid_before_issue']),'detail leaked payment');
+    checkLookup(issueDocument($db,$order,$request)['id']===$invoice&&$prep(['q'=>'№ 1'])['rows']===[],'invoice repeat and exclusion');
+    $monthly=$prep(['mode'=>'monthly','period'=>'2026-01','doctor'=>'name:Никитин']);
+    checkLookup((int)$monthly['count']===1&&count($monthly['periods'])===2&&count($monthly['doctors'])===1,'facets');
+    $params=['period'=>'2026-01','clinic'=>$clinic,'orders'=>$monthly['rows'][0]['order_id']];
+    $draft=periodBillingDraft($db,$user,$params);
+    checkLookup($draft['snapshot']['orders'][0]['number']===207&&$draft['total']===450000,'old monthly order');
+    $batch=issuePeriodDocuments($db,$user,$params+['preview_hash'=>$draft['preview_hash']]);
+    checkLookup(count($batch['documents'])===3&&!$prep(['mode'=>'monthly','q'=>'№207'])['rows'],'monthly issue');
+    $other=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA соседняя') RETURNING id",[$lab])->fetchColumn();
+    checkLookup(!$pick(['clinic'=>$other,'target'=>$id])['rows'],'link cannot override clinic');
+    echo "OK FN11 · 206 handoffs + 206 monthly orders, page 7, exact number, literal query, scoped link, act, invoice, repeat, monthly preview and issue\n";
+} finally {
+    $db->rollBack();
+}
+checkLookup(!query($db,'SELECT 1 FROM labs WHERE id=?',[$lab])->fetchColumn(),'rollback');
+echo "Rollback verified\n";

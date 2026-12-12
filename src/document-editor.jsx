@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Eye, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { CatalogPicker } from './catalog'
-import { DocumentPaper } from './document-preview'
+import { DocumentPaper, useDocumentPanel } from './document-preview'
 import { operationAmount } from './operation-billing'
 import { WorkOrderEditor } from './work-order'
 import { isClinicActivityPath } from './clinic-sections'
@@ -49,7 +49,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   const mutation=useMutation(csrf)
   const form=useRef(null)
   const [dialog,setDialog]=useState(false)
-  const [wide,setWide]=useState(()=>matchMedia('(min-width: 1440px)').matches)
+  const wide=useDocumentPanel(setDialog)
   const [parties,setParties]=useState(()=>({seller:current.snapshot.seller,client:current.snapshot.client}))
   const [conditions,setConditions]=useState(current.snapshot.conditions??'')
   const [discount,setDiscount]=useState(textMoney(current.snapshot.billing?.discount_rate))
@@ -59,12 +59,6 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   const [lines,setLines]=useState(()=>current.snapshot.items.map((row,index)=>({
     ...row,original_index:index,key:crypto.randomUUID(),unit:row.unit??'шт.',price:textMoney(row.unit_price),
   })))
-  useEffect(()=>{
-    const query=matchMedia('(min-width: 1440px)')
-    const change=event=>{setWide(event.matches);if(event.matches)setDialog(false)}
-    query.addEventListener('change',change)
-    return ()=>query.removeEventListener('change',change)
-  },[])
   const types=[current,...current.related.filter(row=>row.kind!=='work_order')]
   const consolidated=Boolean(current.snapshot.period)
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
