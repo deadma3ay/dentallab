@@ -10,6 +10,7 @@ const LAB_EXPORT_TABLES = [
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','invoice_cancellations','payments','payment_transfers','payment_refunds',
     'clinic_advances','clinic_advance_moves','order_payment_allocations','order_allocation_reversals','clinic_receipt_voids',
     'finance_period_events',
+    'trial_import_batches','trial_archive_orders',
     'lab_subscriptions','subscription_events',
     'materials','stock_movements','stock_movement_lots','stock_reservations','stock_lots','stock_lot_audits','stock_lot_reviews',
     'suppliers','supplier_materials','purchase_orders','purchase_batches','purchase_receipts','purchase_waybills','purchase_short_settlements',
@@ -20,6 +21,7 @@ const LAB_EXPORT_TABLES = [
 ];
 const LAB_EXPORT_ATTACHMENTS = [
     'document_pdf_files'=>['id','contents','pdf',true],
+    'trial_document_files'=>['id','contents','pdf',true],
     'supplier_invoice_files'=>['batch_id','contents','pdf',true],
     'purchase_invoice_inbox'=>['id','contents','pdf',true],
     'warranty_photos'=>['id','jpeg_base64','jpg',false],
@@ -64,6 +66,8 @@ function labExportAttachments(PDO $db,ZipArchive $zip,string $directory,string $
         if ($content===false||file_put_contents($path,$content)!==strlen($content)||!$zip->addFile($path,$target))
             throw new RuntimeException('Cannot add export attachment.');
         $entry=json_decode($row['metadata'],true,16,JSON_THROW_ON_ERROR);
+        if ($table==='trial_document_files'&&!hash_equals($entry['sha256'],hash('sha256',$content)))
+            throw new RuntimeException('Archive PDF checksum mismatch.');
         $entry['export_path']=$target;
         yield ['entry'=>json_encode($entry,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
     }
@@ -115,6 +119,7 @@ function createLabExport(PDO $db,string $directory,string $archive,string $lab):
         ."Денежные суммы хранятся в копейках, складские количества — в тысячных долях единицы.\n"
         ."Снимки и редакции выпущенных документов находятся в documents и document_revisions.\n"
         ."Готовые печатные PDF скачиваются из журнала документов Dental.\n"
+        ."trial_import_batches, trial_archive_orders и trial_document_files — отдельные пробные копии, включая откаты. Не прибавляйте их к рабочему сальдо.\n"
         ."Архив содержит данные лаборатории и её контрагентов. Храните его в закрытом месте.\n";
     if (!$zip->addFromString('README.txt',$instructions)
         || !$zip->addFromString('manifest.json',json_encode($manifest,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR))

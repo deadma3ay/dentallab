@@ -1,0 +1,88 @@
+import { useState } from 'react'
+import { Archive, ChevronRight } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { useQuery } from './api'
+import { Result, date, rub } from './ui'
+
+const headings={item:'Изделия',operation:'Операции',fitting:'Примерки',package:'Места',
+  handoff:'Передачи',document:'Документы'}
+const sources={ztl12:'ЗТЛ 12',expert:'Expert Lab',manual:'Ручная ведомость'}
+
+export function ArchiveMatches({ matches }) {
+  const [picked,setPicked]=useState(null)
+  return <section aria-label="Совпадения в пробной копии" className="border-t bg-muted/30">
+    <div className="flex items-center gap-2 px-5 pt-3 text-sm text-muted-foreground">
+      <Archive className="size-4" />Пробная копия № {matches[0].batch_number} · Найдено {matches.length}
+    </div>
+    <div className="max-h-52 divide-y overflow-y-auto">
+      {matches.map(order=><button type="button" className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm hover:bg-muted"
+        key={order.external_key} onClick={()=>setPicked(order)}>
+        <span className="min-w-0 break-words"><span className="font-semibold text-primary">№ {order.legacy_number} · {order.title}</span>
+          <span className="ml-2 text-muted-foreground">{order.case_code}</span></span>
+        <ChevronRight className="size-4 shrink-0" />
+      </button>)}
+    </div>
+    {picked&&<Sheet open onOpenChange={open=>{if(!open)setPicked(null)}}>
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
+        <SheetHeader>
+          <SheetTitle>Старый наряд № {picked.legacy_number}</SheetTitle>
+          <SheetDescription>Пробная копия № {picked.batch_number} · Только для просмотра</SheetDescription>
+        </SheetHeader>
+        <ArchiveOrder order={picked} />
+      </SheetContent>
+    </Sheet>}
+  </section>
+}
+
+function ArchiveOrder({ order }) {
+  const record=useQuery('journal-archive',{batch:order.batch_number,key:order.external_key},30000)
+  return <div className="px-5 pb-5 text-sm">
+    <Result state={record}>{({order:r,source,as_of,clinic,rows,staff,detailed,files})=><>
+      <div className="space-y-2 border-y py-4">
+        <h3 className="font-semibold">{clinic} · {r.name}</h3>
+        <p className="text-muted-foreground">{sources[source]} · {date(as_of)} · {r.case} · {r.key}</p>
+        <p>Создан {date(r.created)} · Срок {date(r.due)}</p>
+        <p>{r.closed?'Закрыт в цехе '+date(r.closed):'Закрытие в цехе не указано'}</p>
+        <p>Цена работ <strong>{rub(r.price)}</strong></p>
+        {r.charged!=null&&<div className="flex flex-wrap gap-x-4 gap-y-1">
+          <span>Начислено {rub(r.charged)}</span><span>Оплачено {rub(r.paid)}</span>
+          <span>Остаток {rub(r.charged-r.paid)}</span>
+        </div>}
+        {r.delivered&&<p>Последняя передача {date(r.delivered)}</p>}
+        {r.paid_on&&<p>Последнее поступление {date(r.paid_on)}</p>}
+      </div>
+      {!detailed&&<p className="mt-4 text-muted-foreground">В файле сохранены только итоги наряда. Состав и операции не загружены.</p>}
+      {Object.entries(headings).map(([type,title])=>{
+        const lines=rows.filter(v=>v.type===type)
+        if (!lines.length) return null
+        return <section key={type} className="space-y-3 border-b py-4" aria-label={title}>
+          <h3 className="font-semibold">{title} · {lines.length}</h3>
+          {lines.map(row=><div key={row.key} className="space-y-1 break-words">
+            <div className="flex flex-wrap items-baseline justify-between gap-1">
+              <span>{row.name}{row.number&&' № '+row.number}</span>
+              {type==='item'&&<strong>{rub(row.price*row.quantity)}</strong>}
+              {(type==='operation'||type==='fitting')&&<Badge variant="secondary">
+                {row.closed?'Выполнено '+date(row.closed):'Открыто · до '+date(row.due)}</Badge>}
+              {(type==='document'||type==='handoff')&&row.amount!=null&&<strong>{rub(row.amount)}</strong>}
+            </div>
+            <p className="text-muted-foreground">{[row.key,row.code,row.item_key&&'Изделие '+row.item_key,row.technician,
+              row.created&&date(row.created),row.delivered&&date(row.delivered)].filter(Boolean).join(' · ')}</p>
+            {type==='item'&&<p>{row.quantity} {row.unit} × {rub(row.price)}</p>}
+            {row.holder&&<p>Держатель · {row.holder}</p>}
+            {type==='operation'&&row.rate!=null&&<p>{row.quantity} {row.unit} × {rub(row.rate)}
+              {row.amount!=null?' = '+rub(row.amount):' · без начисления'}</p>}
+            {row.sheet_number&&<p>Ведомость № {row.sheet_number} от {date(row.included_on)}</p>}
+            {type==='document'&&files?.filter(f=>f.document_key===row.key).map(f=>
+              <a className="table-link" key={f.id} href={'/api.php?action=trial-pdf&id='+f.id}
+                title={'SHA-256 · '+f.sha256}>Скачать PDF · {f.original_name}</a>)}
+          </div>)}
+        </section>
+      })}
+      {staff.length>0&&<section aria-label="Выработка по наряду" className="space-y-2 py-4">
+        <h3 className="font-semibold">Выработка по наряду</h3>
+        {staff.map(w=><p key={w.code}>{w.name} · {rub(w.work)} · в ведомостях {rub(w.booked)}</p>)}
+      </section>}
+    </>}</Result>
+  </div>
+}

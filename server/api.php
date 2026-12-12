@@ -82,7 +82,7 @@ try {
             'trial-columns','trial-preview','trial-confirm'=>1500000,
             'message','clinic-chat-send','support-create','support-reply'=>3020000,
             'warranty-photo-add'=>1010000,
-            'supplier-invoice','supplier-invoice-attachment'=>SUPPLIER_INVOICE_REQUEST_BYTES,
+            'supplier-invoice','supplier-invoice-attachment','trial-attach'=>SUPPLIER_INVOICE_REQUEST_BYTES,
             default=>65536,
         };
         $raw = file_get_contents('php://input',false,null,0,$limit+1);
@@ -152,6 +152,10 @@ try {
                 'clinic-advances','advance-moves','advance-options','receipt-targets','notifications'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET),$db);
+            if ($action === 'trial-pdf') {
+                $file=trialFileBytes($db,$user,$_GET);
+                outputSupplierInvoicePdf($file['bytes'],'dental-archive-'.$file['id'].'.pdf');
+            }
             if ($action === 'lab-export') downloadLabExport($db,$user);
             if ($action === 'purchase-pdf') purchasePdf(...purchasePdfSource($db,$user,$_GET));
             if ($action === 'supplier-invoice-pdf') downloadSupplierInvoice($db,$user,$_GET);

@@ -8,6 +8,10 @@ const TRIAL_COLUMNS=[
     'due'=>'Срок','closed'=>'Закрыт в цехе','delivered'=>'Передан','paid_on'=>'Оплачен',
     'price'=>'Цена работ','charged'=>'Начислено','paid'=>'Оплаты','unassigned'=>'Без привязки','control'=>'Сальдо',
 ];
+const TRIAL_EXTRA=[
+    'order_key'=>'Код наряда','item_key'=>'Код изделия','worker'=>'Код техника','rate'=>'Ставка',
+    'statement'=>'Код ведомости','amount'=>'Сумма','holder'=>'Держатель','code'=>'Код работы или операции',
+];
 const TRIAL_SAMPLE=[
     ['Клиника','K-01','Белая линия','','','','','','','','','','','','','','-500','5500'],
     ['Наряд','O-01','Две коронки','K-01','0017','DL-017','2','шт.','2025-03-20','2025-04-04','2025-03-31','2025-04-03','2025-04-05','9 000,00','9000','3000'],
@@ -26,8 +30,12 @@ function trialZip(callable $run): mixed {
     }
 }
 
-function trialTemplate(string $format): string {
-    $rows=[array_values(TRIAL_COLUMNS),...TRIAL_SAMPLE];
+function trialTemplate(string $format,bool $detail=false): string {
+    $columns=$detail?TRIAL_COLUMNS+TRIAL_EXTRA:TRIAL_COLUMNS;
+    $rows=[array_values($columns),...TRIAL_SAMPLE];
+    if ($detail) foreach (trialSampleDetails() as $record) {
+        $rows[]=array_map(static fn($field)=>$record[$field]??'',array_keys($columns));
+    }
     if ($format==='csv') {
         $csv=fopen('php://temp','w+');
         foreach ($rows as $fields) fputcsv($csv,$fields,';','"','');
@@ -52,7 +60,7 @@ function trialTemplate(string $format): string {
         }
         $zip->addFromString('xl/workbook.xml','<workbook xmlns="'.$main.'" xmlns:r="'.$relations.'"><sheets>
             <sheet name="Переезд" sheetId="1" r:id="rId1"/></sheets></workbook>');
-        $xml='<worksheet xmlns="'.$main.'"><cols><col min="1" max="18" width="21" customWidth="1"/></cols><sheetData>';
+        $xml='<worksheet xmlns="'.$main.'"><cols><col min="1" max="'.count($rows[0]).'" width="23" customWidth="1"/></cols><sheetData>';
         foreach ($rows as $i=>$fields) {
             $xml.='<row r="'.($i+1).'">';
             foreach ($fields as $j=>$value) $xml.='<c r="'.chr(65+$j).($i+1).'" t="inlineStr"><is><t>'.

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/trial-archive.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -51,6 +52,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-draft'=>readJournalDraft($db,$user),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
         'journal-reference'=>journalReference($db,$user,$params),
@@ -575,7 +577,9 @@ function journalRows(PDO $db,array $user,array $params): array {
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
         return $rows[0];
     }
-    return ['rows'=>$rows,'count'=>(int)$result['count']]+($finance?['debt'=>(int)$result['debt']]:[]);
+    $list=['rows'=>$rows,'count'=>(int)$result['count']]+($finance?['debt'=>(int)$result['debt']]:[]);
+    if ($term!==''&&$page===1) $list['archive']=searchTrialOrders($db,$user,$term);
+    return $list;
 }
 
 function journalAction(array $row,bool $owner): array {

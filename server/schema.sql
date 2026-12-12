@@ -1717,6 +1717,38 @@ CREATE TABLE IF NOT EXISTS trial_import_batches (
     CHECK ((reverted_by IS NULL)=(reverted_at IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS trial_import_active ON trial_import_batches(lab_id) WHERE reverted_at IS NULL;
+CREATE TABLE IF NOT EXISTS trial_archive_orders (
+    lab_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    external_key text NOT NULL,
+    legacy_number text NOT NULL,
+    case_code text NOT NULL,
+    title text NOT NULL,
+    PRIMARY KEY (lab_id,batch_number,external_key),
+    FOREIGN KEY (lab_id,batch_number) REFERENCES trial_import_batches(lab_id,number)
+);
+CREATE INDEX IF NOT EXISTS trial_archive_number ON trial_archive_orders(lab_id,batch_number,lower(legacy_number));
+CREATE TABLE IF NOT EXISTS trial_document_files (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    batch_number integer NOT NULL,
+    order_key text NOT NULL,
+    document_key text NOT NULL,
+    original_name text NOT NULL,
+    sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    contents bytea NOT NULL CHECK (octet_length(contents) BETWEEN 1 AND 4194304),
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (lab_id,batch_number,document_key),
+    FOREIGN KEY (lab_id,batch_number,order_key) REFERENCES trial_archive_orders(lab_id,batch_number,external_key)
+);
+-- Include active copies saved by older versions without touching live orders.
+INSERT INTO trial_archive_orders(lab_id,batch_number,external_key,legacy_number,case_code,title)
+    SELECT b.lab_id,b.number,v->>'key',v->>'number',v->>'case',v->>'name'
+    FROM trial_import_batches b CROSS JOIN LATERAL jsonb_array_elements(b.report->'rows') row_data
+    CROSS JOIN LATERAL (SELECT row_data->'values' AS v) data
+    WHERE b.reverted_at IS NULL AND v->>'type'='order'
+    ON CONFLICT DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS order_fittings (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

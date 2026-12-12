@@ -13,6 +13,7 @@ import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
+import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 import { Fittings } from './fittings'
@@ -103,12 +104,13 @@ function Registry({id,owner,csrf,storage}) {
       </div>
       <Result state={reg}>{data=><>
         <div className="registry-results" aria-live="polite">
-          <span>Найдено {data.count}</span>
+          <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
           {owner&&<span>Долг {rub(data.debt)}</span>}
           {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');setPage(1)}}>Искать во всём архиве</Button>}
           {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{setPage(1);setFilter('open');setTerm('')}}>Сбросить</Button>}
         </div>
-        {data.rows.length?<JournalList rows={data.rows} />:<Empty title="Нарядов по этим условиям нет" />}
+        {data.archive?.length>0&&<ArchiveMatches key={query} matches={data.archive}/>}
+        {data.rows.length?<JournalList rows={data.rows} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>30&&<div className="flex items-center justify-between border-t p-3">
           <Button size="sm" variant="outline" disabled={page<=1} onClick={()=>setPage(page-1)}>Назад</Button>
           <span>{page} из {Math.ceil(data.count/30)}</span>

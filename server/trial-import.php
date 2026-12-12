@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/trial-sheet.php';
+require_once __DIR__.'/trial-details.php';
+require_once __DIR__.'/trial-archive.php';
 
 function trialAccess(PDO $db,array $user): void {
     owner($user);
@@ -12,7 +14,7 @@ function trialInfo(PDO $db,array $user,array $params): array {
     $lab=$user['lab_id'];
     if (isset($params['template'])) {
         $format=text($params,'template','Шаблон',4,true);
-        return ['file'=>base64_encode(trialTemplate($format))];
+        return ['file'=>base64_encode(trialTemplate($format,($params['detail']??'')==='1'))];
     }
     $history=query($db,"SELECT b.number,b.source,b.organization,b.as_of,b.file_sha256,b.created_at,u.name AS author,
         b.reverted_at,r.name AS reverted_by FROM trial_import_batches b JOIN users u ON u.id=b.author_id
@@ -20,7 +22,8 @@ function trialInfo(PDO $db,array $user,array $params): array {
     $number=isset($params['number'])?countValue($params['number'],999999):($history[0]['number']??null);
     $report=$number?query($db,'SELECT report FROM trial_import_batches WHERE lab_id=? AND number=?',[$lab,$number])->fetchColumn():null;
     requireValue(!$number||$report,'Пакет не найден.',404);
-    return ['history'=>$history,'columns'=>TRIAL_COLUMNS,'number'=>$number,
+    return ['history'=>$history,'columns'=>TRIAL_COLUMNS,'extra'=>TRIAL_EXTRA,'number'=>$number,
+        'files'=>$number?trialFileList($db,$lab,(int)$number):[],
         'report'=>$report?json_decode($report,true,16,JSON_THROW_ON_ERROR):null,
         'clinics'=>query($db,'SELECT id,name,inn FROM clinics WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll()];
 }
@@ -36,18 +39,20 @@ function trialDate(string $v,string $field,bool $excel=false): string {
     if ($v==='') return '';
     if ($excel&&ctype_digit($v)&&strlen($v)===5) $v=(new DateTimeImmutable('1899-12-30'))->modify("+$v days")->format('Y-m-d');
     if (preg_match('/^(\d\d)\.(\d\d)\.(\d{4})$/D',$v,$m)) $v="$m[3]-$m[2]-$m[1]";
-    return optionalDate([$field=>$v],$field,TRIAL_COLUMNS[$field])??'';
+    return optionalDate([$field=>$v],$field,(TRIAL_COLUMNS+TRIAL_EXTRA)[$field])??'';
 }
 
 function trialRecord(array $row,string $day,bool $excel): array {
     $type=mb_strtolower($row['type']);
+    if (isset(TRIAL_TYPES[$type])) return trialDetailRecord($row,$day,$excel,TRIAL_TYPES[$type]);
     requireValue(in_array($type,['клиника','наряд'],true),'Укажите тип «Клиника» или «Наряд».');
     $clinic=$type==='клиника';
     $out=['type'=>$clinic?'clinic':'order','key'=>text($row,'key','Код',80,true),'name'=>text($row,'name','Название',180,true)];
     foreach ($row as $k=>$v) {
         if (in_array($k,['type','key','name'],true)) continue;
         $balance=in_array($k,['unassigned','control'],true);
-        requireValue($v===''||$clinic===$balance,'Лишнее поле для этого типа строки — '.TRIAL_COLUMNS[$k].'.');
+        requireValue($v===''||(!isset(TRIAL_EXTRA[$k])&&$clinic===$balance),
+            'Лишнее поле для этого типа строки — '.(TRIAL_COLUMNS+TRIAL_EXTRA)[$k].'.');
     }
     if ($clinic) {
         foreach (['unassigned','control'] as $field) $out[$field]=trialMoney($row[$field],TRIAL_COLUMNS[$field],true);
@@ -78,9 +83,11 @@ function trialPlan(PDO $db,string $lab,array $input): array {
     [$headers,$sheet,$hash]=trialSheet($input);
     $map=$input['mapping']??null;
     requireValue(is_array($map),'Сопоставьте столбцы.');
-    $map=array_intersect_key($map,TRIAL_COLUMNS);
+    $detailed=(bool)array_intersect_key($map,TRIAL_EXTRA);
+    $columns=$detailed?TRIAL_COLUMNS+TRIAL_EXTRA:TRIAL_COLUMNS;
+    $map=array_intersect_key($map,$columns);
     $used=[];
-    foreach (TRIAL_COLUMNS as $field=>$label) {
+    foreach ($columns as $field=>$label) {
         $column=$map[$field]??null;
         requireValue(is_string($column)&&in_array($column,$headers,true),"Сопоставьте поле «{$label}».");
         requireValue(!isset($used[$column]),"Столбец «{$column}» уже выбран.");
@@ -106,7 +113,7 @@ function trialPlan(PDO $db,string $lab,array $input): array {
     };
     foreach ($sheet as $line=>$cells) {
         $row=[];
-        foreach (TRIAL_COLUMNS as $field=>$label) $row[$field]=$cells[array_search($map[$field],$headers,true)]??'';
+        foreach ($columns as $field=>$label) $row[$field]=$cells[array_search($map[$field],$headers,true)]??'';
         $rawRows[$line]=$row;
         try {
             $r=trialRecord($row,$day,$input['format']==='xlsx');
@@ -119,13 +126,14 @@ function trialPlan(PDO $db,string $lab,array $input): array {
                     $r['clinic_id']=$link;
                 }
                 $clinicRows[$r['key']]=$line;
-            } else {
+            } elseif ($r['type']==='order') {
                 $unique('number:'.mb_strtolower($r['number']),$line,'Одинаковый старый номер.');
                 $sums[$r['payer']]=($sums[$r['payer']]??0)+$r['charged']-$r['paid'];
             }
             $records[$line]=$r;
         } catch (RequestError $e) { $fail($line,$e->getMessage()); }
     }
+    $audit=$detailed?trialValidateDetails($records,$fail,$unique):null;
     if ($same) foreach ($active['rows'] as $item) {
         $prev=$item['values'];
         $old[$prev['type'].':'.$prev['key']]=$prev;
@@ -144,7 +152,7 @@ function trialPlan(PDO $db,string $lab,array $input): array {
                 $balance=$r['unassigned']+($sums[$r['key']]??0);
                 $total+=$balance;
                 if ($balance!==$r['control']) $fail($line,'Сальдо не совпало. Разница '.number_format(($balance-$r['control'])/100,2,',',' ').' ₽.');
-            } elseif (!isset($clinicRows[$r['payer']])) $fail($line,'Нет строки клиники с кодом '.$r['payer'].'.');
+            } elseif ($r['type']==='order'&&!isset($clinicRows[$r['payer']])) $fail($line,'Нет строки клиники с кодом '.$r['payer'].'.');
             if (isset($old[$key])) {
                 foreach (array_unique([...array_keys($r),...array_keys($old[$key])]) as $field) {
                     if (($r[$field]??null)!==($old[$key][$field]??null))
@@ -168,6 +176,7 @@ function trialPlan(PDO $db,string $lab,array $input): array {
     $report=['source'=>$source,'organization'=>$org,'as_of'=>$day,'sha256'=>$hash,'mapping'=>$map,
         'number'=>$active?$prior['number']:($prior['number']??0)+1,'counts'=>$counts,'rows'=>$rows,'balance'=>$total,
         'can_save'=>!$active&&!$counts['review']];
+    if ($audit!==null) $report['audit']=$audit;
     $report['version']=hash('sha256',json_encode($report,JSON_THROW_ON_ERROR));
     return $report;
 }
@@ -175,6 +184,7 @@ function trialPlan(PDO $db,string $lab,array $input): array {
 function trialAction(PDO $db,array $user,string $action,array $input): array {
     trialAccess($db,$user);
     $lab=$user['lab_id'];
+    if ($action==='trial-attach') return attachTrialFile($db,$user,$input);
     if ($action==='trial-columns') {
         [$headers,$sheet]=trialSheet($input);
         return ['headers'=>$headers,'count'=>count($sheet)];
@@ -194,5 +204,6 @@ function trialAction(PDO $db,array $user,string $action,array $input): array {
     query($db,'INSERT INTO trial_import_batches(lab_id,number,source,organization,as_of,file_sha256,report,author_id)
         VALUES (?,?,?,?,?,?,?,?)',[$lab,$plan['number'],$plan['source'],$plan['organization'],$plan['as_of'],$plan['sha256'],
             json_encode($plan,JSON_THROW_ON_ERROR),$user['id']]);
+    indexTrialOrders($db,$lab,$plan['number']);
     return ['number'=>$plan['number']];
 }
