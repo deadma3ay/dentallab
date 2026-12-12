@@ -6,6 +6,7 @@ function routeCalculationScope(array $snapshot,array $params): array {
 }
 
 function routeCalculationState(array $row,string $fingerprint): string {
+    if ($row['published_revisions']!==null) return 'published';
     if ($row['fingerprint']!==$fingerprint) return 'stale';
     if ($row['state']==='running'&&$row['expired']) {
         if ($row['provider_id']) return 'provider_waiting';
@@ -29,6 +30,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
     $result=$state==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
         $addresses=array_column($snapshot['pending'],'address','id');
+        $positions=array_column($snapshot['pending'],'position','id');
         $couriers=array_column($snapshot['vehicles'],'name','id');
         foreach($result['routes'] as &$route) {
             $route['courier']=$couriers[$route['courier_id']];
@@ -38,6 +40,8 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         unset($route);
         foreach($result['excluded'] as &$stop) $stop['address']=$addresses[$stop['visit_ids'][0]];
         unset($stop);
+        $result['published_exclusions']=array_values(array_filter($result['excluded'],
+            static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
     return ['calculation'=>['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'result'=>$result]];
 }
@@ -61,6 +65,76 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     $id=query($db,"INSERT INTO route_calculations(lab_id,courier_id,route_date,author_id,fingerprint)
         VALUES (?,?,?,?,?) RETURNING id",[$lab,$courier,$day,$user['id'],$snapshot['fingerprint']])->fetchColumn();
     return ['ok'=>true,'id'=>$id];
+}
+
+function publishRouteCalculation(PDO $db,array $user,array $data): array {
+    owner($user);
+    $jobId=id($data['id']??null);
+    $lab=$user['lab_id'];
+    $row=query($db,'SELECT * FROM route_calculations WHERE id=? AND lab_id=? FOR UPDATE',[$jobId,$lab])->fetch();
+    requireValue((bool)$row,'Предложение не найдено.',404);
+    if ($row['published_revisions']!==null)
+        return ['revisions'=>json_decode($row['published_revisions'],true,16,JSON_THROW_ON_ERROR)];
+    $day=$row['route_date'];
+    $scope=['date'=>$day,'courier'=>$row['courier_id']];
+    $snapshot=routingInputSnapshot($db,$user,$scope);
+    $latest=latestRouteCalculation($db,$lab,$day,$row['courier_id']);
+    requireValue($latest['id']===$jobId&&$snapshot['ready']&&routeCalculationState($latest,$snapshot['fingerprint'])==='ready',
+        'Визиты или маршрут изменились. Запросите новый расчёт перед публикацией.',409);
+    $proposal=json_decode($row['result'],true,16,JSON_THROW_ON_ERROR);
+    $positions=array_column($snapshot['pending'],'position','id');
+    foreach($proposal['excluded'] as $stop) foreach($stop['visit_ids'] as $visit)
+        requireValue($positions[$visit]===null,'Вне предложения остались опубликованные визиты. Уточните их в действующем маршруте.',409);
+    $fixed=array_column($snapshot['fixed'],null,'id');
+    $names=array_column($snapshot['vehicles'],'name','id');
+    $revisions=[];
+    foreach($proposal['routes'] as $route) {
+        if ($route['stops']===[]) continue;
+        $courier=$route['courier_id'];
+        $planned=[];
+        $groups=[];
+        $etas=[];
+        foreach($route['stops'] as $stop) {
+            $ids=$stop['visit_ids'];
+            if (count($ids)>1) $groups[]=$ids;
+            foreach($ids as $id) {
+                $planned[]=$id;
+                $etas[$id]=$stop['arrival_seconds'];
+                $visit=logisticsRecord($db,$user,$id);
+                requireValue(($visit['courier_id']===null||$visit['courier_id']===$courier)
+                    &&in_array($visit['status'],['new','scheduled'],true)
+                    &&($visit['order_status']!=='canceled'||$visit['kind']==='return'),'Заявка больше недоступна для планирования.',409);
+                if ($visit['status']==='new') {
+                    logisticsWrite($db,$user,'logistics-status',['id'=>$id,'status'=>'scheduled','courier_id'=>$courier,
+                        'note'=>'Назначено из предложения маршрута']);
+                } elseif ($visit['courier_id']===null) {
+                    assignLogisticsCourier($db,$user,$visit,$courier,$names[$courier]);
+                    recordLogisticsEvent($db,$user,$id,'scheduled','Назначено из предложения маршрута');
+                }
+            }
+        }
+        $plan=courierRoute($db,$user,['date'=>$day,'courier'=>$courier],$planned);
+        $byId=array_column($plan['points'],null,'id');
+        $keep=array_values(array_filter($plan['points'],static fn(array $point): bool=>
+            isset($fixed[$point['id']])&&$point['route_position']!==null));
+        $points=$keep;
+        $slots=array_column($keep,'route_position','id');
+        $last=$slots?max($slots):0;
+        requireValue(count($keep)+count($planned)<=100&&!array_diff($planned,array_keys($byId)),
+            'Для публикации маршрута доступно до 100 точек.',409);
+        foreach($planned as $id) {
+            $points[]=$byId[$id];
+            $slots[$id]=++$last;
+        }
+        $stops=assignCourierStops($db,$points,array_column($points,'id'),$groups);
+        foreach($keep as $point) if ($point['eta_seconds']!==null) $etas[$point['id']]=$point['eta_seconds'];
+        $version=saveCourierRouteVersion($db,$user,$plan,$points,$slots,$stops,$etas);
+        $revisions[]=['courier_id'=>$courier,'revision'=>$version];
+    }
+    requireValue($revisions!==[],'В предложении нет точек для публикации.',409);
+    query($db,'UPDATE route_calculations SET published_revisions=?::jsonb WHERE id=?',
+        [json_encode($revisions,JSON_THROW_ON_ERROR),$jobId]);
+    return ['revisions'=>$revisions];
 }
 
 function routeCalculationSnapshot(PDO $db,array $job): ?array {

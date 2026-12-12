@@ -1,7 +1,8 @@
 import json
 import subprocess
+from urllib.parse import urlencode
 
-from smoke import Client, owner_token
+from smoke import Client, ORIGIN, owner_token
 from supply_roles import sign_in
 
 
@@ -116,7 +117,53 @@ def main():
     assert underway["vehicles"][0]["last_confirmed"]["visit_id"] == pickup
     assert underway["vehicles"][0]["start"] == {"lat": 56.85, "lon": 60.64}
     owner.request("routing-visit", dict(id=pickup, latitude="", longitude="", minutes=10), expect=409)
-    print("OK: route inputs, queue, deduplication, ETA, exclusions, failed and stale calculations, published route unchanged")
+    owner.request("routing-publish", dict(id=retry), expect=409)
+    courier.request("routing-publish", dict(id=retry), expect=403)
+
+    second = Client()
+    second.register("QA другой курьер", owner.request("invite-courier", {})["token"], fixture["password"])
+    second_id = second.session()["id"]
+    owner.request("routing-shift", dict(date=date, courier=second_id, **{"from": "09:00", "to": "18:00"}))
+    revised = dict(base, address="Другой адрес", window_from="15:00", window_to="17:00")
+    extra = owner.request("logistics-new", dict(revised, kind="return"))["id"]
+    excluded = owner.request("logistics-new", dict(revised, kind="pickup"))["id"]
+    for visit in (extra, excluded):
+        owner.request("routing-visit", dict(id=visit, latitude="56.84", longitude="60.63"))
+    next_job = owner.request("routing-calculate", day_scope)["id"]
+    calculation_fixture(next_job, "claim")
+    next_answer = dict(routes=[
+        dict(courier_id=driver["id"], stops=[dict(stop=later, arrival_seconds=55800)]),
+        dict(courier_id=second_id, stops=[dict(stop=extra, arrival_seconds=57600)]),
+    ], excluded=[dict(stop=excluded, reason="time_window")])
+    calculation_fixture(next_job, "finish", next_answer)
+    assert second.request("courier-route", **day_scope)["points"] == []
+    assert len(courier.request("courier-route", **day_scope)["points"]) == 1
+    version = owner.request("routing-publish", dict(id=next_job))
+    assert {row["courier_id"]: row["revision"] for row in version["revisions"]} == {driver["id"]: 2, second_id: 1}
+    assert owner.request("routing-publish", dict(id=next_job)) == version
+    assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "published"
+    first_plan = courier.request("courier-route", **day_scope)
+    frozen, published = first_plan["points"]
+    assert frozen["id"] == pickup and frozen["status"] == "on_way" and frozen["arrived_at"] and frozen["route_position"] == 1
+    assert published["id"] == later and published["eta_seconds"] == 55800 and published["status"] == "scheduled"
+    assert second.request("courier-route", **day_scope)["points"][0]["id"] == extra
+    assert owner.request("logistics-item", id=excluded)["status"] == "new"
+    for rev in (1, 2):
+        url = ORIGIN + "/api.php?" + urlencode(dict(action="courier-route-pdf", version=rev, **scope))
+        with owner.http.open(url, timeout=12) as receipt:
+            assert receipt.read(5) == b"%PDF-"
+
+    conflicting = owner.request("routing-calculate", day_scope)["id"]
+    calculation_fixture(conflicting, "claim")
+    calculation_fixture(conflicting, "finish", dict(routes=next_answer["routes"][1:], excluded=[
+        *next_answer["excluded"], dict(stop=later, reason="time_window"),
+    ]))
+    forbidden = owner.request("routing-calculation", **day_scope)["calculation"]["result"]["published_exclusions"]
+    assert [stop["visit_ids"] for stop in forbidden] == [[later]]
+    owner.request("routing-publish", dict(id=conflicting), expect=409)
+    assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
+    assert second.request("courier-route", **day_scope)["published"]["revision"] == 1
+    print("OK: queue, ETA, stale and conflicting calculations, multi-courier publication, stable active visit, archive and replay")
 
 
 if __name__ == "__main__":

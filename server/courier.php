@@ -15,7 +15,7 @@ function courierActions(array $point): array {
     return [$point['kind']==='pickup'?'collect':'deliver','problem'];
 }
 
-function courierRoute(PDO $db,array $user,array $params): array {
+function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null): array {
     $lab=$user['lab_id'];
     $driver=$user['role']==='courier';
     if (!$driver) owner($user);
@@ -23,6 +23,11 @@ function courierRoute(PDO $db,array $user,array $params): array {
     $date=optionalDate($params,'date','Дата маршрута')??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
     $key=[$lab,$courier['id'],$date];
     $visible=$driver?' AND r.route_position IS NOT NULL':'';
+    $queryKey=$key;
+    if ($proposalIds!==null) {
+        $visible=' AND (r.route_position IS NOT NULL OR r.id=ANY(?::uuid[]))';
+        $queryKey[]='{'.implode(',',array_map('id',$proposalIds)).'}';
+    }
     $points=query($db,"SELECT r.id,r.kind,r.status,r.address,r.contact,r.comment,r.window_from,r.window_to,r.route_position,
         r.route_stop_id,r.route_stop_from,r.route_stop_to,r.branch_snapshot->>'id' AS branch_id,
         r.arrived_at,o.status AS order_status,o.number AS order_number,c.name AS clinic,
@@ -40,13 +45,16 @@ function courierRoute(PDO $db,array $user,array $params): array {
             'contents',s.contents,'state',s.state,'holder_name',s.holder_name) ORDER BY s.number),'[]'::jsonb) AS items
             FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id) shipment
         WHERE r.lab_id=? AND r.courier_id=? AND r.visit_date=? AND r.status<>'canceled' $visible
-        ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$key)->fetchAll();
-    $latest=query($db,'SELECT revision,created_at FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
+        ORDER BY r.route_position NULLS LAST,r.window_from,r.created_at,r.id LIMIT 101",$queryKey)->fetchAll();
+    $latest=query($db,'SELECT revision,created_at,points FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
         ORDER BY revision DESC LIMIT 1',$key)->fetch()?:null;
+    $etas=$latest?array_column(json_decode($latest['points'],true,16,JSON_THROW_ON_ERROR),'eta_seconds','id'):[];
+    unset($latest['points']);
     $validator=hash('sha256',json_encode([$key,$latest,$points],JSON_THROW_ON_ERROR));
     foreach($points as &$point) {
         $point['actions']=courierActions($point);
         $point['shipments']=json_decode($point['shipments'],true,8,JSON_THROW_ON_ERROR);
+        $point['eta_seconds']=$point['route_position']===null?null:($etas[$point['id']]??null);
         unset($point['order_status']);
         if ($driver) unset($point['branch_id']);
     }
@@ -72,21 +80,27 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     $byId=array_column($assigned,null,'id');
     requireValue(count(array_unique($order))===count($assigned)&&!array_diff($order,array_keys($byId)),
         'В маршруте есть повторяющиеся или недоступные точки.');
-    $lab=$user['lab_id'];
-    $courier=$plan['courier']['id'];
-    $date=$plan['date'];
     foreach($assigned as $index=>$point) {
         requireValue($point['status']==='scheduled'||$point['id']===$order[$index],
             'Текущие, завершённые и проблемные визиты нельзя переставлять.',409);
     }
     $stops=assignCourierStops($db,$assigned,$order,$data['groups']??null);
+    return ['revision'=>saveCourierRouteVersion($db,$user,$plan,array_map(static fn(string $id): array=>$byId[$id],$order),
+        array_combine($order,range(1,count($order))),$stops,[])];
+}
+
+function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,array $positions,array $stops,array $etas): int {
+    $lab=$user['lab_id'];
+    $courier=$plan['courier']['id'];
+    $date=$plan['date'];
     $snapshot=[];
-    foreach($order as $index=>$point) {
-        $row=$byId[$point];
-        $row['route_position']=$index+1;
+    foreach($points as $row) {
+        $point=$row['id'];
+        $row['route_position']=$positions[$point];
+        $row['eta_seconds']=$etas[$point]??null;
         [$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to']]=$stops[$point]??[null,null,null];
         query($db,'UPDATE logistics_requests SET route_position=?,route_stop_id=?,route_stop_from=?,route_stop_to=?
-            WHERE lab_id=? AND id=?',[$index+1,$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to'],$lab,$point]);
+            WHERE lab_id=? AND id=?',[$row['route_position'],$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to'],$lab,$point]);
         unset($row['actions'],$row['branch_id']);
         $snapshot[]=$row;
     }
@@ -94,7 +108,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name)
         VALUES (?,?,?,?,?,?,?)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],$plan['courier']['name']]);
     notify($db,$lab,'route','route:'.$date.':'.$revision,'route',$courier,'account',$courier,null,$date);
-    return ['revision'=>$revision];
+    return $revision;
 }
 
 function courierAction(PDO $db,array $user,array $data): array {

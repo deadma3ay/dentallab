@@ -6,7 +6,7 @@ import { api, useMutation, useQuery } from './api'
 import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute } from './courier-offline'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
-import { RoutingInputs } from './routing-inputs'
+import { routeEta, RoutingInputs } from './routing-inputs'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -51,17 +51,20 @@ export function CourierPlanner({ csrf }) {
   const [courier,setCourier]=useState('')
   const [day,setDay]=useState(today)
   const [inputs,setInputs]=useState(false)
+  const [publication,setPublication]=useState(0)
   return <><Heading title="Маршруты курьеров" back="#/logistics">
     <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
     <Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>
   </Heading>
     <Result state={people}>{staff=>staff.length?<>
       <div className="mb-4 grid max-w-xl gap-3 sm:grid-cols-2 no-print">
-        <Choice label="Курьер" value={courier} onValueChange={setCourier} options={staff.map(person=>[person.id,person.name])} />
+        <Choice label="Курьер" value={courier||'all'} onValueChange={value=>setCourier(value==='all'?'':value)}
+          options={ [['all','Все курьеры'],...staff.map(person=>[person.id,person.name])] } />
         <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
       </div>
-      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf} />}
-      {courier&&day&&<PlanningDay key={courier+day} courier={courier} day={day} csrf={csrf} />}
+      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf}
+        onPublished={()=>setPublication(value=>value+1)} />}
+      {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf} />}
     </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>
   </>
 }
@@ -287,6 +290,7 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
       <CardTitle>{index+1}. Совмещённый визит · {first.clinic}</CardTitle>
       <p className="text-sm">{first.address}</p>
       <p className="text-sm text-muted-foreground">{first.route_stop_from.slice(0,5)}–{first.route_stop_to.slice(0,5)}</p>
+      {first.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(first.eta_seconds)}</p>}
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -320,6 +324,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   }
   return <div className="space-y-3">
       <p className="text-sm text-muted-foreground">{visitTime(point)} · {pointStatus(point)}</p>
+      {!grouped&&point.eta_seconds!=null&&<p className="text-sm text-muted-foreground">Ожидаемое прибытие {routeEta(point.eta_seconds)}</p>}
       {!grouped&&<p>{point.address}</p>}<p className="text-sm">{point.contact}</p>
       <ShipmentList items={point.shipments} kind={point.kind} />
       {point.comment&&<p className="whitespace-pre-line text-sm text-muted-foreground">{point.comment}</p>}

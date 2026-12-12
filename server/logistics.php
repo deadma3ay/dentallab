@@ -204,13 +204,17 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data): arra
     if ($status==='scheduled') {
         $courier=($data['courier_id']??'')!==''?courierAccount($db,$lab,$data['courier_id']):null;
         $name=$courier['name']??text($data,'courier','Курьер',100,true);
-        checkShipmentCourier($db,$user,$current,$courier['id']??null,$name);
-        query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL,
-            route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL WHERE lab_id=? AND id=?',
-            [$name,$courier['id']??null,$lab,$request]);
+        assignLogisticsCourier($db,$user,$current,$courier['id']??null,$name);
     }
     $result=advanceLogistics($db,$user,$current,$status,$note,$data['shipment_ids']??null);
     return ['id'=>$request,'status'=>$result];
+}
+
+function assignLogisticsCourier(PDO $db,array $user,array $visit,?string $courier,string $name): void {
+    checkShipmentCourier($db,$user,$visit,$courier,$name);
+    query($db,'UPDATE logistics_requests SET courier=?,courier_id=?,route_position=NULL,arrived_at=NULL,
+        route_stop_id=NULL,route_stop_from=NULL,route_stop_to=NULL WHERE lab_id=? AND id=?',
+        [$name,$courier,$user['lab_id'],$visit['id']]);
 }
 
 function advanceLogistics(PDO $db,array $user,array $current,string $status,string $note,mixed $selected=null): string {

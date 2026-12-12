@@ -57,6 +57,8 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
             if (!empty($point[$key])) $fact.='<br>'.$escape($label.' '.$local($point[$key]));
         }
         $window=substr($point['window_from'],0,5).'–'.substr($point['window_to'],0,5);
+        $eta=$point['eta_seconds']??null;
+        if ($first&&$eta!==null) $fact.='<br>'.$escape(sprintf('Ожидаемое прибытие %02d:%02d',intdiv($eta,3600),intdiv($eta,60)%60));
         $hint=empty($point['comment'])?'':'<br><span class="muted">'.nl2br($escape($point['comment']),false).'</span>';
         $order=empty($point['order_number'])?'':'<br>Заказ № '.$escape($point['order_number']);
         $combined=$first&&($sizes[$stop]??0)>1

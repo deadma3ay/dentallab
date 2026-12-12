@@ -126,6 +126,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $lastConfirmed=[];
     foreach($visits as $visit) {
         $item=['id'=>$visit['id'],'kind'=>$visit['kind'],'status'=>$visit['status'],'courier_id'=>$visit['courier_id'],
+            'position'=>$visit['route_position']===null?null:(int)$visit['route_position'],
             'address'=>$visit['address'],'window'=>[$visit['window_from'],$visit['window_to']],
             'stop_id'=>$visit['route_stop_id'],'stop_window'=>[$visit['route_stop_from'],$visit['route_stop_to']],
             'service_minutes'=>(int)($visit['route_service_minutes']??$profile['service_minutes']??10),'urgent'=>$visit['urgent']]
@@ -162,7 +163,10 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     foreach($pending as $visit) if ($visit['courier_id']&&!in_array($visit['courier_id'],$known,true))
         $issues[]=['code'=>'courier_unavailable','visit_id'=>$visit['id'],'address'=>$visit['address']];
     $issues=[...$issues,...routeWindowIssues($pending,$vehicles)];
-    $snapshot=['date'=>$day,'time_zone'=>'Asia/Yekaterinburg','mode'=>$courierId?'svrp':'mvrp','depot'=>$depot,
+    $revisions=query($db,'SELECT courier_id,max(revision) AS revision FROM courier_route_versions
+        WHERE lab_id=? AND visit_date=? AND (?::uuid IS NULL OR courier_id=?::uuid) GROUP BY courier_id ORDER BY courier_id',
+        [$lab,$day,$courierId,$courierId])->fetchAll();
+    $snapshot=['date'=>$day,'time_zone'=>'Asia/Yekaterinburg','mode'=>$courierId?'svrp':'mvrp','depot'=>$depot,'revisions'=>$revisions,
         'service_minutes'=>(int)($profile['service_minutes']??10),'vehicles'=>$vehicles,'pending'=>$pending,'fixed'=>$fixed,
         'issues'=>$issues,'ready'=>$issues===[]];
     return $snapshot+['fingerprint'=>hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR))];

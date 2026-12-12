@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
 import { Field, Problem, Result, fields } from './ui'
@@ -19,6 +21,7 @@ const calculationLabels={
   queued:'Заявка на расчёт сохранена. Ожидается подключение сервиса маршрутизации.',
   running:'Расчёт выполняется.',
   ready:'Предложение готово.',
+  published:'Предложение опубликовано.',
   failed:'Расчёт завершился ошибкой. Можно запросить его повторно.',
   interrupted:'Расчёт прерван. Можно запросить его повторно.',
   provider_waiting:'Задача принята сервисом. Ожидается получение результата.',
@@ -33,14 +36,16 @@ const exclusionReasons={
   unassigned:'Расчёт не разместил точку',
 }
 
-function routeEta(seconds) {
+export function routeEta(seconds) {
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60].map(value=>String(value).padStart(2,'0')).join(':')
 }
 
-function RouteCalculation({ day,courier,csrf,ready }) {
+function RouteCalculation({ day,courier,csrf,ready,onPublished }) {
   const params={date:day,...(courier&&{courier})}
   const state=useQuery('routing-calculation',params)
   const mutation=useMutation(csrf)
+  const publish=useMutation(csrf)
+  const [confirm,setConfirm]=useState(false)
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
     <Problem>{mutation.error}</Problem>
@@ -65,6 +70,29 @@ function RouteCalculation({ day,courier,csrf,ready }) {
             </li>)}
           </ul>
         </div>}
+        {calculation.result.published_exclusions.length>0&&<Problem>
+          Вне предложения есть уже опубликованные визиты. Уточните их в действующем маршруте и пересчитайте план.
+        </Problem>}
+        {calculation.result.published_exclusions.length===0&&calculation.result.routes.some(route=>route.stops.length>0)&&
+          <Dialog open={confirm} onOpenChange={open=>{if (!publish.pending) setConfirm(open)}}>
+            <DialogTrigger asChild><Button type="button" size="sm">Опубликовать предложение</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Опубликовать маршруты?</DialogTitle>
+                <DialogDescription>Курьеры получат новые версии. Начатые и завершённые визиты сохранятся.
+                  {calculation.result.excluded.length>0&&' Исключённые визиты останутся в очереди.'}</DialogDescription>
+              </DialogHeader>
+              <Problem>{publish.error}</Problem>
+              <DialogFooter>
+                <DialogClose asChild><Button variant="outline" type="button" disabled={publish.pending}>Отмена</Button></DialogClose>
+                <Button type="button" disabled={publish.pending} onClick={()=>publish.send('routing-publish',{id:calculation.id},()=>{
+                  setConfirm(false)
+                  state.refresh()
+                  onPublished?.()
+                })}>Опубликовать</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>}
       </>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" onClick={()=>mutation.send('routing-calculate',params,state.refresh)}
@@ -95,7 +123,7 @@ export function RouteCoordinates({ point, prefix='', label='', required=false })
   </div>
 }
 
-export function RoutingInputs({ day,courier,csrf }) {
+export function RoutingInputs({ day,courier,csrf,onPublished }) {
   const result=useQuery('routing-inputs',{date:day,...(courier&&{courier})})
   const mutation=useMutation(csrf)
   function save(action,event,extra={}) {
@@ -117,7 +145,7 @@ export function RoutingInputs({ day,courier,csrf }) {
           </li>)}
         </ul>}
         <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
-          csrf={csrf} ready={data.ready} />
+          csrf={csrf} ready={data.ready} onPublished={()=>{result.refresh();onPublished?.()}} />
         <div className="grid gap-4 lg:grid-cols-2">
           <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
             <h3 className="text-sm font-semibold">Лаборатория</h3>

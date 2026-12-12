@@ -451,6 +451,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);
+    if ($action==='routing-publish') return publishRouteCalculation($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
     if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);
