@@ -36,6 +36,22 @@ CREATE TABLE IF NOT EXISTS invitations (
     CHECK ((lab_id IS NULL) = (clinic_id IS NULL)),
     FOREIGN KEY (lab_id, clinic_id) REFERENCES clinics(lab_id, id)
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS login_user_id uuid REFERENCES users(id);
+CREATE UNIQUE INDEX IF NOT EXISTS users_clinic_workspace ON users(login_user_id,lab_id,clinic_id) WHERE login_user_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS clinic_workspace_invitations (
+    token_hash text PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    recipient_email text NOT NULL,
+    created_by uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '1 day',
+    used_at timestamptz,
+    used_by uuid REFERENCES users(id),
+    revoked_at timestamptz,
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS clinic_workspace_invites_scope ON clinic_workspace_invitations(lab_id,clinic_id,created_at);
 CREATE TABLE IF NOT EXISTS orders (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL REFERENCES labs(id),

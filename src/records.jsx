@@ -12,6 +12,7 @@ import { ClinicBillingRule } from './billing'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer } from './payment-transfer'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
+import { ClinicMemberships } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
 import { Actions, Empty, Field, Heading, Problem, Result, date, docLabels, fields, managesClinics, rub } from './ui'
 
@@ -22,6 +23,7 @@ export function Clinics({ csrf,owner=true }) {
   const [billing,setBilling] = useState(null)
   const [invite, setInvite] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [membershipClinic,setMembershipClinic]=useState(null)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
   function issue(clinic) {
     setCopied(false)
@@ -43,6 +45,7 @@ export function Clinics({ csrf,owner=true }) {
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
             {text:'Врачи',href:clinicPath(clinic.id,'doctors')},
             ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>issue(clinic)},
+              {text:'Подключённые кабинеты',icon:Link2,onSelect:()=>setMembershipClinic(clinic)},
               {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},
               {text:'Правила документов',icon:FileText,onSelect:()=>{mutation.setError('');setBilling(clinic)}}]:[]),
           ]} /></TableCell>
@@ -51,6 +54,9 @@ export function Clinics({ csrf,owner=true }) {
         <Button onClick={()=>edit({})}><Plus />Добавить клинику</Button>
       </Empty>}</Result>
     </section>
+    <Dialog open={Boolean(membershipClinic)} onOpenChange={open=>{if (!open) setMembershipClinic(null)}}>
+      {membershipClinic&&<ClinicMemberships clinic={membershipClinic} csrf={csrf} />}
+    </Dialog>
     <Dialog open={dialog!==null} onOpenChange={open=>{if(!open)openDialog(null)}}>
       {dialog && <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[560px]">
         <DialogHeader><DialogTitle>{dialog.id ? 'Карточка клиники' : 'Новая клиника'}</DialogTitle><DialogDescription>Контакты и реквизиты для заказов и документов.</DialogDescription></DialogHeader>

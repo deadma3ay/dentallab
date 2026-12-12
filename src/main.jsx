@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
-import { api, useMutation, useQuery } from './api'
+import { api, setActiveWorkspace, useMutation, useQuery } from './api'
 import { Dashboard, NewOrder, Orders } from './orders'
 import { Order } from './order'
 import { Clinics, Document, Settings } from './records'
+import { ClinicWorkspaceJoin } from './clinic-memberships'
 import { Documents } from './document-register'
 import { NewDocument } from './document-preview'
 import { DocumentEditor } from './document-editor'
@@ -70,7 +71,8 @@ function Brand() {
 function Access({ session, route, refresh }) {
   const mutation = useMutation(session.csrf)
   const invite = route.section === 'activate' ? route.id : ''
-  const title = invite ? 'Активировать приглашение' : 'Вход в кабинет'
+  const joining = route.section === 'join-clinic' && route.id
+  const title = invite ? 'Активировать приглашение' : joining?'Войти для принятия приглашения':'Вход в кабинет'
   return <main className="grid min-h-svh place-items-center px-4 py-10">
     <div className="w-full max-w-[410px]">
       <div className="mb-5 flex justify-center"><Brand /></div>
@@ -84,7 +86,7 @@ function Access({ session, route, refresh }) {
             event.preventDefault()
             const data = fields(event.currentTarget)
             mutation.send(invite ? 'register' : 'login', { ...data, ...(invite ? {token:invite} : {}) }, async()=>{
-              window.history.replaceState(null,'','/#/')
+              if (!joining) window.history.replaceState(null,'','/#/')
               await refresh()
             })
           }}>
@@ -104,7 +106,7 @@ function Access({ session, route, refresh }) {
   </main>
 }
 
-function Navigation({ user, route, onLogout }) {
+function Navigation({ user,route,workspaces,onWorkspace,onLogout }) {
   const { setOpenMobile } = useSidebar()
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
@@ -130,6 +132,12 @@ function Navigation({ user, route, onLogout }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top" sideOffset={4} className="min-w-48">
           <DropdownMenuLabel><span className="block truncate">{user.name}</span><span className="block max-w-52 truncate text-xs font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
+          {workspaces?.length>1&&<>
+            <DropdownMenuSeparator /><DropdownMenuLabel>Кабинеты клиники</DropdownMenuLabel>
+            {workspaces.map(space=><DropdownMenuItem key={space.id} disabled={space.id===user.id} onSelect={()=>onWorkspace(space.id)}>
+              <Building2 /><span>{space.lab_name} · {space.clinic_name}</span>
+            </DropdownMenuItem>)}
+          </>}
           <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -226,8 +234,14 @@ function Workspace({ session, route, refresh }) {
       await refresh()
     })
   }
+  async function onWorkspace(id) {
+    await logout.send('workspace-select',{id},async()=>{
+      window.history.replaceState(null,'','/#/orders')
+      await refresh()
+    })
+  }
   return <SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
-    <Navigation user={user} route={route} onLogout={onLogout} />
+    <Navigation user={user} route={route} workspaces={session.workspaces} onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <span className="max-w-[52%] truncate">{user.lab_name}</span><span aria-hidden="true">/</span><span className="text-foreground">{crumbs}</span>
@@ -249,6 +263,7 @@ function App() {
     setError('')
     try {
       const current=await api()
+      setActiveWorkspace(current.user?.id??null)
       const saved=readOfflineCourierRoute()
       if (saved && (current.user?.role!=='courier' || current.user.id!==saved.userId)) clearOfflineCourierRoute()
       setOfflineRoute(null)
@@ -269,7 +284,9 @@ function App() {
   if (error) return <main className="mx-auto max-w-lg space-y-3 p-6"><Problem>{error}</Problem><Button variant="outline" onClick={refresh}>Повторить</Button></main>
   if (offlineRoute) return <OfflineCourierWorkspace entry={offlineRoute} reconnect={refresh} />
   if (!session) return <Loading />
-  return session.user ? <Workspace session={session} route={route} refresh={refresh} /> : <Access session={session} route={route} refresh={refresh} />
+  if (!session.user) return <Access session={session} route={route} refresh={refresh} />
+  if (route.section==='join-clinic'&&route.id) return <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
+  return <Workspace key={session.user.id} session={session} route={route} refresh={refresh} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

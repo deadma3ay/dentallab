@@ -55,6 +55,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='clinic-chat') return readClinicChat($db,$user,$params);
     if ($action==='clinic-chat-threads') return clinicChatThreads($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
+    if ($action==='clinic-workspace-members') return readClinicMemberships($db,$user,$params);
     if ($action==='technicians') {
         owner($user);
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' ORDER BY name,id",[$lab])->fetchAll();
@@ -473,6 +474,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
         'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
+    if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke'],true))
+        return writeClinicMembership($db,$user,$action,$data);
     if ($action === 'clinic') {
         return saveParty($db,$user,'clinic',$data);
     }

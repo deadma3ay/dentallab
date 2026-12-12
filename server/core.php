@@ -88,14 +88,28 @@ function optionalDigits(array $data,string $key,string $label,array $lengths): s
     return $value;
 }
 
-function account(PDO $db): array {
+function account(PDO $db,bool $refresh=false): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
     $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.role,u.name,u.email,l.name AS lab_name,
         EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
-        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.disabled_at IS NULL AND u.auth_revision=?',
+        FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL AND u.disabled_at IS NULL AND u.auth_revision=?',
         [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);
+    if (isset($_SESSION['workspace'])&&$_SESSION['workspace']!==$user['id']) {
+        $member=query($db,"SELECT u.id,u.lab_id,u.clinic_id,l.name AS lab_name FROM users u
+            JOIN labs l ON l.id=u.lab_id WHERE u.id=? AND u.login_user_id=? AND u.role='clinic' AND u.disabled_at IS NULL",
+            [$_SESSION['workspace'],$userId])->fetch();
+        if ($member&&$user['role']==='clinic') {
+            $user=array_replace($user,$member,['support_operator'=>false]);
+        } else {
+            requireValue($refresh,'Доступ к кабинету изменился. Обновите страницу.',409);
+            unset($_SESSION['workspace']);
+            $_SESSION['csrf']=bin2hex(random_bytes(24));
+        }
+    }
+    $expected=$_SERVER['HTTP_X_DENTAL_WORKSPACE']??'';
+    requireValue($refresh||$expected===''||$expected===$user['id'],'Выбран другой кабинет. Обновите страницу.',409);
     return $user;
 }
 
@@ -123,7 +137,7 @@ function access(PDO $db, string $action, array $data): array {
     // bcrypt has a 72 byte input limit.
     requireValue(strlen($password) <= 72, 'Укажите пароль длиной до 72 байт.');
     if ($action === 'login') {
-        $user = query($db, 'SELECT id,password_hash,auth_revision FROM users WHERE email=? AND disabled_at IS NULL', [$email])->fetch();
+        $user = query($db, 'SELECT id,password_hash,auth_revision FROM users WHERE email=? AND login_user_id IS NULL AND disabled_at IS NULL', [$email])->fetch();
         $verified = password_verify($password, $user['password_hash'] ??
             '$2y$12$4GYbc6D5ob3eVP.KVRNGYe7Guxu.EHRlfQlMFzwY.CI93BT98NeQK');
         requireValue($user && $verified, 'Не удалось войти. Проверьте почту и пароль.', 401);

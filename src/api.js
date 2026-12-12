@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
+let activeWorkspace = null
+
+export function setActiveWorkspace(id) {
+  activeWorkspace = id
+}
+
 export async function api(action = 'session', params = {}, options = {}) {
   const { data, csrf, requestId, signal } = options
   const query = new URLSearchParams({ action, ...params })
   const multipart=data instanceof FormData
-  const request = data === undefined ? { signal } : {
+  const workspace = activeWorkspace && action!=='session' ? { 'X-Dental-Workspace': activeWorkspace } : {}
+  const request = data === undefined ? { signal,headers:workspace } : {
     method: 'POST',
     headers: {
+      ...workspace,
       ...(!multipart&&{'Content-Type': 'application/json'}),
       'X-CSRF-Token': csrf,
       'X-Request-Id': requestId ?? crypto.randomUUID(),

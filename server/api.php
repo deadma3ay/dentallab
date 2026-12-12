@@ -2,6 +2,7 @@
 declare(strict_types=1);
 ini_set('display_errors','0');
 require __DIR__ . '/core.php';
+require __DIR__ . '/clinic-memberships.php';
 require __DIR__ . '/photos.php';
 require __DIR__ . '/operation-billing.php';
 require __DIR__ . '/operation-corrections.php';
@@ -94,7 +95,7 @@ try {
     $_SESSION['csrf'] ??= bin2hex(random_bytes(24));
     if ($method === 'GET' && $action === 'session') {
         try {
-            $user=isset($_SESSION['user'])?account($db):null;
+            $user=isset($_SESSION['user'])?account($db,true):null;
         } catch (RequestError $error) {
             if ($error->getCode()!==401) throw $error;
             $_SESSION=['csrf'=>bin2hex(random_bytes(24))];
@@ -102,6 +103,9 @@ try {
             $user=null;
         }
         $result=['user'=>$user,'csrf'=>$_SESSION['csrf']];
+        if ($user&&$user['role']==='clinic') $result['workspaces']=clinicWorkspaces($db,$user);
+    } elseif ($method==='GET'&&$action==='workspace-invite') {
+        $result=clinicWorkspaceInvitation($db,account($db),$_GET);
     } elseif ($method === 'GET') {
         $user = account($db);
         session_write_close();
@@ -136,6 +140,10 @@ try {
         } elseif (in_array($action,['login','register'],true)) {
             requireValue(!isset($_SESSION['user']),'Вы уже вошли в кабинет.',409);
             $result = access($db,$action,$data);
+        } elseif ($action==='workspace-select'||$action==='workspace-accept') {
+            $user=account($db);
+            $result=$action==='workspace-select'?selectClinicWorkspace($db,$user,$data['id']??null)
+                :acceptClinicWorkspace($db,$user,$data);
         } else {
             $user = account($db);
             session_write_close();
