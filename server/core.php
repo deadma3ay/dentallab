@@ -4,7 +4,17 @@ require_once __DIR__ . '/subscription.php';
 
 final class RequestError extends RuntimeException {}
 
-const LOGIN_HAS_ACTIVE_ROLE = "(u.disabled_at IS NULL OR (u.role<>'clinic' AND EXISTS (
+// A doctor's archive affects only their personal workspace, never another
+// clinic attached to the same login. Disabled logins keep the prior policy.
+const DOCTOR_WORKSPACE_ACTIVE = "(u.clinic_doctor_id IS NULL OR EXISTS (
+    SELECT 1 FROM clinic_doctors d WHERE d.lab_id=u.lab_id AND d.clinic_id=u.clinic_id
+    AND d.id=u.clinic_doctor_id AND d.active))";
+const LOGIN_HAS_ACTIVE_ROLE = "((u.disabled_at IS NULL AND (".DOCTOR_WORKSPACE_ACTIVE." OR
+    (u.role='clinic' AND EXISTS (
+        SELECT 1 FROM users peer WHERE peer.login_user_id=u.id AND peer.role='clinic' AND peer.disabled_at IS NULL
+        AND (peer.clinic_doctor_id IS NULL OR EXISTS (SELECT 1 FROM clinic_doctors d WHERE d.lab_id=peer.lab_id
+            AND d.clinic_id=peer.clinic_id AND d.id=peer.clinic_doctor_id AND d.active))
+    )))) OR (u.role<>'clinic' AND EXISTS (
     SELECT 1 FROM users profile WHERE profile.login_user_id=u.id AND profile.lab_id=u.lab_id
     AND profile.clinic_id IS NULL AND profile.role NOT IN ('owner','clinic') AND profile.disabled_at IS NULL
 )))";
@@ -97,20 +107,21 @@ function optionalDigits(array $data,string $key,string $label,array $lengths): s
 function account(PDO $db,bool $refresh=false): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
-    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,u.disabled_at,l.name AS lab_name,
+    $user = query($db, 'SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,
+        (u.disabled_at IS NOT NULL OR NOT '.DOCTOR_WORKSPACE_ACTIVE.') AS unavailable,l.name AS lab_name,
         EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
         FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL AND u.auth_revision=? AND '.LOGIN_HAS_ACTIVE_ROLE,
         [$userId,$_SESSION['auth_revision']??0])->fetch();
     requireValue((bool)$user, 'Войдите в кабинет.', 401);
     $selected=$_SESSION['workspace']??$userId;
-    if ($selected!==$userId||$user['disabled_at']!==null) {
+    if ($selected!==$userId||$user['unavailable']) {
         $member=$selected!==$userId?accountProfile($db,$user,$selected):false;
         if ($member) {
             $user=array_replace($user,$member,['support_operator'=>false]);
         } else {
             requireValue($refresh,'Доступ к кабинету изменился. Обновите страницу.',409);
             unset($_SESSION['workspace']);
-            if ($user['disabled_at']!==null) {
+            if ($user['unavailable']) {
                 $member=accountProfile($db,$user,null);
                 requireValue((bool)$member,'Войдите в кабинет.',401);
                 $_SESSION['workspace']=$member['id'];
@@ -119,14 +130,14 @@ function account(PDO $db,bool $refresh=false): array {
             $_SESSION['csrf']=bin2hex(random_bytes(24));
         }
     }
-    unset($user['disabled_at']);
+    unset($user['unavailable']);
     $expected=$_SERVER['HTTP_X_DENTAL_WORKSPACE']??'';
     requireValue($refresh||$expected===''||$expected===$user['id'],'Выбран другой кабинет. Обновите страницу.',409);
     return $user;
 }
 
 function accountProfile(PDO $db,array $root,?string $selected): array|false {
-    $filter=$root['role']==='clinic'?"u.role='clinic'":
+    $filter=$root['role']==='clinic'?"u.role='clinic' AND ".DOCTOR_WORKSPACE_ACTIVE:
         "u.lab_id=? AND u.clinic_id IS NULL AND u.role NOT IN ('owner','clinic')";
     $scope=[$root['id'],$selected,$selected];
     if ($root['role']!=='clinic') $scope[]=$root['lab_id'];
@@ -174,10 +185,16 @@ function access(PDO $db, string $action, array $data): array {
     $hash = password_hash($password,PASSWORD_DEFAULT);
     $db->beginTransaction();
     try {
+        // Serialize a personal invitation against archival before consuming it.
+        query($db,'SELECT l.id FROM labs l JOIN invitations i ON i.lab_id=l.id
+            WHERE i.token_hash=? AND i.clinic_doctor_id IS NOT NULL FOR UPDATE OF l',[hash('sha256',$token)]);
         $invite = query($db, 'UPDATE invitations SET used_at=now() WHERE token_hash=? AND used_at IS NULL
             AND expires_at>now() AND (COALESCE(staff_email,accountant_email) IS NULL OR COALESCE(staff_email,accountant_email)=?)
             RETURNING lab_id,clinic_id,clinic_doctor_id,technician,courier,accountant_email,staff_role', [hash('sha256',$token),$email])->fetch();
         requireValue((bool)$invite, 'Приглашение недействительно или уже использовано.', 403);
+        if ($invite['clinic_doctor_id']!==null)
+            requireValue((bool)query($db,'SELECT 1 FROM clinic_doctors WHERE lab_id=? AND clinic_id=? AND id=? AND active',
+                [$invite['lab_id'],$invite['clinic_id'],$invite['clinic_doctor_id']])->fetchColumn(),'Приглашение недействительно.',403);
         $lab = $invite['lab_id'];
         if ($lab === null) {
             $lab = query($db, 'INSERT INTO labs(name) VALUES (?) RETURNING id',

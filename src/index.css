@@ -180,6 +180,14 @@
   .clinic-directory td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted-foreground); }
   .clinic-directory :is(button,[data-slot="input-group"]) { min-height: 44px; min-width: 44px; }
   .clinic-directory td:first-child > a { display: flex; align-items: center; min-height: 44px; }
+  .doctor-directory td:first-child { font-weight: 600; }
+  .doctor-directory td:nth-child(3) a { display: inline-flex; align-items: center; min-height: 44px; }
+  .doctor-review [data-slot="dialog-footer"] button,
+  .doctor-review [data-slot="label"] { min-height: 44px; }
+  .doctor-review [data-slot="label"] { padding-block: 7px; cursor: pointer; }
+  .doctor-review > [data-slot="dialog-close"] {
+    display: grid; place-items: center; top: 8px; right: 6px; width: 44px; height: 44px;
+  }
 }
 .receivable-table td:nth-child(4), .receivable-table td:nth-child(5) { white-space: nowrap; }
 .receivable-table td:first-child { width: 23%; }

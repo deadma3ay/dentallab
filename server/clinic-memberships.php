@@ -7,7 +7,7 @@ function clinicWorkspaces(PDO $db,array $user): array {
     return query($db,"SELECT u.id,u.clinic_doctor_id,l.name AS lab_name,c.name AS clinic_name FROM users u
         JOIN labs l ON l.id=u.lab_id JOIN clinics c ON c.lab_id=u.lab_id AND c.id=u.clinic_id
         WHERE (u.id=? OR u.login_user_id=?) AND u.role='clinic' AND u.disabled_at IS NULL
-        ORDER BY l.name,c.name,u.id",[$login,$login])->fetchAll();
+        AND ".DOCTOR_WORKSPACE_ACTIVE." ORDER BY l.name,c.name,u.id",[$login,$login])->fetchAll();
 }
 
 function selectClinicWorkspace(PDO $db,array $user,mixed $id): array {
@@ -95,6 +95,7 @@ function acceptClinicWorkspace(PDO $db,array $user,array $data): array {
             [$_SESSION['user'],hash('sha256',trim($data['token'])),$user['email']])->fetch();
         requireValue((bool)$used,'Приглашение уже недоступно.',404);
         $scope=[$invite['lab_id'],$invite['clinic_id']];
+        clinicDoctorAccess($db,$scope,$used['clinic_doctor_id']);
         requireValue(!query($db,'SELECT 1 FROM users WHERE lab_id=? AND clinic_id=? AND
             (id=? OR (login_user_id=? AND disabled_at IS NULL))',
             [...$scope,$_SESSION['user'],$_SESSION['user']])->fetchColumn(),

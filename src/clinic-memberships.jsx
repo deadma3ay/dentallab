@@ -44,7 +44,10 @@ export function ClinicMemberships({ clinic,csrf }) {
   const mutation=useMutation(csrf)
   const [link,setLink]=useState('')
   const [editing,setEditing]=useState(null)
-  const doctorName=id=>doctors.data?.find(row=>row.id===id)?.name??'Врач'
+  function doctorName(id) {
+    const doctor=doctors.data?.find(row=>row.id===id)
+    return doctor?.active===false?doctor.name+' · в архиве, доступ приостановлен':doctor?.name??'Врач'
+  }
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
     <DialogHeader><DialogTitle>Подключённые кабинеты</DialogTitle>
       <DialogDescription>Пригласите сотрудника «{clinic.name}», у которого уже есть учётная запись клиники в Dental.</DialogDescription>

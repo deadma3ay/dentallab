@@ -345,7 +345,8 @@ def main():
     owner.request("clinic-doctor",dict(doctor_data,id=doctor,name="Исправленное имя врача"))
     assert [row["id"] for row in clinic_user.request("orders",doctor_id=doctor)["rows"]]==[order_id]
     assert clinic_user.request("order",id=order_id)["doctor"]==doctor_data["name"]
-    owner.request("clinic-doctor-active",dict(clinic=clinic,id=doctor,active=False))
+    review=owner.request("clinic-doctor-review",clinic=clinic,id=doctor)
+    owner.request("clinic-doctor-active",dict(clinic=clinic,id=doctor,active=False,review_work=True,version=review["version"]))
     assert clinic_user.request("clinic-doctors",all="1")==[]
     clinic_user.request("new-order",order_draft,expect=404)
     assert owner.request("clinic-doctors",clinic=clinic,all="1")[0]["active"] is False

@@ -12,13 +12,55 @@ function clinicDoctors(PDO $db,array $user,array $params): array {
         .($all?'':' AND active').' ORDER BY active DESC,name,specialty,id',$scope)->fetchAll();
 }
 
+function clinicDoctorReview(PDO $db,array $user,array $params): array {
+    manageClinic($user);
+    $scope=[...clinicScope($db,$user,$params['clinic']??null),id($params['id']??null)];
+    $doctor=query($db,'SELECT id,name,specialty,active FROM clinic_doctors WHERE lab_id=? AND clinic_id=? AND id=?',$scope)->fetch();
+    requireValue((bool)$doctor,'Врач не найден.',404);
+    $open=query($db,"SELECT id,number,status,due_on FROM orders WHERE lab_id=? AND clinic_id=? AND doctor_id=?
+        AND status NOT IN ('closed','delivered','canceled') ORDER BY due_on,number,id",$scope)->fetchAll();
+    $profiles=query($db,"SELECT u.id,root.name,root.email FROM users u JOIN users root ON root.id=COALESCE(u.login_user_id,u.id)
+        WHERE u.lab_id=? AND u.clinic_id=? AND u.clinic_doctor_id=? AND u.role='clinic'
+        AND u.disabled_at IS NULL AND root.disabled_at IS NULL ORDER BY u.id",$scope)->fetchAll();
+    $pending=query($db,'SELECT token_hash FROM invitations WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?
+        AND used_at IS NULL AND expires_at>now() UNION ALL
+        SELECT token_hash FROM clinic_workspace_invitations WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?
+        AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now() ORDER BY token_hash',[...$scope,...$scope])->fetchAll(PDO::FETCH_COLUMN);
+    // Include the complete set, even when only the first ten orders fit in the dialog.
+    $version=hash('sha256',json_encode([$scope,$user['id'],$doctor,$open,$profiles,$pending],JSON_THROW_ON_ERROR));
+    return ['doctor'=>$doctor,'open_count'=>count($open),'orders'=>array_slice($open,0,10),
+        'account_count'=>count($profiles),'accounts'=>$user['role']==='owner'?$profiles:[],
+        'invitations'=>count($pending),'owner_required'=>(bool)($profiles||$pending),'version'=>$version];
+}
+
 function writeClinicDoctor(PDO $db,array $user,string $action,array $data): array {
     manageClinic($user);
     $scope=clinicScope($db,$user,$data['clinic']??null);
     if ($action==='clinic-doctor-active') {
         requireValue(is_bool($data['active']??null),'Укажите состояние врача.');
+        $review=clinicDoctorReview($db,$user,$data);
+        $target=$data['active'];
+        requireValue($review['doctor']['active']!==$target,'Состояние врача изменилось. Обновите список.',409);
+        if ($review['owner_required']) {
+            requireValue($user['role']==='owner','Проверить персональные доступы может только владелец.',403);
+            requireValue(($data['review_access']??null)===true,'Подтвердите проверку доступов и приглашений.',409);
+        }
+        if (!$target&&$review['open_count'])
+            requireValue(($data['review_work']??null)===true,'Проверьте незавершённые наряды врача.',409);
+        if (isset($data['version'])||$review['owner_required']||(!$target&&$review['open_count']))
+            requireValue($review['version']===($data['version']??null),'Данные врача изменились. Проверьте их ещё раз.',409);
+        if (!$target) {
+            $personal=[...$scope,$review['doctor']['id']];
+            query($db,'UPDATE invitations SET expires_at=now() WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?
+                AND used_at IS NULL AND expires_at>now()',$personal);
+            query($db,'UPDATE clinic_workspace_invitations SET revoked_at=now() WHERE lab_id=? AND clinic_id=? AND clinic_doctor_id=?
+                AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()',$personal);
+        }
         $doctor=query($db,'UPDATE clinic_doctors SET active=? WHERE lab_id=? AND clinic_id=? AND id=? RETURNING id',
             [$data['active']?'true':'false',...$scope,id($data['id']??null)])->fetchColumn();
+        requireValue(is_string($doctor),'Врач не найден.',404);
+        return ['id'=>$doctor,'active'=>$target,'open_count'=>$review['open_count'],'accounts'=>$review['account_count'],
+            'expired_invitations'=>$target?0:$review['invitations']];
     } else {
         $values=[text($data,'name','ФИО врача',100,true),text($data,'specialty','Специальность',120)];
         $doctor=($data['id']??'')===''?

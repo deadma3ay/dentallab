@@ -80,6 +80,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
+    if ($action==='clinic-doctor-review') return clinicDoctorReview($db,$user,$params);
     if ($action==='clinic-chat') return readClinicChat($db,$user,$params);
     if ($action==='clinic-chat-threads') return clinicChatThreads($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
@@ -525,6 +526,12 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         // The lab row serializes numbering and financial changes in this small pilot.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
         if (in_array($user['role'],STAFF_ROLES,true)) account($db);
+        if ($user['role']==='clinic') {
+            $current=query($db,"SELECT u.clinic_doctor_id FROM users u WHERE u.id=? AND u.lab_id=?
+                AND u.disabled_at IS NULL AND ".DOCTOR_WORKSPACE_ACTIVE,[$user['id'],$lab])->fetch();
+            requireValue($current&&$current['clinic_doctor_id']===($user['clinic_doctor_id']??null),
+                'Доступ к кабинету изменился. Обновите страницу.',409);
+        }
         // Check the grant after taking the lab lock, including idempotent replays.
         if ($user['role']==='administrator'&&in_array($action,['receipt-plan','receipt-confirm'],true))
             receiptAuthority($db,$user,$data);
