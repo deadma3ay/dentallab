@@ -995,6 +995,21 @@ CREATE TABLE IF NOT EXISTS cad_versions (
     UNIQUE (lab_id,series_id,version),
     UNIQUE (lab_id,series_id,sha256)
 );
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS source_snapshot jsonb;
+ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS applied_items jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS cad_series_order_scope ON cad_series(lab_id,order_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS cad_version_series_scope ON cad_versions(lab_id,series_id,id);
+CREATE TABLE IF NOT EXISTS cad_item_sources (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    series_id uuid NOT NULL,
+    version_id uuid,
+    PRIMARY KEY (lab_id,item_id,series_id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (lab_id,order_id,series_id) REFERENCES cad_series(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,series_id,version_id) REFERENCES cad_versions(lab_id,series_id,id)
+);
 CREATE OR REPLACE FUNCTION dental_source_ready(scope_lab uuid,target_order uuid,manual_reference text)
 RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN EXISTS(SELECT 1 FROM cad_series s WHERE s.lab_id=scope_lab AND s.order_id=target_order)
@@ -1003,6 +1018,19 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
                 ON v.lab_id=s.lab_id AND v.series_id=s.id AND v.version=s.current_version
             WHERE s.lab_id=scope_lab AND s.order_id=target_order AND v.decision IS DISTINCT FROM 'approved'
         ) ELSE manual_reference<>'' END
+$$;
+CREATE OR REPLACE FUNCTION dental_item_cad_versions(scope_lab uuid,target_order uuid,target_item bigint)
+RETURNS TABLE(id uuid,title text,format text,version integer) LANGUAGE sql STABLE AS $$
+    SELECT v.id,s.title,s.format,v.version FROM cad_series s LEFT JOIN cad_item_sources a
+        ON a.lab_id=s.lab_id AND a.order_id=s.order_id AND a.series_id=s.id AND a.item_id=target_item
+    JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id AND v.decision='approved'
+        AND CASE WHEN a.item_id IS NULL THEN v.version=s.current_version ELSE v.id=a.version_id END
+    WHERE s.lab_id=scope_lab AND s.order_id=target_order ORDER BY s.title,s.id
+$$;
+CREATE OR REPLACE FUNCTION dental_item_source_ready(scope_lab uuid,target_order uuid,target_item bigint,manual_reference text)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT dental_source_ready(scope_lab,target_order,manual_reference)
+        AND (manual_reference<>'' OR EXISTS(SELECT 1 FROM dental_item_cad_versions(scope_lab,target_order,target_item)))
 $$;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_messages boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS notifications (

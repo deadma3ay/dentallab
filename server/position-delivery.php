@@ -14,6 +14,7 @@ function availableDeliveryPositions(array $positions): array {
 }
 
 function deliverySelection(PDO $db,array $order,array $data): array {
+    if ($order['source']==='digital') requireReviewedCad($db,$order);
     $available=array_column(availableDeliveryPositions(orderPositionDelivery($db,$order)),'id');
     requireValue(in_array($order['status'],['production','quality','ready','transferred'],true),
         'В заказе пока нет позиций, доступных к доставке.',409);

@@ -148,7 +148,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,
         COALESCE(m.block_expired AND m.stock-".STOCK_EXPIRED_QUANTITY."<t.required_quantity,false) AS expired_short,
-        CASE WHEN o.source='digital' THEN dental_source_ready(o.lab_id,o.id,o.digital_source_ref)
+        CASE WHEN o.source='digital' THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
             ELSE EXISTS(SELECT 1 FROM logistics_requests l WHERE l.lab_id=o.lab_id AND l.order_id=o.id
                 AND l.kind='pickup' AND l.status='completed') END AS source_ready,
         EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.item_id=t.item_id
@@ -158,7 +158,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position LIMIT 250",
         $scope)->fetchAll();
-    foreach($tasks as &$task) unset($task['order_pause_offset']);
+    foreach($tasks as &$task) {
+        unset($task['order_pause_offset']);
+        if ($task['source_snapshot']!==null) $task['source_snapshot']=json_decode($task['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
+    }
     unset($task);
     return $tasks;
 }
@@ -337,6 +340,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($task['assignee']!=='','Назначьте исполнителя.',409);
     if ($action==='production-start') {
         requireValue(!$task['started_at'],'Таймер уже запущен.',409);
+        pinTaskDigitalSource($db,$order,$task);
         query($db,'UPDATE production_tasks t SET started_at=clock_timestamp(),order_pause_offset=o.production_pause_total
             FROM orders o WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.lab_id=? AND t.id=?',[$lab,$taskId]);
         if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
@@ -363,6 +367,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $amount=operationBillingAmount($unit,$minutes,$quantity,$rate,$included);
     $total=(int)$order['total']+$amount;
     requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
+    pinTaskDigitalSource($db,$order,$task);
     query($db,'UPDATE production_tasks SET finished_at=now(),actual_minutes=?,actual_quantity=?,reserved_quantity=0 WHERE lab_id=? AND id=?',
         [$minutes,$actual,$lab,$taskId]);
     query($db,'INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_quantity,billing_amount,production_task_id)

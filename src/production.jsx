@@ -29,6 +29,16 @@ function taskState(task) {
   return taskBlocker(task)||(task.started_at?'В работе':'Можно начать')
 }
 
+function TaskDigitalSource({ task }) {
+  const source=task.source_snapshot
+  if (!source) return null
+  return <div className="text-xs text-muted-foreground">
+    {source.versions?.length?source.versions.map(file=><a key={file.id} className="table-link block"
+      href={'/api.php?action=cad-download&id='+file.id}>{file.title}.{file.format} · версия {file.version}</a>):
+      source.reference&&<span>Проверенный исходник · {source.reference}</span>}
+  </div>
+}
+
 export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   const stock=useQuery('stock',{options:'1'})
   const staff=useQuery('technicians')
@@ -130,7 +140,8 @@ export function ProductionQueue({ technician=false, csrf, orderId }) {
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=><TableRow key={task.id}>
-            <TableCell>{task.name}<small className="block text-muted-foreground">{task.item_name}</small></TableCell>
+            <TableCell>{task.name}<small className="block text-muted-foreground">{task.item_name}</small>
+              <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
               <a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
@@ -273,6 +284,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
         </p>
+        <TaskDigitalSource task={task} />
         {active&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submit('production-assign',event,{id:task.id})}>
           <Result state={staff}>{people=>people.length?<Choice label="Техник с доступом" name="technician_id" required
             defaultValue={task.technician_id??undefined} options={people.map(person=>[person.id,person.name])} />:

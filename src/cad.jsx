@@ -57,15 +57,18 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <strong className="text-sm">Версия {row.version}</strong>
-                  <Badge variant={latest?'default':'outline'}>{latest?stateLabels[row.decision]:'История · '+stateLabels[row.decision]}</Badge>
+                  <Badge variant={latest?'default':'outline'}>{staff?'Версия задания':latest?stateLabels[row.decision]:'История · '+stateLabels[row.decision]}</Badge>
                 </div>
                 <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
                   <Download />Скачать</a></Button>
               </div>
               <p className="text-sm text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
               {row.decided_at&&<p className="text-sm">{row.decided_by} · {date(row.decided_at,true)}{row.decision_note&&' · '+row.decision_note}</p>}
+              {row.affected_names?.length>0&&<p className="text-sm text-muted-foreground">
+                Затронутые позиции · {row.affected_names.join(', ')}
+              </p>}
               {data.can_review&&latest&&row.decision==='pending'&&<ReviewCad row={row} started={data.work_started}
-                csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
+                positions={data.review_positions} csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
             </article>
           })}</CardContent>
         </Card>)}
@@ -74,21 +77,33 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   </section>
 }
 
-function ReviewCad({ row,started,csrf,onChange }) {
+function ReviewCad({ row,started,positions,csrf,onChange }) {
   const mutation=useMutation(csrf)
   const [confirmed,setConfirmed]=useState(false)
+  const [selected,setSelected]=useState([])
   return <form className="space-y-3" onSubmit={event=>{
     event.preventDefault()
     const decision=event.nativeEvent.submitter?.value??'approved'
-    mutation.send('cad-decision',{id:row.version_id,decision,existing_work_confirmed:confirmed,...fields(event.currentTarget)},onChange)
+    mutation.send('cad-decision',{id:row.version_id,decision,existing_work_confirmed:confirmed,
+      item_ids:selected,...fields(event.currentTarget)},onChange)
   }}>
     <Field label="Комментарий к решению" name="note" maxLength={600} />
+    {positions&&<fieldset className="space-y-2 rounded-lg border p-3">
+      <legend className="px-1 text-sm font-medium">Позиции, которых касается новая версия</legend>
+      {positions.map(item=><Label key={item.id} className="gap-2">
+        <Checkbox disabled={item.assigned_delivery} checked={selected.includes(item.id)} onCheckedChange={checked=>{
+          setSelected(values=>checked===true?[...values,item.id]:values.filter(id=>id!==item.id))
+        }} />
+        <span>{item.name}{item.teeth?' · '+item.teeth:''}
+          {item.assigned_delivery?' · В доставке':item.quality_checked_at?' · Потребуется повторный контроль':''}</span>
+      </Label>)}
+    </fieldset>}
     {started&&<Label><Checkbox checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
       Проверил, как новая версия влияет на начатые работы
     </Label>}
     <Problem>{mutation.error}</Problem>
     <div className="flex flex-wrap gap-2">
-      <Button type="submit" value="approved" disabled={mutation.pending||(started&&!confirmed)}>Согласовать</Button>
+      <Button type="submit" value="approved" disabled={mutation.pending||(started&&!confirmed)||(Boolean(positions)&&selected.length===0)}>Согласовать</Button>
       <Button type="submit" value="rejected" variant="outline" disabled={mutation.pending}>Отклонить</Button>
     </div>
   </form>
