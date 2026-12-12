@@ -219,6 +219,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($user['role']==='administrator') {
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
+        $order['intake']=portalIntake($db,$user,$order);
+        if ($order['intake']&&!$order['intake']['priced'])
+            $order['next']=array_values(array_diff($order['next'],['accepted']));
         return $order;
     }
     if ($action === 'document') {
@@ -666,8 +669,15 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
                 prepareDeliveryDraft($db,$order);
             }
         }
+        $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
-        if ($next==='accepted') buildProductionPlan($db,$user,$order);
+        if ($next==='accepted') {
+            buildProductionPlan($db,$user,$order);
+            // Even with no catalog templates, stay in the task workflow. The owner
+            // can fill in missing routes manually, but no status shortcut is available.
+            if ($portal) query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=? AND NOT planned_production',
+                [$lab,$order['id']]);
+        }
         if ($next==='ready') prepareBilling($db,$order);
         if (in_array($next,['canceled','ready'],true)) {
             if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
@@ -692,6 +702,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     } elseif (in_array($action,['quote','order-price-override'],true)) {
         requireValue(!$order['handover_mode'],'Тариф зафиксирован при приёмке наряда.',409);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
+        confirmPortalIntake($db,$user,$order,$data,false);
         return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
         requireActiveProduction($order);

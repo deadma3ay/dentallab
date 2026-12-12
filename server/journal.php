@@ -9,6 +9,40 @@ function journalEnabled(PDO $db,array $user): bool {
     return canManageClinic($user) && journalPilot($db,$user);
 }
 
+// Portal orders have no journal handover policy. Quote and accept the very same lines
+// the office team reviewed, including the current catalog route for each of them.
+function portalIntake(PDO $db,array $user,array $order): ?array {
+    if ($order['handover_mode']||$order['warranty']||!in_array($order['status'],['new','waiting'],true)||
+        !journalEnabled($db,$user)) return null;
+    $scope=[$user['lab_id'],$order['id']];
+    $items=$order['items']??query($db,'SELECT id,quantity,unit_price FROM order_items
+        WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+    $routes=query($db,"SELECT i.id,c.production_template FROM order_items i LEFT JOIN catalog_items c
+        ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
+        ->fetchAll(PDO::FETCH_KEY_PAIR);
+    $revision=query($db,'SELECT max(id) FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+    $lines=[];
+    $missing=0;
+    $priced=$items!==[];
+    foreach ($items as $item) {
+        $template=$routes[$item['id']]??'[]';
+        if ($template==='[]') $missing++;
+        if ((int)$item['unit_price']<=0) $priced=false;
+        $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],$template];
+    }
+    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines],JSON_THROW_ON_ERROR)),
+        'priced'=>$priced,'missing_plans'=>$missing];
+}
+
+function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $accept): bool {
+    $intake=portalIntake($db,$user,$order);
+    if (!$intake) return false;
+    requireValue(($data['intake_version']??null)===$intake['version'],
+        'Изменились цены, состав или план работ. Обновите заявку и проверьте изменения.',409);
+    if ($accept) requireValue($intake['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
+    return true;
+}
+
 function journalToday(): string {
     return (new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
 }
@@ -421,7 +455,8 @@ function journalRows(PDO $db,array $user,array $params): array {
             CASE WHEN o.number::text=inp.term OR lower(o.case_code)=inp.term AND inp.term<>'' THEN 2
                 WHEN inp.term<>'' AND lower(o.clinic_reference)=inp.term THEN 1 ELSE 0 END AS exact,
             o.allow_partial_handoff,h.handed_on,h.first_handed_on,charges.amount AS charged,$money AS balance,
-            charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,
+            charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
+            o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
             COALESCE(i.missing_sample,false) AS missing_sample,sp.next_pickup,
             COALESCE(i.missing_sample AND sp.unassigned_samples,false) AS unassigned_samples,
@@ -466,6 +501,9 @@ function journalRows(PDO $db,array $user,array $params): array {
         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT name,', ') AS works,string_agg(sku,' ') AS codes,
             string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth,string_agg(DISTINCT NULLIF(shade,''),', ') AS shades,
             count(*) AS item_count,count(quality_checked_at) AS checked_count,count(canceled_at) AS canceled_count,
+            bool_or(unit_price<=0) AS unpriced,
+            bool_or(canceled_at IS NULL AND NOT EXISTS(SELECT 1 FROM production_tasks pt
+                WHERE pt.lab_id=oi.lab_id AND pt.order_id=oi.order_id AND pt.item_id=oi.id)) AS unplanned,
             bool_or(input_kind IN ('physical','both')) AS has_samples,
             bool_or(input_kind IN ('physical','both') AND canceled_at IS NULL AND
                 NOT dental_samples_ready(oi.lab_id,oi.order_id,oi.id)) AS missing_sample,
@@ -484,7 +522,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     ), flagged AS (
         SELECT *,need_return OR awaiting_receipt OR active AND (control_date<today OR status IN ('new','waiting','quality','ready')
             OR COALESCE(fitting_conflict OR fitting_ready,false)
-            OR paused OR missing_source OR missing_sample
+            OR paused OR missing_source OR missing_sample OR needs_plan
             OR (allow_partial_handoff AND (checked_count>handed_count OR pending_quality))
             OR COALESCE(shortage,false) OR COALESCE(unassigned,false)) AS attention FROM base
     ), found AS (SELECT * FROM flagged WHERE $where),
@@ -514,6 +552,7 @@ function journalRows(PDO $db,array $user,array $params): array {
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+        $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
         $spent=productionLotHistory($db,$scope,$finance,'item_id');
         if ($finance&&$rows[0]['handover_mode']) attachQualityReviews($db,$scope,$rows[0]['items']);
         $showDebt=$finance&&$rows[0]['handover_mode']&&$rows[0]['handed_count']&&!$rows[0]['warranty'];
@@ -546,6 +585,9 @@ function journalAction(array $row,bool $owner): array {
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
         !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата','Владелец']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
+        !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
+            $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],
+        $row['needs_plan']=>['plan','Задать операции','Владелец'],
         $row['handover_mode']==='delivery'&&$row['draft_ready']=>
             ['delivery','Оформить доставку','Администратор'],
         $row['status']==='ready'=>$self?['handoff','Сдать','Администратор']:['open','Открыть','Доставка'],

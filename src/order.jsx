@@ -73,10 +73,12 @@ export function Order({ id, params, user, csrf }) {
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
-          onSelect: () => value==='canceled' ? setShowCancel(true) : save('status',{status:value}),
+          onSelect: () => value==='canceled' ? setShowCancel(true) : save('status',{status:value,intake_version:order.intake?.version}),
         }))} />}
     </Heading>
-    <div className="mb-3"><Problem>{update.error}</Problem></div>
+    <div className="mb-3"><Problem>{update.error}</Problem>
+      {order.intake&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
+    </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
       <TabsList className="line-tabs" aria-label="Разделы заказа">
         <TabsTrigger value="main">Основное</TabsTrigger>
@@ -91,6 +93,10 @@ export function Order({ id, params, user, csrf }) {
         {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
+        {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
+          {!order.intake.priced&&<p>Перед приёмкой владелец назначает цену каждой позиции в разделе «Скорректировать цены».</p>}
+          {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. После приёмки владелец задаёт операции во вкладке «Работы».</p>}
+        </div>}
         {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
           <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
         </div>}
@@ -116,13 +122,14 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{item.canceled_at?'Не начислено':rub(item.quantity * item.unit_price)}
+            <TableCell className="text-right">{item.canceled_at?'Не начислено':order.intake&&!Number(item.unit_price)?'Нужна оценка':rub(item.quantity * item.unit_price)}
               {priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
         <div className="flex justify-end border-t px-5 py-4">
-          <OrderTotals order={order} />
+          {order.intake&&!order.intake.priced?<span className="text-sm font-medium">Итог после оценки всех позиций</span>:
+            <OrderTotals order={order} />}
         </div>
       </TabsContent>
       <TabsContent value="work">
@@ -279,14 +286,20 @@ export function Order({ id, params, user, csrf }) {
         <form className="space-y-4" onSubmit={event => {
           event.preventDefault()
           const data = fields(event.currentTarget)
-          save('order-price-override',{prices:order.items.map(item=>data[String(item.id)]),reason:data.reason},()=>setShowPricing(false))
+          save('order-price-override',{prices:order.items.map(item=>data[String(item.id)]),reason:data.reason,
+            intake_version:order.intake?.version},()=>setShowPricing(false))
         }}>
           <div className="grid max-h-[55vh] gap-3 overflow-y-auto p-0.5">
             {order.items.map(item=><Field key={item.id} label={item.name + ', ₽ за ед.'} name={String(item.id)} inputMode="decimal" defaultValue={(item.unit_price/100).toFixed(2)} required />)}
           </div>
           <Field label="Причина корректировки" name="reason" maxLength={300} required />
           <Problem>{update.error}</Problem>
-          <DialogFooter><Button type="submit" disabled={update.pending}>Сохранить цены</Button></DialogFooter>
+          <DialogFooter>
+            {order.intake&&update.error&&<Button type="button" variant="outline" onClick={()=>{
+              setShowPricing(false);update.setError('');result.refresh()
+            }}>Загрузить сохранённые цены</Button>}
+            <Button type="submit" disabled={update.pending}>Сохранить цены</Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

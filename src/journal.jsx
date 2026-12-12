@@ -126,6 +126,8 @@ function Registry({id,owner,csrf,storage}) {
 
 function Amount({row}) {
   if (row.warranty) return <><strong>Гарантия</strong><span className={muted}>Без начислений</span></>
+  if (row.command==='price') return <><strong>На оценке</strong>
+    {row.total>0&&<span className={muted}>Известно {rub(row.total)}</span>}</>
   return <><strong className="fin-value">{rub(row.total)}</strong>
     {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
@@ -143,7 +145,8 @@ function ControlDate({row}) {
 }
 
 function Stage({row}) {
-  const label=row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
+  const label=row.command==='plan'?'Нужен план работ':
+    row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
     row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
     row.awaiting_receipt?'Слепок у курьера':row.need_return?'Ждёт возврата':
     row.canceled_count>0?'Сдано '+row.handed_count+' · отменено '+row.canceled_count:
@@ -201,7 +204,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
       <div className="flex flex-wrap justify-between gap-3">
         <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
       </div>
-      <p className={muted}>{order.case_code} · Срок {date(order.due_on)}
+      <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
       {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
@@ -216,7 +219,8 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
-        <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</>}</span>
+        <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':
+          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {priceSources[item.price_source]||'Цена наряда'}</>}</span>
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
@@ -244,7 +248,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         </section>
       })}
       {order.handover_mode&&order.planned_production&&<Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/>}
-      <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance].join('-')}
+      <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.intake?.version].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
         <details key={'quality-'+order.checked_count}>
@@ -312,6 +316,19 @@ function NextAction({row,csrf,refresh}) {
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const id=row.id
+  if (row.command==='accept') return <div className="space-y-3">
+    {row.intake?.missing_plans>0&&<p className="text-sm">Без шаблона · {row.intake.missing_plans}. После приёмки владелец задаёт операции вручную.</p>}
+    <Problem>{action.error}</Problem>
+    {action.error?<Button variant="outline" onClick={refresh}>Обновить заявку</Button>:
+      <Button disabled={action.pending||!row.intake?.priced}
+        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version},refresh)}>Принять заказ</Button>}
+  </div>
+  if (row.command==='price'||row.command==='plan') return <div className="space-y-3 text-sm">
+    <p>{row.command==='price'?'Владелец должен назначить цену каждой позиции до приёмки.':
+      'В наряде есть изделия без операций. Владелец может взять план из каталога или задать его вручную.'}</p>
+    <Button asChild variant="outline"><a href={'#/orders/'+id+'?tab='+(row.command==='price'?'main':'work')}>
+      {row.command==='price'?'Открыть позиции':'Открыть работы'}</a></Button>
+  </div>
   if (row.command==='fitting') return null
   if (row.command==='payment') return <div className="panel p-4">
     <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} />
