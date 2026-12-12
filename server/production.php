@@ -5,6 +5,7 @@ require_once __DIR__.'/production-shifts.php';
 require_once __DIR__.'/production-equipment.php';
 require_once __DIR__.'/task-supplies.php';
 require_once __DIR__.'/production-review.php';
+require_once __DIR__.'/quality-queue.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
 
@@ -453,7 +454,8 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
 }
 
 function productionWrite(PDO $db,array $user,string $action,array $data): array {
-    if (!in_array($action,TECH_TASK_COMMANDS,true)||$user['role']!=='technician') owner($user);
+    if ($user['role']==='controller') checkControllerDecision($db,$user,$action,$data);
+    elseif (!in_array($action,TECH_TASK_COMMANDS,true)||$user['role']!=='technician') owner($user);
     $lab=$user['lab_id'];
     $order=visibleOrder($db,$user,$data['order_id']??null);
     $id=$order['id'];

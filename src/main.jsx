@@ -46,6 +46,7 @@ const Supplier = lazyPage(procurement, 'Supplier')
 const SupplierRegister = lazyPage(procurement, 'SupplierRegister')
 const production = () => import('./production')
 const ProductionQueue = lazyPage(production, 'ProductionQueue')
+const QualityQueue = lazyPage(() => import('./quality-queue'), 'QualityQueue')
 const Piecework = lazyPage(() => import('./piecework'), 'Piecework')
 const Technicians = lazyPage(production, 'Technicians')
 const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
@@ -142,9 +143,10 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
   const { setOpenMobile } = useSidebar()
   const pilotLinks=[['','Наряды',ClipboardList],['clinics','Клиники',Building2],
     [user.role==='owner'?'finance':'documents','Расчёты',Wallet]]
-  const links=user.journal?user.role==='administrator'?pilotLinks:
+  const links=user.role==='controller'?[['quality','На проверке',ClipboardList],...navigation.filter(([key])=>key==='support')]:
+    user.journal?user.role==='administrator'?pilotLinks:
     [...pilotLinks,['dashboard','Сводка',House],...navigation.filter(([key])=>!['','orders','clinics','finance'].includes(key))]:navigation
-  const active=user.journal&&route.section==='journal'?'':route.section
+  const active=user.role==='controller'&&!route.section?'quality':user.journal&&route.section==='journal'?'':route.section
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent><SidebarMenu aria-label="Разделы">
@@ -204,7 +206,7 @@ function Workspace({ session, route, refresh }) {
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
   const journal=user.journal&&(!section||section==='journal')
   const crumbs = journal?'Наряды':operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
-    section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':
+    section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':user.role==='controller'?'На проверке':
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (journal) {
@@ -218,6 +220,8 @@ function Workspace({ session, route, refresh }) {
   } else if (supportSection) {
     page=<Support key={section+'/'+(id??'')} id={id} desk={section==='support-desk'} params={params}
       csrf={csrf} refreshCount={summary.refresh} />
+  } else if (user.role==='controller') {
+    page=<QualityQueue csrf={csrf} />
   } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
       <ProductionQueue technician coordination={user.piecework} csrf={csrf} orderId={section==='production'?params.get('order'):null} />
@@ -292,7 +296,7 @@ function Workspace({ session, route, refresh }) {
   async function onWorkspace(space) {
     await logout.send('workspace-select',{id:space.id},async()=>{
       if (courier) clearCourierStorage(user)
-      const home={technician:'production',courier:'logistics',accountant:'finance',storekeeper:'stock',purchaser:'purchases'}
+      const home={technician:'production',courier:'logistics',accountant:'finance',storekeeper:'stock',purchaser:'purchases',controller:'quality'}
       window.history.replaceState(null,'','/#/'+(home[space.role]??''))
       await refresh()
     })

@@ -18,9 +18,9 @@ function normalizeQualityChecks(mixed $values,int $limit=24): array {
 
 function qualitySources(PDO $db,array $scope): array {
     $sources=[];
-    $rows=query($db,"SELECT i.id,i.input_kind,o.digital_source_ref,i.quality_checks,
+    $rows=query($db,"SELECT i.id,COALESCE(i.input_kind,o.source) AS input_kind,o.digital_source_ref,i.quality_checks,
         i.name,i.teeth,i.material,i.shade,i.implant_system,i.technical_note,i.quantity,i.unit,
-        CASE WHEN i.input_kind<>'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
+        CASE WHEN COALESCE(i.input_kind,o.source)<>'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
             FROM dental_item_cad_versions(i.lab_id,i.order_id,i.id) v) END AS versions,
         CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
             FROM sample_items b WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) END AS samples

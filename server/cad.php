@@ -269,6 +269,7 @@ function cadVersion(PDO $db,array $user,mixed $id): array {
         JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=? AND v.id=?',[$user['lab_id'],id($id)])->fetch();
     requireValue((bool)$row,'Файл не найден.',404);
     $order=cadOrder($db,$user,$row['order_id']);
+    if ($user['role']==='controller') requireControllerSource($db,$user,$row);
     if ($user['role']==='technician') {
         requireValue($row['decision']==='approved'&&in_array($row['id'],technicianCadIds($db,$user,$order),true),'Файл не найден.',404);
     }

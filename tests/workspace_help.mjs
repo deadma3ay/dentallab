@@ -5,6 +5,7 @@ const pilot={journal:true,piecework:true}
 const owner={role:'owner',...pilot}
 const admin={role:'administrator',journal:true}
 const tech={role:'technician',piecework:true}
+const controller={role:'controller'}
 const courier={role:'courier'}
 const buyer={role:'purchaser'}
 const warehouse={role:'storekeeper'}
@@ -26,6 +27,7 @@ assert.equal(journalShortcut(owner,'Белая линия'),null)
 assert.equal(top(courier,'ведомость'),'#/logistics')
 assert.equal(top(accountant,'сверка расчётов'),'#/finance/reconciliation')
 assert.equal(top(warehouse,'приемка'),'#/purchases')
+assert.equal(top(controller,'ОТК'),'#/quality')
 assert.equal(top(buyer,'поставщик'),'#/suppliers')
 assert.equal(top({role:'administrator'},'технаряд'),'#/documents?kind=work_order')
 assert.equal(top({role:'technician'},'оплата труда'),undefined)
@@ -36,6 +38,7 @@ assert.equal(top(owner,'неизвестный термин'),undefined)
 const allowed=[
   [admin,'journal clinics documents logistics messages'],
   [tech,'production piecework'],[courier,'logistics'],[buyer,'stock purchases suppliers'],
+  [controller,'quality'],
   [warehouse,'stock purchases'],[accountant,'finance'],[doctor,'orders documents logistics messages'],
   [{role:'unknown'},'']
 ]
@@ -53,4 +56,4 @@ for (const u of [{role:'owner'},{role:'administrator'}]) {
   assert.ok(!helpTopics(u).some(({href})=>href.startsWith('#/journal')||href.startsWith('#/piecework')||href==='#/settings/import'))
 }
 assert.equal(findTopics(helpTopics(owner),'','stock')[0].href,'#/stock')
-console.log('Help OK. Four legacy terms, journal shortcuts, nine role profiles, pilot and pickup switches, no cross-role links.')
+console.log('Help OK. Four legacy terms, journal shortcuts, ten role profiles, pilot and pickup switches, no cross-role links.')

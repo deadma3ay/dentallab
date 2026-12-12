@@ -80,7 +80,7 @@ export function ReviewDetails({item,order,csrf,refresh}) {
         <p>{event.repeat_task?'Возврат · '+event.stage+' · '+event.reason:'Контроль пройден'}</p>
         <p className="text-muted-foreground">{date(event.created_at,true)} · {event.author}</p>
         {event.source_snapshot?.product&&<p>{name(event.source_snapshot.product)}</p>}
-        <ReviewSources source={event.source_snapshot} />
+        <ReviewSources source={event.source_snapshot} current={order.controller?source?.versions:undefined} />
         {!event.repeat_task&&event.source_snapshot?.checks?.length>0&&<ul className="mt-1 space-y-1">
           {event.source_snapshot.checks.map(text=><li key={text} className="flex gap-2">
             <Check className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden="true"/><span className="min-w-0 break-words">{text}</span>
@@ -96,12 +96,15 @@ export function ReviewDetails({item,order,csrf,refresh}) {
   </section>
 }
 
-function ReviewSources({source}) {
+function ReviewSources({source,current}) {
   if (!source) return null
   return <div className="break-words text-sm text-muted-foreground">
     {source.reference&&<p>Исходник · {source.reference}</p>}
-    {source.versions?.map(v=><a key={v.id} className="table-link block"
-      href={'/api.php?action=cad-download&id='+v.id}>{v.title}.{v.format} · версия {v.version}</a>)}
+    {source.versions?.map(v=>{
+      const title=v.title+'.'+v.format+' · версия '+v.version
+      return current&&!current.some(row=>row.id===v.id)?<p key={v.id}>{title}</p>:
+        <a key={v.id} className="table-link block" href={'/api.php?action=cad-download&id='+v.id}>{title}</a>
+    })}
     {source.samples?.map(id=><p className="break-all" key={id}>Образец · DLP-{id.replaceAll('-','').toUpperCase()}</p>)}
   </div>
 }

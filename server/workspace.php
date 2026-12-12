@@ -29,6 +29,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
     if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));

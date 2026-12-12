@@ -23,13 +23,14 @@ try {
     $lab=query($db,"INSERT INTO labs(name) VALUES ('QA CAD позиции') RETURNING id")->fetchColumn();
     $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA клиника') RETURNING id",[$lab])->fetchColumn();
     $people=[];
-    foreach(['owner','technician','courier'] as $role) {
+    foreach(['owner','technician','courier','controller'] as $role) {
         $id=query($db,'INSERT INTO users(lab_id,name,email,password_hash,role) VALUES (?,?,?,?,?) RETURNING id',
             [$lab,'CAD '.$role,'cad-qa-'.bin2hex(random_bytes(6)).'@example.test','unusable-fixture-password',$role])->fetchColumn();
         $people[$role]=['id'=>$id,'lab_id'=>$lab,'role'=>$role,'clinic_id'=>null,'name'=>'CAD '.$role];
     }
     $owner=$people['owner'];
     $technician=$people['technician'];
+    $controller=$people['controller'];
     $order=query($db,"INSERT INTO orders(lab_id,clinic_id,number,title,due_on,source,priority,status,total,planned_production)
         VALUES (?,?,1,'QA CAD','2038-12-01','digital','normal','accepted',0,true) RETURNING id",[$lab,$clinic])->fetchColumn();
     $items=[];
@@ -46,6 +47,7 @@ try {
     $one=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,author_id)
         VALUES (?,?,1,100,?,?) RETURNING id',[$lab,$series,hash('sha256','cad-review-one'),$owner['id']])->fetchColumn();
     decideCadVersion($db,$owner,['id'=>$one,'decision'=>'approved']);
+    denyCadPosition(404,fn()=>cadVersion($db,$controller,$one));
     foreach([0,2] as $index) productionWrite($db,$owner,'production-start',['order_id'=>$order,'id'=>$tasks[$index]]);
     foreach([0,1] as $index) {
         productionWrite($db,$owner,'production-finish',['order_id'=>$order,'id'=>$tasks[$index],'minutes'=>10]);
@@ -67,6 +69,12 @@ try {
     denyCadPosition(422,fn()=>decideCadVersion($db,$owner,$approval));
     denyCadPosition(409,fn()=>decideCadVersion($db,$owner,$approval+['item_ids'=>[$items[0]]]));
     decideCadVersion($db,$owner,$approval+['item_ids'=>[$items[1]]]);
+    $pending=qualityQueue($db,$controller,['item'=>$items[1]]);
+    assertCadPosition($pending['review_source']['versions'][0]['id']===$two,'Missing version for the unit requiring reinspection.');
+    assertCadPosition(cadVersion($db,$controller,$two)['version']===2,'Controller lost the revised source.');
+    denyCadPosition(404,fn()=>cadVersion($db,$controller,$one));
+    denyCadPosition(404,fn()=>qualityQueue($db,$controller,['item'=>$items[0]]));
+    denyCadPosition(404,fn()=>qualityQueue($db,$controller,['item'=>$items[2]]));
     $readback=array_column(cadReviewPositions($db,visibleOrder($db,$owner,$order)),null,'id');
     assertCadPosition($readback[$items[0]]['assigned_delivery']&&$readback[$items[0]]['quality_checked_at']!==null,
         'Delivered item was reopened.');
@@ -83,6 +91,9 @@ try {
     productionWrite($db,$technician,'production-finish',$result);
     denyCadPosition(409,fn()=>productionWrite($db,$technician,'production-finish',$result));
     productionWrite($db,$owner,'production-quality',['order_id'=>$order,'item_id'=>$items[1],'checked'=>true]);
+    denyCadPosition(404,fn()=>cadVersion($db,$controller,$two));
+    assertCadPosition(cadVersion($db,$controller,$one)['version']===1,'Second task uses a different approved version.');
+    echo "OK: controller has source access only for pending units, including a revised legacy unit.\n";
     $operations=(int)query($db,'SELECT count(*) FROM operations WHERE lab_id=? AND order_id=?',[$lab,$order])->fetchColumn();
     assertCadPosition($operations===3,'Source revision or completion replay duplicated an operation.');
     echo "OK: pinned CAD versions, selected quality reopening, delivery history, technician scope and operation replay\n";

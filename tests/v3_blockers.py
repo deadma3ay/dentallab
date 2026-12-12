@@ -52,6 +52,8 @@ CASES = {
     "partial_delivery.py": "LG03",
     "quality_rework.py": "PR02",
     "quality_checks.py": "06 (item quality checks and revision)",
+    "quality_role.py": "02 06 (controller workspace)",
+    "cad-positional.test.php": "06 (controller and technician CAD scope)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "journal_warranty.py": "PR19",

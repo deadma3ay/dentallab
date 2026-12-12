@@ -123,5 +123,5 @@ export function Empty({ title, message, icon: Icon, children }) {
 export const fields = form => Object.fromEntries(new FormData(form))
 export const staffRoleLabels={
   owner:'Владелец',administrator:'Администратор',accountant:'Бухгалтер',storekeeper:'Кладовщик',
-  purchaser:'Закупщик',technician:'Техник',courier:'Курьер',
+  purchaser:'Закупщик',technician:'Техник',courier:'Курьер',controller:'Контролёр',
 }

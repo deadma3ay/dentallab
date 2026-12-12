@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator'];
+const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator','controller'];
 const STAFF_ROLES=[...OFFICE_ROLES,'technician','courier'];
 const INVITATION_ROLE="COALESCE(staff_role,CASE WHEN accountant_email IS NOT NULL THEN 'accountant' END)";
 
@@ -108,7 +108,7 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     }
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
-        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier')
+        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier','controller')
         AND (?::text IS NULL OR role=?) RETURNING id",
         [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
     requireValue((bool)$found,'Сотрудник не найден.',404);
@@ -123,6 +123,8 @@ function officeRoute(array $user,string $method,string $action): void {
     $shared=['stock','material','purchases','purchase-workspace','purchase-batch','notifications'];
     $notifications=['notification-read','notification-read-all','notification-settings'];
     $allowed=match ([$user['role'],$method]) {
+        ['controller','GET']=>['quality-queue','cad-download','notifications'],
+        ['controller','POST']=>[...$notifications,'production-quality','production-rework'],
         ['storekeeper','GET']=>[...$shared,'stock-units'],
         ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf','supplier-invoice-pdf','supplier-invoice-inbox-pdf'],
