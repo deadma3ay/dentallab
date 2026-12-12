@@ -8,6 +8,7 @@ import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { SamplePlan, samplePayload } from './samples'
+import { estimate, percentText, percentValue, ruleText } from './journal-amounts'
 
 export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
 const choices=rows=>rows.map(row=>[row.id,rows.some(other=>other.id!==row.id&&other.name===row.name)
@@ -238,7 +239,15 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
   const [waivers,setWaivers]=useState({})
   const composition=JSON.stringify(details.works.map(w=>[w.catalog_id,w.kind,w.teeth]))
   useEffect(()=>setWaivers({}),[composition,quote.data])
-  const total=rates=>details.works.reduce((sum,w)=>sum+quantity(w)*rates[w.catalog_id].price,0)
+  const [direction,setDirection]=useState('default')
+  const [percent,setPercent]=useState('')
+  const [reason,setReason]=useState('')
+  useEffect(()=>{
+    setDirection('default')
+    setReason('')
+    setPercent('')
+  },[composition,quote.data])
+  const total=rates=>estimate(details.works,rates).amount
   const oldRates=previous&&details.works.every(w=>previous[w.catalog_id]&&previous[w.catalog_id].doctor_id!==scope.doctor_id)?previous:null
   function compare(failure,rates,values=null) {
     if (values) setProposal(values)
@@ -256,9 +265,20 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
     <Result state={quote}>{rates=>{
       const q=rates[selected]
       const free=index=>owner&&rates[details.works[index].catalog_id].can_waive&&waivers[index]!==undefined
-      const blocked=details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):rates[w.catalog_id].reason)
+      const manual=direction!=='default'
+      const value=direction==='none'?0:percentValue(percent)
+      const bp=manual&&value!=null?(direction==='discount'?-value:value):null
+      const calc=estimate(details.works,rates,free,bp)
+      const canChange=owner||(q.max_discount>0&&q.clinic_bp<=0&&q.max_discount>-q.clinic_bp)
+      const problem=manual&&(!canChange||!calc.eligible)?'Нет работ, на которые можно применить корректировку.':
+        manual&&value==null?'Укажите процент с точностью до двух знаков.':
+        bp<=-10000?'Для бесплатной работы укажите основание по каждой позиции.':
+        manual&&bp===q.clinic_bp?'Процент совпадает с правилом клиники. Выберите «По прайсу».':
+        manual&&!owner&&(value>q.max_discount||bp>=q.clinic_bp)?'Укажите скидку больше действующей в пределах лимита.':
+        calc.invalid
+      const blocked=!!problem||manual&&!/\p{L}/u.test(reason)||details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):rates[w.catalog_id].reason)
       const before=oldRates?total(oldRates):null
-      const amount=details.works.reduce((sum,w,i)=>sum+(free(i)?0:quantity(w)*rates[w.catalog_id].price),0)
+      const amount=calc.amount
       const multiple=details.works.length>1
       return <>
       <div className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
@@ -267,11 +287,13 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
           return <div key={index} className="py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="font-medium">{index+1}. {rate.name}{work.teeth.length?' · '+work.teeth.join(', '):''}</p>
-                <span className="text-muted-foreground">{priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.price)}</span>
+                <span className="text-muted-foreground">{rate.eligible?'Общий прайс':priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.base_price)}</span>
                 {work.kind==='bridge'&&<small className="block text-muted-foreground">Один мост · звеньев {work.teeth.length}</small>}
               </div>
-              <strong>{free(index)?'Без оплаты':rate.reason&&!rate.price?'Нужна оценка':rub(rate.price*quantity(work))}</strong>
+              <strong>{free(index)?'Без оплаты':rate.reason&&!rate.base_price?'Нужна оценка':problem?'—':rub(calc.lines[index].amount)}</strong>
             </div>
+            {!problem&&!!calc.bp&&rate.eligible&&!free(index)&&work.kind==='single'&&work.teeth.length>1&&
+              <p className="mt-1 text-xs text-muted-foreground">{calc.lines[index].units.map(row=>row.tooth+' · '+rub(row.base+row.change)).join('  /  ')}</p>}
             {owner&&rate.can_waive&&<div className="mt-2 space-y-2">
               <Label className="flex items-center gap-2 font-normal">
                 <Checkbox checked={free(index)} disabled={save.pending||!!outdated} onCheckedChange={v=>
@@ -288,6 +310,29 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
           </div>
         })}
       </div>
+      {(manual||!!calc.eligible&&(canChange||!!q.clinic_bp))&&<section aria-label="Скидка и надбавка" className="space-y-3 rounded-lg border p-3 text-sm">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="font-medium">Общий прайс · {rub(calc.eligible)}</p>
+            <p className="text-muted-foreground">{ruleText(q.clinic_bp)} по правилу клиники</p>
+          </div>
+          {canChange&&<Choice label="Условия наряда" value={direction} disabled={save.pending||!!outdated} onValueChange={setDirection}
+            options={[['default','По прайсу'],['discount','Скидка'],...(owner?[['markup','Надбавка'],['none','Без корректировки']]:[])]} />}
+        </div>
+        {manual&&<div className="space-y-3">
+          {direction!=='none'&&<Field label={direction==='discount'?'Скидка, %':'Надбавка, %'} inputMode="decimal" value={percent}
+            onChange={event=>setPercent(event.target.value)} disabled={save.pending} />}
+          {!owner&&<p className="text-muted-foreground">Максимальная скидка {percentText(q.max_discount)}.</p>}
+          <Field label="Основание корректировки" value={reason} onChange={event=>setReason(event.target.value)} maxLength={300} disabled={save.pending} required />
+          <p className="text-xs text-muted-foreground">Заменяет правило только для этого наряда. При изменении состава или тарифа укажите условия заново.</p>
+        </div>}
+        {(!!q.clinic_bp||manual)&&!problem&&<div className="space-y-1 border-t pt-2" aria-live="polite">
+          <p className="flex justify-between gap-2">До корректировки <span>{rub(calc.subtotal)}</span></p>
+          <p className="flex justify-between gap-2">{ruleText(calc.bp)} <span>{calc.change>0?'+':''}{rub(calc.change)}</span></p>
+          {calc.eligible!==calc.subtotal&&<p className="text-xs text-muted-foreground">По индивидуальным ценам без корректировки · {rub(calc.subtotal-calc.eligible)}</p>}
+        </div>}
+      </section>}
+      <Problem>{problem}</Problem>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>
@@ -300,7 +345,9 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
             draft.lock(true)
             const works=details.works.map((w,i)=>({...w,version:rates[w.catalog_id].version,
               ...(free(i)?{no_charge_reason:waivers[i]}:{})}))
-            save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_revision:draft.revision},created=>{
+            save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_revision:draft.revision,
+              expected_changes:calc.units.map(unit=>unit.change),
+              ...(manual?{adjustment:{direction,percent,reason,revision:q.discount_revision}}:{})},created=>{
               window.location.hash='#/journal/'+created.id
             },failure=>{
               draft.lock(false)
@@ -309,7 +356,8 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
                 draft.error=failure.message
               } else if (failure.status===409&&failure.message.startsWith('Номер клиники')) {
                 recheck()
-              } else compare(failure,rates)
+              } else if (failure.status===403) quote.refresh()
+              else compare(failure,rates)
             })
           }}>Принять наряд</Button>
       </div>
@@ -324,6 +372,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
         })}
         {outdated.rates[selected].allow_partial_handoff!==q.allow_partial_handoff&&<p>Изменилось правило выдачи клиники.</p>}
         {outdated.rates[selected].accrual_revision!==q.accrual_revision&&<p>Изменились условия начисления по договору.</p>}
+        {outdated.rates[selected].pricing_revision!==q.pricing_revision&&<p>Правило клиники · {ruleText(outdated.rates[selected].clinic_bp)} → {ruleText(q.clinic_bp)}</p>}
         {outdated.rate&&proposal&&<>
           <p>Сохранённый тариф врача · {q.rate?rub(q.rate.price)+' с '+q.rate.valid_from+(q.rate.valid_to?' по '+q.rate.valid_to:''):'нет'}</p>
           <p>Моя правка · {proposal.price} ₽ с {proposal.valid_from}{proposal.valid_to?' по '+proposal.valid_to:''}</p>

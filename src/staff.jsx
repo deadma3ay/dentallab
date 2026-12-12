@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
+import { percentText } from './journal-amounts'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
 
 const invitationRoles=['administrator','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
@@ -14,11 +15,13 @@ export function Staff({ csrf }) {
   const [link,setLink]=useState(null)
   const [grant,setGrant]=useState(null)
   const [receiver,setReceiver]=useState(null)
+  const [discounter,setDiscounter]=useState(null)
   function change(action,data) {
     mutation.send(action,data,response=>{
       setLink(response.token?{url:location.origin+'/#/activate/'+response.token,email:data.email.toLowerCase()}:null)
       setGrant(null)
       setReceiver(null)
+      setDiscounter(null)
       result.refresh()
     })
   }
@@ -64,12 +67,15 @@ export function Staff({ csrf }) {
             <TableCell>{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell>{staffRoleLabels[person.role]}</TableCell>
             <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge>
               {person.receipt_enabled&&<span className="mt-1 block text-xs font-medium text-primary">Приём оплат</span>}
+              {!!person.max_discount&&<span className="mt-1 block text-xs font-medium text-primary">Скидка до {percentText(person.max_discount)}</span>}
             </TableCell>
             <TableCell className="text-right">
               <div className="flex flex-wrap justify-end gap-2">
                 {person.receipt_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
                   onClick={()=>{mutation.setError('');setReceiver(person)}}>
                   {person.receipt_enabled?'Отозвать приём оплат':'Разрешить приём оплат'}</Button>}
+                {person.discount_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
+                  onClick={()=>{mutation.setError('');setDiscounter(person)}}>Лимит скидки</Button>}
                 {person.role!=='owner'&&<Button variant="outline" size="sm" disabled={mutation.pending}
                   onClick={()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})}>
                   {person.disabled_at?'Восстановить доступ':'Приостановить доступ'}</Button>}
@@ -91,6 +97,27 @@ export function Staff({ csrf }) {
         </Table>:<Empty title="Сотрудники ещё не подключились" />}
       </section>
     </>}</Result>
+    <Dialog open={!!discounter} onOpenChange={open=>{if(!open&&!mutation.pending){setDiscounter(null);mutation.setError('');result.refresh()}}}>
+      {discounter&&<DialogContent>
+        <DialogHeader>
+          <DialogTitle>Скидки по нарядам</DialogTitle>
+          <DialogDescription>{discounter.name} · {discounter.email}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={event=>{
+          event.preventDefault()
+          change('staff-discount-access',{id:discounter.id,revision:discounter.discount_revision,...fields(event.currentTarget)})
+        }}>
+          <p className="text-sm">Сотрудник сможет увеличить скидку на общий прайс до указанного процента. В каждом наряде нужно указать причину. Специальные тарифы, надбавки и приём оплат остаются без изменений.</p>
+          <Field label="Максимальная скидка, %" name="limit" inputMode="decimal" required defaultValue={discounter.max_discount/100||''} />
+          <Problem>{mutation.error}</Problem>
+          <DialogFooter>
+            {!!discounter.max_discount&&<Button type="button" variant="outline" disabled={mutation.pending}
+              onClick={()=>change('staff-discount-access',{id:discounter.id,revision:discounter.discount_revision,limit:0})}>Отозвать право</Button>}
+            <Button type="submit" disabled={mutation.pending}>Сохранить лимит</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>}
+    </Dialog>
     <Dialog open={!!receiver} onOpenChange={open=>{if(!open&&!mutation.pending){setReceiver(null);mutation.setError('');result.refresh()}}}>
       {receiver&&<DialogContent>
         <DialogHeader>
@@ -99,7 +126,7 @@ export function Staff({ csrf }) {
         </DialogHeader>
         <p className="text-sm">{receiver.receipt_enabled?
           'Сотрудник больше не сможет записать оплату, даже если уже открыл форму. Проведённые платежи сохранятся.':
-          'В журнале сотрудник увидит остаток по каждому наряду и сможет записать оплату в пределах долга. Скидки, авансы, возвраты и финансовые отчёты останутся недоступны.'}</p>
+          'В журнале сотрудник увидит остаток по каждому наряду и сможет записать оплату в пределах долга. Авансы, возвраты и финансовые отчёты останутся недоступны. Лимит скидки задаётся отдельно.'}</p>
         <Problem>{mutation.error}</Problem>
         <DialogFooter>
           <Button variant="outline" disabled={mutation.pending} onClick={()=>{setReceiver(null);mutation.setError('');result.refresh()}}>Отмена</Button>

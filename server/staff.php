@@ -25,9 +25,11 @@ function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
     $role=$accountingOnly?'accountant':null;
     return [
         'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id,
-                r.revision AS receipt_revision,r.enabled AS receipt_enabled
+                r.revision AS receipt_revision,r.enabled AS receipt_enabled,
+                d.revision AS discount_revision,d.max_discount
             FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
             LEFT JOIN dental_journal_receivers r ON r.lab_id=u.lab_id AND r.member_id=u.id
+            LEFT JOIN dental_journal_discounts d ON d.lab_id=u.lab_id AND d.member_id=u.id
             WHERE u.lab_id=? AND u.clinic_id IS NULL AND (?::text IS NULL OR u.role=?) ORDER BY root.name,root.id,u.id<>root.id,u.role,u.id",
             [$user['lab_id'],$role,$role])->fetchAll(),
         'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
@@ -79,6 +81,18 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
         return ['id'=>$id];
     }
 
+    if ($action==='staff-discount-access') {
+        $revision=$data['revision']??null;
+        requireValue(is_int($revision)&&$revision>=0,'Обновите список сотрудников.');
+        $limit=journalPercent($data['limit']??null);
+        requireValue($limit<10000,'Скидка должна быть меньше 100%. Бесплатную работу согласует владелец.');
+        $next=query($db,'INSERT INTO journal_discount_access(lab_id,member_id,revision,member_revision,login_revision,max_discount,author_id)
+            SELECT lab_id,member_id,revision+1,member_revision,login_revision,?,? FROM dental_journal_discounts
+            WHERE lab_id=? AND member_id=? AND revision=? AND max_discount<>? ON CONFLICT DO NOTHING RETURNING revision',
+            [$limit,$user['id'],$lab,$id,$revision,$limit])->fetchColumn();
+        requireValue($next!==false,'Лимит не изменился или сотрудник недоступен. Обновите список.',409);
+        return ['revision'=>$next,'max_discount'=>$limit];
+    }
     $enabled=$data['enabled']??null;
     requireValue(is_bool($enabled),'Укажите доступ сотрудника.');
     if ($action==='staff-receipt-access') {

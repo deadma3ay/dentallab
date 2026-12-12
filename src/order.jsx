@@ -1,3 +1,4 @@
+import { workTotal } from './journal-amounts'
 import { useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, MessageSquare, Pause, Play, Plus, RefreshCw, Timer } from 'lucide-react'
@@ -123,8 +124,9 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(item.quantity * item.unit_price)}
-              {!item.no_charge&&priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
+            <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
+              {!!item.price_adjustment?<small className="block text-muted-foreground">{item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
+                !item.no_charge&&priceLabels[item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
@@ -333,6 +335,8 @@ function MaterialChangeCell({ snapshot }) {
 function OrderTotals({ order }) {
   const billing=order.invoice_breakdown
   const rows=[['Стоимость работ и позиций',order.total]]
+  const delta=order.items.reduce((sum,i)=>sum+(i.canceled_at?0:Number(i.price_adjustment||0)),0)
+  if (delta) rows.unshift(['По тарифу',order.total-delta],[delta<0?'Скидка по наряду':'Надбавка по наряду',delta])
   if (billing) {
     if (Number(billing.base)!==Number(order.total)) rows.push(['Стоимость позиций по редакции счёта',billing.base])
     if (Number(billing.discount)>0) rows.push(['Скидка по счёту',-Number(billing.discount)])

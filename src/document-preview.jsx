@@ -1,3 +1,4 @@
+import { workTotal, ruleText } from './journal-amounts'
 import { useEffect, useState } from 'react'
 import { Eye, FileText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,8 @@ export function documentScopeLabel(snapshot) {
 export function DocumentPaper({ snapshot, total, kind, title }) {
   if (kind==='work_order') return <WorkOrderPaper snapshot={snapshot} title={title} />
   const {seller,client,items,operations}=snapshot
+  const discount=items.reduce((sum,i)=>sum-Math.min(i.price_adjustment||0,0),0)
+  const markup=items.reduce((sum,i)=>sum+Math.max(i.price_adjustment||0,0),0)
   const doctors=new Map(kind==='detail'?(snapshot.orders??[]).map(order=>[String(order.number),order.doctor]):[])
   const orderLabel=number=>['Заказ № '+number,doctors.get(String(number))].filter(Boolean).join(' · ')
   return <Card className="print-document w-full shadow-none">
@@ -41,9 +44,10 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
         <TableBody>
           {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}
+            {!!item.price_adjustment&&<small className="block text-muted-foreground">{ruleText(item.applied_bp)} · {rub(Math.abs(item.price_adjustment))}</small>}
             {(item.sku||item.order_number)&&<div className="text-xs text-muted-foreground">
               {[item.order_number&&orderLabel(item.order_number),item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
-            <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
+            <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell>{rub(item.unit_price)}</TableCell><TableCell className="text-right">{rub(workTotal(item))}</TableCell></TableRow>)}
           {operations.map((work,index)=><TableRow key={'work'+index}><TableCell>{work.name}
             {work.order_number&&<div className="text-xs text-muted-foreground">{orderLabel(work.order_number)}</div>}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
             <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
@@ -51,6 +55,9 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         </TableBody>
       </Table>
       <div className="space-y-1 border-t pt-4 text-right text-sm">
+        {!!(discount||markup)&&<p>Позиции по тарифу · {rub(items.reduce((sum,i)=>sum+i.quantity*i.unit_price,0))}</p>}
+        {!!discount&&<p>Скидка по позициям · {rub(discount)}</p>}
+        {!!markup&&<p>Надбавка по позициям · {rub(markup)}</p>}
         {Boolean(snapshot.prior_correction)&&<p>Ранее согласованная корректировка · {rub(snapshot.prior_correction)}</p>}
         {Boolean(snapshot.billing?.discount)&&<p>Скидка {snapshot.billing.discount_rate/100}% · {rub(snapshot.billing.discount)}</p>}
         {Boolean(snapshot.billing?.delivery)&&<p>Доставка · {rub(snapshot.billing.delivery)}</p>}

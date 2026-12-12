@@ -8,6 +8,7 @@ DO $$ BEGIN
         OR NOT EXISTS(SELECT 1 FROM charge_followups WHERE disputed AND expected_amount=250000 AND outstanding=450000)
         OR (SELECT count(*) FROM ready_handoff_items)<>1
         OR (SELECT count(*) FROM journal_receipt_access)<>1 OR EXISTS(SELECT 1 FROM dental_journal_receivers)
+        OR (SELECT count(*) FROM journal_discount_access WHERE max_discount=750)<>1 OR EXISTS(SELECT 1 FROM dental_journal_discounts)
         OR NOT EXISTS(SELECT 1 FROM journal_receipt_access a JOIN users u ON a.member_id=u.id AND a.lab_id=u.lab_id
             WHERE a.enabled AND u.auth_revision>a.member_revision AND u.disabled_at IS NOT NULL)
         OR (SELECT count(*) FROM free_handoff_items)<>1 OR (SELECT count(*) FROM order_price_events)<>1

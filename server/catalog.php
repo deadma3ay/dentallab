@@ -4,7 +4,7 @@ declare(strict_types=1);
 function catalogPriceQuery(bool $owner): string {
     $internal=$owner?',i.price AS list_price,p.price AS clinic_price':'';
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,
-        COALESCE(p.price,(i.price*(10000-COALESCE(c.catalog_discount,0))+5000)/10000) AS price,
+        COALESCE(p.price,(i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000) AS price,
         CASE WHEN p.price IS NOT NULL THEN 'contract'
             WHEN c.catalog_discount>0 THEN 'discount' ELSE 'catalog' END AS pricing_source $internal
         FROM catalog_items i LEFT JOIN clinics c ON c.lab_id=i.lab_id AND c.id=?
@@ -103,6 +103,7 @@ function orderLine(PDO $db, array $user, string $clinic, array $item): array {
             'Цена в каталоге изменилась. Выберите позицию заново.',409);
     }
     $price = $catalog ? (int)$catalog['price'] : ($user['clinic_id'] ? 0 : money($item['price'] ?? '0'));
+    requireValue($price<=1000000000,'Уточните надбавку клиники. Цена превышает 10 000 000 ₽ за единицу.');
     $teeth = text($item,'teeth','Зубы FDI',100);
     requireValue($teeth === '' || preg_match('/^[1-4][1-8](?:[ ,]+[1-4][1-8])*$/D',$teeth) === 1,
         'Укажите номера постоянных зубов FDI через пробел или запятую.');
@@ -117,7 +118,7 @@ function orderLine(PDO $db, array $user, string $clinic, array $item): array {
 
 function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null): string {
     return (string)query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,
-        price_snapshot,technical_note,implant_system) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
+        price_snapshot,technical_note,implant_system,price_adjustment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
         [$lab,$order,...$line,$accepted?json_encode($accepted['rate'],JSON_THROW_ON_ERROR):null,
-            $accepted['note']??'',$accepted['implant_system']??''])->fetchColumn();
+            $accepted['note']??'',$accepted['implant_system']??'',$accepted['rate']['adjustment']??0])->fetchColumn();
 }

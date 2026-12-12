@@ -115,7 +115,7 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
     requireValue(count(array_unique(array_column($orders,'accrual_basis')))===1,
         'У нарядов разные основания начисления. Подготовьте отдельные счета.',409);
     $items=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,i.quantity,i.unit_price,i.sku,i.unit,i.teeth,o.number AS order_number,
-        c.item_id::text,c.handoff_id,c.amount FROM order_charges c
+        i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,c.item_id::text,c.handoff_id,c.amount FROM order_charges c
         JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
         JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
         WHERE c.lab_id=? AND c.order_id IN ($in) AND i.canceled_at IS NULL
@@ -125,7 +125,7 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
     $previous=array_sum(array_column($orders,'prior_correction'));
     requireValue($total>=0&&$total<=10000000000&&array_sum(array_column($items,'amount'))+$previous===$total,
         'Проверьте начисления по выбранным нарядам.',409);
-    foreach ($items as $item) requireValue($item['quantity']*$item['unit_price']===(int)$item['amount'],
+    foreach ($items as $item) requireValue($item['quantity']*$item['unit_price']+$item['price_adjustment']===(int)$item['amount'],
         'Стоимость работы отличается от начисления. Проверьте наряд № '.$item['order_number'].'.',409);
     $ready=$orders[0]['accrual_basis']==='ready';
     $snapshot=['order_number'=>$orders[0]['number'],'title'=>($ready?'Работы после ОТК за ':'Сданные работы за ').$period,'period'=>$period,

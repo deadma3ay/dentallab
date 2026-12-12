@@ -125,7 +125,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -615,7 +615,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
-    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access'],true))
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access','staff-discount-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))
@@ -848,9 +848,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
                 'Тариф не соответствует изделию.',409);
             $line[5]=$acceptedRate['price'];
             if ($acceptedRate['source']==='doctor') $line[9]='contract';
+            if ($acceptedRate['source']==='catalog') $line[9]=($acceptedRate['applied_bp']??0)<0?'discount':'catalog';
         }
         $lines[] = $line;
-        $total += $line[4]*$line[5];
+        $total += $line[4]*$line[5]+($acceptance['units'][$index]['rate']['adjustment']??0);
     }
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
@@ -895,7 +896,7 @@ function handoffDraft(PDO $db,array $order,array $data): array {
         $snapshot=documentSnapshot($db,$order);
         $snapshot['handoff']=$receipt;
         $snapshot['items']=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,
-            i.quantity,i.unit_price,i.sku,i.unit,i.catalog_item_id,c.amount,i.no_charge
+            i.quantity,i.unit_price,i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,i.sku,i.unit,i.catalog_item_id,c.amount,i.no_charge
             FROM order_handoff_items c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
             WHERE c.lab_id=? AND c.order_id=? AND c.handoff_id=? ORDER BY i.id",$scope)->fetchAll();
         $snapshot['operations']=[];
@@ -1038,7 +1039,8 @@ function documentSnapshot(PDO $db, array $order): array {
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT '.$itemName.' AS name,quantity,unit_price,sku,unit,catalog_item_id FROM order_items
+        'items'=>query($db,'SELECT '.$itemName.' AS name,quantity,unit_price,price_adjustment,
+            (price_snapshot->>\'applied_bp\')::integer AS applied_bp,sku,unit,catalog_item_id FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',[$lab,$order['id']])->fetchAll(),
         'operations'=>query($db,'SELECT '.$operationName.' AS name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations op
             WHERE lab_id=? AND order_id=? AND NOT EXISTS(SELECT 1 FROM production_tasks t

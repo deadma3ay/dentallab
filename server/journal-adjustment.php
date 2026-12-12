@@ -1,0 +1,65 @@
+<?php
+declare(strict_types=1);
+
+// Positive percentages add to a list price, negative ones reduce it. A basis point
+// is 0.01 percent. An administrator's personal limit never changes a clinic rule.
+function journalAdjustmentPolicy(PDO $db,array $scope,array $user): array {
+    $policy=query($db,'SELECT c.catalog_markup-c.catalog_discount AS clinic_bp,c.pricing_revision,
+        COALESCE(a.max_discount,0) AS max_discount,COALESCE(a.revision,0) AS discount_revision
+        FROM clinics c LEFT JOIN dental_journal_discounts a ON a.lab_id=c.lab_id AND a.member_id=?
+        WHERE c.lab_id=? AND c.id=?',[$user['id'],$scope[0],$scope[1]])->fetch();
+    requireValue((bool)$policy,'Клиника недоступна.',404);
+    return $policy;
+}
+
+function orderAdjustmentRule(array $user,array $data,array $rate): array {
+    $bp=$rate['clinic_bp'];
+    $manual=$data['adjustment']??null;
+    if ($manual===null) return ['applied_bp'=>$bp];
+    requireValue(is_array($manual)&&in_array($manual['direction']??null,['discount','markup','none'],true),
+        'Проверьте вид корректировки.');
+    $amount=$manual['direction']==='none'?0:journalPercent($manual['percent']??null);
+    $actual=$manual['direction']==='discount'?-$amount:$amount;
+    if ($user['role']!=='owner') {
+        requireValue($user['role']==='administrator'&&$rate['max_discount']>0
+            &&$bp<=0&&$manual['direction']==='discount'&&$actual<$bp&&-$actual<=$rate['max_discount'],
+            'Скидка недоступна или превышает ваш лимит. Сверьте правило с владельцем.',403);
+        requireValue(($manual['revision']??null)===$rate['discount_revision'],
+            'Лимит изменился. Обновите расчёт.',409);
+    }
+    requireValue($actual>-10000,'Для бесплатных работ согласуйте основание по каждой позиции.');
+    requireValue($actual!==$bp,'Процент совпадает с правилом клиники. Выберите «По прайсу».');
+    $reason=text($manual,'reason','Основание корректировки',300,true);
+    requireValue((bool)preg_match('/\p{L}/u',$reason),'Укажите основание корректировки словами.');
+    return ['applied_bp'=>$actual,'adjustment_reason'=>$reason,'adjusted_by'=>$user['id'],
+        'grant_revision'=>$user['role']==='owner'?null:$rate['discount_revision']];
+}
+
+// Allocate the rounded change once per order. A bridge contributes all links
+// to one remainder. Ties follow the original order of deliverable units.
+function journalAllocate(array &$units,array $items,array $rule): void {
+    $bp=$rule['applied_bp'];
+    $whole=$fraction=$total=0;
+    $eligible=[];
+    foreach ($units as $i=>$unit) {
+        $r=$unit['rate'];
+        $base=$r['price']*$items[$i]['quantity'];
+        $total+=$base;
+        if ($r['source']!=='catalog'||$base===0) continue;
+        requireValue($r['price']*(10000+$bp)<=10000000000000,'Цена с надбавкой превышает 10 000 000 ₽ за единицу.');
+        $numerator=$base*abs($bp);
+        $eligible[$i]=[$numerator%10000,$i,intdiv($numerator,10000),$base];
+        $fraction+=$numerator%10000;
+        $whole+=intdiv($numerator,10000);
+    }
+    requireValue($eligible||!isset($rule['adjusted_by']),'В наряде нет платных работ по общему прайсу.');
+    $extra=intdiv($fraction+5000,10000);
+    $sign=$bp<0?-1:1;
+    requireValue($total+$sign*($whole+$extra)<=10000000000,'Сумма наряда превышает допустимый предел.');
+    usort($eligible,static fn($a,$b)=>($b[0]<=>$a[0])?:($a[1]<=>$b[1]));
+    foreach ($eligible as $rank=>[, $i,$amount,$base]) {
+        $change=$sign*($amount+(int)($rank<$extra));
+        requireValue($base+$change>0,'Скидка обнуляет изделие. Уменьшите процент или укажите основание бесплатной работы.');
+        $units[$i]['rate']+=$rule+['adjustment'=>$change,'unit_number'=>$i+1];
+    }
+}

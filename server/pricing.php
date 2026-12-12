@@ -1,10 +1,17 @@
 <?php
 declare(strict_types=1);
 
+function journalPercent(mixed $value): int {
+    requireValue((is_string($value)||is_int($value))&&
+        preg_match('/^([0-9]{1,6})(?:[.,]([0-9]{1,2}))?$/D',trim((string)$value),$matches)===1,
+        'Укажите процент с точностью до двух знаков.');
+    return (int)$matches[1]*100+(int)str_pad($matches[2]??'',2,'0');
+}
+
 function pricingClinic(PDO $db,array $user,array $params): ?array {
     $clinic=$user['clinic_id']??($params['clinic']??'');
     if ($clinic==='') return null;
-    $row=query($db,'SELECT id,name,catalog_discount FROM clinics WHERE lab_id=? AND id=?',
+    $row=query($db,'SELECT id,name,catalog_discount,catalog_markup,pricing_revision FROM clinics WHERE lab_id=? AND id=?',
         [$user['lab_id'],id($clinic)])->fetch();
     requireValue((bool)$row,'Клиника не найдена.',404);
     return $row;
@@ -17,10 +24,22 @@ function clinicPricing(PDO $db,array $user,string $action,array $data): array {
     $lab=$user['lab_id'];
     if ($action==='clinic-pricing') return $clinic;
     if ($action==='clinic-discount') {
-        $discount=money($data['discount']??null);
-        requireValue($discount<=10000,'Скидка должна быть от 0 до 100%.');
-        query($db,'UPDATE clinics SET catalog_discount=? WHERE lab_id=? AND id=?',[$discount,$lab,$clinic['id']]);
-        return ['id'=>$clinic['id']];
+        $type=$data['direction']??'discount';
+        requireValue(in_array($type,['discount','markup','none'],true),'Выберите правило прайса.');
+        $percent=$type==='none'?0:journalPercent($data['percent']??$data['discount']??null);
+        $discount=$type==='discount'?$percent:0;
+        $markup=$type==='markup'?$percent:0;
+        requireValue($discount<10000,'Скидка должна быть меньше 100%. Для бесплатных работ укажите основание в наряде.');
+        // The first save also supports pre-revision clients.
+        $revision=$data['revision']??0;
+        requireValue(is_int($revision)&&$revision===$clinic['pricing_revision'],'Правило уже изменилось. Обновите прайс и сверьте процент.',409);
+        if ($markup) requireValue(!query($db,'SELECT 1 FROM catalog_items WHERE lab_id=? AND active
+            AND price*(10000+?::bigint)>10000000000000 LIMIT 1',[$lab,$markup])->fetchColumn(),
+            'После надбавки цена в каталоге превысит 10 000 000 ₽ за единицу.');
+        $next=query($db,'UPDATE clinics SET catalog_discount=?,catalog_markup=?,pricing_revision=pricing_revision+1
+            WHERE lab_id=? AND id=? AND pricing_revision=? RETURNING pricing_revision',[$discount,$markup,$lab,$clinic['id'],$revision])->fetchColumn();
+        requireValue($next!==false,'Правило изменилось. Обновите прайс и сверьте процент.',409);
+        return ['id'=>$clinic['id'],'revision'=>$next];
     }
     $item=id($data['item']??null);
     requireValue((bool)query($db,'SELECT 1 FROM catalog_items WHERE lab_id=? AND id=?',[$lab,$item])->fetchColumn(),

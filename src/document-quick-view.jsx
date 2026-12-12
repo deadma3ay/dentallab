@@ -1,3 +1,4 @@
+import { workTotal, ruleText } from './journal-amounts'
 import { useState } from 'react'
 import { ChevronDown, Download, FileText, Pencil } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -78,8 +79,9 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
           {lines&&<Table aria-label="Позиции документа">
             <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
             <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}
+              {!!item.price_adjustment&&<small className="block text-muted-foreground">{ruleText(item.applied_bp)} · {rub(Math.abs(item.price_adjustment))}</small>}
               {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell>
-              <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(item.quantity*item.unit_price)}</TableCell></TableRow>)}
+              <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(workTotal(item))}</TableCell></TableRow>)}
               {snapshot.operations.map((item,index)=><TableRow key={'work'+index}><TableCell>{item.name}
                 {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell><TableCell>{operationQuantityLabel(item)}</TableCell>
                 <TableCell className="text-right">{item.included?'Включено':rub(operationAmount(item))}</TableCell></TableRow>)}

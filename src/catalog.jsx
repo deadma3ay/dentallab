@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
+import { ruleText } from './journal-amounts'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
@@ -190,6 +191,29 @@ function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
   </>
 }
 
+function ClinicRule({party,mutation,onSaved,reload}) {
+  const [direction,choose]=useState(party.catalog_markup?'markup':party.catalog_discount?'discount':'none')
+  const [conflict,setConflict]=useState(false)
+  return <Card className="mb-4 shadow-none">
+    <CardHeader><CardTitle>Общий прайс · {ruleText(party.catalog_markup-party.catalog_discount)}</CardTitle></CardHeader>
+    <CardContent className="space-y-3">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('clinic-discount',{clinic:party.id,direction,revision:party.pricing_revision,...fields(event.currentTarget)},
+          ()=>{onSaved();reload()},failure=>setConflict(failure.status===409))
+      }}>
+        <Choice label="Правило клиники" value={direction} onValueChange={choose}
+          options={[['none','Без корректировки'],['discount','Скидка'],['markup','Надбавка']]} />
+        {direction!=='none'&&<Field label="Процент, %" name="percent" required inputMode="decimal"
+          defaultValue={((party.catalog_discount||party.catalog_markup)/100)||''} />}
+        <Button type="submit" disabled={mutation.pending||conflict}>Сохранить правило</Button>
+        {conflict&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');reload()}}>Загрузить сохранённое правило</Button>}
+      </form>
+      <p className="text-sm text-muted-foreground">Действует на новые работы по общему прайсу. Тарифы врача и индивидуальные цены клиники сохраняются. В журнале процент считается от суммы подходящих работ за весь наряд.</p>
+    </CardContent>
+  </Card>
+}
+
 export function ClinicPricing({ id,csrf }) {
   const clinic=useQuery('clinic-pricing',{clinic:id})
   const search=useCatalogSearch(false,id)
@@ -204,16 +228,7 @@ export function ClinicPricing({ id,csrf }) {
   return <Result state={clinic}>{party=><>
     <Heading title="Прайс клиники" description={party.name} back="#/clinics" />
     <ClinicSections id={id} current="pricing" />
-    <Card className="mb-4 shadow-none">
-      <CardHeader><CardTitle>Скидка на общий прайс</CardTitle></CardHeader>
-      <CardContent><form className="flex flex-wrap items-end gap-3" onSubmit={event=>{
-        event.preventDefault()
-        mutation.send('clinic-discount',{clinic:id,...fields(event.currentTarget)},refresh)
-      }}>
-        <Field label="Скидка, %" name="discount" required inputMode="decimal" defaultValue={(party.catalog_discount/100).toFixed(2)} />
-        <Button type="submit" disabled={mutation.pending}>Сохранить скидку</Button>
-      </form></CardContent>
-    </Card>
+    <ClinicRule key={party.id+party.pricing_revision} party={party} mutation={mutation} onSaved={refresh} reload={clinic.refresh} />
     {!editing&&<Problem>{mutation.error}</Problem>}
     {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}
     <section className="panel" aria-label="Прайс клиники">

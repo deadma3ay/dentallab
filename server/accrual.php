@@ -38,7 +38,7 @@ function postReadyAccrual(PDO $db,array $user,array $order): int {
         FROM orders o WHERE o.lab_id=? AND o.id=? FOR UPDATE',$scope)->fetch();
     requireValue($live && readyContract($live) && in_array($live['status'],['ready','delivered'],true),
         'Наряд ещё не готов к начислению.',409);
-    $rows=query($db,'SELECT i.id,i.quantity*i.unit_price AS amount,i.no_charge,i.quality_checked_at,
+    $rows=query($db,'SELECT i.id,i.quantity*i.unit_price+i.price_adjustment AS amount,i.no_charge,i.quality_checked_at,
         c.amount AS charged,c.ready_at,EXISTS(SELECT 1 FROM production_tasks t
             WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
         FROM order_items i LEFT JOIN order_charges c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id

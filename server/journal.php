@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
@@ -152,13 +153,19 @@ function journalRate(PDO $db,array $user,array $data): array {
     $rate=query($db,'SELECT price,valid_from,valid_to,revision FROM doctor_rates
         WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=?',$scope)->fetch();
     $active=$rate && $rate['valid_from']<=$today && (!$rate['valid_to']||$rate['valid_to']>=$today);
-    $template=json_decode(query($db,'SELECT production_template FROM catalog_items WHERE lab_id=? AND id=?',
-        [$scope[0],$scope[3]])->fetchColumn()?:'[]',true,8,JSON_THROW_ON_ERROR);
+    $definition=query($db,'SELECT production_template,price FROM catalog_items WHERE lab_id=? AND id=?',
+        [$scope[0],$scope[3]])->fetch();
+    $template=json_decode($definition['production_template']?:'[]',true,8,JSON_THROW_ON_ERROR);
+    $policy=journalAdjustmentPolicy($db,$scope,$user);
     $price=(int)($active?$rate['price']:$item['price']);
     $quote=['source'=>$active?'doctor':$item['pricing_source'],'price'=>$price,'as_of'=>$today,
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
     $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
     $quote['currency']='RUB';
+    $quote['clinic_bp']=$policy['clinic_bp'];
+    $quote['pricing_revision']=$policy['pricing_revision'];
+    $quote['eligible']=!$active&&$item['pricing_source']!=='contract';
+    $quote['base_price']=$quote['eligible']?(int)$definition['price']:$price;
     $quote+=clinicAccrualRule($db,$scope[0],$scope[1]);
     $reason=match (true) {
         $quote['accrual_basis']==='review'=>'Владелец должен сверить договор и выбрать основание начисления в разделе «Клиники».',
@@ -167,8 +174,8 @@ function journalRate(PDO $db,array $user,array $data): array {
         default=>null,
     };
     $quote['version']=hash('sha256',json_encode([$quote,$item,$template],JSON_THROW_ON_ERROR));
-    return $quote+['can_waive'=>$user['role']==='owner'&&!$reason,
-        'reason'=>$reason??($price<=0?'Нужна оценка. Владелец указывает цену или согласует бесплатную работу.':null),
+    return $quote+$policy+['can_waive'=>$user['role']==='owner'&&!$reason,
+        'reason'=>$reason??($quote['base_price']<=0?'Нужна оценка. Владелец указывает цену или согласует бесплатную работу.':null),
         'rate'=>$user['role']==='owner'&&$rate?$rate:null];
 }
 
@@ -246,7 +253,12 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             if ($archiveItems===null) $rate['source']='override';
             $rate['price']=0;
         } else requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
-        unset($rate['rate'],$rate['reason'],$rate['can_waive']);
+        if ($archiveItems===null&&$basis===null&&$rate['eligible']) {
+            $rate['price']=$rate['base_price'];
+            $rate['source']='catalog';
+        }
+        unset($rate['rate'],$rate['reason'],$rate['can_waive'],$rate['eligible'],$rate['base_price'],
+            $rate['max_discount'],$rate['discount_revision']);
         $teeth=$work['teeth']??null;
         $kind=text($work,'kind','Вид работы',12,true);
         requireValue(in_array($kind,['single','bridge','model'],true)&&is_array($teeth)&&array_is_list($teeth)
@@ -280,6 +292,7 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             $units[]=['rate'=>$rate,'note'=>$note,'implant_system'=>$implant,'no_charge_reason'=>$basis];
         }
     }
+    if ($archiveItems===null) journalAllocate($units,$items,orderAdjustmentRule($user,$data,reset($rates)));
     $first=$units[0]['rate'];
     $title=$first['name'].(count($works)>1?' и ещё '.(count($works)-1):'');
     return [$first,$title,$items,$units,$inputs];
@@ -318,6 +331,9 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
+    if (array_key_exists('expected_changes',$data))
+        requireValue($data['expected_changes']===array_map(static fn($u)=>$u['rate']['adjustment']??0,$units),
+            'Распределение суммы изменилось. Обновите расчёт.',409);
     // writeWorkspace holds the lab row lock. Recheck even if the form reported no matches.
     $ref=journalReference($db,$user,$data);
     requireNewClinicWork($db,[$user['lab_id'],$first['clinic']],$ref['reference']);
@@ -360,7 +376,7 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
     requireValue(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=20,'Подтвердите состав выдачи.');
     foreach ($ids as $item) requireValue(is_string($item)&&preg_match('/^[1-9][0-9]{0,18}$/D',$item)===1,'Проверьте изделие.');
     requireValue(count(array_unique($ids))===count($ids),'Изделие указано дважды.');
-    $items=query($db,"SELECT i.id::text AS id,i.quantity*i.unit_price AS amount,c.handoff_id,i.no_charge,
+    $items=query($db,"SELECT i.id::text AS id,i.quantity*i.unit_price+i.price_adjustment AS amount,c.handoff_id,i.no_charge,
         (i.quality_checked_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS checked_on,
         EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
             AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
@@ -626,7 +642,10 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($single) {
         requireValue(count($rows)===1,'Наряд не найден.',404);
         $scope=[$lab,$rows[0]['id']];
-        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,technical_note,input_kind,implant_system,material,sku,catalog_item_id,
+        $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,price_adjustment,
+            (price_snapshot->>'applied_bp')::integer AS applied_bp,(price_snapshot->>'clinic_bp')::integer AS clinic_bp,
+            ".($owner?"price_snapshot->>'adjustment_reason' AS adjustment_reason,":"")."
+            technical_note,input_kind,implant_system,material,sku,catalog_item_id,
             i.no_charge,price_snapshot->>'kind' AS kind,(price_snapshot->>'work_number')::integer AS work_number,
             input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) AS missing_sample,
             (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b

@@ -1,3 +1,4 @@
+import { workTotal, ruleText } from './journal-amounts'
 import { useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -235,7 +236,11 @@ function CardBody({id,csrf,owner,onUpdate}) {
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':item.no_charge?'· Без оплаты':
-          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)} = {rub(item.quantity*item.unit_price)} · {order.transfer&&item.price_source==='legacy'?'Цена до переноса':priceSources[item.price_source]||'Цена наряда'}</>}</span>
+          order.command==='price'&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)}
+            {!!item.price_adjustment&&<> {item.price_adjustment<0?'−':'+'} {rub(Math.abs(item.price_adjustment))}</>}
+            {' = '}{rub(workTotal(item))} · {order.transfer&&item.price_source==='legacy'?'Цена до переноса':priceSources[item.price_source]||'Цена наряда'}</>}</span>
+        {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
+          {item.adjustment_reason&&<> · По прайсу — {ruleText(item.clinic_bp).toLowerCase()} · {item.adjustment_reason}</>}</span>}
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
@@ -257,7 +262,7 @@ function CardBody({id,csrf,owner,onUpdate}) {
         const act=order.documents.find(d=>d.handoff_id===receipt.id)
         return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
-          <p>{items.map(i=>[i.name,i.teeth].filter(Boolean).join(' · ')).join(', ')} · {rub(items.reduce((s,i)=>s+i.quantity*i.unit_price,0))}</p>
+          <p>{items.map(i=>[i.name,i.teeth].filter(Boolean).join(' · ')).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
           {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
@@ -312,7 +317,7 @@ function CancelRemainder({row,csrf,refresh}) {
       action.send('journal-cancel-remainder',{id:row.id,item_ids:remaining.map(i=>i.id),reason:fields(event.currentTarget).reason},refresh)
     }}>
       <ul>{remaining.map(i=><li key={i.id}>{[i.name,i.teeth].filter(Boolean).join(' · ')}</li>)}</ul>
-      <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.items.filter(i=>i.handoff_id).reduce((s,i)=>s+i.quantity*i.unit_price,0))}.</p>
+      <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.items.filter(i=>i.handoff_id).reduce((s,i)=>s+workTotal(i),0))}.</p>
       {row.accrual_basis==='ready'&&<p>После отмены останутся только проверенные и выданные изделия. Их стоимость будет начислена сейчас.</p>}
       <Field name="reason" label="Причина отмены" required maxLength={350} />
       <Label className="leading-normal"><Checkbox checked={checked} onCheckedChange={v=>setChecked(v===true)} />
@@ -390,9 +395,9 @@ function NextAction({row,csrf,refresh}) {
         {choose&&<Checkbox checked={picked.includes(i.id)} onCheckedChange={v=>{
           setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false)
         }} />}
-        {[i.name,i.teeth,i.no_charge?'Без оплаты':rub(i.quantity*i.unit_price)].filter(Boolean).join(' · ')}
+        {[i.name,i.teeth,i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
       </Label>)}
-      {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</strong></p>}
+      {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>}
       <Field name="recipient" required label="Получатель" maxLength={140} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
     </>}

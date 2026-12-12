@@ -59,13 +59,20 @@ function documentPdfSource(array $document): array {
             ($total===null?'Включено':$money($total)) . '</td></tr>';
     };
     $rows = '';
+    $adjustments=['Скидка'=>0,'Надбавка'=>0];
     $doctors=$kind==='detail'?array_column($snapshot['orders']??[],'doctor','number'):[];
     $orderLabel=static fn(int|string $number): string =>
         'Заказ № '.$number.(!empty($doctors[$number])?' · '.$doctors[$number]:'');
     foreach ($snapshot['items'] as $item) {
         $name = $item['name'] . (!empty($item['sku'])?' · ' . $item['sku']:'');
         if (isset($item['order_number'])) $name=$orderLabel($item['order_number']) . ' · ' . $name;
-        $rows .= $row($name,$item['quantity'] . ' ' . ($item['unit'] ?? 'шт.'),(int)$item['unit_price'],$item['quantity']*$item['unit_price']);
+        $change=(int)($item['price_adjustment']??0);
+        if ($change) {
+            $labelChange=$change<0?'Скидка':'Надбавка';
+            $adjustments[$labelChange]+=$change;
+            $name.=' · '.$labelChange.' '.str_replace('.',',',(string)(abs($item['applied_bp'])/100)).'% · '.$money(abs($change));
+        }
+        $rows .= $row($name,$item['quantity'] . ' ' . ($item['unit'] ?? 'шт.'),(int)$item['unit_price'],$item['quantity']*$item['unit_price']+$change);
     }
     foreach ($snapshot['operations'] as $work) {
         $name=isset($work['order_number'])?$orderLabel($work['order_number']) . ' · ' . $work['name']:$work['name'];
@@ -84,6 +91,12 @@ function documentPdfSource(array $document): array {
     if ((int)$document['revision']>1 || !empty($document['archived'])) $details.=' · Редакция ' . (int)$document['revision'];
     if (!empty($snapshot['conditions'])) $details.='<br><strong>Условия поставки</strong><br>' . nl2br($escape($snapshot['conditions']),false);
     $billing='';
+    if (array_filter($adjustments)) {
+        $base=array_sum(array_map(static fn($i)=>$i['quantity']*$i['unit_price'],$snapshot['items']));
+        $billing.='<p class="amount">Позиции по тарифу · '.$money($base).'</p>';
+        foreach ($adjustments as $caption=>$value) if ($value)
+            $billing.='<p class="amount">'.$caption.' по позициям · '.$money(abs($value)).'</p>';
+    }
     if (!empty($snapshot['prior_correction'])&&in_array($kind,['invoice','detail'],true))
         $billing.='<p class="amount">Ранее согласованная корректировка — '.$money((int)$snapshot['prior_correction']).'</p>';
     if (!empty($snapshot['billing']['discount'])) $billing.='<p class="amount">Скидка — ' . $money((int)$snapshot['billing']['discount']) . '</p>';

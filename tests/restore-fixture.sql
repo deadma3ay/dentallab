@@ -56,6 +56,8 @@ INSERT INTO users(lab_id,name,email,password_hash,role)
 INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,login_revision,enabled,author_id)
     SELECT u.lab_id,u.id,1,0,0,true,t.approved_by FROM users u JOIN trial_work_transfers t ON t.lab_id=u.lab_id
     WHERE u.role='administrator';
+INSERT INTO journal_discount_access(lab_id,member_id,revision,member_revision,login_revision,max_discount,author_id)
+    SELECT lab_id,member_id,1,member_revision,login_revision,750,author_id FROM journal_receipt_access;
 INSERT INTO piecework_codes(lab_id,code,title,basis,dispatch,author_id)
     SELECT lab_id,'CAD','Modelling','item','assign',approved_by FROM trial_work_transfers;
 INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,category,allowed,amount,valid_from,author_id)
