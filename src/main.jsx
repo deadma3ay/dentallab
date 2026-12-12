@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
@@ -189,7 +189,6 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
 
 function Workspace({ session, route, refresh }) {
   const { user,csrf } = session
-  const journalDraft=useRef({})
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
   const clinical = managesClinics(user.role)
@@ -211,7 +210,7 @@ function Workspace({ session, route, refresh }) {
     accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (journal) {
-    page=<Journal id={id} params={params} user={user} csrf={csrf} draft={journalDraft} />
+    page=<Journal id={id} params={params} user={user} csrf={csrf} />
   } else if (section==='notifications') {
     page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
   } else if (operations) {

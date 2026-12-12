@@ -10,7 +10,8 @@ import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
-import { NewJournalOrder, priceSources } from './journal-form'
+import { priceSources } from './journal-form'
+import { JournalDraft } from './journal-draft'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 
@@ -19,9 +20,9 @@ const link=id=>'#/journal/'+id
 const description=row=>[row.works||row.title,row.teeth,row.shades].filter(Boolean).join(' · ')
 const muted='block text-sm text-muted-foreground'
 
-export function Journal({id,params,user,csrf,draft}) {
+export function Journal({id,params,user,csrf}) {
   const owner=user.role==='owner'
-  if (id==='new') return <NewJournalOrder key={params.get('pickup')||'new'} params={params} owner={owner} csrf={csrf} draft={draft} />
+  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={owner} csrf={csrf} />
   return <Registry id={id} owner={owner} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 

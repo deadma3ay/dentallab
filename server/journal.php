@@ -17,6 +17,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-draft'=>readJournalDraft($db,$user),
         'journal-quote'=>journalRate($db,$user,$params),
         'journal-sample-options'=>sampleOptions($db,$user,$params),
         'journal-sample-orders'=>awaitingSampleOrders($db,$user,$params),
@@ -30,6 +31,8 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
+        'journal-draft-save'=>saveJournalDraft($db,$user,$data),
+        'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
         'journal-sample-link'=>linkPendingSamples($db,$user,$data),
         'journal-sample-accept','journal-sample-review','journal-sample-replace'=>sampleAction($db,$user,$action,$data),
         'journal-handoff'=>journalHandoff($db,$user,$data),
@@ -101,6 +104,8 @@ function journalRate(PDO $db,array $user,array $data): array {
 }
 
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
+    // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
+    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision']);
     $rate=journalRate($db,$user,$data);
     requireValue(hash_equals($rate['version'],text($data,'version','Версия цены',64,true)),
         'Изменились врач, тариф, правило выдачи или шаблон. Обновите расчёт.',409);

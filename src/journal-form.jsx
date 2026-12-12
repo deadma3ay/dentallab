@@ -10,10 +10,10 @@ export const priceSources={doctor:'Тариф врача',contract:'Догово
 const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
 const choices=rows=>rows.map(row=>[row.id,row.name])
 
-export function NewJournalOrder({owner,csrf,draft,params}) {
+export function NewJournalOrder({owner,csrf,draft,params,controls}) {
   const clinics=useQuery('clinics')
-  const [pickup,setPickup]=useState(()=>params.get('pickup'))
-  const [clinic,setClinic]=useState(pickup?params.get('clinic')||'':draft.current.clinic||'')
+  const [pickup,setPickup]=useState(()=>params.get('pickup')||draft.current.pickup||null)
+  const [clinic,setClinic]=useState(draft.current.clinic||(pickup&&params.get('clinic'))||'')
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
     if (pickup&&clinic&&value!==clinic) {
@@ -29,7 +29,8 @@ export function NewJournalOrder({owner,csrf,draft,params}) {
     <Heading title="Новый наряд" back={pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
       <Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>
     </Heading>
-    <div className="panel space-y-4 p-4 sm:p-5">
+    <fieldset disabled={draft.busy} className="panel min-w-0 space-y-4 p-4 sm:p-5">
+      {controls}
       <Result state={clinics}>{rows=>rows.length?
         <Choice label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
           if (clinic&&value!==clinic) setNext(value)
@@ -37,7 +38,8 @@ export function NewJournalOrder({owner,csrf,draft,params}) {
         }} />:
         <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
       {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft}
-        pickup={clinic===params.get('clinic')?pickup:null} presetBranch={params.get('branch')} presetDoctor={params.get('doctor')} />}
+        pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
+        presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
@@ -50,7 +52,7 @@ export function NewJournalOrder({owner,csrf,draft,params}) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </fieldset>
   </>
 }
 
@@ -72,13 +74,17 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
   const [plan,setPlan]=useState(saved.plan||(pickup?{mode:'existing'}:{}))
   const lastQuote=useRef(null)
   useEffect(()=>{
-    draft.current={clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup}
+    if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
+  },[branch,branches.data])
+  useEffect(()=>{
+    draft.update({clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup})
   },[draft,clinic,doctor,branch,item,kind,teeth,shade,due,note,mode,input,custom,plan,pickup])
-  const site=branches.data?.length===1?branches.data[0].id:branch
+  const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
+  const site=unavailable?'':branch
   const units=kind==='single'?teeth.map(t=>'Зуб '+t):[kind==='bridge'?'Мост':'Модель']
   const kinds=units.map(u=>input==='custom'?custom[u]||'digital':input)
   const physical=kinds.some(k=>k!=='digital')||['physical','both'].includes(input)
-  const ready=!!branches.data&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&due&&(kind==='model'||
+  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&due&&(kind==='model'||
     (shade.trim()&&teeth.length>=(kind==='bridge'?2:1)&&!(kind==='single'&&teeth.length>20)))
   function toggle(value) {
     setTeeth(current=>current.includes(value)?current.filter(x=>x!==value):[...current,value])
@@ -94,6 +100,10 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
       <Result state={branches}>{rows=>rows.length?
         <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({})}} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
+      {unavailable&&<div className="space-y-2 sm:col-span-2">
+        <Problem>Сохранённый филиал недоступен. Проверьте адрес и условия получения образцов.</Problem>
+        {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');setMode('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
+      </div>}
       <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
         options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
       {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
@@ -128,7 +138,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor}
         onValueChange={v=>setCustom({...custom,[u]:v})} />)}</div>}
     {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
       Выберите филиал, чтобы указать, как получить слепки и модели.</p>}
-    {physical&&branches.data&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
+    {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>setNote(event.target.value)} />
@@ -172,11 +182,20 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote}) {
           {!!quantity&&previous?.catalog_id===q.catalog_id&&previous.doctor_id!==q.doctor_id&&previous.price!==q.price&&
             <p className="text-sm text-muted-foreground">До смены врача {rub(previous.price*quantity)} · Разница {rub((q.price-previous.price)*quantity)}</p>}
         </div>
-        <Button type="button" disabled={!ready||!!q.reason||save.pending||change.pending||!!outdated||!!proposal}
-          onClick={()=>save.send('journal-create',{...scope,...details,version:q.version},created=>{
-            draft.current={}
-            window.location.hash='#/journal/'+created.id
-          },failure=>compare(failure,q))}>Принять наряд</Button>
+        <Button type="button" disabled={!ready||!draft.ready()||!!q.reason||save.pending||change.pending||!!outdated||!!proposal}
+          onClick={()=>{
+            if (!draft.ready()) return
+            draft.lock(true)
+            save.send('journal-create',{...scope,...details,version:q.version,draft_revision:draft.revision},created=>{
+              window.location.hash='#/journal/'+created.id
+            },failure=>{
+              draft.lock(false)
+              if (failure.status===409&&failure.message.startsWith('Черновик')) {
+                draft.conflict=true
+                draft.error=failure.message
+              } else compare(failure,q)
+            })
+          }}>Принять наряд</Button>
       </div>
       {outdated&&<section className="space-y-3 rounded-lg border p-4 text-sm" role="status">
         <h3 className="font-semibold">Сравнение расчётов</h3>

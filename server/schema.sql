@@ -916,6 +916,14 @@ CREATE TABLE IF NOT EXISTS clinic_doctors (
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS journal_enabled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS journal_drafts (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    revision uuid NOT NULL DEFAULT gen_random_uuid(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    body jsonb NOT NULL CHECK (jsonb_typeof(body)='object'),
+    PRIMARY KEY (lab_id,author_id)
+);
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS viewer_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode text CHECK (handover_mode='self');
 DO $$ BEGIN
