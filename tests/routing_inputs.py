@@ -1,8 +1,15 @@
 import json
-import uuid
+import subprocess
 
 from smoke import Client, owner_token
 from supply_roles import sign_in
+
+
+def calculation_fixture(job, action, solution=None):
+    subprocess.run(
+        ["php8.5", "tests/routing_calculation_fixture.php", job, action],
+        input=json.dumps(solution), text=True, check=True,
+    )
 
 
 def main():
@@ -24,6 +31,9 @@ def main():
     scope = dict(date=date, courier=driver["id"])
     buyer.request("routing-inputs", expect=403, **scope)
     courier.request("routing-inputs", expect=403, **scope)
+    buyer.request("routing-calculation", expect=403, **scope)
+    courier.request("routing-calculate", scope, expect=403)
+    owner.request("routing-calculate", scope, expect=409)
     empty = owner.request("routing-inputs", **scope)
     assert {"coordinates_missing", "depot_missing", "shift_missing"} <= {item["code"] for item in empty["issues"]}
     owner.request("routing-depot", dict(latitude="91", longitude="60", minutes=10), expect=422)
@@ -50,16 +60,41 @@ def main():
     assert owner.request("clinic-branches", clinic=clinic)[0]["latitude"] is None
     assert next(item for item in owner.request("routing-inputs", date=date)["pending"] if item["id"] == later)["point_source"] == "snapshot"
     plan = owner.request("courier-route", **scope)
+    day_scope = dict(date=date)
+    job = owner.request("routing-calculate", day_scope)["id"]
+    assert job == owner.request("routing-calculate", day_scope)["id"]
+    assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "queued"
+    assert owner.request("routing-calculation", **scope)["calculation"] is None
+    calculation_fixture(job, "claim")
+    answer = dict(routes=[dict(courier_id=driver["id"], stops=[dict(stop=pickup, arrival_seconds=37800)])],
+                  excluded=[dict(stop=later, reason="time_window")])
+    calculation_fixture(job, "finish", dict(answer, excluded=[]))
+    assert owner.request("routing-calculation", **day_scope)["calculation"]["state"] == "failed"
+    retry = owner.request("routing-calculate", day_scope)["id"]
+    assert retry != job
+    calculation_fixture(retry, "claim")
+    calculation_fixture(retry, "finish", answer)
+    proposal = owner.request("routing-calculation", **day_scope)["calculation"]
+    assert proposal["state"] == "ready"
+    assert proposal["result"]["routes"][0]["stops"][0]["arrival_seconds"] == 37800
+    assert proposal["result"]["excluded"][0]["visit_ids"] == [later]
+    assert owner.request("courier-route", **scope)["validator"] == plan["validator"]
+    late = owner.request("routing-calculate", scope)["id"]
+    calculation_fixture(late, "claim")
     owner.request("courier-publish", dict(scope, validator=plan["validator"], points=[pickup]))
     courier.request("courier-action", dict(id=pickup, step="depart"))
     courier.request("courier-action", dict(id=pickup, step="arrive"))
+    calculation_fixture(late, "finish", dict(answer, excluded=[]))
+    for query_scope in (scope, day_scope):
+        stale = owner.request("routing-calculation", **query_scope)["calculation"]
+        assert stale["state"] == "stale" and stale["result"] is None
     underway = owner.request("routing-inputs", date=date)
     assert [item["id"] for item in underway["fixed"]] == [pickup]
     assert [item["id"] for item in underway["pending"]] == [later]
     assert underway["vehicles"][0]["last_confirmed"]["visit_id"] == pickup
     assert underway["vehicles"][0]["start"] == {"lat": 56.85, "lon": 60.64}
     owner.request("routing-visit", dict(id=pickup, latitude="", longitude="", minutes=10), expect=409)
-    print("OK: route inputs, lab/branch coordinates, shifts, urgent stop, missing data, frozen stop and confirmed position")
+    print("OK: route inputs, queue, deduplication, ETA, exclusions, failed and stale calculations, published route unchanged")
 
 
 if __name__ == "__main__":

@@ -896,6 +896,21 @@ CREATE TABLE IF NOT EXISTS courier_shift_inputs (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (lab_id,courier_id,route_date)
 );
+CREATE TABLE IF NOT EXISTS route_calculations (
+    sequence bigserial PRIMARY KEY,
+    id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    courier_id uuid REFERENCES users(id),
+    route_date date NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    fingerprint char(64) NOT NULL,
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','ready','failed','stale')),
+    result jsonb,
+    lease_until timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS route_calculations_scope ON route_calculations(lab_id,route_date,courier_id,sequence DESC);
+CREATE INDEX IF NOT EXISTS route_calculations_queue ON route_calculations(sequence) WHERE state='queued';
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name)
 SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или модель' WHEN 'return' THEN 'Образцы' ELSE 'Изделия' END,
     CASE WHEN r.status='completed' THEN 'received'

@@ -15,6 +15,74 @@ const reasons={
   outside_shift:'Окно и время обслуживания не помещаются в смену',
 }
 
+const calculationLabels={
+  queued:'Заявка на расчёт сохранена. Ожидается подключение сервиса маршрутизации.',
+  running:'Расчёт выполняется.',
+  ready:'Предложение готово.',
+  failed:'Расчёт завершился ошибкой. Можно запросить его повторно.',
+  interrupted:'Расчёт прерван. Можно запросить его повторно.',
+  stale:'Данные изменились. Запросите новый расчёт.',
+}
+
+const exclusionReasons={
+  time_window:'Не помещается в окно визита',
+  vehicle:'Нет подходящего курьера',
+  capacity:'Превышена вместимость',
+  unassigned:'Расчёт не разместил точку',
+}
+
+function routeEta(seconds) {
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60].map(value=>String(value).padStart(2,'0')).join(':')
+}
+
+function RouteCalculation({ day,courier,csrf,ready }) {
+  const params={date:day,...(courier&&{courier})}
+  const state=useQuery('routing-calculation',params)
+  const mutation=useMutation(csrf)
+  return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
+    <h3 className="text-sm font-semibold">Предложение маршрута</h3>
+    <Problem>{mutation.error}</Problem>
+    <Result state={state}>{({calculation})=><>
+      {calculation&&<p className="text-sm text-muted-foreground" role="status">{calculationLabels[calculation.state]}</p>}
+      {calculation?.result&&<>
+        <p className="text-sm text-muted-foreground">Время местное. Курьер увидит только опубликованный маршрут.</p>
+        {calculation.result.routes.map(route=><div key={route.courier_id}>
+          <h4 className="text-sm font-medium">{route.courier}</h4>
+          <ol className="list-decimal space-y-1 pl-6 text-sm">
+            {route.stops.map(stop=><li key={stop.visit_ids[0]}>
+              <span className="mr-2 tabular-nums">{routeEta(stop.arrival_seconds)}</span>
+              <CalculationVisit stop={stop} />
+            </li>)}
+          </ol>
+        </div>)}
+        {calculation.result.excluded.length>0&&<div>
+          <h4 className="text-sm font-medium">Точки вне предложения</h4>
+          <ul className="space-y-1 text-sm">
+            {calculation.result.excluded.map(stop=><li key={stop.visit_ids[0]}>
+              <CalculationVisit stop={stop} /> · {exclusionReasons[stop.reason]}
+            </li>)}
+          </ul>
+        </div>}
+      </>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" onClick={()=>mutation.send('routing-calculate',params,state.refresh)}
+          disabled={!ready||mutation.pending||['queued','running','ready'].includes(calculation?.state)}>
+          Запросить расчёт
+        </Button>
+        {calculation&&<Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>}
+      </div>
+    </>}</Result>
+  </section>
+}
+
+function CalculationVisit({ stop }) {
+  return <>
+    <a className="table-link" href={'#/logistics/'+stop.visit_ids[0]}>{stop.address}</a>
+    {stop.visit_ids.slice(1).map((visit,index)=><a key={visit} className="table-link ml-2"
+      href={'#/logistics/'+visit}>Заявка {index+2}</a>)}
+  </>
+}
+
 export function RouteCoordinates({ point, prefix='', label='', required=false }) {
   const qualifier=label?' · '+label:''
   return <div className="form-grid">
@@ -46,6 +114,8 @@ export function RoutingInputs({ day,courier,csrf }) {
             {issue.visit_id&&<> · <a className="table-link" href={'#/logistics/'+issue.visit_id}>{issue.address}</a></>}
           </li>)}
         </ul>}
+        <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
+          csrf={csrf} ready={data.ready} />
         <div className="grid gap-4 lg:grid-cols-2">
           <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
             <h3 className="text-sm font-semibold">Лаборатория</h3>
