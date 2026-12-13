@@ -124,6 +124,7 @@ try {
     $order=createOrder($db,$owner,['title'=>'Проверка','clinic'=>$clinic,'doctor_id'=>$doctor,'due_on'=>$day,'source'=>'digital',
         'priority'=>'normal','items'=>[['name'=>'Модель','quantity'=>1,'price'=>'0','no_charge'=>true]]])['id'];
     $intake=fn()=>portalIntake($db,$owner,$read($order));
+    checked(!$intake()['priced']&&!$card($order)['items'][0]['no_charge'],'legacy display flag cannot authorize a waiver');
     $itemId=$card($order)['items'][0]['id'];
     $update=fn()=>['id'=>$order,'intake_version'=>$intake()['version'],'prices'=>['0'],'reason'=>$reason,'no_charge_items'=>[$itemId]];
     $correct=fn($data,$who=null)=>applyChange($db,$who??$owner,'order-price-override',$data);

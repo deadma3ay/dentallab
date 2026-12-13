@@ -1304,7 +1304,9 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     $entered=$items;
     $overrides=[];
     foreach ($items as $index=>$item) {
-        if (!$acceptance&&is_array($item))
+        // Legacy requests can carry a display-only flag. Ignore it, as
+        // before, without granting a waiver or preventing a pending request.
+        if (!$acceptance&&!$portal&&($data['entry_units']??false)===true&&is_array($item))
             requireValue(!array_key_exists('no_charge',$item)&&!array_key_exists('no_charge_reason',$item),
                 'Подтвердите работу без оплаты у конкретного изделия.');
         if (!is_array($item)||!array_key_exists('one_time',$item)) continue;
