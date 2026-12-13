@@ -50,6 +50,7 @@ const QualityQueue = lazyPage(() => import('./quality-queue'), 'QualityQueue')
 const Piecework = lazyPage(() => import('./piecework'), 'Piecework')
 const Technicians = lazyPage(production, 'Technicians')
 const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
+const MonthlyDocuments = lazyPage(() => import('./month-documents'), 'MonthlyDocuments')
 const Reconciliation = lazyPage(() => import('./reconciliation'), 'Reconciliation')
 const ClinicAdvances = lazyPage(() => import('./clinic-advances'), 'ClinicAdvances')
 const Profitability = lazyPage(() => import('./profitability'), 'Profitability')
@@ -267,7 +268,8 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='messages') {
     page=<MessagesWorkspace id={id} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='documents') {
-    page=id==='preparation'&&clinical?<BillingPreparations csrf={csrf} journal={user.journal} />
+    page=id==='preparation'&&clinical&&user.journal&&params.get('mode')==='month'?<MonthlyDocuments csrf={csrf} owner={owner} params={params} />
+      : id==='preparation'&&clinical?<BillingPreparations csrf={csrf} journal={user.journal} />
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />

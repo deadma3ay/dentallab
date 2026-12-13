@@ -2,9 +2,10 @@
 declare(strict_types=1);
 // Run with PHP CLI from the application root. All test rows are rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','parties','work-order','operation-billing','notifications','journal','receipt-allocation'] as $module) require_once 'server/'.$module.'.php';
+foreach (['core','parties','work-order','operation-billing','notifications','journal','receipt-allocation','clinic-advances'] as $module) require_once 'server/'.$module.'.php';
 require_once __DIR__.'/../server/billing.php';
 require_once __DIR__.'/../server/workspace.php';
+require_once __DIR__.'/../server/subscription.php';
 
 function checkLookup(bool $ok,string $label): void {
     if (!$ok) throw new RuntimeException($label);
@@ -33,6 +34,42 @@ try {
         SELECT lab_id,id,'monthly',CASE WHEN number=207 THEN '2026-01-01'::date ELSE '2026-02-01'::date END
         FROM orders WHERE lab_id=? AND handover_mode IS NULL",[$lab]);
     $prep=fn(array $p)=>readWorkspace($db,$user,'billing-preparations',$p+['mode'=>'handoff','page'=>1]);
+    query($db,'UPDATE labs SET journal_enabled=true WHERE id=?',[$lab]);
+    $start=microtime(true);
+    $month=monthlyDocumentPreview($db,$user,['clinic'=>$clinic,'period'=>'2026-02','use_credit'=>'1']);
+    $seconds=microtime(true)-$start;
+    checkLookup(count($month['rows'])===205&&$month['invoices']===5&&$month['acts']===205,'automatic grouping');
+    checkLookup($month['total']===92250000&&$month['balance']===92250000,'no duplicate handoff totals');
+    $numbers=[];
+    foreach ($month['papers'] as $paper) {
+        if ($paper['kind']==='invoice') {
+            $part=array_column($paper['snapshot']['orders'],'number');
+            checkLookup(count($part)<=50,'split common invoices');
+            array_push($numbers,...$part);
+        }
+    }
+    checkLookup($numbers===range(2,206),'complete month without duplicates or January');
+    printf("Monthly preview 205 orders, 205 acts, 5 invoices, 922500 RUB, %.0f ms\n",1000*$seconds);
+    if (getenv('DENTAL_CHECK_PDF_LOAD')==='1'&&getenv('DENTAL_TEST_ORIGIN')==='https://dental.invalid'
+        &&str_starts_with((string)getenv('PGHOST'),'/tmp/dental-check-')) {
+        $db->exec('SAVEPOINT large_month');
+        $started=microtime(true);
+        $args=['clinic'=>$clinic,'period'=>'2026-02','use_credit'=>'1','preview_hash'=>$month['preview_hash'],'offset'=>0];
+        $max=0;
+        while ($args['offset']<count($month['papers'])) {
+            $tick=microtime(true);
+            $args=prepareMonthlyPdfs($db,$user+['id'=>$author],$args)+$args;
+            $max=max($max,microtime(true)-$tick);
+        }
+        $commit=microtime(true);
+        $bundle=issueMonthlySet($db,$user+['id'=>$author],$args);
+        printf("Longest PDF step %.1f s. Final issue %.1f s\n",$max,microtime(true)-$commit);
+        checkLookup(count($bundle['files'])===210,'complete issue across five invoices');
+        printf("PASS large monthly set, 210 PDFs, %.1f s, peak PHP %.1f MiB\n",microtime(true)-$started,memory_get_peak_usage(true)/1048576);
+        $db->exec('ROLLBACK TO SAVEPOINT large_month');
+    }
+    unset($month);
+    query($db,'UPDATE labs SET journal_enabled=false WHERE id=?',[$lab]);
     $pick=fn(array $p)=>readWorkspace($db,$user,'document-orders',$p+['page'=>1]);
     $first=$prep([]);
     checkLookup((int)$first['count']===206&&count($first['rows'])===30&&$first['rows'][0]['number']===206,'handoff page 1');

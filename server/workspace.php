@@ -984,25 +984,57 @@ function handoffDraft(PDO $db,array $order,array $data): array {
     $matches=query($db,'SELECT id,recipient,handed_on FROM order_handoffs WHERE lab_id=? AND order_id=?'.$filter,$scope)->fetchAll();
     requireValue($matches!==[],'Акт появится после фактической выдачи. Счёт можно выпустить отдельно.',409);
     requireValue(count($matches)===1,'Выберите конкретную выдачу в карточке наряда.',409);
-    $receipt=$matches[0]+['mode'=>$order['handover_mode']];
-    $scope=[$order['lab_id'],$order['id'],$receipt['id']];
-    $prior=query($db,'SELECT snapshot,total FROM documents WHERE lab_id=? AND order_id=? AND handoff_id=?',$scope)->fetch();
-    if ($prior) {
-        $snapshot=json_decode($prior['snapshot'],true,16,JSON_THROW_ON_ERROR);
-        $total=(int)$prior['total'];
-    } else {
-        $snapshot=documentSnapshot($db,$order);
-        $snapshot['handoff']=$receipt;
-        $snapshot['items']=query($db,"SELECT concat_ws(' · ',i.name,NULLIF(i.teeth,'')) AS name,
-            i.quantity,i.unit_price,i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,i.sku,i.unit,i.catalog_item_id,c.amount,i.no_charge
+    $drafts=handoffDrafts($db,$order['lab_id'],$order['clinic_id'],[['order_id'=>$order['id'],'id'=>$matches[0]['id']]]);
+    return $drafts[0]['draft'];
+}
+
+// Resolve the same party snapshot and the same charged items for a single
+// handoff and a whole month. One lookup per party, never per document.
+function handoffDrafts(PDO $db,string $lab,string $clinic,array $pairs): array {
+    if (!$pairs) return [];
+    $seller=query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch();
+    $client=query($db,'SELECT '.partyColumns('clinic').' FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetch();
+    $rows=query($db,"SELECT o.id AS order_id,o.number,o.title,o.doctor,o.handover_mode,
+        h.id,h.recipient,h.handed_on,prior.snapshot AS original,prior.total AS original_total,
+        base.snapshot AS previous,lines.items
+        FROM jsonb_array_elements(?::jsonb) WITH ORDINALITY p(pair,pos)
+        JOIN orders o ON o.lab_id=? AND o.clinic_id=? AND o.id=(p.pair->>'order_id')::uuid
+        JOIN order_handoffs h ON h.order_id=o.id AND h.lab_id=o.lab_id AND h.id=(p.pair->>'id')::uuid
+        LEFT JOIN documents prior ON prior.lab_id=h.lab_id AND prior.order_id=h.order_id AND prior.handoff_id=h.id
+        LEFT JOIN LATERAL (
+            SELECT snapshot FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id
+                AND kind<>'work_order' AND handoff_id IS NULL AND snapshot->>'by_handoff' IS NULL
+            ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1
+        ) base ON true
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object('name',concat_ws(' · ',i.name,NULLIF(i.teeth,'')),
+                'quantity',i.quantity,'unit_price',i.unit_price,'price_adjustment',i.price_adjustment,
+                'applied_bp',(i.price_snapshot->>'applied_bp')::integer,'sku',i.sku,'unit',i.unit,
+                'catalog_item_id',i.catalog_item_id,'amount',c.amount,'no_charge',i.no_charge) ORDER BY i.id) AS items
             FROM order_handoff_items c JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
-            WHERE c.lab_id=? AND c.order_id=? AND c.handoff_id=? ORDER BY i.id",$scope)->fetchAll();
-        $snapshot['operations']=[];
-        $total=array_sum(array_column($snapshot['items'],'amount'));
-        requireValue($snapshot['items']&&!array_filter($snapshot['items'],fn($i)=>!$i['no_charge']&&!$i['amount']),
-            'Проверьте состав выдачи.',409);
+            WHERE c.lab_id=h.lab_id AND c.order_id=h.order_id AND c.handoff_id=h.id
+        ) lines ON true ORDER BY p.pos",[json_encode($pairs,JSON_THROW_ON_ERROR),$lab,$clinic]);
+    $drafts=[];
+    foreach ($rows as $row) {
+        if ($row['original']!==null) {
+            $snapshot=json_decode($row['original'],true,16,JSON_THROW_ON_ERROR);
+            $total=(int)$row['original_total'];
+        } else {
+            $snapshot=$row['previous']!==null?json_decode($row['previous'],true,16,JSON_THROW_ON_ERROR):
+                ['order_number'=>$row['number'],'title'=>$row['title'],'doctor'=>$row['doctor'],'seller'=>$seller,'client'=>$client];
+            unset($snapshot['paid_before_issue'],$snapshot['prior_correction']);
+            $snapshot['handoff']=['id'=>$row['id'],'recipient'=>$row['recipient'],'handed_on'=>$row['handed_on'],'mode'=>$row['handover_mode']];
+            $snapshot['items']=json_decode($row['items']??'[]',true,8,JSON_THROW_ON_ERROR);
+            $snapshot['operations']=[];
+            $total=array_sum(array_column($snapshot['items'],'amount'));
+            requireValue($snapshot['items']&&!array_filter($snapshot['items'],fn($i)=>!$i['no_charge']&&!$i['amount']),
+                'Проверьте состав выдачи.',409);
+        }
+        $drafts[]=['order_id'=>$row['order_id'],'draft'=>['snapshot'=>$snapshot,'total'=>$total,
+            'preview_hash'=>documentVersion($snapshot,$total),'handoff_id'=>$row['id']]];
     }
-    return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),'handoff_id'=>$receipt['id']];
+    requireValue(count($drafts)===count($pairs),'Состав выдач изменился. Обновите подборку.',409);
+    return $drafts;
 }
 
 function issueDocument(PDO $db, array $order, array $data): array {
@@ -1054,12 +1086,12 @@ function periodBilled(PDO $db,array $order): bool {
     return (bool)query($db,'SELECT 1 FROM dental_current_coverage WHERE lab_id=? AND order_id=?',[$order['lab_id'],$order['id']])->fetchColumn();
 }
 
-function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null): string {
+function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null,bool $preparedOnly=false): string {
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
     $row=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on,handoff_id)
         VALUES (?,?,?,?,?,?,?,?) RETURNING *',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due,$receipt])->fetch();
     require_once __DIR__.'/statement.php';
-    issuedPdfBytes($db,$row);
+    issuedPdfBytes($db,$row,$preparedOnly);
     $document=$row['id'];
     if ($kind==='invoice') query($db,'UPDATE payments SET document_id=? WHERE lab_id=? AND order_id=? AND document_id IS NULL',
         [$document,$lab,$order]);

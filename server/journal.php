@@ -13,6 +13,7 @@ require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/auto-intake.php';
+require_once __DIR__.'/month-documents.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -97,6 +98,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-month-documents'=>monthlyDocumentPreview($db,$user,$params),
         'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
         'journal-batch'=>journalBatch($db,$user,explode(',',(string)($params['orders']??'')),($params['papers']??'')==='1'),
         'journal-packing'=>readPacking($db,$user,$params),
@@ -123,6 +125,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-auto-intake'=>changeIntakeRule($db,$user,$data),
+        'journal-month-issue'=>issueMonthlySet($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-lead'=>assignOrderLead($db,$user,$data),
         'journal-batch-review','journal-batch-create'=>preparePacking($db,$user,$data,$action==='journal-batch-create'),

@@ -2553,6 +2553,41 @@ CREATE TABLE IF NOT EXISTS document_pdf_files (
     UNIQUE (lab_id,document_id,revision)
 );
 CREATE OR REPLACE VIEW dental_current_coverage AS SELECT * FROM period_invoice_orders WHERE retired_by IS NULL;
+CREATE TABLE IF NOT EXISTS monthly_document_sets (
+    lab_id uuid NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    clinic_id uuid NOT NULL,
+    period date NOT NULL CHECK (extract(day FROM period)=1),
+    doctor_id uuid,
+    author_id uuid NOT NULL REFERENCES users(id),
+    preview_hash text NOT NULL CHECK (preview_hash ~ '^[0-9a-f]{64}$'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,id),
+    FOREIGN KEY (lab_id,clinic_id,doctor_id) REFERENCES clinic_doctors(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS monthly_documents_clinic ON monthly_document_sets(lab_id,clinic_id,period);
+-- Unissued PDFs are not financial records. A cache miss requires a fresh
+-- preview, never substituting different bytes for the selected documents.
+CREATE UNLOGGED TABLE IF NOT EXISTS monthly_pdf_cache (
+    lab_id uuid NOT NULL REFERENCES labs(id) ON DELETE CASCADE,
+    source_hash text NOT NULL,
+    sha256 text NOT NULL,
+    contents bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,source_hash)
+);
+CREATE TABLE IF NOT EXISTS monthly_document_files (
+    lab_id uuid NOT NULL,
+    set_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    revision integer NOT NULL,
+    position integer NOT NULL CHECK (position>0),
+    PRIMARY KEY (lab_id,set_id,position),
+    FOREIGN KEY (lab_id,set_id) REFERENCES monthly_document_sets(lab_id,id),
+    FOREIGN KEY (lab_id,document_id,revision) REFERENCES document_pdf_files(lab_id,document_id,revision),
+    UNIQUE (lab_id,document_id)
+);
 CREATE TABLE IF NOT EXISTS pilot_observations (
     lab_id uuid NOT NULL REFERENCES labs(id),
     id uuid NOT NULL DEFAULT gen_random_uuid(),

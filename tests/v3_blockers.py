@@ -76,6 +76,7 @@ CASES = {
     "receipt_purpose.php": "07 (bank payment purpose and invoice matching)",
     "receipt_purpose_flow.py": "07 (bank purpose, concurrent sessions and export)",
     "group_billing.php": "07 (one receipt across a period invoice)",
+    "month_documents.py": "07 (automatic monthly selection, issue and archive)",
     "finance_reversal.php": "FN02",
     "billing_lookup.php": "FN11",
     "profitability.py": "FN20",

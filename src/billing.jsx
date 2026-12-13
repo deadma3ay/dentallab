@@ -69,7 +69,9 @@ export function BillingPreparations({ csrf,journal }) {
     search.setPage(1)
     setChosen([])
   }
-  return <><Heading title="Подготовка документов" back="#/documents" />
+  return <><Heading title="Подготовка документов" back="#/documents">
+    {journal&&<Button size="lg" asChild><a href="#/documents/preparation?mode=month">Собрать за месяц</a></Button>}
+  </Heading>
     <div className="mb-4 space-y-4">
       <div className="max-w-sm">
         <Choice label="Комплекты" value={mode} onValueChange={value=>change(setMode,value)}

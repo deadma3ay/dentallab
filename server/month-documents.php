@@ -1,0 +1,234 @@
+<?php
+declare(strict_types=1);
+const MONTHLY_PDF_STEP=10;
+
+// An act belongs to a physical handoff. The invoice belongs to the accrual
+// month and may predate delivery or include several handoffs.
+function monthlyDocumentOrders(PDO $db,array $scope,string $first,?string $doctor): array {
+    return query($db,"WITH p AS (SELECT ?::uuid AS lab,?::uuid AS clinic,?::date AS first,?::uuid AS doctor),
+        candidates AS (
+            SELECT o.lab_id,o.id,o.number,o.doctor,o.doctor_id,o.title,o.total,o.handover_mode,o.clinic_id,
+                o.status,o.accrual_basis,p.first,p.first+interval '1 month' AS next
+            FROM orders o CROSS JOIN p
+            WHERE o.lab_id=p.lab AND o.clinic_id=p.clinic AND o.handover_mode IS NOT NULL AND NOT o.warranty
+                AND (p.doctor IS NULL OR o.doctor_id=p.doctor)
+        )
+        SELECT o.*,c.amount,c.qty,c.first_charge,c.last_charge,c.in_month,h.handoffs,
+            d.id AS invoice_id,d.number AS invoice_number,COALESCE(adj.delta,0) AS correction
+        FROM candidates o
+        LEFT JOIN LATERAL (
+            SELECT sum(e.amount) AS amount,count(*) AS qty,min(e.charged_on) AS first_charge,max(e.charged_on) AS last_charge,
+                bool_or(e.charged_on>=o.first AND e.charged_on<o.next) AS in_month
+            FROM dental_charge_events e WHERE e.lab_id=o.lab_id AND e.order_id=o.id
+        ) c ON true
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object('id',r.id,'day',r.handed_on,'act_id',a.id,'act_number',a.number)
+                ORDER BY r.handed_on,r.created_at,r.id) AS handoffs FROM order_handoffs r
+            LEFT JOIN dental_current_documents a ON a.lab_id=r.lab_id AND a.order_id=r.order_id AND a.kind='act' AND a.handoff_id=r.id
+            WHERE r.lab_id=o.lab_id AND r.order_id=o.id AND r.handed_on>=o.first AND r.handed_on<o.next
+        ) h ON true
+        LEFT JOIN dental_current_coverage b ON b.lab_id=o.lab_id AND b.order_id=o.id
+        LEFT JOIN dental_current_documents d ON d.lab_id=o.lab_id AND d.order_id=COALESCE(b.anchor_order_id,o.id) AND d.kind='invoice'
+        LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
+        WHERE c.in_month OR h.handoffs IS NOT NULL ORDER BY c.last_charge NULLS LAST,o.number",[...$scope,$first,$doctor])->fetchAll();
+}
+
+function monthlyInvoiceState(array $row,string $period): string {
+    if ($row['invoice_id']) return 'issued';
+    if (!$row['total']) return 'free';
+    if (!$row['in_month']) return 'other_period';
+    if (substr($row['last_charge'],0,7)!==$period) return 'later';
+    if ((int)$row['amount']!==(int)$row['total']||
+        !(in_array($row['status'],['delivered','closed'],true)||
+          ($row['accrual_basis']==='ready'&&in_array($row['status'],['ready','transferred'],true)))) return 'partial';
+    return 'included';
+}
+
+// Preserve the original PDF versions. Never substitute a revised or voided
+// invoice into a previous set, even if it still has the same number.
+function monthlySetFiles(PDO $db,array $scope): array {
+    return query($db,"SELECT f.document_id AS id,d.kind,d.number,f.revision,d.total,
+        d.revision=f.revision AND d.cancelled_at IS NULL AND NOT EXISTS(
+            SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) AS current
+        FROM monthly_document_files f JOIN documents d ON d.lab_id=f.lab_id AND d.id=f.document_id
+        WHERE f.lab_id=? AND f.set_id=? ORDER BY f.position",$scope)->fetchAll();
+}
+
+function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=true): array {
+    requireValue(journalEnabled($db,$user),'Подготовка доступна сотрудникам журнала.',403);
+    $scope=clinicScope($db,$user,$params['clinic']??null);
+    [$lab,$clinic]=$scope;
+    $period=text($params,'period','Период',7,true);
+    requireValue(preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$period)===1,'Выберите месяц начисления.');
+    $first=$period.'-01';
+    $doctor=($params['doctor']??'all')==='all'?null:id($params['doctor']);
+    if ($doctor) requireValue((bool)query($db,'SELECT 1 FROM clinic_doctors WHERE lab_id=? AND clinic_id=? AND id=?',
+        [...$scope,$doctor])->fetchColumn(),'Врач этой клиники не найден.',404);
+    $useCredit=($params['use_credit']??'0')==='1';
+    requireValue(!$useCredit||($user['role']==='owner'&&!$doctor),'Аванс клиники доступен владельцу при подборе по всем врачам.',403);
+    $withActs=($params['with_acts']??'1')==='1';
+    $orders=monthlyDocumentOrders($db,$scope,$first,$doctor);
+    $rows=$receipts=$acts=$groups=$reserved=$papers=[];
+    $sum=$paid=$advance=$balance=0;
+    $hasCredit=false;
+    foreach ($orders as $order) {
+        $state=monthlyInvoiceState($order,$period);
+        $handoffs=json_decode($order['handoffs']??'[]',true,6,JSON_THROW_ON_ERROR);
+        $rows[]=['id'=>$order['id'],'number'=>$order['number'],'doctor'=>$order['doctor'],'state'=>$state,
+            'invoice_id'=>$order['invoice_id'],'invoice_number'=>$order['invoice_number'],'handoffs'=>$handoffs,
+            'first_charge'=>$order['first_charge'],'last_charge'=>$order['last_charge'],
+            'amount'=>(int)$order['amount']+(int)$order['correction'],'basis'=>$order['accrual_basis']];
+        if ($withActs) foreach ($handoffs as $h) if (!$h['act_id']) {
+            $receipts[]=['order_id'=>$order['id'],'id'=>$h['id']];
+        }
+        if ($state!=='included') continue;
+        $basis=$order['accrual_basis'];
+        $n=count($groups[$basis]??[])-1;
+        if ($n<0||count($groups[$basis][$n]['ids'])>=50||$groups[$basis][$n]['qty']+$order['qty']>500||
+            $groups[$basis][$n]['amount']+$order['total']+$order['correction']>10000000000) {
+            $groups[$basis][++$n]=['ids'=>[],'qty'=>0,'amount'=>0];
+        }
+        $groups[$basis][$n]['ids'][]=$order['id'];
+        $groups[$basis][$n]['qty']+=$order['qty'];
+        $groups[$basis][$n]['amount']+=$order['total']+$order['correction'];
+    }
+    foreach (handoffDrafts($db,$lab,$clinic,$receipts) as $act)
+        $acts[]=['kind'=>'act','order_id'=>$act['order_id']]+$act['draft'];
+    foreach ($groups as $chunks) foreach ($chunks as $chunk) {
+        $invoice=handoffInvoiceDraft($db,$user,$clinic,$period,$chunk['ids'],$useCredit,$reserved);
+        if (!$doctor&&$invoice['offered']) $hasCredit=true;
+        foreach ($invoice['apply'] as $entry) $reserved[$entry['id']]=($reserved[$entry['id']]??0)+$entry['amount'];
+        $before=$invoice['snapshot']['paid_before_issue'];
+        $sum+=$invoice['total'];
+        $paid+=$before;
+        $balance+=max(0,$invoice['total']-$before);
+        $advance+=$invoice['snapshot']['advance_at_issue'];
+        unset($invoice['offered']);
+        $papers[]=['kind'=>'invoice']+$invoice;
+    }
+    $result=['rows'=>$rows,'papers'=>[...$papers,...$acts],'invoices'=>count($papers),'acts'=>count($acts),
+        'total'=>$sum,'paid'=>$paid-$advance,'advance'=>$advance,'balance'=>$balance,'has_credit'=>$hasCredit,
+        'step'=>MONTHLY_PDF_STEP];
+    $result['preview_hash']=documentVersion([$scope,$doctor,$period,$useCredit,$withActs,$result],$sum);
+    if ($history) {
+        $sets=query($db,"SELECT id,created_at FROM monthly_document_sets
+            WHERE lab_id=? AND clinic_id=? AND period=? AND (?::uuid IS NULL OR doctor_id=?)
+            ORDER BY created_at DESC,id",[...$scope,$first,$doctor,$doctor])->fetchAll();
+        foreach ($sets as &$set) $set['files']=monthlySetFiles($db,[$lab,$set['id']]);
+        $result['sets']=$sets;
+    }
+    return $result;
+}
+
+function monthlySourceHash(string $html,string $filename): string {
+    return hash('sha256',$filename."\0".$html);
+}
+
+function takePreparedPdf(PDO $db,string $lab,string $html,string $filename): string {
+    $file=query($db,"DELETE FROM monthly_pdf_cache WHERE lab_id=? AND source_hash=?
+        AND created_at>=now()-interval '2 hours' RETURNING sha256,encode(contents,'base64') AS body",
+        [$lab,monthlySourceHash($html,$filename)])->fetch();
+    $bytes=$file?base64_decode($file['body'],true):false;
+    requireValue($bytes&&hash_equals($file['sha256'],hash('sha256',$bytes)),
+        'Файлы устарели. Подготовьте комплект заново.',409);
+    return $bytes;
+}
+
+function checkedMonthlyPreview(PDO $db,array $user,array $data): array {
+    $preview=monthlyDocumentPreview($db,$user,$data,false);
+    requireValue($preview['papers']&&hash_equals($preview['preview_hash'],text($data,'preview_hash','Версия',64,true)),
+        'Состав, оплаты или реквизиты изменились. Обновите подборку перед выпуском.',409);
+    return $preview;
+}
+
+// Generate a short slice outside the lab write lock. These speculative numbers
+// are never published. The final transaction validates the actual rendered HTML.
+function prepareMonthlyPdfs(PDO $db,array $user,array $data): array {
+    requireSubscriptionWrite($db,$user,'journal-month-prepare',$data);
+    $preview=checkedMonthlyPreview($db,$user,$data);
+    $offset=$data['offset']??null;
+    $count=count($preview['papers']);
+    requireValue(is_int($offset)&&$offset>=0&&$offset<$count&&$offset%MONTHLY_PDF_STEP===0,'Проверьте этап подготовки.');
+    $lab=$user['lab_id'];
+    $numbers=query($db,"SELECT COALESCE(max(number) FILTER (WHERE kind='invoice'),0) AS invoice,
+        COALESCE(max(number) FILTER (WHERE kind='act'),0) AS act FROM documents WHERE lab_id=?",[$lab])->fetch();
+    $date=journalToday();
+    $due=optionalDate($data,'pay_due_on','Оплатить до');
+    $version=documentVersion([$preview['preview_hash'],$date,$due,$numbers],$count);
+    if ($offset) requireValue(($data['preparation']??null)===$version,'Изменилась нумерация. Повторите подготовку.',409);
+    else query($db,"DELETE FROM monthly_pdf_cache WHERE lab_id=? AND created_at<now()-interval '2 hours'",[$lab]);
+    require_once __DIR__.'/statement.php';
+    $end=min($count,$offset+MONTHLY_PDF_STEP);
+    for ($i=$offset;$i<$end;$i++) {
+        $paper=$preview['papers'][$i];
+        $kind=$paper['kind'];
+        $number=$numbers[$kind]+1+($kind==='invoice'?$i:$i-$preview['invoices']);
+        [$html,$filename]=documentPdfSource($paper+['number'=>$number,'revision'=>1,'created_at'=>$date.'T12:00:00+05:00',
+            'issued_on'=>$date,'pay_due_on'=>$kind==='invoice'?$due:null]);
+        $key=monthlySourceHash($html,$filename);
+        if (query($db,"SELECT 1 FROM monthly_pdf_cache WHERE lab_id=? AND source_hash=?
+            AND created_at>=now()-interval '1 hour'",[$lab,$key])->fetchColumn()) continue;
+        $bytes=renderDentalPdf($html);
+        requireValue(str_starts_with($bytes,'%PDF-'),'Не удалось подготовить документ.',500);
+        query($db,"INSERT INTO monthly_pdf_cache(lab_id,source_hash,sha256,contents)
+            VALUES (?,?,?,decode(?,'base64')) ON CONFLICT(lab_id,source_hash) DO UPDATE SET
+            contents=excluded.contents,sha256=excluded.sha256,created_at=now()",
+            [$lab,$key,hash('sha256',$bytes),base64_encode($bytes)]);
+    }
+    return ['offset'=>$end,'count'=>$count,'preparation'=>$version];
+}
+
+// writeWorkspace holds the lab lock and keeps the entire issue, PDFs, notices
+// and credit movements in the same transaction. No client-supplied document IDs.
+function issueMonthlySet(PDO $db,array $user,array $data): array {
+    $preview=checkedMonthlyPreview($db,$user,$data);
+    $prepared=count($preview['papers'])>MONTHLY_PDF_STEP||isset($data['preparation']);
+    $lab=$user['lab_id'];
+    $set=query($db,'INSERT INTO monthly_document_sets(lab_id,clinic_id,period,doctor_id,author_id,preview_hash)
+        VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$data['clinic'],$data['period'].'-01',
+        ($data['doctor']??'all')==='all'?null:$data['doctor'],$user['id'],$preview['preview_hash']])->fetchColumn();
+    foreach ($preview['papers'] as $index=>$paper) {
+        $params=['preview_hash'=>$paper['preview_hash']];
+        if ($paper['kind']==='invoice') {
+            $result=issuePeriodDocuments($db,$user,$params+['mode'=>'handoff','period'=>$data['period'],'clinic'=>$data['clinic'],
+                'orders'=>implode(',',array_column($paper['snapshot']['orders'],'id')),'use_credit'=>$data['use_credit']??'0',
+                'pay_due_on'=>$data['pay_due_on']??null],$prepared);
+        } else {
+            // These exact drafts were rebuilt inside the locked transaction.
+            $result=['id'=>insertIssuedDocument($db,$lab,$paper['order_id'],'act',$paper['snapshot'],
+                $paper['total'],null,$paper['handoff_id'],$prepared)];
+        }
+        $attached=query($db,'INSERT INTO monthly_document_files(lab_id,set_id,position,document_id,revision)
+            SELECT lab_id,?,?,id,revision FROM dental_current_documents WHERE lab_id=? AND id=? RETURNING document_id',
+            [$set,$index+1,$lab,$result['id']])->fetchColumn();
+        requireValue((bool)$attached,'Документ недоступен. Обновите подборку.',409);
+    }
+    return ['id'=>$set,'files'=>monthlySetFiles($db,[$lab,$set])];
+}
+
+function downloadMonthlySet(PDO $db,array $user,array $params): never {
+    requireValue(journalEnabled($db,$user),'Комплект доступен сотрудникам журнала.',403);
+    $scope=[$user['lab_id'],id($params['id']??null)];
+    $files=monthlySetFiles($db,$scope);
+    requireValue($files!==[],'Комплект не найден.',404);
+    requireValue(!in_array(false,array_column($files,'current'),true),'Документы изменились. Проверьте версии в реестре.',409);
+    $path=tempnam(sys_get_temp_dir(),'dental-set-');
+    if ($path===false) throw new RuntimeException('Cannot prepare document set');
+    register_shutdown_function(static function() use ($path) { if (is_file($path)) unlink($path); });
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::OVERWRITE)!==true) throw new RuntimeException('Cannot open document set');
+    foreach ($files as $item) {
+        $file=query($db,"SELECT sha256,encode(contents,'base64') AS body FROM document_pdf_files
+            WHERE lab_id=? AND document_id=? AND revision=?",[$scope[0],$item['id'],$item['revision']])->fetch();
+        $bytes=$file?base64_decode($file['body'],true):false;
+        $name=$item['kind'].'-'.$item['number'].'-v'.$item['revision'].'.pdf';
+        if (!$bytes||!hash_equals($file['sha256'],hash('sha256',$bytes))||!$zip->addFromString($name,$bytes))
+            throw new RequestError('Не удалось проверить сохранённый PDF.',500);
+    }
+    if (!$zip->close()) throw new RequestError('Не удалось подготовить архив.',500);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="dental-'.substr($scope[1],0,8).'.zip"');
+    header('Content-Length: '.filesize($path));
+    readfile($path);
+    exit;
+}

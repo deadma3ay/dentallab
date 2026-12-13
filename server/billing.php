@@ -92,7 +92,7 @@ function billingPreparations(PDO $db,array $user,array $params=[]): array {
             < CASE WHEN p.mode='monthly' THEN 1 ELSE 3 END",$scope,$params,true);
 }
 
-function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,array $ids,bool $useCredit): array {
+function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,array $ids,bool $useCredit,array $reserved=[]): array {
     manageClinic($user);
     $lab=$user['lab_id'];
     $in=implode(',',array_fill(0,count($ids),'?'));
@@ -143,7 +143,8 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
             ORDER BY COALESCE(a.received_on,(a.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date),a.created_at,a.id",
             [$lab,$clinic]);
         while ($remaining>0&&($row=$funds->fetch())) {
-            $amount=min($remaining,(int)$row['available']);
+            $amount=min($remaining,(int)$row['available']-($reserved[$row['id']]??0));
+            if ($amount<=0) continue;
             $credits[]=['id'=>$row['id'],'reference'=>$row['reference'],'amount'=>$amount];
             $remaining-=$amount;
         }
@@ -194,7 +195,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
     return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
 }
 
-function issuePeriodDocuments(PDO $db,array $user,array $data): array {
+function issuePeriodDocuments(PDO $db,array $user,array $data,bool $preparedOnly=false): array {
     $draft=periodBillingDraft($db,$user,$data);
     requireValue(hash_equals($draft['preview_hash'],text($data,'preview_hash','Версия предпросмотра',64,true)),
         'Данные изменились. Обновите предпросмотр перед выпуском.',409);
@@ -209,7 +210,7 @@ function issuePeriodDocuments(PDO $db,array $user,array $data): array {
     $issued=[];
     $byHandoff=!empty($snapshot['by_handoff']);
     foreach($byHandoff?['invoice']:['invoice','act','detail'] as $kind)
-        $issued[$kind]=insertIssuedDocument($db,$lab,$anchor,$kind,$snapshot,$draft['total'],$kind==='invoice'?$due:null);
+        $issued[$kind]=insertIssuedDocument($db,$lab,$anchor,$kind,$snapshot,$draft['total'],$kind==='invoice'?$due:null,null,$preparedOnly);
     if ($byHandoff) query($db,'UPDATE payments p SET document_id=? FROM dental_current_coverage b
         WHERE b.lab_id=? AND b.anchor_order_id=? AND p.lab_id=b.lab_id AND p.order_id=b.order_id AND p.document_id IS NULL',
         [$issued['invoice'],$lab,$anchor]);

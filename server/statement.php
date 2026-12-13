@@ -8,7 +8,7 @@ function documentPdf(array $document,?PDO $db=null): never {
 
 // Keep the bytes of each issue, including the first edition after later edits.
 // For pre-archive issues concurrent first downloads converge on the first insert.
-function issuedPdfBytes(PDO $db,array $document): array {
+function issuedPdfBytes(PDO $db,array $document,bool $preparedOnly=false): array {
     $scope=[$document['lab_id'],$document['id'],$document['revision']];
     $read=static fn()=>query($db,"SELECT filename,sha256,encode(contents,'base64') AS body
         FROM document_pdf_files WHERE lab_id=? AND document_id=? AND revision=?",$scope)->fetch();
@@ -17,7 +17,7 @@ function issuedPdfBytes(PDO $db,array $document): array {
         if (is_string($document['snapshot'])) $document['snapshot']=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
         unset($document['archived']);
         [$html,$filename]=documentPdfSource($document);
-        $bytes=renderDentalPdf($html);
+        $bytes=$preparedOnly?takePreparedPdf($db,$document['lab_id'],$html,$filename):renderDentalPdf($html);
         requireValue(str_starts_with($bytes,'%PDF-'),'Не удалось подготовить документ.',500);
         query($db,"INSERT INTO document_pdf_files(lab_id,document_id,revision,filename,sha256,contents)
             VALUES (?,?,?,?,?,decode(?,'base64')) ON CONFLICT(lab_id,document_id,revision) DO NOTHING",
