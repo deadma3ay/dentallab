@@ -370,7 +370,7 @@ export function Order({ id, params, user, csrf }) {
         </section>}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
-          <Table><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
+          <Table className="order-price-history"><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
             <TableHead>Причина</TableHead><TableHead>Автор и время</TableHead></TableRow></TableHeader>
             <TableBody>{order.price_history.map(row=><TableRow key={row.id}><TableCell>{[row.name,row.teeth].filter(Boolean).join(' · ')}</TableCell>
               <TableCell>{rub(row.previous_price)} → {row.no_charge?'Без оплаты':rub(row.new_price)}</TableCell><TableCell>{row.reason}</TableCell>

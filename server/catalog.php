@@ -185,11 +185,12 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
 
 // The journal and the portal already split catalogue positions. The ordinary
 // form sends one row per construction, including works outside the price list.
-function entryUnits(array $items,bool $portal,bool $accept,array $rates): array {
+function entryUnits(array $items,bool $portal,bool $accept,array $rates,array $overrides=[]): array {
     $out=[];
     foreach ($items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
-        unset($item['entry_kind']);
+        unset($item['entry_kind'],$item['one_time']);
+        $prices=$overrides[$index]??[];
         if (isset($item['catalog_id'])) {
             if ($portal) {
                 $out[]=$item;
@@ -205,13 +206,13 @@ function entryUnits(array $items,bool $portal,bool $accept,array $rates): array 
             } else {
                 requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
             }
-            if ($accept||isset($item['entry_revision'])) {
+            if ($accept||$prices||isset($item['entry_revision'])) {
                 requireValue(($item['entry_revision']??null)===$catalog['entry_revision']&&
                     ($item['catalog_price']??null)===$catalog['price'],
                     'Цена или план работ изменились. Выберите работу в прайсе заново.',409);
             }
             if ($accept) {
-                requireValue($catalog['price']>0&&$catalog['template_steps']>0&&!$catalog['extra_billing'],
+                requireValue($catalog['template_steps']>0&&!$catalog['extra_billing'],
                     'Проверьте цену и план работ. Пока можно сохранить заявку.',409);
                 workFieldValues($catalog,$kind,$item,true,$index+1);
             }
@@ -222,7 +223,7 @@ function entryUnits(array $items,bool $portal,bool $accept,array $rates): array 
         }
         $count=countValue($item['quantity']??null,100);
         $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
-        if (($item['entry_kind']??null)==='model')
+        if ($kind==='model'&&(($item['entry_kind']??null)==='model'||$prices))
             requireValue(!$teeth&&$count===1,'Для модели нужна одна позиция без номеров зубов.');
         if ($accept) {
             if (in_array($kind,['single','bridge'],true))
@@ -236,8 +237,22 @@ function entryUnits(array $items,bool $portal,bool $accept,array $rates): array 
         $size=$kind==='single'?$count:1;
         requireValue(count($out)+$size<=20,'В наряде может быть до 20 выдаваемых изделий.');
         for ($i=0;$i<$size;$i++) {
-            $out[]=$kind==='single'?['quantity'=>1,'teeth'=>$teeth[$i]??'']+$item:$item;
+            $unit=$kind==='single'?['quantity'=>1,'teeth'=>$teeth[$i]??'']+$item:$item;
+            if ($prices) {
+                $target=$kind==='single'?'single:'.$unit['teeth']:$kind.':'.implode(',',$teeth).':'.$count;
+                if (isset($prices[$target])) {
+                    requireValue(!in_array($kind,['single','bridge'],true)||$teeth,'Укажите зубы для разовой цены.');
+                    requireValue(hash_equals($catalog['decision_version'],$prices[$target]['version']),
+                        'Врач или тариф изменился. Проверьте разовую цену.',409);
+                    $unit['one_time']=$prices[$target];
+                    unset($prices[$target]);
+                }
+            }
+            if ($accept) requireValue(isset($unit['one_time'])||$catalog['price']>0,
+                'Нужна оценка каждого изделия. Пока можно сохранить заявку.',409);
+            $out[]=$unit;
         }
+        requireValue(!$prices,'Состав работы изменился. Проверьте разовые цены.',409);
     }
     requireValue(count($out)<=20,'В наряде может быть до 20 выдаваемых изделий.');
     return $out;

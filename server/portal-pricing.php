@@ -58,6 +58,10 @@ function officeQuote(array $row,array $quote): array {
         $row['entry_revision']=hash('sha256',json_encode([$row['entry_revision'],$rate['source'],
             $rate['price'],$rate['clinic_bp'],$rate['pricing_revision'],$rate['contract_revision'],
             $rate['revision'],$rate['source']==='doctor'?$rate['doctor_id']:null],JSON_THROW_ON_ERROR));
+        // A private decision is tied to this doctor even when both doctors
+        // happen to use the same general tariff.
+        $row['decision_version']=hash('sha256',json_encode([$row['entry_revision'],$rate['catalog_id'],
+            $rate['clinic'],$rate['doctor_id'],$rate['as_of'],$rate['tooth_revision']],JSON_THROW_ON_ERROR));
     }
     return $row;
 }

@@ -81,6 +81,21 @@ function officeRegistrationScans(PDO $db,array $user,array $data): array {
         [...$scope,id($data['draft_revision']??null)])->fetchColumn();
     requireValue((bool)$json,OFFICE_CONFLICT,409);
     $body=json_decode($json,true,12,JSON_THROW_ON_ERROR);
+    // The same locked draft covers scans and private price decisions. An
+    // older client must not register the order with a decision missing.
+    if (array_column($body['rows'],'one_time')||array_column((array)($data['items']??[]),'one_time')) {
+        owner($user);
+        $items=$data['items']??[];
+        requireValue(is_array($items)&&array_is_list($items)&&count($items)===count($body['rows']),OFFICE_CONFLICT,409);
+        foreach ($body['rows'] as $index=>$row) {
+            $line=$items[$index];
+            requireValue(is_array($line),OFFICE_CONFLICT,409);
+            if (!isset($row['one_time'])&&!isset($line['one_time'])) continue;
+            requireValue(($row['catalog_id']??null)===($line['catalog_id']??null)
+                &&journalOneTimePrices($user,$row)===journalOneTimePrices($user,$line),
+                'Черновик содержит другие разовые цены. Обновите страницу.',409);
+        }
+    }
     requireValue($body['clinic']===($data['clinic']??null)&&$body['source']===($data['source']??null)
         &&($body['pickup']??'')===($data['pickup']??''),'Проверьте клинику и способ получения исходников.',409);
     // A private sender link is not a checked scan. Never consume a link-only

@@ -3,7 +3,8 @@ import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
-import { EntryScans, OfficeSubmit, entryLine, officeReview, ToothReview, useToothReview } from './office-intake'
+import { EntryScans, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
+import { OneTimePrice } from './one-time-price'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
@@ -239,7 +240,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   </>
 }
 
-function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,issue}) {
+function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,previous,issue}) {
   const hint=useId()
   const conflicts=[...issue.teeth]
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
@@ -247,6 +248,8 @@ function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,i
   const chooseKind=catalog?.journal_kind==='ask'
   const rules=workFields(catalog,catalog?kind:undefined)
   const missingFields=neededFields(catalog,catalog?kind:undefined,{...row,teeth:!error&&teeth.length})
+  const custom=!!row.one_time?.length
+  const editor=canPrice&&catalog?officePriceWork(row):null
   const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
@@ -268,7 +271,7 @@ function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,i
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
         type="number" value={byTeeth||chooseKind&&kind==='model'?quantity:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth||chooseKind&&kind==='model'}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
-      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
+      {(isLabStaff||catalog)&&<Field label={custom?'Тариф за ед., ₽':'Цена за ед., ₽'} name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
         onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
       {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={basis=>update({basis})}
         placeholder="Выберите способ расчёта" options={[[ 'single','Отдельные изделия' ],[ 'bridge','Звенья моста' ],[ 'set','Комплект' ],[ 'service','Услуга' ]]}/>}
@@ -293,14 +296,26 @@ function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,i
     {chooseKind&&kind==='model'&&text&&<p className="text-sm text-amber-900">Номера зубов не войдут в наряд на модель. Для возврата к ним измените единицу расчёта.</p>}
     {kind&&!error&&<div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm" aria-live="polite">
       {!valid?<p className="text-amber-900">{kind==='bridge'?'Для моста нужны минимум два звена.':'Проверьте количество изделий.'}</p>:
-        <p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
+        custom?<div className="space-y-1">
+          {repricing?'Проверяем цену…':line.stale?'Проверьте разовую цену':<>
+            {line.parts.map(part=><p key={part.number}>
+              {part.label} · {part.base?rub(part.base+part.change):'Нужна оценка'}
+              {part.custom?' · разовая цена':catalog.rate_bp?' · '+ruleText(catalog.rate_bp):''}
+            </p>)}
+            {line.parts.every(part=>part.base)&&<p className="font-semibold">Итого за работу · {rub(line.amount)}</p>}
+          </>}
+        </div>:<p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
           {(isLabStaff||catalog)&&<strong className="ml-3">{catalog&&repricing?'Проверяем цену…':unitPrice===null?'Проверьте цену':unitPrice>0?
             quantity+' × '+rub(unitPrice)+(line?.change?' '+(line.change>0?'+ ':'− ')+rub(Math.abs(line.change)):'')+' = '+rub(line?.amount??unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
-      {catalog&&!repricing&&<p className="mt-1 text-muted-foreground">
+      {catalog&&!custom&&!repricing&&<p className="mt-1 text-muted-foreground">
         {catalog.pricing_source==='doctor'?'Тариф врача':catalog.pricing_source==='contract'?'Прайс клиники':'Общий прайс'}
         {!!catalog.rate_bp&&' · '+ruleText(catalog.rate_bp)}
         {previous!=null&&previous!==catalog.price&&' · Раньше за единицу '+rub(previous)}
       </p>}
+    </div>}
+    {editor&&(editor.rate.can_override||custom)&&<div className="space-y-2 text-sm">
+      <OneTimePrice {...editor} canWaive={false} disabled={repricing||officeRevision(row)}
+        onChange={values=>update({one_time:values.length?values:undefined})}/>
     </div>}
     {!!missingFields.length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {missingFields.join(', ')}.</p>}
   </section>
@@ -342,7 +357,8 @@ function KeepWorks({rows,next,apply}) {
         </li>
       })}
     </ul>
-    <p aria-live="polite">{after.priced?<>{before.priced&&before.total!==after.total&&
+    {rows.some(r=>r.one_time?.length)&&<p>Разовые цены и причины изменений не перенесутся.</p>}
+    <p aria-live="polite">{after.priced?<>{before.priced&&!before.problem&&before.total!==after.total&&
       <span className="text-muted-foreground">Было {rub(before.total)} · </span>}
       <strong>Станет {rub(after.total)}</strong></>:'Для новой клиники нужна оценка'}</p>
     <Button type="button" className="w-full max-lg:min-h-11" onClick={()=>apply(works.map(work=>({...work,key:crypto.randomUUID()})))}>
@@ -515,6 +531,7 @@ function OrderForm({ user, csrf, params,initial }) {
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       unit_mode:entryLine(rows[index]).kind,
+      ...(simple&&rows[index].one_time?.length?{one_time:rows[index].one_time}:{}),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
       ...(catalog?.entry_revision?{entry_revision:catalog.entry_revision}:{}),
     }))
@@ -531,7 +548,8 @@ function OrderForm({ user, csrf, params,initial }) {
       ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
       ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
-      ...(accept?{accept_now:true,expected_total:review.total}:{}),
+      ...(accept?{accept_now:true}:{}),
+      ...(accept||items.some(item=>item.one_time)?{expected_total:review.total}:{}),
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
@@ -633,6 +651,7 @@ function OrderForm({ user, csrf, params,initial }) {
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
             </div>:<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+              canPrice={simple&&user.role==='owner'}
               issue={pairs.issues[index]}
               line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
               update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}

@@ -1299,9 +1299,16 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
     $rates=$pricedLines=[];
     $entered=$items;
+    $overrides=[];
+    foreach ($items as $index=>$item) {
+        if (!is_array($item)||!array_key_exists('one_time',$item)) continue;
+        $overrides[$index]=journalOneTimePrices($user,$item);
+        requireValue(!$acceptance&&!$portal&&($data['entry_units']??false)===true&&isset($item['catalog_id'])
+            &&!isset($item['no_charge_reason']),'Разовая цена доступна для работы из прайса в обычном наряде.');
+    }
     if (!$acceptance&&($data['entry_units']??false)===true) {
         if (!$portal) $rates=portalRates($db,$lab,$clinic,$doctorId,array_map('id',array_column($items,'catalog_id')));
-        $items=entryUnits($items,$portal,$acceptNow,$rates);
+        $items=entryUnits($items,$portal,$acceptNow,$rates,$overrides);
     }
     if ($portal) {
         $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
@@ -1319,10 +1326,20 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
             if ($rate) {
                 $rate['kind']=$item['entry_kind']??$rate['kind'];
                 $rate['work_number']=$index+1;
+                if (isset($item['one_time'])) {
+                    $decision=$item['one_time'];
+                    $rate['quoted_price']=$rate['price'];
+                    $rate['quoted_source']=$rate['source'];
+                    $rate['version']=$decision['version'];
+                    $rate['price']=money($decision['price']);
+                    $rate['source']='override';
+                    $rate['one_time']=true;
+                }
                 $line[5]=$rate['price'];
                 if ($rate['source']==='doctor') $line[9]='contract';
             }
             $pricedLines[]=['rate'=>$rate,'unit_price'=>$line[5],'quantity'=>$line[4],'price_adjustment'=>0];
+            if (isset($item['one_time'])) $pricedLines[$index]['price_reason']=$item['one_time']['reason'];
         }
         if ($acceptance) {
             $acceptedRate=$acceptance['units'][$index]['rate'];
@@ -1336,6 +1353,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         $total += $line[4]*$line[5]+($acceptance['units'][$index]['rate']['adjustment']??0);
     }
     if ($pricedLines) $total=portalAllocate($pricedLines);
+    if ($overrides) requireValue(($data['expected_total']??null)===$total,'Сумма изменилась. Сверьте разовые цены.',409);
     if (!$acceptance&&!$basket) {
         // Check the original rows after validation, so a group of separate
         // crowns does not shift the numbers in the message shown to the user.

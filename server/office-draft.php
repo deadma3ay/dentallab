@@ -89,6 +89,7 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
     $row['scans']=json_decode($row['scans'],true,5,JSON_THROW_ON_ERROR);
     $active=[];
     foreach ($body->rows as $item) {
+        if (isset($item->one_time)) owner($user);
         if (!isset($item->catalog_id)) continue;
         $item->catalog=officeDraftCatalog($db,$scope[0],$body->clinic,$item->catalog_id);
         if ($item->catalog['active']) $active[]=$item->catalog_id;
@@ -146,6 +147,11 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
         $keys[$key]=true;
         $line=officeDraftStrings($row,['key','teeth','count','basis','name','price','material','shade','implant_system','work_content']);
+        $prices=journalOneTimePrices($user,$row);
+        if ($prices) {
+            requireValue(isset($row['catalog_id']),'Разовая цена доступна для работы из прайса.');
+            $line['one_time']=array_values($prices);
+        }
         requireValue(in_array($line['basis']??'',['','single','bridge','set','service','model'],true),'Проверьте единицу расчёта.');
         if (isset($row['catalog_id'])) {
             $line['catalog_id']=id($row['catalog_id']);
@@ -191,6 +197,7 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
     requireValue((bool)$prior,OFFICE_CONFLICT,409);
     $before=json_decode($prior,true,12,JSON_THROW_ON_ERROR);
     $after=json_decode($body,true,12,JSON_THROW_ON_ERROR);
+    if (array_column($before['rows'],'one_time')) owner($user);
     if (isset($before['source_url'])) {
         requireValue(array_key_exists('source_url',$data['body']),'Откройте черновик в обновлённой версии Dental.',409);
         requireValue($before['clinic']===$after['clinic']||!isset($after['source_url']),

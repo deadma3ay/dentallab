@@ -5,7 +5,7 @@ import { readFdi } from './fdi'
 import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { Problem, rub } from './ui'
-import { distributeAdjustment, ruleText } from './journal-amounts'
+import { distributeAdjustment, oneTimeCents, priceTargets, ruleText } from './journal-amounts'
 import { api } from './api'
 
 // Use the very same count for the editable row, the total and the submit action.
@@ -86,10 +86,23 @@ export function ToothReview({check,onRefresh}) {
   </div>
 }
 
+export function officePriceWork(row) {
+  const {kind,quantity,teeth,error,valid,unitPrice}=entryLine(row)
+  const catalog=row.catalog
+  const supported=['single','bridge','model','kit','repair'].includes(kind)
+  const available=supported&&valid&&!error&&(kind!=='model'||quantity===1)&&
+    (!['single','bridge'].includes(kind)||teeth.length>0)
+  const work={kind:available?kind:'single',teeth:available&&kind!=='model'?teeth:[],
+    quantity,one_time:row.one_time}
+  const rate={name:catalog?.name,unit:catalog?.unit,base_price:unitPrice,
+    version:catalog?.decision_version,can_override:!!(available&&catalog?.active&&catalog.decision_version)}
+  return {work,rate}
+}
+
 export function officeReview(rows) {
   let subtotal=0,units=0,priced=true,problem=''
   const groups=new Map()
-  const lines=rows.map(()=>({amount:0,change:0}))
+  const lines=rows.map(()=>({amount:0,change:0,parts:[]}))
   const reasons=[]
   for (const [i,row] of rows.entries()) {
     const c=row.catalog
@@ -103,17 +116,35 @@ export function officeReview(rows) {
       problem ||= prefix+(error||(!valid?'Проверьте количество.':'Проверьте цену.'))
       continue
     }
-    units+=kind==='single'?quantity:1
-    subtotal+=unitPrice*quantity
-    lines[i].amount=unitPrice*quantity
-    if (c?.rate_bp&&unitPrice) {
-      if (!groups.has(c.rate_bp)) groups.set(c.rate_bp,[])
-      const shares=groups.get(c.rate_bp)
-      const count=kind==='single'?quantity:1
-      for (let n=0;n<count;n++) shares.push({number:shares.length+1,base:unitPrice*quantity/count,index:i})
+    const count=kind==='single'?quantity:1
+    const line=lines[i]
+    const prices=new Map((row.one_time||[]).map(entry=>[entry.target,entry]))
+    let targets=[]
+    if (prices.size) {
+      const {work,rate}=officePriceWork(row)
+      targets=priceTargets(work)
+      if (!rate.can_override||[...prices.values()].some(entry=>entry.version!==rate.version||
+          !targets.some(([key])=>key===entry.target)||!oneTimeCents(entry.price))) {
+        problem ||= prefix+'Проверьте разовые цены. Изменились врач, тариф или состав работы.'
+        line.stale=true
+        continue
+      }
+    }
+    for (let n=0;n<count;n++) {
+      const entry=prices.get(targets[n]?.[0])
+      const price=entry?oneTimeCents(entry.price):unitPrice
+      const base=price*(kind==='single'?1:quantity)
+      const part={number:++units,base,change:0,index:i,label:targets[n]?.[1],custom:!!entry}
+      line.parts.push(part)
+      subtotal+=base
+      line.amount+=base
+      if (!entry&&c?.rate_bp&&base) {
+        if (!groups.has(c.rate_bp)) groups.set(c.rate_bp,[])
+        groups.get(c.rate_bp).push(part)
+      }
     }
     const missing=[]
-    if (!unitPrice) {priced=false;missing.push('цену')}
+    if (line.parts.some(p=>!p.base)) {priced=false;missing.push('цену')}
     if (!c||!c.template_steps) missing.push('план работ')
     if (c?.extra_billing) missing.push('доплату за операции')
     if (c) {

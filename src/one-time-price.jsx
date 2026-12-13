@@ -8,7 +8,7 @@ import { Choice, Field, Problem, rub } from './ui'
 import { oneTimeCents, priceTargets } from './journal-amounts'
 import { quantity } from './work-kinds'
 
-export function OneTimePrice({work,rate,disabled,onChange}) {
+export function OneTimePrice({work,rate,disabled,onChange,canWaive=true}) {
   const reasonId=useId()
   const [edit,setEdit]=useState(null)
   const entries=work.one_time||[]
@@ -18,7 +18,7 @@ export function OneTimePrice({work,rate,disabled,onChange}) {
   const existing=entries.find(e=>e.target===edit?.target)
   const cents=oneTimeCents(edit?.price)
   const error=!edit?.price?'':cents===null?'Укажите сумму до 10 000 000 ₽ с точностью до копеек.':
-    cents===0?'Чтобы оформить работу бесплатно, выберите «Без оплаты» и укажите основание.':''
+    cents===0?(canWaive?'Чтобы оформить работу бесплатно, выберите «Без оплаты» и укажите основание.':'Укажите цену больше нуля.'):''
   const allowed=rate.can_override&&!disabled
   const picker=work.kind==='single'&&!existing&&available.length>1
   const label=work.kind==='bridge'?'Цена за звено, ₽':'Цена за единицу, ₽'
@@ -52,6 +52,7 @@ export function OneTimePrice({work,rate,disabled,onChange}) {
         </DialogHeader>
         <form className="min-w-0 space-y-4" onSubmit={event=>{
           event.preventDefault()
+          event.stopPropagation()
           if (!allowed||!edit.target||!cents||!/\p{L}/u.test(edit.reason)) return
           onChange([...without(edit.target),{target:edit.target,version:rate.version,price:(cents/100).toFixed(2),reason:edit.reason.trim()}])
           setEdit(null)

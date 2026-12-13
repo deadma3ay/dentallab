@@ -267,7 +267,16 @@
 [data-slot="table-head"]:last-child, [data-slot="table-cell"]:last-child { padding-right: 20px; }
 [data-slot="card-title"] { font-size: 16px; line-height: 24px; font-weight: 650; }
 [data-slot="sheet-overlay"] { background: rgb(0 0 0 / 50%); }
-[data-slot="table-container"]:has(> .office-orders) { container-type: inline-size; }
+[data-slot="table-container"]:has(> .office-orders, > .order-price-history) { container-type: inline-size; }
+.order-price-history td[data-slot] { white-space: normal; overflow-wrap: anywhere; }
+@container (width < 760px) {
+  .order-price-history, .order-price-history tbody { display: block; width: 100%; }
+  .order-price-history thead { display: none; }
+  .order-price-history tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px 20px; }
+  .order-price-history td[data-slot="table-cell"] { padding: 0; }
+  .order-price-history td:first-child { font-weight: 650; }
+  .order-price-history td:last-child { color: var(--muted-foreground); }
+}
 .office-orders td[data-slot] { overflow-wrap: anywhere; }
 @container (width < 880px) {
   .office-orders, .office-orders tbody { display: block; width: 100%; }
