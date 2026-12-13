@@ -506,10 +506,17 @@ def main():
     owner.request("stock-lot-audit",audit,expect=409)
     reverse=dict(audit,kind="reverse",audit_id=added["id"],expected_remaining=1500,reason="Исправление пересчёта")
     owner.request("stock-lot-audit",reverse)
-    returned=owner.request("stock-lot-audit",dict(audit,kind="supplier_return",quantity="0.25",reason="Возврат по претензии"))
+    claim=dict(audit,kind="supplier_return",quantity="0.25",reason="Возврат по претензии")
+    owner.request("stock-lot-audit",claim,expect=422)
+    current=next(v for v in owner.request("material",id=managed)["lots"] if v["id"]==lot["id"])
+    returned=owner.request("stock-lot-audit",dict(claim,return_number="ТВ-4",expected_movement=current["last_movement"]))
     supplier_return=owner.request("material",id=managed)["lot_audits"][0]
     assert supplier_return["supplier_id"]==supplier and int(supplier_return["after_quantity"])==1000
+    pending_return,=owner.request("purchase-batch",id=batch)["returns"]
+    assert pending_return["return_number"]=="ТВ-4" and pending_return["status"]=="pending"
+    assert pending_return["waybill_number"] is None
     owner.request("stock-lot-audit",dict(reverse,audit_id=returned["id"],expected_remaining=1000))
+    assert owner.request("purchase-batch",id=batch)["returns"][0]["status"]=="reversed"
     count_same=owner.request("stock-lot-audit",dict(audit,quantity="1.25"))
     assert count_same["movement_id"] is None
     assert int(owner.request("material",id=managed)["stock"])==4000
