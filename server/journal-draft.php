@@ -235,7 +235,48 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     return $json;
 }
 
+// Attach to the saved revision only. This command never accepts a replacement
+// draft from the browser, and never changes the recipient of an existing case.
+function attachJournalScan(PDO $db,array $user,array $data): array {
+    $link=$data['attach_incoming'];
+    requireValue(is_array($link)&&is_bool($link['replace']??null)&&!array_key_exists('body',$data)
+        &&isset($data['draft_id'],$data['revision']),'Проверьте черновик и комплект.');
+    $draft=id($data['draft_id']);
+    $revision=id($data['revision']);
+    $prior=readJournalDraft($db,$user,['revision'=>$revision]);
+    requireValue($prior['draft_id']===$draft,DRAFT_CONFLICT,409);
+    $body=json_decode(json_encode($prior['body'],JSON_THROW_ON_ERROR),true,16,JSON_THROW_ON_ERROR);
+    requireValue(empty($body['incoming_id'])&&empty($body['project_id'])&&empty($body['pickup']),
+        'У черновика уже есть источник.',409);
+    $row=incomingScans($db,$user,['id'=>id($link['id']??null)]);
+    checkScanRevision($row,$link['revision']??null);
+    requireValue($row['ready'],'Проверьте входящий комплект и задание врача.',409);
+    requireValue(!readJournalDraft($db,$user,['incoming'=>$row['id']])['draft_id'],
+        'Комплект уже в другом черновике. Откройте его из списка черновиков.',409);
+    foreach (['branch','doctor'] as $field)
+        if (empty($body[$field])&&$row[$field.'_id']) $body[$field]=$row[$field.'_id'];
+    $body['incoming_id']=$row['id'];
+    $body['incoming_revision']=$row['revision'];
+    if ($link['replace']) {
+        requireValue(($link['proposal_version']??null)===$row['proposal_version']&&$row['proposal']['works'],
+            'Данные задания или прайса изменились. Сверьте комплект ещё раз.',409);
+        $body['works']=[];
+        foreach ($row['proposal']['works'] as $work)
+            $body['works'][]=['key'=>query($db,'SELECT gen_random_uuid()')->fetchColumn(),'input'=>'digital']+$work;
+        $body['plan']=[];
+    }
+    if (empty($body['due'])&&$row['proposal']['due']) $body['due']=$row['proposal']['due'];
+    // Revalidate clinic, branch, doctor, files, catalog and the entire saved form.
+    $json=journalDraftBody($db,$user,$body);
+    $saved=query($db,'UPDATE journal_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
+        WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? RETURNING draft_id,revision,updated_at',
+        [$json,$user['lab_id'],$user['id'],$draft,$revision])->fetch();
+    requireValue((bool)$saved,DRAFT_CONFLICT,409);
+    return $saved;
+}
+
 function saveJournalDraft(PDO $db,array $user,array $data): array {
+    if (isset($data['attach_incoming'])) return attachJournalScan($db,$user,$data);
     $body=journalDraftBody($db,$user,$data['body']??null);
     $args=[$body,$user['lab_id'],$user['id']];
     $draftId=isset($data['draft_id'])?id($data['draft_id']):null;

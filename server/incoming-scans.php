@@ -105,17 +105,22 @@ function incomingScans(PDO $db,array $user,array $params): array {
     $lab=$user['lab_id'];
     if (isset($params['id'])) {
         $row=scanReceipt($db,$lab,$params['id']);
-        if ($row['ready']) $row['proposal']=scanAssignment($db,$lab,$row['assignment']);
+        if ($row['ready']) {
+            $row['proposal']=scanAssignment($db,$lab,$row['assignment']);
+            $row['proposal_version']=hash('sha256',json_encode($row['proposal'],JSON_THROW_ON_ERROR));
+        }
         return $row;
     }
     $page=filter_var($params['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000]]);
     requireValue($page!==false,'Проверьте номер страницы.');
     $offset=($page-1)*25;
     $rows=query($db,"SELECT m.id,m.channel,m.sender,m.created_at,m.expired,m.order_id,o.number AS order_number,
+        m.clinic_id,m.branch_id,m.doctor_id,d.name AS doctor_name,
         m.assignment<>'' AS assigned,jsonb_array_length(m.manifest) AS expected,c.name AS clinic_name,b.name AS branch_name,
         (SELECT count(*) FROM cad_series s WHERE s.lab_id=m.lab_id AND s.incoming_id=m.id AND s.current_version>0) AS received
         FROM scan_messages m JOIN clinics c ON c.lab_id=m.lab_id AND c.id=m.clinic_id
         LEFT JOIN clinic_branches b ON b.lab_id=m.lab_id AND b.id=m.branch_id
+        LEFT JOIN clinic_doctors d ON d.lab_id=m.lab_id AND d.clinic_id=m.clinic_id AND d.id=m.doctor_id
         LEFT JOIN orders o ON o.lab_id=m.lab_id AND o.id=m.order_id
         WHERE m.lab_id=? ORDER BY m.order_id IS NOT NULL,m.created_at DESC,m.id LIMIT 26 OFFSET $offset",[$lab])->fetchAll();
     return ['rows'=>array_slice($rows,0,25),'more'=>count($rows)>25,'page'=>$page,'open'=>openScanCount($db,$lab)];

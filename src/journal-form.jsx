@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
 import { ReceivedFiles } from './incoming-scans'
+import { DirectScan } from './direct-scan'
 import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
@@ -91,6 +92,14 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
   const [pickup,setPickup]=useState(()=>incoming?null:params.get('pickup')||draft.current.pickup||null)
   const [clinic,setClinic]=useState(incoming?.clinic_id||draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
   const [fromPrice,setFromPrice]=useState(priceItem)
+  const [scan,setScan]=useState(null)
+  const canAttach=!incoming&&!pickup&&!draft.current.project_id&&(!fromPrice||!!clinic)
+  const disabled=draft.busy||!!draft.error||!!clinic&&!draft.ready()
+  function dropFiles(e) {
+    if (!e.dataTransfer.files.length) return
+    e.preventDefault()
+    if (canAttach&&!scan&&!draft.busy&&!draft.error) setScan({files:Array.from(e.dataTransfer.files)})
+  }
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
     if (pickup&&clinic&&value!==clinic) {
@@ -105,9 +114,11 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
   }
   return <>
     <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
+      {canAttach&&<DirectScan draft={draft} csrf={csrf} selection={scan} select={setScan} disabled={disabled}/>}
       {!incoming&&<Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>}
     </Heading>
-    <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5">
+    <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5"
+      onDragOver={e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()}} onDrop={dropFiles}>
       {controls}
       {!clinic&&fromPrice&&<p className="text-sm">Из прайса · <strong>{fromPrice.name}</strong></p>}
       <Result state={clinics}>{rows=>rows.length?

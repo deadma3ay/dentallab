@@ -98,6 +98,14 @@ def verify(users,f):
     assert read()["complete"] and not read()["ready"]
     body=dict(clinic=f["clinic"],branch=f["branch"],doctor=f["doctors"][0],incoming_id=mid)
     admin.request("journal-draft-save",dict(body=body),expect=409)
+    save="journal-draft-save"
+    manual=dict(clinic=f["clinic"],reference="ref-17",due="2031-02-11",
+                works=[dict(key=str(uuid.uuid4()),item=dict(id=f["catalog"]),teeth=["21"],shade="B3",note="Проверить")])
+    original=admin.request(save,dict(body=manual))
+    def attach(draft,receipt,replace=False,**options):
+        return dict(draft_id=draft["draft_id"],revision=draft["revision"],attach_incoming=dict(
+            id=mid,revision=receipt["revision"],replace=replace,proposal_version=receipt.get("proposal_version")),**options)
+    admin.request(save,attach(original,read()),expect=409)
     change(read(),assignment="Коронки 11, 12")
     assert read()["ready"]
     assert read()["proposal"]["works"]==[dict(kind="single",item=None,teeth=["11","12"])]
@@ -110,6 +118,37 @@ def verify(users,f):
     assert item["id"]==f["catalog"] and not {"price","production_template","billing_rate"}&item.keys(),values
     assert values["works"][0]["teeth"]==["11","12"] and values["works"][0]["shade"]=="A2"
     assert values["due"]=="2031-02-01"
+    incoming=read()
+    request=attach(original,incoming)
+    owner.request(save,request,expect=409)
+    admin.request(save,dict(request,body=manual),expect=422)
+    admin.request(save,dict(request,draft_id=str(uuid.uuid4())),expect=409)
+    admin.request(save,attach(original,dict(incoming,revision=initial["revision"])),expect=409)
+    admin.request(save,attach(original,dict(incoming,proposal_version="outdated"),True),expect=409)
+    admin.request(save,dict(original,body=dict(manual,**{k:v for k,v in body.items() if k!="clinic"},
+        incoming_revision=incoming["revision"])),expect=409)
+    wrong=admin.request(save,dict(original,body=dict(manual,doctor=f["doctors"][1])))
+    admin.request(save,request,expect=409)
+    admin.request(save,attach(wrong,incoming),expect=409)
+    wrong=admin.request(save,dict(wrong,body=dict(manual,branch=f["second_branch"]["id"])))
+    admin.request(save,attach(wrong,incoming,True),expect=409)
+    current=admin.request(save,dict(wrong,body=manual))
+    attached=admin.request(save,attach(current,incoming))
+    actual=admin.request("journal-draft",incoming=mid)
+    assert original["draft_id"]==attached["draft_id"]==actual["draft_id"]
+    kept=actual["body"]
+    assert kept["doctor"]==f["doctors"][0] and kept["branch"]==f["branch"] and kept["reference"]=="ref-17"
+    assert kept["due"]==manual["due"] and kept["works"][0]["teeth"]==["21"] and kept["works"][0]["note"]=="Проверить"
+    admin.request(save,attach(attached,incoming),expect=409)
+    blank=admin.request(save,dict(body=dict(clinic=f["clinic"]),separate=True))
+    admin.request(save,attach(blank,incoming),expect=409)
+    admin.request("journal-draft-clear",attached)
+    filled=admin.request(save,attach(blank,incoming,True))
+    restored=admin.request("journal-draft",draft=blank["draft_id"])["body"]
+    assert restored["works"][0]["teeth"]==["11","12"] and restored["works"][0]["input"]=="digital"
+    assert restored["due"]==values["due"] and restored["works"][0]["item"]["id"]==f["catalog"]
+    admin.request("journal-draft-clear",filled)
+    print("OK attach scan to saved draft, preserve or replace works, reject incomplete, duplicate, stale and wrong recipient")
     plain=suggest("Коронки 11, 12. Цирконий, оттенок А2.")
     assert plain["works"]==[dict(kind="single",item=None,teeth=["11","12"],shade="A2")]
     assert not suggest("Заявка 11,12. Срок уточнить, позвонить 12345678")["works"]

@@ -11,10 +11,10 @@ const ScanView=lazy(()=>import('./scan-view').then(m=>({default:m.ScanView})))
 const inbox='#/messages/incoming'
 const path=id=>inbox+'?scan='+encodeURIComponent(id)
 const channels={manual:'Вручную',mail:'Почта',whatsapp:'WhatsApp'}
-const recipient=row=>[row.clinic_name,row.branch_name,row.doctor_name].filter(Boolean).join(' · ')
+export const recipient=row=>[row.clinic_name,row.branch_name,row.doctor_name].filter(Boolean).join(' · ')
 const options=rows=>rows.map(r=>[r.id,rows.some(v=>v.name===r.name&&v.id!==r.id)?[r.name,r.inn||r.address||r.specialty,r.id.slice(0,6)].filter(Boolean).join(' · '):r.name])
 
-function status(row) {
+export function status(row) {
   if (row.order_id) return 'Наряд № '+row.order_number
   if (row.expired) return 'Ссылка истекла'
   if (!row.expected) return 'Ожидает скачивания'
@@ -90,7 +90,7 @@ function SenderMatches({sender,csrf,choose}) {
   </section>
 }
 
-function Sender({rows,sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested}) {
+function Sender({rows,sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested,fixed}) {
   const [query,search]=useState('')
   const term=sender.trim()
   useEffect(()=>{
@@ -107,19 +107,19 @@ function Sender({rows,sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDo
   return <>
     {!clinic&&term.length>=3&&term===query&&<SenderMatches sender={query} csrf={csrf}
       choose={(id,site,person)=>pick(id,site,person,true)}/>}
-    <Choice label="Клиника" options={options(rows)} value={clinic} onValueChange={id=>pick(id)}/>
-    {clinic&&<Recipient key={clinic} {...{clinic,branch,setBranch,doctor,setDoctor}}/>}
+    <Choice label="Клиника" disabled={!!fixed?.clinic} options={options(rows)} value={clinic} onValueChange={id=>pick(id)}/>
+    {clinic&&<Recipient key={clinic} {...{clinic,branch,setBranch,doctor,setDoctor,fixed}}/>}
   </>
 }
 
-function Recipient({clinic,branch,setBranch,doctor,setDoctor}) {
+function Recipient({clinic,branch,setBranch,doctor,setDoctor,fixed}) {
   const branches=useQuery('clinic-branches',{clinic})
   const doctors=useQuery('clinic-doctors',{clinic})
   return <div className="grid gap-4 sm:grid-cols-2">
     <Result state={branches}>{rows=>rows.length?
-      <Choice label="Филиал" options={options(rows)} value={branch} onValueChange={setBranch}/>:<p className="text-sm">Без филиала</p>}</Result>
+      <Choice label="Филиал" disabled={!!fixed?.branch} options={options(rows)} value={branch} onValueChange={setBranch}/>:<p className="text-sm">Без филиала</p>}</Result>
     <Result state={doctors}>{rows=>rows.length?
-      <Choice label="Врач" placeholder="Уточнить при приёмке" options={options(rows)} value={doctor} onValueChange={setDoctor}/>:null}</Result>
+      <Choice label="Врач" disabled={!!fixed?.doctor} placeholder="Уточнить при приёмке" options={options(rows)} value={doctor} onValueChange={setDoctor}/>:null}</Result>
   </div>
 }
 
@@ -167,7 +167,7 @@ function RequestText({expired}) {
   </div>
 }
 
-function Receipt({csrf,row,refresh,duplicate}) {
+export function Receipt({csrf,row,refresh,duplicate,direct}) {
   const clinics=useQuery('clinics')
   const [sender,setSender]=useState('')
   const [suggested,setSuggested]=useState(false)
@@ -180,14 +180,14 @@ function Receipt({csrf,row,refresh,duplicate}) {
       setSuggested(false)
     }
   }
-  const [channel,setChannel]=useState('mail')
+  const [channel,setChannel]=useState(direct?'manual':'mail')
   const [message,setMessage]=useState('')
-  const [clinic,setClinic]=useState('')
-  const [branch,setBranch]=useState('')
-  const [doctor,setDoctor]=useState('')
+  const [clinic,setClinic]=useState(direct?.fixed.clinic||'')
+  const [branch,setBranch]=useState(direct?.fixed.branch||'')
+  const [doctor,setDoctor]=useState(direct?.fixed.doctor||'')
   const [assignment,setAssignment]=useState(row?.assignment||'')
   const [link,setLink]=useState(row?.expired?'':row?.source_url||'')
-  const [files,setFiles]=useState([])
+  const [files,setFiles]=useState(direct?.files||[])
   const [progress,setProgress]=useState('')
   const [failure,setFailure]=useState('')
   const [saved,setSaved]=useState(null)
@@ -195,7 +195,8 @@ function Receipt({csrf,row,refresh,duplicate}) {
   const dirty=row&&(row.assignment!==assignment||files.length||!row.complete&&link!==(row.expired?'':row.source_url))
   const post=(action,data)=>api('journal-scan-'+action,{},{data,csrf})
   async function submit(expire=false) {
-    if (progress||row?.order_id) return
+    if (progress||row?.order_id||direct?.pending) return
+    direct?.lock(true)
     setProgress('Проверяем комплект…')
     setFailure('')
     let id=row?.id
@@ -203,10 +204,11 @@ function Receipt({csrf,row,refresh,duplicate}) {
       const chosen=expire?[]:await hashes(files)
       let revision=row?.revision
       if (!id) {
-        const created=await post('register',{channel,sender,message_id:message,clinic,branch,doctor,assignment,source_url:link,manifest:chosen})
+        const created=await post('register',{channel,sender,message_id:direct&&channel==='manual'?'':message,clinic,branch,doctor,assignment,source_url:link,manifest:chosen})
         id=created.id
         if (created.duplicate) {
-          window.location.hash=path(id)+'&duplicate=1'
+          if (direct) direct.review(id,true)
+          else window.location.hash=path(id)+'&duplicate=1'
           return
         }
         if (chosen.length) revision=(await api('journal-scans',{id})).revision
@@ -228,14 +230,22 @@ function Receipt({csrf,row,refresh,duplicate}) {
         data.set('mesh',files[index])
         revision=(await post('upload',data)).revision
       }
-      if (row) refresh()
+      if (direct) direct.review(id,false,!row&&chosen.length>0&&!!assignment.trim())
+      else if (row) refresh()
       else window.location.hash=path(id)
     } catch (error) {
       setFailure(error.message)
       if (id) setSaved(id)
-    } finally {setProgress('')}
+    } finally {setProgress('');direct?.lock(false)}
   }
-  return <form className="panel max-w-3xl space-y-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();submit()}}>
+  return <form className={direct?'min-w-0 space-y-5':'panel max-w-3xl space-y-4 p-4 sm:p-5'}
+    onDragOver={e=>{if (direct&&e.dataTransfer.types.includes('Files')) e.preventDefault()}}
+    onDrop={e=>{
+      if (!direct||!e.dataTransfer.files.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!progress&&!row?.complete&&!row?.expired) setFiles([...files,...Array.from(e.dataTransfer.files)])
+    }} onSubmit={e=>{e.preventDefault();submit()}}>
     {duplicate&&<p role="status" className="rounded-lg bg-muted p-3 text-sm">Комплект уже зарегистрирован. Открыта исходная карточка. Проверьте задание и наличие всех файлов.</p>}
     <fieldset className="min-w-0 space-y-4" disabled={!!progress}>
       {row?<div className="space-y-2">
@@ -248,9 +258,9 @@ function Receipt({csrf,row,refresh,duplicate}) {
           <Choice label="Канал" options={Object.entries(channels)} value={channel} onValueChange={setChannel}/>
           <Field label="Отправитель" placeholder="Почта, телефон или имя" value={sender} maxLength={160} required onChange={e=>changeSender(e.target.value)}/>
         </div>
-        <Field label="Идентификатор сообщения" placeholder="Если известен" value={message} maxLength={512} onChange={e=>setMessage(e.target.value)}/>
-        <Result state={clinics}>{rows=><Sender rows={rows} {...{sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested}}/>}</Result>
-        <p className="text-sm text-muted-foreground">Проверьте клинику и филиал. После регистрации они закрепляются за комплектом.</p>
+        {(!direct||channel!=='manual')&&<Field label="Идентификатор сообщения" placeholder="Если известен" value={message} maxLength={512} onChange={e=>setMessage(e.target.value)}/>}
+        <Result state={clinics}>{rows=><Sender rows={rows} fixed={direct?.fixed} {...{sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested}}/>}</Result>
+        {(!direct?.fixed.clinic||!direct.fixed.branch)&&<p className="text-sm text-muted-foreground">Проверьте клинику и филиал. После регистрации они закрепляются за комплектом.</p>}
       </>}
       <div className="field">
         <Label htmlFor="assignment">Задание врача</Label>
@@ -268,15 +278,18 @@ function Receipt({csrf,row,refresh,duplicate}) {
       {row?.expired&&<RequestText expired/>}
       {!row?.complete&&<>
         {(!row||row.source_url)&&<>
-          <Field type="url" label={row?.expired?'Новая ссылка':'Ссылка на комплект'} placeholder="https://" value={link} maxLength={2048} onChange={e=>setLink(e.target.value)}/>
+          {(!direct||!!row||!files.length||link)&&<Field type="url" label={row?.expired?'Новая ссылка':'Ссылка на комплект'} placeholder="https://" value={link} maxLength={2048} onChange={e=>setLink(e.target.value)}/>}
           {row?.source_url&&!row.expired&&<div className="flex flex-wrap items-center gap-3 text-sm">
             <a className="table-link [overflow-wrap:anywhere]" href={row.source_url} target="_blank" rel="noopener noreferrer">Открыть ссылку отправителя</a>
             <Button type="button" variant="outline" onClick={()=>submit(true)}>Ссылка истекла</Button>
           </div>}
         </>}
-        {(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
+        {direct&&files.length>0?<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+          {files.map((f,i)=><p key={i}>{f.name}</p>)}
+          <Button type="button" size="sm" variant="outline" onClick={()=>setFiles([])}>Убрать файлы</Button>
+        </div>:(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
           className="min-w-0" onChange={e=>setFiles(Array.from(e.target.files))}/>}
-        <p className="text-sm text-muted-foreground">Скачайте файлы по ссылке самостоятельно. До 20 файлов STL, PLY или OBJ по 20 МБ, всего до 200 МБ. Используйте обезличенные имена.</p>
+        <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов STL, PLY или OBJ по 20 МБ, всего до 200 МБ. Используйте обезличенные имена.</p>
         {!!row?.manifest.length&&!row.expired&&<Button type="button" variant="outline" onClick={()=>setReplace(!replace)}>
           {replace?'Сохранить прежний состав':'Исправить состав комплекта'}</Button>}
         {replace&&<p className="text-sm">Выберите все недостающие файлы заново. Полученные файлы останутся в комплекте.</p>}
@@ -284,12 +297,12 @@ function Receipt({csrf,row,refresh,duplicate}) {
     </fieldset>
     <Problem>{failure}</Problem>
     {saved&&<a href={path(saved)} className="table-link block text-sm" onClick={row?e=>{e.preventDefault();refresh()}:undefined}>Открыть сохранённый комплект</a>}
-    <div className="flex flex-wrap items-center gap-3">
+    <div className={direct?'sticky -bottom-4 bg-background py-3 sm:-bottom-6 [&>button]:max-sm:w-full':'flex flex-wrap items-center gap-3'}>
       {row?.order_id?<Button asChild><a href={'#/journal/'+row.order_id}>Открыть наряд № {row.order_number}</a></Button>:
         row?.ready&&!dirty?<Button asChild><a href={'#/journal/new?incoming='+row.id}>Оформить наряд</a></Button>:
-        <Button type="submit" disabled={!!progress||(!row&&(!clinic||!sender.trim()||(!files.length&&!link.trim())))||(row&&!dirty)||replace&&!files.length}>
-          {progress||(row?'Сохранить изменения':'Зарегистрировать комплект')}</Button>}
-      {!progress&&<Button asChild variant="outline"><a href={inbox}>К списку</a></Button>}
+        <Button type="submit" disabled={!!progress||direct?.pending||(!row&&(!clinic||!sender.trim()||(!files.length&&!link.trim())))||(row&&!dirty)||replace&&!files.length}>
+          {progress||(direct?(files.length||row?.complete)&&assignment.trim()?'Проверить комплект':'Сохранить во входящих':row?'Сохранить изменения':'Зарегистрировать комплект')}</Button>}
+      {!progress&&!direct&&<Button asChild variant="outline"><a href={inbox}>К списку</a></Button>}
     </div>
   </form>
 }
