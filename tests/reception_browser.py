@@ -29,6 +29,29 @@ def run(pw,peer,folder):
         first=["Наряды","Клиники","Прайс","Расчёты"]
         expect(links()).to_have_text(first)
         rows=p.get_by_role("table",name="Наряды").locator("tbody tr")
+        def verify_grid():
+            assert rows.first.evaluate("""row=>{
+                const table=row.closest('table'), scroller=table.parentElement
+                const end=row.cells[row.cells.length-1], button=end.querySelector('a')
+                return scroller.scrollWidth<=scroller.clientWidth+1 &&
+                    button.getBoundingClientRect().right<=scroller.getBoundingClientRect().right &&
+                    button.scrollWidth<=button.clientWidth+1
+            }""")
+        for width in (1024,1148,1366,1920):
+            p.set_viewport_size(dict(width=width,height=768))
+            verify_grid()
+            height=rows.first.evaluate("row=>row.getBoundingClientRect().height")
+            print("Normal",width,height,flush=True)
+            assert height>=72
+            if width in (1148,1366):
+                shot("normal-"+str(width))
+        p.set_viewport_size(dict(width=1366,height=768))
+        button(p,"Вид").click()
+        p.get_by_role("menuitemradio",name="Компактная").click()
+        expect(p.locator("table.journal-compact")).to_be_visible()
+        expect(p.get_by_role("menu")).to_have_count(0)
+        p.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        verify_grid()
         count=rows.evaluate_all("a=>a.filter(r=>r.getBoundingClientRect().top>=0&&r.getBoundingClientRect().bottom<=innerHeight).length")
         print("Full rows",count,flush=True)
         shot("journal")
@@ -46,6 +69,10 @@ def run(pw,peer,folder):
         button(menu(),"Финансы").click()
         p.reload()
         expect(links()).to_have_count(5)
+        expect(p.locator("table.journal-compact")).to_be_visible()
+        button(p,"Вид").click()
+        p.get_by_role("menuitemradio",name="Обычная").click()
+        expect(p.locator("table.journal-normal")).to_be_visible()
         p.evaluate("location.hash='#/catalog'")
         heading("Прайс")
         expect(menu().locator('[aria-current=page]')).to_have_text("Прайс")
@@ -92,6 +119,9 @@ def run(pw,peer,folder):
         expect(p.get_by_text("Нарядов по этим условиям нет")).to_be_visible()
         p.get_by_role("tab",name="В работе").click()
         expect(p.get_by_role("table",name="Наряды").locator("tbody tr")).to_have_count(16)
+        p.set_viewport_size(dict(width=1148,height=768))
+        shot("administrator")
+        p.set_viewport_size(dict(width=1366,height=768))
         go("Расчёты")
         heading("Расчёты")
         expect(p.get_by_text("Документов пока нет")).to_be_visible()

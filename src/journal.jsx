@@ -312,20 +312,22 @@ function JournalList({rows,view,focus,selection}) {
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
   })
   return <>
-    <div className="hidden lg:block">
-      <Table aria-label="Наряды" className={compact?'journal-compact':''}
-        style={{minWidth:1000+columns.length*158}}>
+    <div className="journal-grid hidden lg:block">
+      <Table aria-label="Наряды" className={compact?'journal-compact':'journal-normal'}
+        style={columns.length?{minWidth:1000+columns.length*158}:undefined}>
         <TableHeader><TableRow>{['Наряд и врач','Работа','Срок','Состояние','Сумма'].map((title,i)=>
-          <TableHead key={title} style={compact?{width:[234,177,104,161,142][i]}:undefined}>{title}</TableHead>)}
+          <TableHead key={title} style={{width:columns.length?[234,177,104,161,142][i]:[23.5,20,11,15,13,17.5][i]+'%'}}>{title}</TableHead>)}
           {columns.map(col=><TableHead key={col.key} style={{width:158}}>{col.title}</TableHead>)}
-          <TableHead>Следующий шаг</TableHead>
+          <TableHead className="text-right">Следующий шаг</TableHead>
         </TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className={'relative max-w-60 whitespace-normal '+(selection.active?'!pl-10':'')}>
             {selection.active&&selection.box(row,'absolute left-3 top-1/2 -translate-y-1/2')}
             <a className="table-link" {...bind(row)} title={['№ '+row.number,row.clinic,row.doctor,row.case_code,row.prior_case,row.clinic_reference].filter(Boolean).join(' · ')}>
               № {row.number}{row.legacy_number&&' / '+row.legacy_number} · {row.clinic}</a>
-            <span className={muted}>{[row.doctor,row.case_code,compact&&row.clinic_reference].filter(Boolean).join(' · ')}</span>
+            <span className={muted}>{row.doctor}{row.doctor&&row.case_code?' · ':''}
+              {row.case_code&&<bdi className="whitespace-nowrap">{row.case_code}</bdi>}
+              {compact&&row.clinic_reference&&((row.doctor||row.case_code?' · ':'')+row.clinic_reference)}</span>
             {!compact&&row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
