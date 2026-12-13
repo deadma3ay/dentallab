@@ -109,6 +109,21 @@ def exercise(f, other):
     review(dict(decision,id=candidate,works=[work("11"),work("12"),work("13"),work("31")]))
     assert len(tech.request("production-queue",order=order))==2
     print("PASS same-clinic catalog hints, no guess for changed material, implant or connector. Cross-arch group denied.")
+    restricted=owner.request("catalog-item",dict(name="По шаблону",sku="FIELDS",unit="шт.",price="3000",
+        journal_kind="single",implant_mode="hidden",shade_rule="hidden",material_rule="hidden"))["id"]
+    owner.request("production-template",dict(id=restricted,steps=[dict(name="Обработка",minutes=10)]))
+    special=dict(record,guid=str(uuid.uuid4()),source_hash="e"*64,teeth=[
+        dict(tooth="11",type="AnatomicCrown",material="Zr",shade="A2"),
+        dict(tooth="12",type="AnatomicCrown",material="Zr",implant="CustomAbutment")])
+    proposed=upload(special)["id"]
+    template=next(i for i in queue()["catalog"] if i["id"]==restricted)
+    def mapped(n):
+        return dict(catalog_id=restricted,teeth=[n],production_revision=template["production_revision"])
+    review(dict(decision,id=proposed,works=[mapped("11"),mapped("12")]),422)
+    review(dict(decision,id=proposed,works=[mapped("11"),work("12")]))
+    mapped_items=owner.request("dental-projects",clinic=c,guid=special["guid"])["rows"][0]["mapping"]
+    assert mapped_items[0]["material"]==mapped_items[0]["shade"]=="" and mapped_items[1]["requires_implant"]
+    print("PASS CAD input cannot fill hidden fields or conceal a required implant system.")
 
 
 if __name__=="__main__":

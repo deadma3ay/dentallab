@@ -1,3 +1,4 @@
+import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, quantityLabel, contentLabel, groupHint } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, Trash2 } from 'lucide-react'
@@ -71,7 +72,12 @@ export function usePortalBasket(rows,enabled,clinic,doctor,order=null) {
   },[key])
   const latest=key&&result?.key===key?result:null
   const lines=Object.fromEntries(selected.map((r,i)=>[r.key,latest?.data?.rows[i]]))
-  const error=problem||latest?.error||(latest?.data&&check(selected,order?.items||[],latest.data.together||{}))
+  const changed=selected.some(({catalog:c,key})=>{
+    const line=lines[key]
+    return line?.fields&&(c.journal_kind!==line.kind||c.material!==line.material||
+      Object.entries(line.fields).some(([k,v])=>workFields(c)[k]!==v))
+  })
+  const error=problem||latest?.error||(changed?'Параметры работы изменились. Проверьте введённые данные и выберите работу в каталоге заново.':'')||(latest?.data&&check(selected,order?.items||[],latest.data.together||{}))
   return {active:!!selected.length,lines,data:error?null:latest?.data,before:latest?.before,error,
     blocked:!!selected.length&&(!latest?.data||!!error),manual:rows.length>selected.length,
     refresh:()=>reload(v=>v+1)}
@@ -105,6 +111,8 @@ export function PortalLine({row,index,quote,update,remove}) {
   const {catalog:c}=row
   const line=quote.lines[row.key]
   const kind=c.journal_kind
+  const rules=workFields(c)
+  const needed=neededFields(c)
   const teeth=numbers(row)
   const counted=byTeeth(kind)&&teeth.length>0
   const title=explicitQuantity(kind)?quantityLabel(c.unit):kind==='bridge'?'Звеньев в мосте':'Количество'
@@ -123,9 +131,9 @@ export function PortalLine({row,index,quote,update,remove}) {
         value={row.teeth} onChange={event=>update({teeth:event.target.value})}/>}
       <Field label={title} name={'quantity'+index} type="number" value={counted?teeth.length:row.count}
         readOnly={counted} min={kind==='bridge'?2:1} max={kind==='single'?20:100} required onChange={event=>update({count:event.target.value})}/>
-      <Field label="Материал" name={'material'+index} maxLength={80} defaultValue={c.material} readOnly={Boolean(c.material)}/>
-      <Field label="Оттенок" name={'shade'+index} maxLength={40}/>
-      {c.implant_required&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
+      {rules.material!=='hidden'&&<Field label="Материал" name={'material'+index} maxLength={80} defaultValue={c.material} readOnly={Boolean(c.material)}/>}
+      {rules.shade!=='hidden'&&<Field label="Оттенок" name={'shade'+index} maxLength={40}/>}
+      {rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
     </div>
     {explicitQuantity(kind)&&<>
       <Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>
@@ -137,9 +145,9 @@ export function PortalLine({row,index,quote,update,remove}) {
         <ToothGrid teeth={teeth} toggle={n=>update({teeth:(teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' ')})}/>
       </div>
     </details>}
-    {(byTeeth(kind)||c.implant_required)&&<p className="text-sm text-muted-foreground">
+    {!!needed.length&&<p className="text-sm text-muted-foreground">
       {kind==='bridge'?'Мост выдаётся целиком. Стоимость зависит от числа звеньев. ':kind==='single'?'Каждый зуб — отдельное изделие. ':''}
-      Для приёмки нужны {[...(byTeeth(kind)?['зубы FDI','оттенок']:[]),...(c.implant_required?['система импланта']:[])].join(', ')}.
+      Для приёмки укажите {needed.join(', ')}.
     </p>}
   </section>
 }

@@ -1,4 +1,5 @@
 import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
+import { workParameters, fieldNames } from './work-fields'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CatalogPicker } from './catalog'
@@ -52,9 +53,13 @@ export function checkWorks(works,rates) {
       if (!/^[1-9]\d{0,2}$/.test(w.quantity)||quantity(w)>100) warn('Укажите целое количество по тарифу от 1 до 100.')
     } else if (w.kind!=='model') {
       if (w.teeth.length<(w.kind==='bridge'?2:1)) warn(w.kind==='bridge'?'Для моста выберите минимум два зуба.':'Выберите зубы.')
-      if (!w.shade.trim()) warn('Укажите оттенок.')
     }
-    if ((w.item?.implant_required||w.requires_implant)&&!w.implant_system.trim()) warn('Укажите систему импланта.')
+    const {item,rules,retired}=workParameters(w,rates)
+    if (retired.length) warn('Параметры работы изменились. Проверьте прежние значения.')
+    if (rules.shade==='required'&&!w.shade.trim()) warn('Укажите оттенок.')
+    if (rules.material==='required'&&!item?.material&&!w.material.trim()) warn('Укажите материал.')
+    if (w.requires_implant&&rules.implant_system==='hidden') warn('Нужен шаблон с системой импланта. Верните проект технику.')
+    if (rules.implant_system==='required'&&!w.implant_system.trim()) warn('Укажите систему импланта.')
     for (const value of w.kind==='model'?[w.item?.id]:w.teeth) {
       const prior=used.get(value)||[]
       for (const other of prior) {
@@ -87,6 +92,7 @@ export function checkWorks(works,rates) {
 export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
   const w=works.find(work=>work.key===current)||works[0]
   const {kind,teeth,shade,input,custom,note,item}=w
+  const {item:template,rules,retired}=workParameters(w,rates)
   const incomplete=checked.issues[w.key]
   const fixed=item?.journal_kind&&item.journal_kind!=='ask'
   const patch=data=>update(works.map(work=>work===w?{...work,...data}:work))
@@ -105,8 +111,8 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     if (w.key===key) select(next[0].key)
   }
   function choose(items) {
-    const selected=items.map(({id,name,sku,unit,material,journal_kind,implant_required})=>
-      makeWork({item:{id,name,sku,unit,material,journal_kind,implant_required}},!!pickup))
+    const selected=items.map(({id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule})=>
+      makeWork({item:{id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule}},!!pickup))
     const [first,...rest]=selected
     const replace=!item||first.item.id===item.id
     const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first
@@ -157,12 +163,20 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
           onChange={event=>patch({quantity:event.target.value})} />
         <Field label={contentLabel(kind)} value={w.work_content} maxLength={300} onChange={event=>patch({work_content:event.target.value})} />
       </>}
-      {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
-      {item?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{item.material}</div>:
-        <Field label="Материал" value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />}
-      <Field label={item?.implant_required||w.requires_implant?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
-        maxLength={100} onChange={e=>patch({implant_system:e.target.value})} />
+      {rules.shade!=='hidden'&&<Field label="Оттенок" placeholder="Например, A2" aria-required={rules.shade==='required'}
+        maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
+      {rules.material!=='hidden'&&(template?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{template.material}</div>:
+        <Field label="Материал" aria-required={rules.material==='required'} value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />)}
+      {rules.implant_system!=='hidden'&&<Field label={rules.implant_system==='required'?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
+        maxLength={100} onChange={e=>patch({implant_system:e.target.value})} />}
     </div>
+    {!!retired.length&&<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+      <strong>Эти значения больше не подходят для выбранной работы</strong>
+      {retired.map(key=><p key={key}>{fieldNames[key]} · {w[key]}</p>)}
+      <Button type="button" variant="outline" onClick={()=>patch(Object.fromEntries(retired.map(k=>[k,''])))}>
+        Убрать прежние значения
+      </Button>
+    </div>}
     {!locked&&kind!=='model'&&<fieldset className="min-w-0 space-y-2">
       <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
       <ToothGrid teeth={teeth} toggle={toggle}/>

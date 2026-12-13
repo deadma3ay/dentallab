@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { Choice, Field, Problem, date, fields } from './ui'
 
-const labels={teeth:'Зубы FDI',shade:'Оттенок',implant_system:'Система импланта'}
+const labels={teeth:'Зубы FDI',shade:'Оттенок',material:'Материал',implant_system:'Система импланта'}
 const states={waiting:'Ждём ответ врача',answered:'Ответ получен',withdrawn:'Запрос отозван',recorded:'Записано со слов врача'}
 const caption='text-sm text-muted-foreground'
 
@@ -79,7 +79,7 @@ function Answers({ order, rows, csrf, refresh, request }) {
       <legend className="max-w-full break-words px-1 text-sm font-medium">№ {row.position} · {row.name}</legend>
       <Known row={row} items={order.items}/>
       {row.fields.map(f=><div key={f}>
-        <Field name={f+'-'+row.item_id} label={labels[f]} maxLength={f==='shade'?40:100} required />
+        <Field name={f+'-'+row.item_id} label={labels[f]} maxLength={f==='shade'?40:f==='material'?80:100} required />
         {f==='teeth'&&<p className="mt-1 text-xs text-muted-foreground">
           {row.kind==='bridge'?'Для моста укажите минимум два номера через пробел.':
             'Количество номеров — '+row.quantity+'. Перечислите их через пробел.'}

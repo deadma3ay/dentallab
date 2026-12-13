@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/work-fields.php';
 
 // A personal login is permanently scoped to its doctor. A shared clinic
 // account may choose one of the doctors available in its own clinic.
@@ -36,7 +37,7 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
             'pricing_revision'=>(int)$c['pricing_revision'],'price'=>$price,'clinic_bp'=>$bp,
             'tariff_revision'=>$c['tariff_revision'],'contract_revision'=>$c['contract_revision'],
             'tooth_revision'=>$c['tooth_revision'],
-            'kind'=>$c['journal_kind']]+array_intersect_key($c,array_flip(['name','sku','unit','material','implant_required']));
+            'kind'=>$c['journal_kind']]+array_intersect_key($c,array_flip(['name','sku','unit','material','implant_required','implant_hidden','shade_rule','material_rule']));
         $rates[$id]=['rate'=>$rate,'display'=>$amount,'item'=>$c];
     }
     requireValue(count($rates)===count($ids),'Одна из позиций больше недоступна. Проверьте каталог.',409);
@@ -129,6 +130,7 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
         $count=countValue($item['quantity']??null,100);
         $teeth=[];
         if (!$preview) {
+            $item=workFieldValues($rate,$kind,$item,false,$i+1)+$item;
             if (in_array($kind,['single','bridge'],true)) {
                 $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
                 if ($teeth) {
@@ -146,6 +148,7 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
         $versions[]=[$rate,$count];
         $summary[]=['catalog_id'=>$rate['catalog_id'],'source'=>$rate['source'],'price'=>$display,
             'base'=>$rate['price'],'applied_bp'=>$rate['clinic_bp'],
+            'fields'=>workFieldRules($rate,$kind),'material'=>$rate['material'],
             'kind'=>$kind,'quantity'=>$count,'units'=>$size,'amount'=>0,'adjustment'=>0,'unpriced'=>$rate['price']===0];
         $position=count($summary)-1;
         $rate['work_number']=$old+$i+1;

@@ -9,7 +9,7 @@ function catalogPriceQuery(bool $owner,bool $portal=false): string {
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
         d.price AS doctor_price,d.revision AS doctor_revision';
-    return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,
+    return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,i.implant_hidden,i.shade_rule,i.material_rule,
         COALESCE(p.price,CASE WHEN c.catalog_discount>0 AND EXISTS (SELECT 1 FROM labs l WHERE l.id=i.lab_id AND l.journal_enabled)
             THEN i.price-(i.price*c.catalog_discount+5000)/10000
             ELSE (i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000 END) AS price,
@@ -96,22 +96,40 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     $implant=$data['implant_required']??null;
     requireValue(in_array($kind,[null,'ask','single','bridge','model','repair','kit'],true),'Проверьте вид конструкции.');
     requireValue(in_array($implant,[null,true,false,'0','1'],true),'Проверьте требование системы импланта.');
+    $hidden=null;
+    if (array_key_exists('implant_mode',$data)) {
+        $mode=$data['implant_mode'];
+        requireValue($implant===null&&in_array($mode,['required','optional','hidden'],true),'Проверьте настройку системы импланта.');
+        $implant=$mode==='required';
+        $hidden=$mode==='hidden'?'true':'false';
+    } elseif ($implant) $hidden='false';
     $implant=$implant===null?null:($implant?'true':'false');
+    $shade=$data['shade_rule']??null;
+    $material=$data['material_rule']??null;
+    requireValue(in_array($shade,[null,'auto','required','optional','hidden'],true),'Проверьте настройку оттенка.');
+    requireValue(in_array($material,[null,'required','optional','hidden'],true),'Проверьте настройку материала.');
+    $fixed=text($data,'material','Материал',80);
+    if ($fixed!=='') {
+        $existing=$material===null&&isset($data['id'])?query($db,'SELECT material_rule FROM catalog_items WHERE lab_id=? AND id=?',
+            [$lab,$data['id']])->fetchColumn():null;
+        requireValue(($material??$existing)!=='hidden','Уберите фиксированный материал или разрешите его показ.');
+    }
     $reason=array_key_exists('no_input_reason',$data)?text($data,'no_input_reason','Основание работы без исходника',240):null;
     requireValue($reason===null||$reason===''||preg_match('/\p{L}/u',$reason),'Опишите, почему для этой работы можно не получать исходник.');
     $values = [text($data,'name','Наименование',120,true),text($data,'sku','Артикул',48,true),$unit,
-        text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$reason,$lab];
+        $fixed,money($data['price'] ?? null),$kind,$implant,$hidden,$shade,$material,$reason,$lab];
     try {
         if (isset($data['id'])) {
             if ($kind!==null&&$kind!==query($db,'SELECT journal_kind FROM catalog_items WHERE lab_id=? AND id=?',
                 [$lab,$data['id']])->fetchColumn()) requireUnpaired($db,$lab,$data['id']);
             $item = query($db,'UPDATE catalog_items SET tariff_revision=tariff_revision+1,name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
-                implant_required=COALESCE(?,implant_required),no_input_reason=COALESCE(?,no_input_reason) WHERE lab_id=? AND id=? RETURNING id',
+                implant_required=COALESCE(?,implant_required),implant_hidden=COALESCE(?,implant_hidden),
+                shade_rule=COALESCE(?,shade_rule),material_rule=COALESCE(?,material_rule),no_input_reason=COALESCE(?,no_input_reason) WHERE lab_id=? AND id=? RETURNING id',
                 [...$values,id($data['id'])])->fetchColumn();
             requireValue(is_string($item),'Позиция каталога не найдена.',404);
         } else {
-            $item = query($db,"INSERT INTO catalog_items(name,sku,unit,material,price,journal_kind,implant_required,no_input_reason,lab_id)
-                VALUES (?,?,?,?,?,COALESCE(?,'ask'),COALESCE(?,false),COALESCE(?,''),?) RETURNING id",$values)->fetchColumn();
+            $item = query($db,"INSERT INTO catalog_items(name,sku,unit,material,price,journal_kind,implant_required,implant_hidden,shade_rule,material_rule,no_input_reason,lab_id)
+                VALUES (?,?,?,?,?,COALESCE(?,'ask'),COALESCE(?,false),COALESCE(?,false),COALESCE(?,'auto'),COALESCE(?,'optional'),COALESCE(?,''),?) RETURNING id",$values)->fetchColumn();
         }
     } catch (PDOException $error) {
         if ($error->getCode()==='23505') throw new RequestError('Такой артикул уже есть в каталоге.',409);

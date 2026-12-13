@@ -1,3 +1,4 @@
+import { workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
 import { IntakeDecision, CollectionReview } from './auto-intake'
@@ -96,7 +97,7 @@ function RepeatSelection({review,mutation,refresh,selection,setSelection}) {
       <div className="divide-y rounded-lg border bg-card px-3">{items.map(item=>{
         const chosen=selected[item.id]
         const options=[['shade','Оттенок'],['implant_system','Система импланта'],['material','Материал'],['work_content','Состав работы']]
-          .filter(([key])=>item[key]&&(key!=='material'||!item.current_material))
+          .filter(([key])=>item[key]&&workFields(item,item.kind)[key]!=='hidden'&&(key!=='material'||!item.current_material))
         return <div key={item.id} className="py-2">
           <Label className="flex min-h-11 cursor-pointer gap-3 leading-5">
             <Checkbox disabled={!!item.reason||mutation.pending} checked={!!chosen}

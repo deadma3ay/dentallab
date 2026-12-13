@@ -62,7 +62,7 @@ function billableClaimPlan(PDO $db,array $user,array $claim): array {
             'Изменились единица или вид работы. Сверьте позицию в каталоге.',409);
         if ($kind!=='ask') $rate['kind']=$kind;
         requireValue($rate['kind']!=='bridge'||$quantity===$i['quantity'],'Мост должен быть выбран целиком.',409);
-        requireValue(empty($rate['implant_required'])||$i['implant_system']!=='','Уточните систему импланта в исходной работе.',409);
+        if ($catalog) workFieldValues($rate,$rate['kind'],$i,true,$n+1);
         $steps=json_decode($i['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
         requireValue(!$journal||!in_array(false,array_column($steps,'billing_included'),true),
             'Проверьте шаблон производства. Цена наряда должна включать все операции.',409);

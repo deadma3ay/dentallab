@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/work-fields.php';
 require_once __DIR__.'/project-handoff.php';
 
 // Project metadata never substitutes for the verified geometries in cad_versions.
@@ -33,7 +34,7 @@ function dentalProjectTeeth(mixed $raw): array {
 }
 
 function dentalProjectItems(PDO $db,string $lab): array {
-    return query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,production_revision
+    return query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule,production_revision
         FROM catalog_items c WHERE lab_id=? AND active AND journal_kind IN ('ask','single','bridge')
         AND jsonb_array_length(production_template)>0 AND NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements(c.production_template) step WHERE step->>'billing_included'='false')
@@ -195,9 +196,13 @@ function dentalProjectMapping(PDO $db,string $lab,array $teeth,mixed $works): ar
         $present=fn($key)=>array_values(array_unique(array_filter(array_column($group,$key),fn($s)=>$s!=='')));
         $material=$present('material');
         $shade=$present('shade');
+        $rules=workFieldRules($item,$kind);
+        $needsImplant=$item['implant_required']||array_filter($group,fn($t)=>!in_array(strtolower($t['implant']),['','none'],true))!==[];
+        requireValue(!$needsImplant||!$item['implant_hidden'],'Проект требует систему импланта. Выберите подходящий шаблон.');
         $mapped[]=['teeth'=>$numbers,'kind'=>$kind,'item'=>$item,
-            'material'=>count($material)===1?$material[0]:'','shade'=>count($shade)===1?$shade[0]:'',
-            'requires_implant'=>$item['implant_required']||array_filter($group,fn($t)=>!in_array(strtolower($t['implant']),['','none'],true))!==[]];
+            'material'=>$rules['material']!=='hidden'&&count($material)===1?$material[0]:'',
+            'shade'=>$rules['shade']!=='hidden'&&count($shade)===1?$shade[0]:'',
+            'requires_implant'=>$needsImplant];
     }
     requireValue(!$expected,'Сопоставьте все работы проекта.');
     return $mapped;
@@ -250,6 +255,8 @@ function projectForAcceptance(PDO $db,array $user,array $data): ?string {
     foreach ($mapped as $i=>$entry) {
         $work=$works[$i];
         $catalog=$entry['item']['id'];
+        // Approvals created before per-field rules used the same default policy.
+        $entry['item']+=['shade_rule'=>'auto','material_rule'=>'optional','implant_hidden'=>false];
         requireValue(isset($items[$catalog])&&$items[$catalog]==$entry['item'],'Шаблон изменился. Отправьте проект технику на повторную сверку.',409);
         requireValue(($work['catalog_id']??null)===$catalog&&($work['teeth']??null)===$entry['teeth']&&($work['kind']??null)===$entry['kind']
             &&!in_array('physical',journalInputKinds($work,1),true),'Работа или исходник отличаются от проекта. Проверьте сопоставление.',409);

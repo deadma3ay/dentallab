@@ -40,7 +40,7 @@ function resumeCard(PDO $db,array $user,array $params): array {
 function resumeOptions(PDO $db,array $user,array $params): array {
     $card=resumeCard($db,$user,$params);
     $scope=[$user['lab_id']];
-    $catalog=query($db,"SELECT id,name,sku,unit,journal_kind,implant_required,production_template FROM catalog_items
+    $catalog=query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule,production_template FROM catalog_items
         WHERE lab_id=? AND active AND production_template<>'[]'::jsonb ORDER BY name,id",$scope)->fetchAll();
     foreach ($catalog as &$item) {
         $item['steps']=array_column(json_decode($item['production_template'],true,8,JSON_THROW_ON_ERROR),'name');

@@ -1,11 +1,12 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/work-fields.php';
 
 // Only explicit catalogue rules create required fields. A manual line, the
 // "ask" type or a title containing a product name cannot imply a diagnosis.
 function missingIntakeFields(PDO $db,string $lab,array $orders): array {
     $in=implode(',',array_fill(0,count($orders),'?'));
-    $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.shade,i.implant_system,
+    $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.shade,i.implant_system,i.material,c.implant_hidden,c.shade_rule,c.material_rule,
             c.journal_kind,c.implant_required,row_number() OVER (PARTITION BY i.order_id ORDER BY i.id) AS position
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL ORDER BY i.order_id,i.id",[$lab,...$orders]);
@@ -14,9 +15,10 @@ function missingIntakeFields(PDO $db,string $lab,array $orders): array {
         $fields=[];
         if (in_array($item['journal_kind'],['single','bridge'],true)) {
             if (trim($item['teeth'])==='') $fields[]='teeth';
-            if (trim($item['shade'])==='') $fields[]='shade';
         }
-        if ($item['implant_required']&&trim($item['implant_system'])==='') $fields[]='implant_system';
+        foreach (workFieldRules($item,$item['journal_kind']??'ask') as $key=>$rule) {
+            if ($rule==='required'&&trim($item[$key])==='') $fields[]=$key;
+        }
         if ($fields) $result[$item['order_id']][]=['item_id'=>$item['item_id'],'name'=>$item['name'],
             'kind'=>$item['journal_kind'],'position'=>(int)$item['position'],'quantity'=>(int)$item['quantity'],'fields'=>$fields];
     }
@@ -138,7 +140,7 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
         $position=$line['position'];
         foreach ($line['fields'] as $name) {
             [$label,$max]=match($name) {
-                'teeth'=>['Зубы FDI',100],'shade'=>['Оттенок',40],'implant_system'=>['Система импланта',100],
+                'teeth'=>['Зубы FDI',100],'shade'=>['Оттенок',40],'material'=>['Материал',80],'implant_system'=>['Система импланта',100],
             };
             $value=text($values,$name,"$label · позиция $position",$max,true);
             if ($name==='teeth') {
@@ -163,8 +165,8 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
     requireValue(!$conflict,$conflict??'');
     foreach ($updates as $row) {
         query($db,"UPDATE order_items SET teeth=COALESCE(?,teeth),shade=COALESCE(?,shade),
-            implant_system=COALESCE(?,implant_system) WHERE lab_id=? AND order_id=? AND id=?",
-            [$row['teeth']??null,$row['shade']??null,$row['implant_system']??null,...$scope,$row['item_id']]);
+            implant_system=COALESCE(?,implant_system),material=COALESCE(?,material) WHERE lab_id=? AND order_id=? AND id=?",
+            [$row['teeth']??null,$row['shade']??null,$row['implant_system']??null,$row['material']??null,...$scope,$row['item_id']]);
     }
     return $updates;
 }

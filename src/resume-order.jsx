@@ -1,3 +1,4 @@
+import { workFields } from './work-fields'
 import { explicitQuantity, contentLabel } from './work-kinds'
 import { useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
@@ -123,9 +124,10 @@ function TransferForm({card,csrf,options,showLive,onCancel}) {
 function Work({row,work,ops,options,change,due}) {
   const catalog=options.catalog.filter(c=>c.unit===row.unit)
   const current=catalog.find(c=>c.id===work.catalog_id)
+  const rules=workFields(current,work.kind)
   function choose(id) {
     const item=catalog.find(c=>c.id===id)
-    change({catalog_id:id,steps:item.steps.map(()=>({})),kind:item.journal_kind==='ask'?'':item.journal_kind,teeth:'',no_charge_reason:undefined})
+    change({catalog_id:id,material:'',shade:'',implant_system:'',steps:item.steps.map(()=>({})),kind:item.journal_kind==='ask'?'':item.journal_kind,teeth:'',no_charge_reason:undefined})
   }
   return <section className={block}>
     <h3 className="font-semibold">{row.key} · {row.name}</h3>
@@ -136,16 +138,18 @@ function Work({row,work,ops,options,change,due}) {
     {current&&<>
       <div className={pair}>
         <Choice label="Конструкция" required disabled={current.journal_kind!=='ask'} options={kinds}
-          value={work.kind||''} onValueChange={kind=>change({kind,work_content:'',teeth:'',no_charge_reason:undefined})} />
+          value={work.kind||''} onValueChange={kind=>change({kind,work_content:'',shade:'',teeth:'',no_charge_reason:undefined})} />
         <Choice label="Исходник" required options={sources} {...select(work,change,'source')} />
         {work.kind!=='model'&&<>
           <Field label="Зубы FDI" placeholder="Через пробел" required={!explicitQuantity(work.kind)}
             {...input(work,delta=>change({...delta,no_charge_reason:undefined}),'teeth')} />
-          <Field label="Оттенок" required={!explicitQuantity(work.kind)} maxLength={40} {...input(work,change,'shade')} />
         </>}
+        {rules.shade!=='hidden'&&<Field label="Оттенок" required={rules.shade==='required'} maxLength={40} {...input(work,change,'shade')} />}
+        {rules.material!=='hidden'&&(current.material?<Field label="Материал" value={current.material} readOnly />:
+          <Field label="Материал" required={rules.material==='required'} maxLength={80} {...input(work,change,'material')} />)}
       </div>
       {explicitQuantity(work.kind)&&<Field label={contentLabel(work.kind)} maxLength={300} {...input(work,change,'work_content')} />}
-      {current.implant_required&&<Field label="Система импланта" required maxLength={100} {...input(work,change,'implant_system')} />}
+      {rules.implant_system!=='hidden'&&<Field label="Система импланта" required={rules.implant_system==='required'} maxLength={100} {...input(work,change,'implant_system')} />}
       <Field label="Комментарий для техника" maxLength={500} {...input(work,change,'note')} />
       {row.price===0&&<div className="space-y-2 rounded-lg border p-3">
         <Field label={'Основание бесплатной работы · '+row.key} required maxLength={300}

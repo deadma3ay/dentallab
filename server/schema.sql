@@ -1557,6 +1557,12 @@ ALTER TABLE catalog_items DROP CONSTRAINT IF EXISTS catalog_items_journal_kind_c
 ALTER TABLE catalog_items ADD CONSTRAINT catalog_items_journal_kind_check
     CHECK (journal_kind IN ('ask','single','bridge','model','repair','kit'));
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS implant_required boolean NOT NULL DEFAULT false;
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS implant_hidden boolean NOT NULL DEFAULT false
+    CHECK (NOT (implant_required AND implant_hidden));
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS shade_rule text NOT NULL DEFAULT 'auto'
+    CHECK (shade_rule IN ('auto','optional','required','hidden'));
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS material_rule text NOT NULL DEFAULT 'optional'
+    CHECK (material_rule IN ('optional','required','hidden') AND (material_rule<>'hidden' OR material=''));
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS no_input_reason text NOT NULL DEFAULT '' CHECK (length(no_input_reason)<=240);

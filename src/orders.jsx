@@ -1,3 +1,4 @@
+import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
@@ -246,19 +247,17 @@ export function NewOrder({ user, csrf, params }) {
             <div className="item-fields">
             <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={Boolean(catalog)} />
             <Field label="Зубы FDI" name={'teeth'+index} placeholder="11, 12" maxLength={100} />
-            <Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />
-            <Field label="Оттенок" name={'shade'+index} maxLength={40} />
+            {workFields(catalog).material!=='hidden'&&<Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />}
+            {workFields(catalog).shade!=='hidden'&&<Field label="Оттенок" name={'shade'+index} maxLength={40} />}
             <Field label={explicitQuantity(catalog?.journal_kind)?quantityLabel(catalog.unit):'Количество'} name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
             {(isLabStaff || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
             <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
             </div>
             {explicitQuantity(catalog?.journal_kind)&&<Field className="mt-3" label={contentLabel(catalog.journal_kind)}
               name={'work_content'+index} maxLength={300}/>}
-            {catalog?.implant_required&&<Field className="mt-3 max-w-md" label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
-            {(catalog?.implant_required||['single','bridge'].includes(catalog?.journal_kind))&&
-              <p className="mt-2 text-sm text-muted-foreground">Для приёмки нужны {[
-                ...(['single','bridge'].includes(catalog.journal_kind)?['зубы FDI','оттенок']:[]),
-                ...(catalog.implant_required?['система импланта']:[])].join(', ')}.</p>}
+            {catalog&&workFields(catalog).implant_system!=='hidden'&&<Field className="mt-3 max-w-md" label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
+            {!!neededFields(catalog).length&&
+              <p className="mt-2 text-sm text-muted-foreground">Для приёмки укажите {neededFields(catalog).join(', ')}.</p>}
           </div>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={()=>setRows([...rows,{key:crypto.randomUUID()}])}><Plus />Добавить вручную</Button></CardContent>

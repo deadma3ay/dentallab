@@ -27,7 +27,7 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
     }
     $rows=query($db,"SELECT i.id::text AS id,i.name,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,i.quantity,i.unit AS original_unit,i.work_content,
         i.price_snapshot->>'kind' AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active,
-        c.name AS current_name,c.material AS current_material,c.implant_required,c.unit,c.sku
+        c.name AS current_name,c.material AS current_material,c.implant_required,c.implant_hidden,c.shade_rule,c.material_rule,c.unit,c.sku
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id",[$lab,$order['id']])->fetchAll();
     $review['items']=[];
@@ -67,7 +67,8 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
         requireValue(!$item['reason'],'Работа недоступна. Обновите состав и выберите другую позицию.',409);
         $kind=$item['kind'];
         $values=['shade'=>'','implant_system'=>'','material'=>'','work_content'=>''];
-        $available=array_keys(array_filter($values,fn($key)=>($item[$key]??'')!==''&&
+        $rules=workFieldRules($item,$kind);
+        $available=array_keys(array_filter($values,fn($key)=>($item[$key]??'')!==''&&($rules[$key]??null)!=='hidden'&&
             ($key!=='material'||$item['current_material']===''),ARRAY_FILTER_USE_KEY));
         // Older clients submit only item_ids. A reviewed selection always specifies every item.
         $fields=$explicit?draftList($data['parameters'][$item['id']]??null,4):array_diff($available,['work_content']);
@@ -114,7 +115,7 @@ function journalDraftWork(PDO $db,string $lab,array $work): array {
         requireValue(is_string($work[$field]??''),'Проверьте поля работы.');
     if (isset($work['item'])) {
         requireValue(is_array($work['item']),'Проверьте выбранную работу.');
-        $row=query($db,'SELECT id,name,sku,unit,material,journal_kind,implant_required FROM catalog_items WHERE lab_id=? AND id=?',
+        $row=query($db,'SELECT id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule FROM catalog_items WHERE lab_id=? AND id=?',
             [$lab,id($work['item']['id']??null)])->fetch();
         requireValue((bool)$row,'Работа не найдена.',404);
         $work['item']=$row;

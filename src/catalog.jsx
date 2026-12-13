@@ -152,11 +152,14 @@ function ToothPairs({item,csrf}) {
   </Card>
 }
 
+const modeOptions=[['optional','По желанию'],['required','Обязательно'],['hidden','Не показывать']]
+const shadeOptions=[['auto','По конструкции'],...modeOptions]
+const implantMode=item=>item?.implant_mode||(item?.implant_required?'required':item?.implant_hidden?'hidden':'optional')
 const tariffFields={name:'Наименование',sku:'Артикул',unit:'Единица',price:'Цена, ₽',material:'Материал',
-  journal_kind:'Конструкция',implant_required:'Система импланта',no_input_reason:'Работа без исходника'}
-const tariffValues=item=>({...item,no_input_reason:item.no_input_reason??'',material:item.material??'',price:(item.price/100).toFixed(2),implant_required:item.implant_required?'1':'0'})
+  journal_kind:'Конструкция',implant_mode:'Система импланта',shade_rule:'Оттенок',material_rule:'Выбор материала',no_input_reason:'Работа без исходника'}
+const tariffValues=item=>({...item,no_input_reason:item.no_input_reason??'',material:item.material??'',price:(item.price/100).toFixed(2),implant_mode:implantMode(item)})
 const tariffText=(key,value)=>key==='journal_kind'?({repair:'Ремонт',kit:'Комплект',model:'Модель',bridge:'Мост',single:'Отдельные изделия',ask:'Выбор в наряде'})[value]:
-  key==='implant_required'?(value==='1'?'Обязательна':'Необязательна'):value||'—'
+  ['implant_mode','shade_rule','material_rule'].includes(key)?shadeOptions.find(([v])=>v===value)?.[1]:value||'—'
 
 function CatalogConflict({before,latest,accept}) {
   const prior=tariffValues(before)
@@ -191,7 +194,7 @@ function CatalogForm({ item:initial, csrf, onSave }) {
     const edited=fields(form)
     const merged={...conflict}
     for (const k of Object.keys(tariffFields)) if (edited[k]!==current[k]) {
-      merged[k]=k==='implant_required'?edited[k]==='1':edited[k]
+      merged[k]=edited[k]
     }
     setItem({...merged,typedPrice:edited.price===current.price?null:edited.price})
     setBasis(conflict)
@@ -213,9 +216,11 @@ function CatalogForm({ item:initial, csrf, onSave }) {
     <div className="form-grid">
       <Choice label="Конструкция в наряде" name="journal_kind" defaultValue={item?.journal_kind||'ask'}
         options={[['ask','Выбрать в наряде'],['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов'],['repair','Ремонт'],['kit','Комплект']]} />
-      <Choice label="Система импланта" name="implant_required" defaultValue={item?.implant_required?'1':'0'}
-        options={[['0','Необязательна'],['1','Обязательна']]} />
+      <Choice label="Система импланта" name="implant_mode" defaultValue={item?implantMode(item):'hidden'} options={modeOptions} />
+      <Choice label="Оттенок" name="shade_rule" defaultValue={item?.shade_rule||'auto'} options={shadeOptions} />
+      <Choice label="Выбор материала" name="material_rule" defaultValue={item?.material_rule||'optional'} options={modeOptions} />
     </div>
+    <p className="text-sm text-muted-foreground">По конструкции оттенок обязателен для отдельных изделий и мостов, скрыт для моделей и необязателен для остальных работ. Фиксированный материал подставляется из каталога.</p>
     <details className="space-y-3 rounded-lg border p-3 text-sm" open={!!item?.no_input_reason}>
       <summary className="cursor-pointer font-medium">Работа без исходника</summary>
       <p className="text-muted-foreground">Заполните основание, чтобы разрешить выбор «Без исходника» в наряде. Техник увидит его в задании и при печати. Для отмены разрешения очистите поле.</p>

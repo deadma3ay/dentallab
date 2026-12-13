@@ -37,7 +37,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     $scope=[$user['lab_id'],$order['id']];
     $items=$order['items']??query($db,'SELECT id,quantity,unit_price,price_adjustment,no_charge FROM order_items
         WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
-    $routes=query($db,"SELECT i.id,c.production_template,c.production_revision,i.teeth,i.catalog_item_id,i.canceled_at FROM order_items i LEFT JOIN catalog_items c
+    $routes=query($db,"SELECT i.id,c.production_template,c.production_revision,c.tariff_revision,i.teeth,i.catalog_item_id,i.canceled_at FROM order_items i LEFT JOIN catalog_items c
         ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
         ->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     $revision=query($db,'SELECT max(id) FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
@@ -52,7 +52,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
         if ($template==='[]') $missing++;
         if ((int)$item['unit_price']<=0&&!$item['no_charge']) $priced=false;
         $lines[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],(int)$item['price_adjustment'],$item['no_charge'],$template,
-            $routes[$item['id']]['production_revision']??null];
+            $routes[$item['id']]['production_revision']??null,$routes[$item['id']]['tariff_revision']??null];
     }
     $check=intakeCheck($db,$order,$scope);
     $check['tooth_conflict']=toothConflict($db,$scope[0],array_values($routes));
@@ -199,7 +199,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $price=(int)($active?$rate['price']:$item['price']);
     $quote=['source'=>$active?'doctor':$item['pricing_source'],'price'=>$price,'as_of'=>$today,
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
-    $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
+    $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required','implant_hidden','shade_rule','material_rule']));
     if ($definition['no_input_reason']!=='') $quote['no_input_reason']=$definition['no_input_reason'];
     $quote['currency']='RUB';
     $quote['tariff_revision']=$definition['tariff_revision'];
@@ -236,7 +236,7 @@ function journalSuggestions(PDO $db,array $user,array $params): array {
         WHERE lab_id=? AND status<>'canceled' AND handover_mode IS NOT NULL ORDER BY number DESC LIMIT 100)";
     $doctors=query($db,"$recent $base JOIN recent r ON r.doctor_id=d.id AND r.clinic_id=d.clinic_id
         WHERE d.lab_id=? AND d.active GROUP BY d.id,c.id ORDER BY max(r.number) DESC LIMIT 4",[$lab,$lab])->fetchAll();
-    $works=query($db,"$recent SELECT c.id,c.name,c.sku,c.unit,c.material,c.journal_kind,c.implant_required
+    $works=query($db,"$recent SELECT c.id,c.name,c.sku,c.unit,c.material,c.journal_kind,c.implant_required,c.implant_hidden,c.shade_rule,c.material_rule
         FROM recent r JOIN order_items i ON i.order_id=r.id AND i.lab_id=? AND i.canceled_at IS NULL
         JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id AND c.active
         GROUP BY c.id ORDER BY max(r.number) DESC,c.name,c.id LIMIT 4",[$lab,$lab])->fetchAll();
@@ -328,11 +328,12 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         // A repair or kit is handed over as one item. FDI numbers describe its
         // scope and never determine the billable quantity or material demand.
         $quantity=$counted?countValue($work['quantity']??null,100):max(1,count($teeth));
-        $base=['catalog_id'=>$catalog,'shade'=>text($work,'shade',"Оттенок работы № $position",40,in_array($kind,['single','bridge'],true)),
+        $fields=workFieldValues($rate,$kind,$work,true,$position);
+        $base=['catalog_id'=>$catalog,'shade'=>$fields['shade'],
             'work_content'=>$counted?text($work,'work_content','Состав работы',300):'',
-            'material'=>text($work,'material','Материал',80)];
+            'material'=>$fields['material']];
         $note=text($work,'note','Комментарий для техника',500);
-        $implant=text($work,'implant_system',"Система импланта для работы № $position",100,$rate['implant_required']);
+        $implant=$fields['implant_system'];
         $lines=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
             [$base+['quantity'=>$quantity,'teeth'=>implode(' ',$teeth)]];
         requireValue(count($lines)+count($items)<=20,'В наряде может быть до 20 выдаваемых изделий.');
