@@ -576,27 +576,46 @@ function orderWorkerName(PDO $db,string $lab,string $worker): ?string {
 
 // One definition for the office list, its filters and the journal. Keep people
 // with the same name separate. A typed label is not a technician account.
-function orderTeamSql(bool $active): string {
+function orderTeamSql(bool $active,bool $workload=false): string {
     $where=$active?"AND o.status IN ('accepted','modeling','production','quality')":'AND t.order_id=ANY(?::uuid[])';
     $unfinished=$active?'AND t.finished_at IS NULL':'';
+    // Keep the normal list small. For the workload use the order and task
+    // already in scope, and only inspect timer history after a task starts.
+    $timing=$legacy=$fitting='';
+    if ($workload) {
+        $elapsed=ACTIVE_TASK_SECONDS;
+        $target=TASK_TARGET_SECONDS;
+        $estimateJoin=TASK_ESTIMATE_JOIN;
+        $timing=",least(o.due_on,t.agreed_due_on,f.finish_by::date) AS due,
+            CASE WHEN t.started_at IS NULL THEN t.planned_minutes ELSE (
+                SELECT ceil(($target-floor($elapsed))/60.0)::int
+                FROM (SELECT max(a.paused_at) FILTER(WHERE a.ended_at IS NULL) AS paused_at,
+                    max(a.order_pause_offset) FILTER(WHERE a.ended_at IS NULL) AS order_offset,sum(a.excluded) AS excluded
+                    FROM production_task_pauses a WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id) p
+                $estimateJoin
+            ) END AS minutes";
+        $fitting="LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id";
+        $legacy=',o.due_on,NULL::int';
+    }
     return "SELECT t.order_id,o.number,t.item_id::text AS item_id,t.id AS task_id,t.name AS step,t.assignee,
         CASE WHEN t.technician_id IS NOT NULL THEN md5('user:'||t.technician_id::text)
             WHEN t.assignee<>'' THEN md5('manual:'||t.assignee) END AS worker,
         CASE WHEN t.finished_at IS NOT NULL THEN 'done'
             WHEN t.assignee='' AND w.dispatch='scan' THEN 'scan'
             WHEN t.assignee='' THEN 'free'
-            WHEN (o.production_paused_at IS NOT NULL AND t.started_at IS NOT NULL) OR EXISTS(
-                SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL) THEN 'paused'
-            WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state
+            WHEN t.started_at IS NOT NULL AND (o.production_paused_at IS NOT NULL OR EXISTS(
+                SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL)) THEN 'paused'
+            WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state $timing
         FROM production_tasks t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
         LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
+        $fitting
         WHERE t.lab_id=? $where $unfinished
             AND NOT t.outsourced AND i.canceled_at IS NULL
         UNION ALL
         SELECT t.order_id,o.number,NULL::text,NULL,'Таймер',u.name,md5('user:'||u.id::text),
-            CASE WHEN o.production_paused_at IS NOT NULL THEN 'paused' ELSE 'started' END
+            CASE WHEN o.production_paused_at IS NOT NULL THEN 'paused' ELSE 'started' END $legacy
         FROM operation_timers t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
@@ -608,29 +627,13 @@ function orderTeamSql(bool $active): string {
 function orderWorkload(PDO $db,array $user): array {
     manageClinic($user);
     $lab=$user['lab_id'];
-    $active=orderTeamSql(true);
-    $elapsed=ACTIVE_TASK_SECONDS;
-    $target=TASK_TARGET_SECONDS;
-    $estimateJoin=TASK_ESTIMATE_JOIN;
+    $active=orderTeamSql(true,workload:true);
     return query($db,"WITH roster AS (
         SELECT md5('user:'||u.id::text) AS worker,root.name
         FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
         WHERE u.lab_id=? AND u.role='technician' AND u.disabled_at IS NULL AND root.disabled_at IS NULL
     ), jobs AS (
-        SELECT j.worker,j.assignee,j.state,j.order_id,j.number,j.step,
-            CASE WHEN j.worker IS NULL THEN j.state END AS pool,
-            least(o.due_on,t.agreed_due_on,f.finish_by::date) AS due,
-            CASE WHEN t.started_at IS NOT NULL THEN ceil(($target-floor($elapsed))/60.0)::int
-                ELSE t.planned_minutes END AS minutes
-        FROM ($active) j JOIN orders o ON o.id=j.order_id AND o.lab_id=?
-        LEFT JOIN production_tasks t ON t.lab_id=o.lab_id AND t.order_id=o.id AND t.id=j.task_id
-        LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id
-        $estimateJoin
-        LEFT JOIN LATERAL (
-            SELECT max(a.paused_at) FILTER(WHERE a.ended_at IS NULL) AS paused_at,
-                max(a.order_pause_offset) FILTER(WHERE a.ended_at IS NULL) AS order_offset,sum(a.excluded) AS excluded
-            FROM production_task_pauses a WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
-        ) p ON true
+        SELECT j.*,CASE WHEN j.worker IS NULL THEN j.state END AS pool FROM ($active) j
     ), groups AS (
         SELECT worker,pool,max(assignee) AS name,count(DISTINCT order_id) AS orders,count(*) AS tasks,
             count(*) FILTER(WHERE state='started') AS started,count(*) FILTER(WHERE state='assigned') AS assigned,
@@ -647,7 +650,7 @@ function orderWorkload(PDO $db,array $user): array {
         g.started,g.assigned,g.paused,g.current_step,g.remaining,g.unknown,g.due,g.nearest,
         g.due<(now() AT TIME ZONE dental_zone(?))::date AS overdue
     FROM groups g FULL JOIN roster r ON r.worker=g.worker
-    ORDER BY g.due NULLS LAST,g.started DESC,name,worker,g.pool",[$lab,$lab,$lab,$lab,$lab])->fetchAll();
+    ORDER BY g.due NULLS LAST,g.started DESC,name,worker,g.pool",[$lab,$lab,$lab,$lab])->fetchAll();
 }
 
 function attachOrderTeam(PDO $db,array $user,array &$rows): void {

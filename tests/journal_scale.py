@@ -74,6 +74,33 @@ def cgi_series(samples, secret):
             report("api-"+role+"-"+label, times, first)
 
 
+def workload_series(samples, secret):
+    from smoke import Client, ORIGIN as client_origin
+    assert client_origin == ORIGIN == "https://dental.invalid"
+    admin = Client()
+    assert not admin.session()
+    admin.request("login", dict(email="qa1-5@example.test", password=secret))
+    assert admin.session()["role"] == "administrator"
+    times = []
+    for n in range(samples + 1):
+        with admin.http.open(ORIGIN + "/api.php?action=orders&workload=1", timeout=18) as res:
+            data = json.loads(res.read())
+            ms = float(res.headers["Server-Timing"].split("dur=")[1])
+            assert res.status == 200 and len(data) == 1
+            r = data[0]
+            assert r["tasks"] == 6000 and r["orders"] == 1500 and r["remaining"] == 60000 and not r["unknown"]
+            if not n:
+                first = ms
+                print("Verified 6000 open tasks, 1500 orders and 60000 minutes of work. First ms", ms)
+            else:
+                times.append(ms)
+    report("administrator-workload-ms", times, first)
+    for endpoint, size in (("orders", 20), ("journal", 30)):
+        p = admin.request(endpoint, worker=r["worker"], assignment="assigned")
+        assert p["count"] == 1500 and len(p["rows"]) == size
+        print("PASS", endpoint, p["count"], "orders, page 1", len(p["rows"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
@@ -81,6 +108,7 @@ def main():
     parser.add_argument("--explain", action="store_true")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--api", action="store_true", help="Check authenticated API Server-Timing on private CGI")
+    parser.add_argument("--workload", action="store_true", help="Measure the technician list and verify both drill-downs only")
     parser.add_argument("--waits", action="store_true", help="Seed 1500 waiting orders with 500 overdue reminders")
     parser.add_argument("--burst", action="store_true", help="One simultaneous burst of 30 synthetic clients, four workers")
     args = parser.parse_args()
@@ -96,6 +124,9 @@ def main():
         run("php8.5", "tests/journal_scale.php", "seed", timeout=100,
             env=dict(os.environ, DENTAL_SCALE_SESSION=secret))
         run("vacuumdb", "-q", "--analyze", "--jobs=1", "test_journal_scale", timeout=80)
+        if args.workload:
+            workload_series(args.samples, secret)
+            return
         if args.explain:
             run("php8.5", "tests/journal_scale.php", "plan", timeout=60)
             if plan:
