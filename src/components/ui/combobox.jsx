@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, CornerDownRight } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, CornerDownRight, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
@@ -25,19 +25,41 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   // Editable fields keep the actual input as the search term across focus
   // changes. A completed option opens the whole list for replacement.
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
-  const terms = fold(query===''&&editable?partial:query??partial).split(/\s+/).filter(Boolean)
-  const matches = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
+  const search = query ?? partial
+  const terms = fold(search).split(/\s+/).filter(Boolean)
+  const results = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
-  const results = editable&&query==='' ? options : matches
-  const suggestions = !disabled && partial && fold(partial).length>=2 ? matches.slice(0,3) : []
+  const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
+  const canClear = !disabled && !!(editable ? partial : query)
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
   const index = active<0 && terms.length && results.length ? 0 : active
   const optionId = i => listId+'-'+i
+  // Keep the search and results together above a phone keyboard. Let Radix
+  // flip the menu only if its container really cannot scroll any farther.
+  const searching = open && !disabled && !!terms.length
+  useLayoutEffect(()=>{
+    if (!searching) return
+    const reveal=()=>{
+      const field=anchor.current
+      if (!field || document.activeElement!==input.current) return
+      const viewport=window.visualViewport
+      const height=viewport?.height??window.innerHeight
+      const available=height+(viewport?.offsetTop??0)-field.getBoundingClientRect().bottom
+      const room=Math.min(306,Math.floor(height/2))
+      if (available>=room) return
+      field.style.scrollMarginBottom=room+'px'
+      field.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
+      field.style.scrollMarginBottom=''
+    }
+    reveal()
+    window.visualViewport?.addEventListener('resize',reveal)
+    return ()=>window.visualViewport?.removeEventListener('resize',reveal)
+  },[searching])
   useEffect(()=>{
     if (open && index>=0) document.getElementById(listId+'-'+index)?.scrollIntoView({block:'nearest'})
-  },[open,index,listId])
+  },[open,index,listId,cursor])
   useEffect(()=>{
     if (!open) return
     const reveal=()=>input.current?.scrollIntoView({block:'nearest',inline:'nearest'})
@@ -68,6 +90,13 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     close()
     focusInput()
     change(key)
+  }
+  function searchFor(text) {
+    show()
+    setQuery(text)
+    onSearchChange?.(text)
+    setCursor(null)
+    if (editable) change(text)
   }
   function navigate(event) {
     if (event.nativeEvent.isComposing) return
@@ -102,7 +131,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
           else if (triggerRef) triggerRef.current=node
         }} name={editable?name:undefined} type="text" role="combobox" aria-expanded={open&&!disabled}
           aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={open&&index>=0?optionId(index):undefined}
-          className="truncate pr-10" value={editable?current:query??chosen} disabled={disabled} required={required}
+          className={cn("truncate pr-10",canClear&&"pr-[4.5rem]")} value={editable?current:query??chosen} disabled={disabled} required={required}
           placeholder={placeholder} autoComplete="off" spellCheck={false}
           onClick={e=>{
             if (query===null && !partial && chosen && !e.currentTarget.matches(':disabled')) e.currentTarget.select()
@@ -113,20 +142,18 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
             if (!restoring.current) show()
           }}
           onKeyDown={navigate}
-          onChange={event=>{
-            const text=event.target.value
-            show()
-            setQuery(text)
-            onSearchChange?.(text)
-            setCursor(null)
-            if (editable) change(text)
-          }}/>
+          onChange={event=>searchFor(event.target.value)}/>
+        {canClear&&<button type="button" className="absolute inset-y-0 right-10 grid w-8 place-items-center text-muted-foreground hover:text-foreground"
+          tabIndex={-1} aria-label={'Очистить поле «'+label+'»'} onMouseDown={e=>e.preventDefault()}
+          onClick={()=>{focusInput();searchFor('')}}>
+          <X className="size-4"/>
+        </button>}
         <button type="button" className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-50"
           tabIndex={-1} aria-label={'Выбрать '+String(label).toLowerCase()} disabled={disabled}
           onMouseDown={e=>e.preventDefault()} onClick={()=>{
             focusInput()
             if (open) close()
-            else { setQuery(''); show() }
+            else show()
           }}>
           <ChevronDown className={cn('size-4',open&&'rotate-180')}/>
         </button>

@@ -30,7 +30,7 @@ export function PresetField({shade=false,value,defaultValue='',onValueChange,rea
   return <div className="field">
     <Label htmlFor={id}>{label}</Label>
     {readOnly?<Input {...props} id={id} readOnly value={value??defaultValue??''} className="bg-muted/50"/>:
-      <Combobox {...props} editable id={id} label={label} placeholder="Выбрать" maxLength={shade?40:80}
+      <Combobox {...props} editable id={id} label={label} placeholder={shade?'Например, A2':'Введите или выберите'} maxLength={shade?40:80}
         value={value} defaultValue={defaultValue} onValueChange={onValueChange} swatches={shade}
         options={entries.map(option=>[option,option])} note={note}
         onExpand={shade?undefined:()=>setRequest(n=>n+1)}/>}
