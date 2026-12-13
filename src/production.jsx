@@ -549,7 +549,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
   const canPlan=!order.production_paused_at&&(order.planned_production
     ? ['accepted','production'].includes(order.status)
     : order.status==='accepted'&&!order.operations.length&&!order.reserves.length&&!order.timer)
-  const unplanned=canPlan?order.items.filter(item=>!order.planned_production||item.production_state==='unplanned'):[]
+  const unplanned=canPlan?order.items.filter(item=>!item.canceled_at&&(!order.planned_production||item.production_state==='unplanned')):[]
   const selected=unplanned.find(item=>item.id===planningItem)
   if (!order.planned_production&&!unplanned.length) return null
   return <section className="space-y-4 p-5">
@@ -557,11 +557,11 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
     {unplanned.length>0&&<section className="rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Позиции без плана</h2>
-        {unplanned.some(item=>item.catalog_item_id)&&<Button variant="outline" disabled={mutation.pending}
+        {unplanned.some(item=>item.template_steps>0)&&<Button variant="outline" disabled={mutation.pending}
           onClick={()=>send('production-plan')}>Взять планы из каталога</Button>}
       </div>
       <ul className="divide-y">{unplanned.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
+        <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}{item.template_steps>0?' · доступен шаблон':''}</span>
         <Button size="sm" variant="outline" onClick={()=>setPlanningItem(selected?.id===item.id?null:item.id)}>
           {selected?.id===item.id?'Закрыть форму':'Задать операции'}
         </Button>

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from smoke import ORIGIN,has_notification
+from smoke import ORIGIN,has_notification, ready_one_off
 from supply_roles import sign_in
 
 
@@ -87,8 +87,7 @@ def main():
     for _ in range(2):
         member=owner.request("new-order",dict(parameters,clinic=fresh,
             items=[dict(name="Пример",quantity=1,price="500")]))["id"]
-        for state in ("accepted","production","quality","ready"):
-            owner.request("status",dict(id=member,status=state))
+        ready_one_off(owner,member)
         draft=owner.request("document-preview",id=member,kind="work_order")
         works.append(owner.request("issue",dict(id=member,kind="work_order",preview_hash=draft["preview_hash"]))["id"])
         members.append(member)

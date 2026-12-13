@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from smoke import Client, ORIGIN, sample_photo
+from smoke import Client, ORIGIN, sample_photo, ready_one_off
 from supply_roles import sign_in
 
 
@@ -69,8 +69,7 @@ def main():
 
     owner.request("clinic-billing", dict(id=clinic, mode="monthly"))
     for order in (own, foreign, mixed_own, mixed_other):
-        for state in ("accepted", "production", "quality", "ready"):
-            owner.request("status", dict(id=order, status=state))
+        ready_one_off(owner,order)
 
     def issue(order):
         preview = owner.request("document-preview", id=order)

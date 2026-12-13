@@ -135,6 +135,36 @@ def mesh_upload(client, order, name, contents, expect=200, series="", incoming_r
         return result
 
 
+def plan_one_off(client, order, steps=None):
+    """Use the ordinary acceptance path for digital work without saved templates."""
+    client.request("status",dict(id=order,status="accepted"))
+    job=client.request("order",id=order)
+    assert job["planned_production"] and all(i["production_state"]=="unplanned" for i in job["items"])
+    client.request("production-source",dict(order_id=order,reference="QA-ORDINARY"))
+    if steps is None:
+        steps=[dict(name="Изготовление",assignee="QA техник",minutes=10)]
+    for item in job["items"]:
+        client.request("production-plan-position",dict(order_id=order,item_id=str(item["id"]),steps=steps))
+    return client.request("order",id=order)["tasks"]
+
+
+def ready_one_off(client, order, steps=None):
+    for task in plan_one_off(client,order,steps):
+        client.request("production-finish",dict(order_id=order,id=task["id"],minutes=10))
+    client.request("production-quality",dict(order_id=order,checked=True))
+    assert client.request("order",id=order)["status"]=="ready"
+
+
+def deliver_ready_job(client, order, day):
+    delivery=client.request("logistics-new",dict(order_id=order,kind="delivery",visit_date=day,
+        window_from="10:00",window_to="11:00",address="Тестовая улица, 73",contact="QA получатель"))["id"]
+    client.request("logistics-status",dict(id=delivery,status="scheduled",courier="QA курьер"))
+    client.request("logistics-status",dict(id=delivery,status="on_way"))
+    assert client.request("order",id=order)["status"]=="transferred"
+    client.request("logistics-status",dict(id=delivery,status="completed"))
+    assert client.request("order",id=order)["status"]=="delivered"
+
+
 def verify_production_cycle(owner, clinic_user, due_on="2031-02-01"):
     suffix=uuid.uuid4().hex[:8]
     material=owner.request("material",dict(name="QA материал",sku="CYCLE-M-"+suffix,unit="г",minimum="0",target="0"))["id"]
@@ -534,38 +564,35 @@ def main():
     owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
     clinic_user.request("status", {"id":order_id, "status":"accepted"}, expect=403)
     owner.request("quote", {"id":order_id, "prices":["1500.50"]})
-    for status in ("accepted", "modeling", "production"):
-        owner.request("status", {"id":order_id, "status":status})
-    owner.request("status", {"id":secret_order, "status":"accepted"})
+    steps=[dict(name="CAD",minutes=10,assignee="QA техник",billing_included=False,billing_unit="minute",
+                billing_rate="30",material_id=material,quantity="2"),
+           dict(name="Финишная обработка",minutes=1,assignee="QA техник")]
     def reserve(order):
-        try:
-            owner.request("stock-reserve", dict(id=order,material=material,quantity="4"))
-            return order
-        except AssertionError as error:
-            assert error.args[0][:3] == ("stock-reserve", 200, 409), error
-            return None
-
+        return plan_one_off(owner,order,steps)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        winner = [order for order in pool.map(reserve, (order_id, secret_order)) if order]
-    assert len(winner) == 1
-    if winner[0] == secret_order:
-        owner.request("status", {"id":secret_order, "status":"canceled"})
-        owner.request("stock-reserve", dict(id=order_id,material=material,quantity="4"))
+        list(pool.map(reserve, (order_id, secret_order)))
+    assert sorted(int(owner.request("order",id=j)["tasks"][0]["reserved_quantity"])
+                  for j in (order_id,secret_order))==[0,4000]
+    owner.request("status", {"id":secret_order, "status":"canceled"})
+    cad,final=owner.request("order",id=order_id)["tasks"]
+    assert int(cad["reserved_quantity"])==4000
+    owner.request("stock-reserve",dict(id=order_id,material=material,quantity="4"),expect=409)
     owner.request("quote", {"id":order_id, "prices":["1"]}, expect=409)
-    operation = {"id":order_id,"name":"CAD","minutes":"20","rate":"30","included":False}
     key = str(uuid.uuid4())
-    consumption = dict(operation,material=material,quantity="0.250")
-    owner.request("operation", consumption, key=key)
-    owner.request("operation", consumption, key=key)
-    owner.request("timer-start", {"id":order_id})
-    timer = owner.request("order", id=order_id)["timer"]
-    owner.request("timer-start", {"id":order_id})
-    assert owner.request("order", id=order_id)["timer"]["started_at"] == timer["started_at"]
-    owner.request("status", {"id":order_id, "status":"quality"})
+    consumption = dict(order_id=order_id,id=cad["id"],minutes=20,quantity="0.250")
+    owner.request("production-finish",consumption,key=key)
+    owner.request("production-finish",consumption,key=key)
+    timer=dict(order_id=order_id,id=final["id"])
+    timer_key=str(uuid.uuid4())
+    owner.request("production-start",timer,key=timer_key)
+    started=owner.request("order",id=order_id)["tasks"][1]["started_at"]
+    owner.request("production-start",timer,key=timer_key)
+    assert started and owner.request("order",id=order_id)["tasks"][1]["started_at"]==started
+    owner.request("production-quality",dict(order_id=order_id,checked=True),expect=409)
     owner.request("status", {"id":order_id, "status":"ready"}, expect=409)
-    owner.request("operation", dict(operation, name="Финишная обработка", included=True, use_timer=True))
-    assert owner.request("order", id=order_id)["timer"] is None
-    owner.request("status", {"id":order_id, "status":"ready"})
+    owner.request("production-finish",timer)
+    assert owner.request("order",id=order_id)["tasks"][1]["finished_at"]
+    owner.request("production-quality",dict(order_id=order_id,checked=True))
     stock = owner.request("material", id=material)
     assert int(stock["stock"]) == 3750 and int(stock["reserved"]) == 0
     consume = [row for row in stock["movements"] if row["kind"] == "consume"]
@@ -576,7 +603,8 @@ def main():
     assert not other.request("inbox")
     order = owner.request("order", id=order_id)
     check_money(order["total"], 360100)
-    assert len(order["operations"]) == 2 and len(order["history"]) == 6 and order["messages"][0]["body"]
+    assert len(order["operations"]) == 2 and order["messages"][0]["body"]
+    assert [event["status"] for event in order["history"]]==["ready","quality","production","accepted","new"]
     assert owner.request("orders", q="sYn-001", status="ready")["count"] == 1
 
     lab_details = dict(name="Проверочная лаборатория", legal_name="ООО «Проверочная лаборатория»", inn="6600000000",
@@ -665,8 +693,8 @@ def main():
     with owner.http.open(ORIGIN+"/api.php?"+urllib.parse.urlencode(dict(action="reconciliation-pdf",**settlement)),timeout=15) as result:
         assert result.headers["Content-Type"]=="application/pdf"
         assert result.read().startswith(b"%PDF-")
-    for status in ("transferred", "delivered", "closed"):
-        owner.request("status", {"id":order_id, "status":status})
+    deliver_ready_job(owner,order_id,"2030-01-01")
+    owner.request("status", {"id":order_id, "status":"closed"})
     assert owner.request("order", id=order_id)["status"] == "closed"
 
     planned_stock = owner.request("material", dict(material_data, sku="PROD-ZR", minimum="0", target="0"))["id"]
@@ -784,6 +812,10 @@ def main():
     transferred=owner.request("order", id=planned)
     assert transferred["status"] == "transferred" and transferred["items"][0]["production_state"] == "transferred"
     owner.request("logistics-status", dict(id=delivery,status="failed",note="Клиника попросила перенести визит"))
+    owner.request("logistics-status", dict(id=delivery,status="canceled"),expect=409)
+    held=owner.request("logistics-item",id=delivery)["shipments"]
+    assert held and all(package["state"]=="courier" for package in held)
+    owner.request("logistics-shipment-return",dict(id=delivery,shipment_ids=[package["id"] for package in held]))
     owner.request("logistics-status", dict(id=delivery,status="canceled"))
     restored=owner.request("order", id=planned)
     assert restored["status"]=="transferred" and restored["delivery_draft"]["contact"]==pickup["contact"]
@@ -838,7 +870,13 @@ def main():
     assert owner.request("order",id=period_order)["delivery_draft"]["address"]==visit["address"]
     owner.request("logistics-new",dict(visit_data,order_id=period_order,kind="delivery",branch=north),expect=409)
     branch_delivery=owner.request("logistics-new",dict(visit_data,order_id=period_order,kind="delivery"))["id"]
-    assert owner.request("logistics-item",id=branch_delivery)["address"]==visit["address"]
+    previous=owner.request("logistics-item",id=branch_delivery)
+    assert previous["address"]==visit["address"] and previous["branch_check"]
+    owner.request("logistics-status",dict(id=branch_delivery,status="scheduled",courier="Тестовый курьер"),expect=409)
+    owner.request("logistics-branch-review",dict(id=branch_delivery,decision="keep",
+        version=previous["branch_change"]["version"],reason="Клиника подтвердила приём по прежнему адресу"))
+    confirmed=owner.request("logistics-item",id=branch_delivery)
+    assert confirmed["address"]==visit["address"] and not confirmed["branch_check"]
     monthly=owner.request("billing-preparations")
     assert monthly[0]["order_id"]==period_order and monthly[0]["mode"]=="monthly" and len(monthly[0]["period"])==7
 
@@ -874,8 +912,7 @@ def main():
     check_money(corrected["total"],17000)
     assert len(corrected["price_history"])==1 and corrected["price_history"][0]["reason"]==correction["reason"]
     assert "price_history" not in clinic_user.request("order",id=discounted_order)
-    for status in ("accepted","production","quality","ready"):
-        owner.request("status",dict(id=discounted_order,status=status))
+    ready_one_off(owner,discounted_order)
     owner.request("order-price-override",correction,expect=409)
     discounted_preview=owner.request("document-preview",id=discounted_order)
     assert [int(row["unit_price"]) for row in discounted_preview["snapshot"]["items"]]==[8500,0]
@@ -895,8 +932,7 @@ def main():
         manual_item=dict(draft["items"][0],price=f"{index * 100}.00",quantity=1)
         member=owner.request("new-order",dict(draft,clinic=clinic,title=f"Сводный тест {index}",
                       doctor="Врач сводного теста",items=[manual_item]))["id"]
-        for status in ("accepted","production","quality","ready"):
-            owner.request("status",dict(id=member,status=status))
+        ready_one_off(owner,member)
         group.append(member)
     periods=owner.request("billing-preparations")
     group_rows=[row for row in periods if row["order_id"] in group]
@@ -1081,8 +1117,15 @@ def main():
     next_day=owner.request("courier-route",courier=driver_id,date="2030-01-02")
     owner.request("courier-publish",dict(courier=driver_id,date="2030-01-02",points=[first_stop],validator=next_day["validator"]))
     assert driver.request("courier-route",date="2030-01-02")["points"][0]["id"]==first_stop
-    for step in ("depart","arrive","deliver"):
-        driver.request("courier-action",dict(id=branch_delivery,step=step))
+    shipment=owner.request("logistics-item",id=branch_delivery)
+    boxes=[package["id"] for package in shipment["shipments"]]
+    assert boxes and not shipment["strict_handoff"]
+    driver.request("courier-action",dict(id=branch_delivery,step="depart"),expect=409)
+    reviewed_visit=dict(id=branch_delivery,route_revision=1)
+    for step in ("depart","arrive"):
+        driver.request("courier-action",dict(reviewed_visit,step=step))
+    assert all(package["state"]=="courier" for package in owner.request("logistics-item",id=branch_delivery)["shipments"])
+    driver.request("courier-action",dict(reviewed_visit,step="deliver",shipment_ids=boxes,recipient="Регистратор"))
     assert owner.request("order",id=period_order)["status"]=="delivered"
     visited=driver.request("courier-route",date=day)
     assert [point["id"] for point in visited["points"]]==[second_stop,branch_delivery]

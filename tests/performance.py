@@ -13,7 +13,7 @@ from pathlib import Path
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
-from smoke import Client, ORIGIN, owner_token
+from smoke import Client, ORIGIN, owner_token, ready_one_off
 from supply_roles import sign_in
 
 
@@ -36,8 +36,7 @@ def create():
     client.fixture_bank()
     clinic = client.request("clinic", dict(name="QA нагрузочная клиника"))["id"]
     order = client.request("new-order", new_order(clinic, "QA контрольный заказ"))["id"]
-    for status in ("accepted", "production", "quality", "ready"):
-        client.request("status", dict(id=order, status=status))
+    ready_one_off(client,order)
     preview = client.request("document-preview", id=order)
     invoice = client.request("issue", dict(id=order, kind="invoice", preview_hash=preview["preview_hash"]))["id"]
     subprocess.run(["php8.5", "tests/performance_fixture.php", email, invoice], check=True)

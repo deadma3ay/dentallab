@@ -44,6 +44,26 @@ const positionState = {unplanned:'Нужен план',queued:'В очереди
   delivered:'Доставлена',canceled:'Отменена'}
 const priceLabels={doctor:'Тариф врача',contract:'Индивидуальный прайс',discount:'Прайс со скидкой',override:'Ручная корректировка'}
 
+function MissingPlan({order,owner,open}) {
+  if (!order.planned_production||!['accepted','production'].includes(order.status)) return null
+  const missing=order.items.filter(item=>item.production_state==='unplanned'&&!item.canceled_at)
+  if (!missing.length) return null
+  return <section aria-label="Нужен план" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+    <div className="min-w-0 flex-1 basis-64">
+      <h2 className="font-semibold">Нужен план работ</h2>
+      <ul className="my-1.5 space-y-1 [overflow-wrap:anywhere]">{missing.map(item=><li key={item.id}>
+        {item.name}{item.teeth?' · '+item.teeth:''}{item.template_steps>0?' · доступен шаблон':''}
+      </li>)}</ul>
+      <p className="text-muted-foreground">
+        {order.production_paused_at?'Производство на паузе. Продолжить планирование можно после возобновления.':
+          owner?'Задайте операции для каждой позиции. После выполнения работ понадобится контроль качества.':
+          'Владелец лаборатории должен назначить операции на вкладке «Работы».'}
+      </p>
+    </div>
+    {owner&&!order.production_paused_at&&<Button size="sm" variant="outline" onClick={open}>Составить план</Button>}
+  </section>
+}
+
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
@@ -93,6 +113,7 @@ export function Order({ id, params, user, csrf }) {
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
       <IntakeDecision order={order}/>
+      {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
       {canManage&&order.status==='waiting'&&!order.clarification_pending&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
         <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники. Уточнить, чего не хватает, можно в переписке.</p>
         <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
@@ -143,7 +164,7 @@ export function Order({ id, params, user, csrf }) {
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
-        {canManage&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
+        {canManage&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
           При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
         </p>}
         <Table aria-label="Позиции заказа" className="min-w-[590px]">
@@ -151,7 +172,7 @@ export function Order({ id, params, user, csrf }) {
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
-              {canManage&&!item.canceled_at&&<PlanHint steps={item.template_steps}/>}
+              {canManage&&['new','waiting'].includes(order.status)&&!item.canceled_at&&<PlanHint steps={item.template_steps}/>}
               {item.no_input_reason&&<div className="whitespace-normal break-words text-xs text-muted-foreground">Без исходника · {item.no_input_reason}</div>}
               {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>

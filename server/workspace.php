@@ -173,10 +173,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         $order['result_point']=resultPoint($order);
         unset($order['branch_snapshot'],$order['result_destination']);
-        // Preview the current template only before acceptance. Afterwards the tasks are the source of truth.
-        $preview=canManageClinic($user)&&in_array($order['status'],['new','waiting'],true)
-            ?'COALESCE((SELECT jsonb_array_length(c.production_template) FROM catalog_items c
-                WHERE c.lab_id=order_items.lab_id AND c.id=order_items.catalog_item_id),0) AS template_steps,':'';
+        // A template added after acceptance can fill an empty route. Existing tasks keep their snapshot.
+        $preview=canManageClinic($user)&&in_array($order['status'],['new','waiting','accepted','production'],true)
+            ?'CASE WHEN NOT EXISTS (SELECT 1 FROM production_tasks t WHERE t.lab_id=order_items.lab_id
+                AND t.order_id=order_items.order_id AND t.item_id=order_items.id)
+                THEN COALESCE((SELECT jsonb_array_length(c.production_template) FROM catalog_items c
+                WHERE c.lab_id=order_items.lab_id AND c.id=order_items.catalog_item_id),0) END AS template_steps,':'';
         $order['items'] = query($db,'SELECT '.$preview.'id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
@@ -468,7 +470,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
                 WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND i.canceled_at IS NULL
                     AND (o.status<>'canceled' OR t.finished_at IS NOT NULL)
-                    AND NOT t.outsourced AND t.batch_task_id IS NULL AND strpos(dental_fold(t.assignee),dental_fold(?))>0)
+                    AND NOT t.outsourced AND strpos(dental_fold(t.assignee),dental_fold(?))>0)
                 OR EXISTS (SELECT 1 FROM operation_timers t JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
                     WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL
                     AND o.status<>'canceled' AND strpos(dental_fold(u.name),dental_fold(?))>0)";
@@ -486,12 +488,21 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($status === 'overdue') $filter .= " AND o.status NOT IN ('ready','transferred','delivered','closed','canceled')
         AND o.due_on < (now() AT TIME ZONE dental_zone(o.lab_id))::date";
     if ($status === 'work') $filter .= " AND o.status IN ('accepted','modeling','production','quality')";
+    $missingPlan="o.planned_production AND o.status IN ('accepted','production') AND EXISTS (
+        SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM production_tasks t
+            WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id))";
+    if ($status==='unplanned') {
+        manageClinic($user);
+        $filter.=" AND ($missingPlan)";
+    }
+    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,":'';
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     $rows=query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
-            o.production_paused_at,c.name AS clinic,
+            o.production_paused_at,c.name AS clinic,$planField
             NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
@@ -510,20 +521,21 @@ function attachOrderTeam(PDO $db,array $user,array &$rows): void {
     if (!$rows||!canManageClinic($user)) return;
     $lab=$user['lab_id'];
     $scope=[$lab,'{'.implode(',',array_column($rows,'id')).'}'];
-    $tasks=query($db,"SELECT t.order_id,t.name AS step,t.assignee,
+    // A task after shared preparation still has its own technician and item.
+    $tasks=query($db,"SELECT t.order_id,t.item_id::text AS item_id,t.name AS step,t.assignee,
         CASE WHEN t.finished_at IS NOT NULL THEN 'done'
             WHEN t.assignee='' THEN 'free'
             WHEN EXISTS(SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL) THEN 'paused'
             WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state
         FROM production_tasks t
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
-        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[]) AND t.batch_task_id IS NULL
+        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[])
             AND NOT t.outsourced AND i.canceled_at IS NULL
         UNION ALL
-        SELECT t.order_id,'Таймер',u.name,'started' FROM operation_timers t
+        SELECT t.order_id,NULL::text,'Таймер',u.name,'started' FROM operation_timers t
         JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
         WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[]) AND t.ended_at IS NULL
-        ORDER BY order_id,assignee,step",[...$scope,...$scope]);
+        ORDER BY order_id,assignee,item_id,step",[...$scope,...$scope]);
     $teams=[];
     foreach ($tasks as $task) {
         $id=$task['order_id'];
@@ -934,26 +946,26 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             requireValue(!in_array($next,['transferred','delivered'],true),'Завершите этап в заявке повторной доставки.',409);
             if (in_array($next,['modeling','production','quality','ready'],true))
                 requireValue(warrantySourceReady($db,$order),'Подтвердите получение исходных данных.',409);
-            if ($next==='ready') {
-                requireValue((bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
-                    'Зафиксируйте фактическую работу перед контролем качества.',409);
-                prepareDeliveryDraft($db,$order);
-            }
+        }
+        if ($next==='ready') {
+            requireValue((bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
+                'Зафиксируйте фактическую работу перед контролем качества.',409);
+            requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
+            if ($order['warranty']) prepareDeliveryDraft($db,$order);
         }
         $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
         if ($portal) $order=visibleOrder($db,$user,$order['id']);
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
         if ($next==='accepted') {
             buildProductionPlan($db,$user,$order);
-            // Even with no catalog templates, stay in the task workflow. The owner
-            // can fill in missing routes manually, but no status shortcut is available.
-            if ($portal) query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=? AND NOT planned_production',
+            // A missing template is an outstanding planning decision, not a way
+            // to bypass per-item production and QC. Keep earlier manual jobs intact.
+            query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=? AND NOT planned_production',
                 [$lab,$order['id']]);
         }
         if ($next==='ready') prepareBilling($db,$order);
         if (in_array($next,['canceled','ready'],true)) {
-            if ($next==='ready') requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
-            else finishTimer($db,$lab,$order['id'],'canceled');
+            if ($next==='canceled') finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
             if ($next==='canceled') {
                 if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);

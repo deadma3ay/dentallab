@@ -54,6 +54,7 @@ CASES = {
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",
+    "production_intake.php": "06 (ordinary intake, pending routes, legacy timers and quality)",
     "auto_intake.py": "01 U02 (clinic policy, doctor, plan and pickup)",
     "portal_pricing.py": "04 U02 OR13 (portal prices and units)",
     "tooth_pairs.py": "04 U02 (explicit catalogue pairs on the same FDI number)",

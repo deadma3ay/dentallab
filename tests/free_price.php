@@ -184,7 +184,8 @@ try {
     applyChange($db,$admin,'status',['id'=>$job,'status'=>'accepted']);
     checked(!isset($inspect($admin)['items'][0]['template_steps'])&&$inspect($admin)['team'][0]['step']==='Каркас','task after acceptance');
     query($db,"UPDATE users SET name='Дежурный' WHERE lab_id=? AND id=?",[$lab,$owner['id']]);
-    applyChange($db,$owner,'status',['id'=>$plain,'status'=>'accepted']);
+    // Historical accepted order, before item plans were mandatory for new admissions.
+    query($db,"UPDATE orders SET status='accepted' WHERE lab_id=? AND id=? AND NOT planned_production",[$lab,$plain]);
     applyChange($db,$owner,'timer-start',['id'=>$plain]);
     $found=$list($admin,'дежурный');
     checked(count($found)===1&&$found[0]['id']===$plain&&$found[0]['team'][0]['state']==='started','running manual timer');

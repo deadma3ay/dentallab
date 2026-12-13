@@ -78,7 +78,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
     $scope=[$user['lab_id'],$order['id']];
     $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template,c.quality_checks FROM order_items i
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
-        WHERE i.lab_id=? AND i.order_id=?
+        WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         ORDER BY i.id',$scope)->fetchAll();
     if ($itemId!==null) {
@@ -176,12 +176,12 @@ function unplannedProductionOrders(PDO $db,array $user): array {
             OR EXISTS(SELECT 1 FROM stock_reservations s WHERE s.lab_id=o.lab_id AND s.order_id=o.id AND s.quantity>0)
             OR EXISTS(SELECT 1 FROM operation_timers t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL)) AS manual_work
         FROM orders o
-        LEFT JOIN order_items i ON i.lab_id=o.lab_id AND i.order_id=o.id
+        JOIN order_items i ON i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         LEFT JOIN LATERAL (SELECT t.item_id FROM production_tasks t
             WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id LIMIT 1) planned ON true
         WHERE o.lab_id=? AND (o.status='accepted' OR (o.planned_production AND o.status='production'))
-        GROUP BY o.id HAVING count(i.id)=0 OR count(i.id) FILTER (WHERE planned.item_id IS NULL)>0
+        GROUP BY o.id HAVING count(i.id) FILTER (WHERE planned.item_id IS NULL)>0
         ORDER BY (o.priority='urgent') DESC,o.due_on,o.number LIMIT 100",[$user['lab_id']])->fetchAll();
 }
 
@@ -722,7 +722,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
 function advanceAfterOperation(PDO $db,array $user,array $order): void {
     $scope=[$user['lab_id'],$order['id']];
     if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
-    if (!query($db,'SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=?
+    if (!query($db,'SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL
         AND (NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         OR EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
             AND t.finished_at IS NULL)) LIMIT 1',$scope)->fetchColumn())

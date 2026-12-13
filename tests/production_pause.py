@@ -2,7 +2,7 @@ import json
 import time
 import uuid
 
-from smoke import has_notification
+from smoke import has_notification, plan_one_off
 from supply_roles import sign_in
 
 
@@ -68,19 +68,20 @@ def main():
     assert owner.request("order",id=order)["status"]=="ready"
 
     manual=owner.request("new-order",dict(template,items=[dict(name="QA ручная работа",quantity=1,price="500")]))["id"]
-    owner.request("status",dict(id=manual,status="accepted"))
-    owner.request("timer-start",dict(id=manual))
+    first,second=[dict(id=t["id"],order_id=manual) for t in plan_one_off(owner,manual,[
+        dict(name=name,assignee="QA техник",minutes=10) for name in ("Работа","Финиш")])]
+    owner.request("production-start",first)
     time.sleep(1.05)
     owner.request("production-pause",dict(id=manual,reason="QA ручной таймер"))
-    timer=owner.request("order",id=manual)["timer"]
-    assert timer["paused"] and int(timer["seconds"])>=1
-    owner.request("operation",dict(id=manual,use_timer=True,name="QA работа",rate="10",included=True),expect=409)
+    timer=owner.request("order",id=manual)["tasks"][0]
+    assert timer["order_paused"] and int(timer["elapsed_seconds"])>=1
+    owner.request("production-finish",first,expect=409)
     owner.request("status",dict(id=manual,status="production"),expect=409)
     time.sleep(2.05)
-    assert owner.request("order",id=manual)["timer"]["seconds"]==timer["seconds"]
+    assert owner.request("order",id=manual)["tasks"][0]["elapsed_seconds"]==timer["elapsed_seconds"]
     owner.request("production-resume",dict(id=manual))
-    owner.request("operation",dict(id=manual,use_timer=True,name="QA работа",rate="10",included=True))
-    owner.request("timer-start",dict(id=manual))
+    owner.request("production-finish",first)
+    owner.request("production-start",second)
     owner.request("production-pause",dict(id=manual,reason="QA перед отменой"))
     owner.request("status",dict(id=manual,status="canceled"))
     canceled=owner.request("order",id=manual)

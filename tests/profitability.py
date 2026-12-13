@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from supply_roles import sign_in
+from smoke import deliver_ready_job, ready_one_off
 
 
 def main():
@@ -28,8 +29,10 @@ def exercise(owner,buyer):
 
     def ready_order(clinic_id,price):
         order=new_order(clinic_id,[dict(name="QA работа",price=price,quantity=1)])
-        for status in ("accepted","production","quality","ready"):
-            owner.request("status",dict(id=order,status=status))
+        # Costed orders use the manual cost entries below. For the unpriced
+        # clinic, neither a known zero rate nor an expense is available.
+        rates={} if clinic_id==other_clinic else dict(labor_cost_hour="0",equipment_cost_hour="0")
+        ready_one_off(owner,order,[dict(name="Изготовление",assignee="QA техник",minutes=10,**rates)])
         return order
 
     def cost(order,category,amount):
@@ -54,8 +57,7 @@ def exercise(owner,buyer):
     monthly=owner.request("period-document-issue",dict(period,preview_hash=preview["preview_hash"]))["id"]
     owner.request("invoice-correction",dict(id=monthly,order_id=second,direction="decrease",
         amount="50.00",reason="QA корректировка"))
-    for status in ("transferred","delivered"):
-        owner.request("status",dict(id=second,status=status))
+    deliver_ready_job(owner,second,"2031-02-02")
     item=owner.request("order",id=second)["items"][0]
     claim=owner.request("warranty-report",dict(order=second,reason="QA переделка",
         items=[dict(item_id=item["id"],quantity=1)]))["id"]

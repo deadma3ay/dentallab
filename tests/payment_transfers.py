@@ -6,15 +6,14 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from smoke import ORIGIN,has_notification
+from smoke import ORIGIN,has_notification, ready_one_off
 from supply_roles import invite,sign_in
 
 
 def issue(owner,clinic,price,suffix):
     order=owner.request("new-order",dict(clinic=clinic,title="QA перераспределение "+suffix,
         due_on="2031-02-02",source="digital",priority="normal",items=[dict(name="QA работа",quantity=1,price=price)]))["id"]
-    for status in ("accepted","production","quality","ready"):
-        owner.request("status",dict(id=order,status=status))
+    ready_one_off(owner,order)
     preview=owner.request("document-preview",id=order)
     return owner.request("issue",dict(id=order,kind="invoice",preview_hash=preview["preview_hash"]))["id"]
 

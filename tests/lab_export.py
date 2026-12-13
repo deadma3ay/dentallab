@@ -6,7 +6,7 @@ import urllib.parse
 import uuid
 from zipfile import ZipFile
 
-from smoke import Client, ORIGIN, owner_token
+from smoke import Client, ORIGIN, owner_token, ready_one_off
 from supply_roles import sign_in
 
 
@@ -26,8 +26,7 @@ def main():
                   items=[dict(name="QA позиция", price="150", quantity=1)])
     foreign_order = second.request("new-order", dict(sample, clinic=other_clinic))["id"]
     own_order = owner.request("new-order", dict(sample, clinic=clinic, title="QA свой заказ " + suffix))["id"]
-    for status in ("accepted", "production", "quality", "ready"):
-        owner.request("status", dict(id=own_order, status=status))
+    ready_one_off(owner,own_order)
     invoice = owner.request("issue", dict(id=own_order, kind="invoice",
         preview_hash=owner.request("document-preview",id=own_order)["preview_hash"]))["id"]
     owner.request("payment", dict(id=invoice, amount="30", reference="QA-" + suffix))

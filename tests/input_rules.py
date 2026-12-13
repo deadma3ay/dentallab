@@ -138,6 +138,10 @@ def shared(f):
             assert len(tasks)==3 and tasks[0]["work_basis"]=="order"
             return tasks[0]
         task=first()
+        team=admin.request("journal",id=order)["team"]
+        details=[t for t in team if t["step"]=="Обработка"]
+        assert len(team)==3 and len(details)==2 and len({t["item_id"] for t in details})==2
+        assert all(t["assignee"]==tech.session()["name"] for t in details)
         cmd=dict(order_id=order,id=task["id"],start_version=task["start_version"])
         assert task["batch_waiting"] and not task["source_ready"] and task["input_kind"]=="none"
         tech.request("production-start",cmd,expect=409)

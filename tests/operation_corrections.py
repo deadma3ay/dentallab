@@ -2,6 +2,7 @@ import json
 import uuid
 
 from supply_roles import sign_in
+from smoke import plan_one_off
 
 
 def main():
@@ -57,11 +58,11 @@ def main():
     assert owner.request("material",id=material)==stock
 
     manual=owner.request("new-order",dict(template,items=[dict(name="QA вручную",quantity=1,price="500")]))["id"]
-    owner.request("status",dict(id=manual,status="accepted"))
-    owner.request("operation",dict(id=manual,name="QA ручные минуты",rate="10",minutes=12))
+    line,=plan_one_off(owner,manual,[dict(name="QA ручные минуты",assignee="QA техник",minutes=12,
+        billing_included=False,billing_unit="minute",billing_rate="10")])
+    owner.request("production-finish",dict(order_id=manual,id=line["id"],minutes=12))
     old=owner.request("order",id=manual)
-    operation=old["operations"][0]["id"]
-    owner.request("operation-time-correct",dict(id=manual,operation_id=operation,previous_minutes=12,minutes=7,reason="QA ручная правка"))
+    owner.request("operation-time-correct",dict(id=manual,task_id=line["id"],previous_minutes=12,minutes=7,reason="QA ручная правка"))
     latest=owner.request("order",id=manual)
     assert latest["operations"][0]["minutes"]==7 and int(latest["total"])==int(old["total"])-5000
     assert latest["operation_time_history"][0]["reason"]=="QA ручная правка"

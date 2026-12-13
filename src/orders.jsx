@@ -78,7 +78,10 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office }
       </TableCell>
       <TableCell className="whitespace-normal">{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
       {showTeam&&<TableCell className="min-w-36 max-w-56"><OrderTeam order={row}/></TableCell>}
-      <TableCell><Status value={row.status} />{row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}</TableCell>
+      <TableCell><Status value={row.status} />
+        {showTeam&&row.needs_plan&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>}
+        {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
+      </TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
       <TableCell className="fin-value text-right">{row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)}</TableCell>
       <TableCell><div className="flex items-center justify-end gap-1">
@@ -128,7 +131,8 @@ export function Orders({ params, production=false,clinic,office=false }) {
     const debounce = setTimeout(()=>change({q:query.trim(),page:1},true),250)
     return ()=>clearTimeout(debounce)
   },[query,initialQuery,params])
-  const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, extraFilters.find(([v]) => v === status)?.[1] ?? status]]
+  const choices=office?[['unplanned','Нужен план'],...extraFilters]:extraFilters
+  const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
@@ -142,7 +146,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
           <SheetContent side="right" className="w-full sm:max-w-sm">
             <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Настройте список заказов.</SheetDescription></SheetHeader>
             <div className="filters-body">
-              <FilterGroup label="Статус" values={[...filters, ...extraFilters]} value={filterStatus} onChange={setFilterStatus} />
+              <FilterGroup label="Статус" values={[...filters, ...choices]} value={filterStatus} onChange={setFilterStatus} />
               <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
             </div>
             <SheetFooter>
