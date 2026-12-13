@@ -209,10 +209,15 @@ export function Orders({ params, production=false,clinic,office=false }) {
 function OrderLine({index,catalog,isLabStaff,remove}) {
   const [text,setText]=useState('')
   const [count,setCount]=useState('1')
-  const kind=catalog?.journal_kind
+  const [basis,setBasis]=useState('')
+  const [price,setPrice]=useState('0')
+  const kind=catalog?(catalog.journal_kind||'ask'):basis
   const rules=workFields(catalog)
   const {values:teeth=[],error}=readFdi(text,kind)
   const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
+  const quantity=byTeeth?teeth.length:Number(count)
+  const unitPrice=catalog?catalog.price:/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
+  const valid=Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
     <div className="flex items-center justify-between gap-3">
@@ -226,9 +231,12 @@ function OrderLine({index,catalog,isLabStaff,remove}) {
       {rules.material!=='hidden'&&<PresetField name={'material'+index} defaultValue={catalog?.material} readOnly={!!catalog?.material}/>}
       {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index}/>}
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
-        type="number" value={byTeeth?teeth.length:count} onChange={event=>setCount(event.target.value)} readOnly={byTeeth} min="1" max="100" required/>
-      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'}
-        inputMode="decimal" required readOnly={!!catalog}/>}
+        type="number" value={byTeeth?teeth.length:count} onChange={event=>setCount(event.target.value)} readOnly={byTeeth}
+        min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
+      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(catalog.price/100).toFixed(2):price}
+        onChange={e=>setPrice(e.target.value)} inputMode="decimal" required readOnly={!!catalog}/>}
+      {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={setBasis}
+        placeholder="Выберите способ расчёта" options={[[ 'single','Отдельные изделия' ],[ 'bridge','Звенья моста' ],[ 'set','Комплект' ],[ 'service','Услуга' ]]}/>}
       {catalog&&rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
     </div>
     {explicitQuantity(kind)&&<Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>}
@@ -238,7 +246,14 @@ function OrderLine({index,catalog,isLabStaff,remove}) {
         <p className="pb-2 text-sm text-muted-foreground">Выберите зубы на схеме или введите номера.{teeth.length>0&&' Выбрано '+teeth.length}</p>
       </div>
       <ToothGrid teeth={teeth} disabled={!!error} toggle={change}/>
-      {teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
+      {!kind&&teeth.length>0&&<p className="text-sm text-amber-900">Выберите единицу расчёта. От неё зависят количество и сумма.</p>}
+      {!!kind&&teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
+    </div>}
+    {kind&&!error&&<div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm" aria-live="polite">
+      {!valid?<p className="text-amber-900">{kind==='bridge'?'Для моста нужны минимум два звена.':'Проверьте количество изделий.'}</p>:
+        <p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
+          {(isLabStaff||catalog)&&<strong className="ml-3">{unitPrice===null?'Проверьте цену':unitPrice>0?
+            quantity+' × '+rub(unitPrice)+' = '+rub(unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
     </div>}
     {!!neededFields(catalog).length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {neededFields(catalog).join(', ')}.</p>}
   </section>
@@ -266,7 +281,7 @@ export function NewOrder({ user, csrf, params }) {
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
     const data=fields(formElement.current)
-    return ['name','teeth','material','shade'].every(key=>!data[key+'0']) && data.quantity0==='1' && (!isLabStaff || data.price0==='0')
+    return ['name','teeth','material','shade','unit_mode'].every(key=>!data[key+'0']) && data.quantity0==='1' && (!isLabStaff || data.price0==='0')
   }
   function addCatalog(items) {
     const base=initialRowIsBlank()?[]:rows
@@ -287,23 +302,36 @@ export function NewOrder({ user, csrf, params }) {
     event.preventDefault()
     const form = fields(event.currentTarget)
     if (quote.blocked) return
+    let units=0
     for (const [index,row] of rows.entries()) {
-      if (portal&&row.catalog) continue
-      const {values,error}=readFdi(form['teeth'+index]||'',row.catalog?.journal_kind)
+      if (portal&&row.catalog) {
+        units+=quote.lines[row.key].units
+        continue
+      }
+      const kind=row.catalog?(row.catalog.journal_kind||'ask'):form['unit_mode'+index]
+      if (!kind) return mutation.setError('Работа '+(index+1)+'. Выберите единицу расчёта.')
+      const {values,error}=readFdi(form['teeth'+index]||'',kind)
       if (error) {
         mutation.setError('Работа '+(index+1)+'. '+error)
         formElement.current.elements.namedItem('teeth'+index)?.focus()
         return
       }
       form['teeth'+index]=values.join(' ')
+      const quantity=Number(form['quantity'+index])
+      if (kind==='bridge'&&quantity<2) return mutation.setError('Для моста нужны минимум два звена.')
+      units+=kind==='single'?quantity:1
     }
+    if (units>20) return mutation.setError('В наряде может быть до 20 выдаваемых изделий.')
     const items = rows.map(({catalog}, index) => portal&&catalog?portalFields(rows[index],index,form,quote):({
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
+      unit_mode:catalog?(catalog.journal_kind||'ask'):form['unit_mode'+index],
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
-    mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
+    const first=rows[0].catalog?.name||form.name0.trim()
+    const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
+    mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
@@ -327,7 +355,7 @@ export function NewOrder({ user, csrf, params }) {
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
               <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} autoSingle={portal}/>
             </>}
-            <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
+            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} />
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource}

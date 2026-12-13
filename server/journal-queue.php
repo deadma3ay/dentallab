@@ -84,6 +84,12 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     // The full journal is sorted by urgency for the lab. Only the action
     // filter narrows the queue to this workspace, before totals and paging.
     $mine='lead_id=viewer OR (overdue AND backup_id=viewer)';
+    $vacancy="EXISTS (SELECT 1 FROM production_tasks t
+        JOIN order_items oi ON oi.lab_id=t.lab_id AND oi.order_id=t.order_id AND oi.id=t.item_id
+        LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
+        WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND oi.canceled_at IS NULL
+            AND NOT t.outsourced AND t.technician_id IS NULL AND t.assignee=''
+            AND t.finished_at IS NULL AND t.started_at IS NULL AND w.dispatch IS DISTINCT FROM 'scan')";
     $prioritize=$personal?"($mine) DESC NULLS LAST,":'';
     $workFilter='true';
     if ($personal) {
@@ -109,8 +115,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 THEN sp.order_id IS NULL
             WHEN NOT $manager THEN false
             WHEN o.status='quality' OR fit.can_pack OR (o.source='digital' AND ($missingSource)) THEN true
-            WHEN EXISTS (SELECT 1 FROM dental_production_demands t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
-                AND t.finished_at IS NULL AND t.technician_id IS NULL AND t.started_at IS NULL) THEN true
+            WHEN $vacancy THEN true
             ELSE EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
                 AND ((o.planned_production AND $unplanned) OR (o.allow_partial_handoff AND $pendingQuality)))
         END";
@@ -169,9 +174,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 WHEN least(o.due_on,fit.visit_date)<o.today OR o.status IN ('new','waiting','quality','ready')
                     OR fit.conflict OR fit.can_pack OR o.paused THEN true
                 WHEN $missingSource THEN true
-                WHEN EXISTS (SELECT 1 FROM dental_production_demands t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
-                    AND t.finished_at IS NULL AND (t.required_quantity>t.reserved_quantity OR
-                        (t.technician_id IS NULL AND t.started_at IS NULL))) THEN true
+                WHEN $vacancy OR EXISTS (SELECT 1 FROM dental_production_demands t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
+                    AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity) THEN true
                 WHEN EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
                     AND ((o.planned_production AND $unplanned) OR ($missingSample)
                         OR (o.allow_partial_handoff AND $pendingQuality))) THEN true
@@ -204,7 +208,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
             i.cad_blocked_count,i.available_count,
             o.planned_production AND i.unplanned AS needs_plan,
-            i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
+            i.works,i.teeth,i.shades,t.shortage,t.assignee,o.branch_snapshot->>'id' AS branch_id,
             lead.technician_id AS lead_id,lead.lead_name,COALESCE(lead.revision,0) AS lead_revision,
             COALESCE(i.missing_sample,false) AS missing_sample,sp.next_pickup,
             COALESCE(i.missing_sample AND sp.order_id IS NULL,false) AS unassigned_samples,
@@ -238,7 +242,6 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                     AND dental_cad_blocked(oi.lab_id,oi.order_id,oi.id) AS blocked OFFSET 0
             ) gate WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
         LEFT JOIN LATERAL (SELECT bool_or(required_quantity>reserved_quantity) AS shortage,
-            bool_or(technician_id IS NULL AND started_at IS NULL) AS unassigned,
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
             FROM dental_production_demands WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true
     ), page AS (SELECT f.*,

@@ -1228,7 +1228,9 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     $lines = [];
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
     requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
-    if (!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id')) {
+    $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
+    if (!$acceptance&&($data['entry_units']??false)===true) $items=entryUnits($db,$lab,$clinic,$items,$portal);
+    if ($portal) {
         $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
         checkPortalBasket($data,$basket);
         $total=$basket['total'];

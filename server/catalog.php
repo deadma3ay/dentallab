@@ -162,6 +162,38 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     return ['id'=>$item];
 }
 
+// The journal and the portal already split catalogue positions. The ordinary
+// form sends one row per construction, including works outside the price list.
+function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal): array {
+    $out=[];
+    foreach ($items as $item) {
+        requireValue(is_array($item),'Проверьте позиции заказа.');
+        if (isset($item['catalog_id'])) {
+            if ($portal) {
+                $out[]=$item;
+                continue;
+            }
+            $kind=findCatalogItem($db,$lab,$clinic,$item['catalog_id'])['journal_kind']??'ask';
+            requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
+        } else {
+            $kind=$item['unit_mode']??null;
+            requireValue(in_array($kind,['single','bridge','set','service'],true),'Выберите единицу расчёта работы вне прайса.');
+        }
+        $count=countValue($item['quantity']??null,100);
+        $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
+        if ($teeth&&in_array($kind,['single','bridge'],true))
+            requireValue($count===count($teeth),'Количество не совпадает с выбранными зубами.');
+        requireValue($kind!=='bridge'||$count>=2,'Укажите минимум два звена моста.');
+        $size=$kind==='single'?$count:1;
+        requireValue(count($out)+$size<=20,'В наряде может быть до 20 выдаваемых изделий.');
+        for ($i=0;$i<$size;$i++) {
+            $out[]=$kind==='single'?['quantity'=>1,'teeth'=>$teeth[$i]??'']+$item:$item;
+        }
+    }
+    requireValue(count($out)<=20,'В наряде может быть до 20 выдаваемых изделий.');
+    return $out;
+}
+
 function orderLine(PDO $db, array $user, string $clinic, array $item,?array $catalog=null): array {
     $quantity = countValue($item['quantity'] ?? null,100);
     $catalog ??= isset($item['catalog_id']) ? findCatalogItem($db,$user['lab_id'],$clinic,$item['catalog_id']) : null;
@@ -179,7 +211,9 @@ function orderLine(PDO $db, array $user, string $clinic, array $item,?array $cat
         $teeth,
         $catalog && $catalog['material']!=='' ? $catalog['material'] : text($item,'material','Материал',80),
         text($item,'shade','Оттенок',40),$quantity,$price,$catalog['id'] ?? null,
-        $catalog['sku'] ?? '',$catalog['unit'] ?? 'шт.',$catalog['pricing_source']??'manual',
+        $catalog['sku'] ?? '',$catalog['unit'] ?? match($item['unit_mode']??null) {
+            'bridge'=>'зв.', 'set'=>'компл.', 'service'=>'усл.', default=>'шт.',
+        },$catalog['pricing_source']??'manual',
     ];
 }
 

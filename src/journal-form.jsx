@@ -129,7 +129,6 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
   return <>
     <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
       {canAttach&&<DirectScan draft={draft} csrf={csrf} selection={scan} select={setScan} disabled={disabled}/>}
-      {!incoming&&<Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>}
     </Heading>
     <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5"
       onDragOver={e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()}} onDrop={dropFiles}>
@@ -240,6 +239,10 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
   const [due,setDue]=useState(saved.due||proposal?.due||'')
   const [available,setAvailable]=useState(saved.available_at||'')
   const [lead,setLead]=useState(saved.lead_id||null)
+  const [title,setTitle]=useState(saved.title||'')
+  const [priority,setPriority]=useState(saved.priority||'normal')
+  const [more,setMore]=useState(!!title||priority==='urgent')
+  const extra={...(title.trim()&&{title:title.trim()}),...(priority==='urgent'&&{priority})}
   const check=useClinicReference(clinic,saved.reference)
   const {reference}=check
   const delivery=useDelivery(saved,'self')
@@ -255,9 +258,9 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
+    draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...extra,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
       ...(project&&{project_id:project}),...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision})})
-  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming])
+  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming,title,priority])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -306,6 +309,16 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       </div>
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
+      <div className="col-span-full space-y-3">
+        <Button type="button" size="sm" variant="outline" aria-expanded={more} aria-controls="journal-extra"
+          onClick={()=>setMore(!more)}>Дополнительно</Button>
+        <div id="journal-extra" hidden={!more}>
+          <div className="space-y-3">
+            <Field label="Название заказа" placeholder="По названию работы" value={title} onChange={event=>setTitle(event.target.value)} maxLength={160}/>
+            <Choice label="Приоритет" value={priority} onValueChange={setPriority} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]}/>
+          </div>
+        </div>
+      </div>
     </div>
     <div className="entry-work space-y-4">
     {incoming&&<section className="space-y-3 border-y py-4">
@@ -313,9 +326,6 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{incoming.assignment}</p>
       {!!incoming.proposal?.warnings.length&&<ul className="space-y-1 text-sm text-amber-800">{incoming.proposal.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
       <ReceivedFiles row={incoming}/>
-      <Label className="flex items-center gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setApproval(v===true?sourceKey:null)}/>Скан, задание и состав наряда проверены</Label>
-      <p className="text-sm text-muted-foreground">Перед началом работ согласуйте версии файлов в наряде.</p>
-      {approval!==null&&!reviewed&&<p className="text-sm text-amber-800">Данные наряда изменились. Сверьте их с заданием ещё раз.</p>}
       {unresolved&&<Problem>Выберите работу для каждой строки или уберите лишние строки.</Problem>}
       {!!units.length&&!hasScan&&<Problem>Выберите скан как исходник хотя бы одной работы.</Problem>}
     </section>}
@@ -333,16 +343,21 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
     {ids&&!checked.invalidFdi&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
       plan={plan} mode={mode} to={to} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} invalidFdi={checked.invalidFdi} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
+      review={incoming&&<div className="space-y-2 border-t pt-3">
+        <Label className="flex items-center gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setApproval(v===true?sourceKey:null)}/>Скан, задание и состав наряда проверены</Label>
+        <p className="text-sm text-muted-foreground">Вы подтверждаете состав заявки. Перед началом работ владелец отдельно согласует версию скана.</p>
+        {approval!==null&&!reviewed&&<p className="text-sm text-amber-800">Данные наряда изменились. Сверьте их с заданием ещё раз.</p>}
+      </div>}
       recheck={check.retry} changePrice={changePrice}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
+      details={{...extra,...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
         branch:site,...delivery.payload,works:pricedRows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice}) {
+function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice,review}) {
   const quote=useQuery('journal-quote',scope)
   const breakdown=useRef(null)
   const notice=useRef(null)
@@ -472,6 +487,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
         </div>}
       </section>}
       <Problem>{problem}</Problem>
+      {review}
       <div className="entry-confirm flex flex-wrap items-center gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>

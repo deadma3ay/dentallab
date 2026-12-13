@@ -191,6 +191,11 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
             [$scope[0],$body['lead_id']])->fetchColumn(),'Техник недоступен.',404);
     } else unset($body['lead_id']);
     if (isset($body['reference'])) $body['reference']=text($body,'reference','Номер клиники',80);
+    if (isset($raw['title'])) $body['title']=text($raw,'title','Название заказа',160);
+    if (isset($raw['priority'])) {
+        requireValue(in_array($raw['priority'],['normal','urgent'],true),'Выберите приоритет.');
+        $body['priority']=$raw['priority'];
+    }
     if (!empty($raw['available_at'])) {
         $input=text($raw,'available_at','Готовность исходников',16,true);
         $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,LabClock::zone());

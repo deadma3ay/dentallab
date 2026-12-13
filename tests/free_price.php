@@ -194,5 +194,23 @@ try {
     checked(!$list($admin,'дежурный'),'no ended timer in search');
     echo "Plan OK. Filters, pending templates, assigned tasks, manual timers and clinic privacy.\n";
     echo "OR13 OK. Ordinary workspace, legacy first correction, lost updates and stale restoration rejected.\n";
+    $entry=fn($line)=>readWorkspace($db,$owner,'order',['id'=>createOrder($db,$owner,['title'=>'Проверка количества',
+        'clinic'=>$clinic,'due_on'=>$day,'source'=>'digital','priority'=>'normal','entry_units'=>true,'items'=>[$line]])['id']]);
+    $one=['name'=>'Коронка','teeth'=>'11 12','unit_mode'=>'single','quantity'=>2,'price'=>'4500'];
+    query($db,"UPDATE catalog_items SET journal_kind='single',price=450000 WHERE lab_id=? AND id=?",[$lab,$item]);
+    foreach ([$one,['catalog_id'=>$item]+$one] as $input) {
+        $two=$entry($input);
+        checked($two['total']===900000&&array_column($two['items'],'teeth')===['11','12']&&
+            array_column($two['items'],'quantity')===[1,1],'two independent crowns');
+        blocked(fn()=>$entry(['quantity'=>1]+$input),422);
+    }
+    $bridge=$entry(['unit_mode'=>'bridge','name'=>'Мост','teeth'=>'11 12 13','quantity'=>3]+$one);
+    checked($bridge['total']===1350000&&count($bridge['items'])===1&&$bridge['items'][0]['quantity']===3,'bridge delivered together');
+    $set=$entry(['unit_mode'=>'set','quantity'=>1]+$one);
+    checked($set['total']===450000&&count($set['items'])===1,'one set regardless of teeth');
+    blocked(fn()=>$entry(['unit_mode'=>'']+$one),422);
+    blocked(fn()=>$entry(['unit_mode'=>'set','catalog_id'=>$item]+$one),409);
+    blocked(fn()=>$entry(['quantity'=>21,'teeth'=>'']+$one),422);
+    echo "Units OK. Manual and catalogue 2 x 4500, bridge 3 links, one set, invalid count and stale kind.\n";
     echo "OR12 OK. Missing price, authority, reason, stale price, missing plan, review, intake, reprice, QC, two split handoffs, acts and 9000 RUB in charges.\n";
 } finally { $db->rollBack(); }

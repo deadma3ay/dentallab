@@ -74,7 +74,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
       {finance&&result.data?.finance_access?.issue&&<Button asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}
       {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
-        <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Создать заказ-наряд</a></Button>
+        <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Подготовить бланк наряда</a></Button>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}

@@ -16,7 +16,7 @@ def fixture():
 
 def run(pw,peer,folder):
     import re
-    from isolated_browser_client import session,button,add,expect,ORIGIN
+    from isolated_browser_client import session,button,add,expect,ORIGIN,choose
     f,visit,saved,errors,browser=session(pw,peer)
     p=visit("administrator","journal")
     p.set_viewport_size(dict(width=1366,height=768))
@@ -51,6 +51,14 @@ def run(pw,peer,folder):
     try:
         p.get_by_role("link",name="Новый наряд",exact=True).click()
         first=enter("Смирнова","11 12","A2")
+        expect(p.get_by_role("link",name="Полная форма заказа")).to_have_count(0)
+        button(p,"Дополнительно").click()
+        field("Название заказа").fill("Две коронки A2")
+        choose(p,"Приоритет","Срочный")
+        button(p,"Дополнительно").click()
+        assert p.url==first
+        expect(field("Зубы FDI")).to_have_value("11 12")
+        expect(button(p,"Принять наряд")).to_be_enabled()
         p.evaluate("window.scrollTo(0,0)")
         capture("first")
         button(p,"Отложить и начать новый").click()
@@ -77,6 +85,9 @@ def run(pw,peer,folder):
         expect(panel).not_to_contain_text("Ким")
         panel.get_by_role("link",name="Продолжить").click()
         p.wait_for_url(first)
+        expect(field("Название заказа")).to_have_value("Две коронки A2")
+        expect(field("Приоритет")).to_have_value("Срочный")
+        print("PASS inline details, same draft, restored title, priority, FDI, date, doctor and shade")
         expect(field("Зубы FDI")).to_have_value("11 12")
         expect(field("Срок")).to_have_value(".".join(reversed(f["due"].split("-"))))
         expect(field("Оттенок")).to_have_value("A2")

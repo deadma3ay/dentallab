@@ -112,9 +112,16 @@ try {
     $request=$input+['version'=>$plan($input)['version']];
     $receipt=$pay($request);
     checked($pay($request)===$receipt&&$view($order)['balance']===300000,'Replay must not duplicate money');
+    query($db,"UPDATE clinics SET billing_mode='monthly' WHERE lab_id=? AND id=?",[$lab,$clinic]);
+    $contains=fn($user,$filter)=>in_array($order,array_column(journalRows($db,$user,['filter'=>$filter])['rows'],'id'),true);
+    checked($contains($owner,'active')&&!isset($card($order)['invoice_month']),'Partly issued work remains active');
     checked(query($db,'SELECT author_id FROM clinic_advances WHERE lab_id=? AND id=?',[$lab,$receipt['id']])->fetchColumn()===$admin['id'],'Receiver');
     $deliver($order,[$second]);
     checked($view($order)['command']==='payment'&&$view($order)['balance']===750000,'Second handoff');
+    checked(!$contains($owner,'active')&&!$contains($admin,'active')&&$contains($owner,'debt')
+        &&$contains($admin,'attention')&&$contains($owner,'attention'),'Delivered debt remains actionable outside production');
+    checked($card($order)['invoice_month']===substr($day,0,7)&&!isset($view($order)['invoice_month']),'Eligible month only for owner');
+    echo "PASS active until final handoff, actionable debt, monthly documents by last charge and role.\n";
     $split=['reference'=>'R-split','auto'=>false,'amount'=>'7500','lines'=>[
         ['item_id'=>$first,'amount'=>'3000'],['item_id'=>$second,'amount'=>'4500']]]+$input;
     $preview=$plan($split);

@@ -430,6 +430,8 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
+    $customTitle=text($data,'title','Название заказа',160);
+    if ($customTitle!=='') $title=$customTitle;
     if (array_key_exists('expected_changes',$data))
         requireValue($data['expected_changes']===array_map(static fn($u)=>$u['rate']['adjustment']??0,$units),
             'Распределение суммы изменилось. Обновите расчёт.',409);
@@ -447,7 +449,7 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $destination=agreedDestination($db,$user,$first['clinic'],empty($data['branch'])?null:id($data['branch']),$mode,$data);
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
-        'title'=>$title,'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
+        'title'=>$title,'source'=>$source,'priority'=>$data['priority']??'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
         ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']]);
     saveDeliveryPoint($db,$user['lab_id'],$order['id'],$destination);
     if ($ref['reference']!=='') query($db,'UPDATE orders SET clinic_reference=?,reference_duplicate_of=?
@@ -644,6 +646,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $page=min(100000,max(1,(int)($params['page']??1)));
     $offset=($page-1)*30;
     $where=match ($filter) {
+        'active'=>'active',
         'open'=>'active OR attention'.($finance?' OR balance>0':''),
         'today'=>'due_on=today OR fitting_date=today OR handed_today OR visit_today',
         'attention'=>'attention',
@@ -747,6 +750,10 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['documents']=query($db,"SELECT id,kind,number,handoff_id FROM dental_current_documents
             WHERE lab_id=? AND (order_id=? OR (order_id=? AND kind='invoice')) ORDER BY id",
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
+        if ($owner&&$showDebt&&!in_array('invoice',array_column($rows[0]['documents'],'kind'),true)) {
+            $period=orderInvoiceMonth($db,$scope,$rows[0]);
+            if ($period!==null) $rows[0]['invoice_month']=$period;
+        }
         return $rows[0];
     }
     $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;

@@ -32,7 +32,7 @@ def run(pw,peer,folder):
         dialog.get_by_label("Отправитель",exact=True).fill("Смирнова")
         dialog.get_by_role("button",name=re.compile("Белая линия · Смирнова")).first.click()
         branch=dialog.get_by_role("combobox",name="Филиал",exact=True)
-        if "Центральный" not in branch.inner_text():
+        if "Центральный" not in branch.input_value():
             branch.click()
             p.get_by_role("option",name="Центральный",exact=True).click()
         dialog.get_by_label("Задание врача").fill(text)
@@ -50,6 +50,10 @@ def run(pw,peer,folder):
         add(p,"Коронка ZrO₂","Выбрать")
         field("Оттенок").fill("B3")
         field("Зубы FDI").fill("21")
+        button(p,"Дополнительно").click()
+        field("Название заказа").fill("Коронка 21")
+        choose(p,"Приоритет","Срочный")
+        button(p,"Дополнительно").click()
         original=stable()
         expect(button(p,"Прикрепить сканы")).to_be_enabled()
         transfer=p.evaluate_handle("""text=>{
@@ -62,7 +66,7 @@ def run(pw,peer,folder):
         for name,value in [("Клиника","Белая линия"),("Врач","Смирнова"),("Филиал","Центральный")]:
             control=dialog.get_by_role("combobox",name=name,exact=True)
             expect(control).to_be_disabled()
-            expect(control).to_contain_text(value)
+            expect(control).to_have_value(re.compile(re.escape(value)))
         dialog.get_by_label("Отправитель",exact=True).fill("Смирнова")
         dialog.get_by_label("Задание врача").fill(message)
         capture("drop")
@@ -89,6 +93,8 @@ def run(pw,peer,folder):
         expect(field("Оттенок")).to_have_value("B3")
         expect(field("Срок")).to_have_value("11.02.2031")
         expect(p.locator("#clinic-reference")).to_have_value("LAB-17")
+        expect(field("Название заказа")).to_have_value("Коронка 21")
+        expect(field("Приоритет")).to_have_value("Срочный")
         assert stable()==original
         print("PASS drop on saved form, compare 21 vs 11 and 12, same draft, date, reference and shade after reload, 320/390/1366",flush=True)
         button(p,"Отложить и начать новый").click()

@@ -201,7 +201,7 @@ function Registry({id,route,user,csrf,storage}) {
     } catch { /* Session only */ }
   },[filter,page,term,storage,wait])
   const target=id||anchor
-  const params={filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{}),...(teamActive?team:{})}
+  const params={filter:filter==='open'?'active':filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{}),...(teamActive?team:{})}
   const reg=useQuery('journal',params,30000)
   const current=reg.dataKey===JSON.stringify(params)?reg.data:null
   const cursor=current?.rows.find(row=>row.id===target)
@@ -311,6 +311,22 @@ function Amount({row}) {
       row.charged?<span className={muted}>{row.active&&row.accrual_basis!=='ready'?'Выданное оплачено':'Оплачено'}</span>:
       row.accrual_basis==='ready'&&row.active?<span className={muted}>{row.first_charged_on?'После ОТК':'До ОТК без начисления'}</span>:
       row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
+}
+
+function HandoffStatus({order}) {
+  if (!order.handover_mode||order.warranty||!order.handoffs.length&&!order.invoice_month) return null
+  const acts=new Set(order.documents.filter(d=>d.kind==='act').map(d=>d.handoff_id))
+  const issued=order.handoffs.filter(h=>acts.has(h.id)).length
+  const invoice=order.documents.find(d=>d.kind==='invoice')
+  const period=order.invoice_month
+  return <section aria-label="Выдача и документы" className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
+    <strong>Выдано {order.handed_count} из {order.item_count}</strong>
+    {!!order.handoffs.length&&<span>Актов готово {issued} из {order.handoffs.length}</span>}
+    {invoice?<span>Счёт № {invoice.number}</span>:period?
+      <a className="table-link" href={'#/documents/preparation?'+new URLSearchParams({mode:'month',clinic:order.clinic_id,period})}>
+        В подборке за {period.slice(5)}.{period.slice(0,4)}</a>:
+      order.total>0&&Object.hasOwn(order,'balance')?<span>Счёт ещё не выставлен</span>:null}
+  </section>
 }
 
 function ControlDate({row}) {
@@ -496,6 +512,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>
+      <HandoffStatus order={order}/>
       {order.handover_mode==='delivery'&&order.delivery_point&&<p className="text-sm [overflow-wrap:anywhere]">
         <strong>{order.alternate_delivery?'Выдача':'Доставка в филиал'}</strong> · {pointLabel(order.delivery_point)}
       </p>}
