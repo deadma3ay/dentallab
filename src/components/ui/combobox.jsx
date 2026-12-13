@@ -10,7 +10,7 @@ const normalize = text => String(text).toLowerCase().replaceAll('ё','е').trim(
 // the typed text even if the laboratory uses a designation outside the list.
 export function Combobox({ id, label, options, value, defaultValue='', name, disabled, required,
   triggerRef, placeholder, onValueChange, editable=false, swatches=false, onExpand, note,
-  onSearchChange, pending=false, emptyMessage, ...inputProps }) {
+  onSearchChange, pending=false, emptyMessage, confirmMultiple=false, ...inputProps }) {
   const listId = useId()
   const anchor = useRef(null)
   const input = useRef(null)
@@ -34,7 +34,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
   const canClear = !disabled && !!(editable ? partial : query)
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
-  const index = active<0 && terms.length && results.length ? 0 : active
+  const index = active<0 && terms.length && results.length && !(confirmMultiple&&results.length>1) ? 0 : active
   const optionId = i => listId+'-'+i
   // Keep the search and results together above a phone keyboard. Let Radix
   // flip the menu only if its container really cannot scroll any farther.
@@ -111,6 +111,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     if (key==='Enter' && open) {
       event.preventDefault()
       if (index>=0) pick(results[index][0])
+      else if (confirmMultiple&&results.length>1) setCursor(results[0][0])
       else if (editable) close()
       return
     }

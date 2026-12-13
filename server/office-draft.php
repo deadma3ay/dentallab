@@ -10,6 +10,43 @@ function officeDraftScope(PDO $db,array $user): array {
     return [$user['lab_id'],$user['id']];
 }
 
+// Read-only suggestions. Neither search terms nor the original assignment
+// belong in URLs, order history, messages, customer documents or a shared list.
+function officeDoctorSearch(PDO $db,array $user,array $params): array {
+    [$lab]=officeDraftScope($db,$user);
+    $q=text($params,'q','Фамилия врача',100,true);
+    return query($db,"SELECT d.id,d.name,d.specialty,c.id AS clinic_id,c.name AS clinic,c.inn
+        FROM clinic_doctors d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id
+        WHERE d.lab_id=? AND d.active AND strpos(dental_fold(d.name),dental_fold(?))>0
+        ORDER BY strpos(dental_fold(d.name),dental_fold(?)),d.name,c.name,d.id LIMIT 30",
+        [$lab,$q,$q])->fetchAll();
+}
+
+function officeAssignmentPreview(PDO $db,array $user,array $params): array {
+    require_once __DIR__.'/scan-assignment.php';
+    officeDraftScope($db,$user);
+    [$lab,$clinic]=clinicScope($db,$user,id($params['clinic']??null));
+    $result=scanAssignment($db,$lab,text($params,'assignment','Задание врача',4000,true));
+    $ids=[];
+    foreach ($result['works'] as $work) if ($work['item']) $ids[]=$work['item']['id'];
+    if (!$ids) return $result;
+    // Use the ordinary work order's clinic tariff and plan revision. A price
+    // in the pasted text is never a quote. Registration rechecks the tariff.
+    $sql=catalogPriceQuery(false,false,true);
+    $rows=query($db,"$sql WHERE i.lab_id=? AND i.active AND i.id=ANY(?::uuid[])",
+        [$clinic,$lab,'{'.implode(',',$ids).'}'])->fetchAll();
+    $catalog=array_column($rows,null,'id');
+    foreach ($result['works'] as &$work) {
+        if (!$work['item']) continue;
+        $item=$catalog[$work['item']['id']]??null;
+        requireValue($item!==null&&array_intersect_key($item,$work['item'])==$work['item'],
+            'Прайс изменился. Проверьте задание ещё раз.',409);
+        $work['item']=$item;
+    }
+    unset($work);
+    return $result;
+}
+
 // Re-read the current clinic tariff and work template. The browser never supplies a trusted price or route.
 function officeDraftCatalog(PDO $db,string $lab,string $clinic,string $id): array {
     $sql=catalogPriceQuery(false,false,true);
@@ -58,6 +95,8 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
     requireValue(is_array($raw),'Проверьте черновик.');
     $scope=clinicScope($db,$user,id($raw['clinic']??null));
     $body=officeDraftStrings($raw,['clinic','branch','doctor_id','doctor','due','priority','title','reference','source','pickup']);
+    $assignment=text($raw,'assignment','Задание врача',4000);
+    if ($assignment!=='') $body['assignment']=$assignment;
     requireValue(in_array($body['source']??null,['digital','physical'],true)&&
         in_array($body['priority']??null,['normal','urgent'],true),'Проверьте источник и приоритет.');
     foreach (['branch'=>'clinic_branches','doctor_id'=>'clinic_doctors','pickup'=>'logistics_requests'] as $field=>$table)
@@ -86,7 +125,7 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
         $keys[$key]=true;
         $line=officeDraftStrings($row,['key','teeth','count','basis','name','price','material','shade','implant_system','work_content']);
-        requireValue(in_array($line['basis']??'',['','single','bridge','set','service'],true),'Проверьте единицу расчёта.');
+        requireValue(in_array($line['basis']??'',['','single','bridge','set','service','model'],true),'Проверьте единицу расчёта.');
         if (isset($row['catalog_id'])) {
             $line['catalog_id']=id($row['catalog_id']);
             $catalog=officeDraftCatalog($db,$scope[0],$scope[1],$line['catalog_id']);

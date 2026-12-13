@@ -7,7 +7,7 @@ require_once __DIR__.'/work-fields.php';
 function missingIntakeFields(PDO $db,string $lab,array $orders): array {
     $in=implode(',',array_fill(0,count($orders),'?'));
     $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.shade,i.implant_system,i.material,c.implant_hidden,c.shade_rule,c.material_rule,
-            CASE WHEN i.price_snapshot->>'request'='true' THEN i.price_snapshot->>'kind' ELSE c.journal_kind END AS journal_kind,
+            CASE WHEN i.price_snapshot->>'request'='true' THEN i.price_snapshot->>'kind' ELSE COALESCE(i.entry_kind,c.journal_kind) END AS journal_kind,
             c.implant_required,row_number() OVER (PARTITION BY i.order_id ORDER BY i.id) AS position
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL ORDER BY i.order_id,i.id",[$lab,...$orders]);

@@ -39,10 +39,10 @@ function useCatalogSearch(active,clinic,doctor,plan='all') {
   return {query,setQuery,page,setPage,state,pending}
 }
 
-export function QuickWork({clinic,doctor,onAdd}) {
+export function QuickWork({clinic,doctor,onAdd,label='Работа из прайса'}) {
   const {state,pending,setQuery}=useCatalogSearch(true,clinic,doctor)
   const rows=pending?[]:state.data?.rows||[]
-  return <Choice label="Работа из прайса" placeholder="Название или артикул" value="" maxLength={100}
+  return <Choice label={label} placeholder="Название или артикул" value="" maxLength={100}
     onSearchChange={setQuery} pending={pending} emptyMessage={state.error||'Работа не найдена. Проверьте название или артикул.'}
     options={rows.map(row=>[row.id,[row.name,row.sku,Number(row.price)?rub(row.price)+' / '+row.unit:'Нужна оценка'].filter(Boolean).join(' · ')])}
     onValueChange={id=>{

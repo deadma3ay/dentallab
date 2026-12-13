@@ -222,6 +222,8 @@ try {
             if (in_array($action,['cad-upload','journal-scan-upload','office-draft-upload'],true)) requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=match ($action) {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
+                'office-doctor-search'=>officeDoctorSearch($db,$user,$data),
+                'office-assignment'=>officeAssignmentPreview($db,$user,$data),
                 'journal-forecast'=>previewReadiness($db,$user,$data),
                 'journal-practice'=>previewPracticeOrder($db,$user,$data),
                 // Lists of excluded UUIDs can exceed the query string limit.

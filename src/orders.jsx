@@ -4,6 +4,7 @@ import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
+import { OfficeClinic, OfficeAssignment } from './office-input'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft } from './office-draft'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
@@ -239,8 +240,9 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
 function OrderLine({index,row,update,isLabStaff,remove}) {
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
   const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
-  const rules=workFields(catalog)
-  const missingFields=neededFields(catalog,catalog?.journal_kind,{...row,teeth:!error&&teeth.length})
+  const chooseKind=catalog?.journal_kind==='ask'
+  const rules=workFields(catalog,catalog?kind:undefined)
+  const missingFields=neededFields(catalog,catalog?kind:undefined,{...row,teeth:!error&&teeth.length})
   const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
@@ -253,11 +255,14 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
     <PriceReview row={row} update={update}/>
     <div className="order-line-fields">
       <Field label="Конструкция" name={'name'+index} required maxLength={120} value={catalog?.name??row.name??''} onChange={e=>update({name:e.target.value})} readOnly={!!catalog}/>
+      {chooseKind&&<Choice required label="Единица расчёта" name={'unit_mode'+index} value={basis} placeholder="Выберите конструкцию"
+        options={[['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов']]}
+        onValueChange={basis=>update({basis})}/>}
       {rules.material!=='hidden'&&<PresetField name={'material'+index} value={catalog?.material||row.material||''}
         onValueChange={material=>update({material})} readOnly={!!catalog?.material}/>}
       {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index} value={row.shade||''} onValueChange={shade=>update({shade})}/>}
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
-        type="number" value={byTeeth?teeth.length:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth}
+        type="number" value={byTeeth||chooseKind&&kind==='model'?quantity:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth||chooseKind&&kind==='model'}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
       {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(catalog.price/100).toFixed(2):price}
         onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
@@ -277,6 +282,7 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
       {!kind&&teeth.length>0&&<p className="text-sm text-amber-900">Выберите единицу расчёта. От неё зависят количество и сумма.</p>}
       {!!kind&&teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
     </div>}
+    {chooseKind&&kind==='model'&&text&&<p className="text-sm text-amber-900">Номера зубов не войдут в наряд на модель. Для возврата к ним измените единицу расчёта.</p>}
     {kind&&!error&&<div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm" aria-live="polite">
       {!valid?<p className="text-amber-900">{kind==='bridge'?'Для моста нужны минимум два звена.':'Проверьте количество изделий.'}</p>:
         <p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
@@ -306,7 +312,9 @@ function OrderForm({ user, csrf, params,initial }) {
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??saved?.clinic??params.get('clinic')??'')
-  const [nextClinic,setNextClinic]=useState('')
+  const [nextClinic,setNextClinic]=useState(null)
+  const [assignment,setAssignment]=useState(saved?.assignment||'')
+  const [doctorChoice,resetDoctorChoice]=useState(0)
   const [formVersion,resetForm]=useState(0)
   const [sourceKind,chooseSource]=useState(saved?.source||'digital')
   const [branch,setBranch]=useState(saved?.branch?{id:saved.branch,restoring:true}:null)
@@ -338,9 +346,23 @@ function OrderForm({ user, csrf, params,initial }) {
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
+  function pickClinic(id,doctor=null) {
+    if (selectedClinic&&selectedClinic!==id) {
+      setNextClinic({id,doctor})
+      return
+    }
+    if (doctor) {
+      if (samples.mode==='existing') setSamples({mode:'pending'})
+      setDoctor(doctor)
+      setManual(false)
+      setDoctorName('')
+      resetDoctorChoice(n=>n+1)
+    }
+    setSelectedClinic(id)
+  }
   const {draft,files,missing,changeFiles,release,progress}=useOfficeDraft(initial,csrf,simple?{
     clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
-    reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,
+    reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,assignment,
   }:null)
   const blocked=simple&&(!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
@@ -377,7 +399,7 @@ function OrderForm({ user, csrf, params,initial }) {
         units+=quote.lines[row.key].units
         continue
       }
-      const kind=row.catalog?(row.catalog.journal_kind||'ask'):form['unit_mode'+index]
+      const {kind}=entryLine(row)
       if (!kind) return mutation.setError('Работа '+(index+1)+'. Выберите единицу расчёта.')
       const {values,error}=readFdi(form['teeth'+index]||'',kind)
       if (error) {
@@ -394,7 +416,7 @@ function OrderForm({ user, csrf, params,initial }) {
     const items = rows.map(({catalog}, index) => portal&&catalog?portalFields(rows[index],index,form,quote):({
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
-      unit_mode:catalog?(catalog.journal_kind||'ask'):form['unit_mode'+index],
+      unit_mode:entryLine(rows[index]).kind,
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
       ...(accept?{entry_revision:catalog.entry_revision}:{}),
     }))
@@ -410,7 +432,7 @@ function OrderForm({ user, csrf, params,initial }) {
     mutation.send('new-order', { clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
       ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
-      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
+      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
       ...(accept?{accept_now:true,expected_total:review.total}:{}),
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
@@ -433,10 +455,9 @@ function OrderForm({ user, csrf, params,initial }) {
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
             {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
-              {isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={mutation.pending} onValueChange={value=>{
-                if (!selectedClinic) setSelectedClinic(value)
-                else if (selectedClinic!==value) setNextClinic(value)
-              }} options={data.map(clinic => [clinic.id,clinic.name])} />}
+              {simple?<OfficeClinic clinics={data} csrf={csrf} selected={selectedClinic} pick={pickClinic} disabled={mutation.pending}/>:
+                isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={mutation.pending}
+                  onValueChange={pickClinic} options={data.map(clinic => [clinic.id,clinic.name])} />}
               <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} restore={value=>{
                 setBranch(value)
                 if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
@@ -444,7 +465,7 @@ function OrderForm({ user, csrf, params,initial }) {
                 setBranch(value);setSamples({mode:'pending'})
               }} autoSingle={portal||simple}/>
             </>}
-            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
+            {!user.clinic_doctor_id&&<DoctorChoice key={(pickupId?visit.clinic_id:selectedClinic)+'/'+doctorChoice} clinic={pickupId?visit.clinic_id:selectedClinic}
               initial={manual?'manual':pickedDoctor??(pickupId?visit.requested_doctor_id:null)} initialName={doctorName} onName={setDoctorName}
               onMode={value=>{setManual(value);setDoctorName('')}} onChange={value=>{
                 setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
@@ -496,6 +517,13 @@ function OrderForm({ user, csrf, params,initial }) {
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
           <CardContent className="space-y-4">
+            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} csrf={csrf} value={assignment} onChange={setAssignment}
+              hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
+                if (rows.length||mutation.pending) return
+                if (!due&&proposedDue) setDue(proposedDue)
+                setRows(items)
+                mutation.setError('')
+              }}/>}
             {simple&&!rows.length&&(pickupId||selectedClinic)&&<QuickWork clinic={pickupId?visit.clinic_id:selectedClinic} onAdd={addCatalog}/>}
             {rows.map(({key,catalog},index) => portal&&catalog?
             <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
@@ -517,16 +545,16 @@ function OrderForm({ user, csrf, params,initial }) {
         </div>}
       </form>}
     </Result>}</Result>
-    <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic('')}}>
+    <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic(null)}}>
       <DialogContent>
         <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{files.length>0?' Выбранные сканы будут убраны из формы.':''}</DialogDescription>
+          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{assignment?' Текст задания будет удалён.':''}{files.length>0?' Выбранные сканы будут убраны из формы.':''}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
+          <Button variant="outline" onClick={()=>setNextClinic(null)}>Отмена</Button>
           <Button onClick={()=>{
-            setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows(initialRows())
-            setDoctor(null);changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
+            setSelectedClinic(nextClinic.id);setDoctor(nextClinic.doctor);setNextClinic(null);setBranch(null);setRows(initialRows())
+            setAssignment('');changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
             setDue('');setDoctorName('');setManual(false);setTitleText('');setUrgency('normal');setReference('')
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>

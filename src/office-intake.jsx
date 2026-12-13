@@ -8,12 +8,13 @@ import { Problem, rub } from './ui'
 
 // Use the very same count for the editable row, the total and the submit action.
 export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
-  const kind=catalog?(catalog.journal_kind||'ask'):basis
-  const {values:teeth=[],error}=readFdi(text,kind)
+  const kind=catalog?.journal_kind&&catalog.journal_kind!=='ask'?catalog.journal_kind:basis
+  const model=catalog?.journal_kind==='ask'&&kind==='model'
+  const {values:teeth=[],error}=readFdi(model?'':text,kind)
   const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
-  const quantity=byTeeth?teeth.length:Number(count)
+  const quantity=model?1:byTeeth?teeth.length:Number(count)
   const unitPrice=catalog?catalog.price:/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
-  const valid=Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
+  const valid=!!kind&&Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
   return {kind,teeth,error,byTeeth,quantity,unitPrice,valid}
 }
 
@@ -25,6 +26,10 @@ export function officeReview(rows) {
     const c=row.catalog
     const {kind,teeth,error,quantity,unitPrice,valid}=entryLine(row)
     const prefix=rows.length>1?'Работа '+(i+1)+'. ':''
+    if (!kind) {
+      problem ||= prefix+'Выберите единицу расчёта.'
+      continue
+    }
     if (error||!valid||unitPrice===null) {
       problem ||= prefix+(error||(!valid?'Проверьте количество.':'Проверьте цену.'))
       continue
@@ -44,7 +49,7 @@ export function officeReview(rows) {
           selected.add(key)
         }
       }
-      for (const [key,mode] of Object.entries(workFields(c))) {
+      for (const [key,mode] of Object.entries(workFields(c,kind))) {
         if (mode==='required'&&!(key==='material'&&c.material)&&!row[key]?.trim())
           missing.push(key==='implant_system'?'систему импланта':fieldNames[key].toLowerCase())
       }

@@ -247,6 +247,8 @@ export function Order({ id, params, user, csrf }) {
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+              {!order.handover_mode&&item.construction&&<div className="text-xs text-muted-foreground">
+                {{single:'Отдельное изделие',bridge:'Мост',model:'Модель без зубов'}[item.construction]}</div>}
               {canManage&&['new','waiting'].includes(order.status)&&!item.canceled_at&&<PlanHint steps={item.template_steps}/>}
               {item.no_input_reason&&<div className="whitespace-normal break-words text-xs text-muted-foreground">Без исходника · {item.no_input_reason}</div>}
               {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}

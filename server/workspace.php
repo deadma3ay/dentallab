@@ -190,7 +190,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 THEN COALESCE((SELECT jsonb_array_length(c.production_template) FROM catalog_items c
                 WHERE c.lab_id=order_items.lab_id AND c.id=order_items.catalog_item_id),0) END AS template_steps,':'';
         $order['items'] = query($db,'SELECT '.$preview.'id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
-            price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
+            price_snapshot->>\'source\' AS price_source,COALESCE(entry_kind,price_snapshot->>\'kind\') AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -1323,7 +1323,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     foreach ($lines as $index=>$line) {
         $accepted=$acceptance['units'][$index]??null;
         $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100),
-            text($items[$index],'work_content','Состав работы',300));
+            text($items[$index],'work_content','Состав работы',300),
+            !$acceptance&&($data['entry_units']??false)===true?($items[$index]['entry_kind']??null):null);
         if (isset($accepted['no_charge_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
         elseif (isset($accepted['price_reason']))

@@ -1793,6 +1793,7 @@ CREATE TABLE IF NOT EXISTS portal_intake_decisions (
     FOREIGN KEY (lab_id,clinic_id,revision) REFERENCES clinic_intake_rules(lab_id,clinic_id,revision)
 );
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS entry_kind text CHECK (entry_kind IN ('single','bridge','model'));
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_adjustment bigint NOT NULL DEFAULT 0
     CHECK (price_adjustment=0 OR (price_snapshot IS NOT NULL AND quantity*unit_price+price_adjustment>0));
 -- A zero catalogue price alone is never permission to waive a charge.

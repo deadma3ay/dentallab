@@ -171,6 +171,7 @@ function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal
     $seen=[];
     foreach ($items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
+        unset($item['entry_kind']);
         if (isset($item['catalog_id'])) {
             if ($portal) {
                 $out[]=$item;
@@ -178,7 +179,13 @@ function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal
             }
             $catalog=findCatalogItem($db,$lab,$clinic,$item['catalog_id'],$accept);
             $kind=$catalog['journal_kind']??'ask';
-            requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
+            if ($kind==='ask') {
+                $kind=$item['unit_mode']??null;
+                requireValue(in_array($kind,['single','bridge','model'],true),'Выберите конструкцию в строке работы № '.($index+1).'.');
+                $item['entry_kind']=$kind;
+            } else {
+                requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
+            }
             if ($accept) {
                 requireValue(($item['entry_revision']??null)===$catalog['entry_revision']&&
                     ($item['catalog_price']??null)===$catalog['price'],
@@ -194,6 +201,8 @@ function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal
         }
         $count=countValue($item['quantity']??null,100);
         $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
+        if (($item['entry_kind']??null)==='model')
+            requireValue(!$teeth&&$count===1,'Для модели нужна одна позиция без номеров зубов.');
         if ($accept) {
             if (in_array($kind,['single','bridge'],true)) {
                 requireValue((bool)$teeth,'Укажите зубы для работы № '.($index+1).'.');
@@ -241,9 +250,9 @@ function orderLine(PDO $db, array $user, string $clinic, array $item,?array $cat
     ];
 }
 
-function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null,string $implant='',string $content=''): string {
+function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null,string $implant='',string $content='',?string $entryKind=null): string {
     return (string)query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,
-        price_snapshot,technical_note,implant_system,price_adjustment,work_content) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
+        price_snapshot,technical_note,implant_system,price_adjustment,work_content,entry_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
         [$lab,$order,...$line,$accepted?json_encode($accepted['rate'],JSON_THROW_ON_ERROR):null,
-            $accepted['note']??'',$accepted['implant_system']??$implant,$accepted['rate']['adjustment']??0,$content])->fetchColumn();
+            $accepted['note']??'',$accepted['implant_system']??$implant,$accepted['rate']['adjustment']??0,$content,$entryKind])->fetchColumn();
 }
