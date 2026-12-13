@@ -28,7 +28,10 @@ export function PresetField({shade=false,value,defaultValue='',onValueChange,rea
   },[request])
   const entries=shade?shades:[...new Set([...items,...materials])]
   return <div className="field">
-    <Label htmlFor={id}>{label}</Label>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+      <Label htmlFor={id}>{label}</Label>
+      {readOnly&&<span className="text-xs text-muted-foreground">Из прайса</span>}
+    </div>
     {readOnly?<Input {...props} id={id} readOnly value={value??defaultValue??''} className="bg-muted/50"/>:
       <Combobox {...props} editable id={id} label={label} placeholder={shade?'Например, A2':'Введите или выберите'} maxLength={shade?40:80}
         value={value} defaultValue={defaultValue} onValueChange={onValueChange} swatches={shade}

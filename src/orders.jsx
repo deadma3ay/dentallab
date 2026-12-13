@@ -6,7 +6,8 @@ import { PresetField } from './dental-presets'
 import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
-import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft } from './office-draft'
+import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
+import { ruleText } from './journal-amounts'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
 import { FdiField, ToothGrid, readFdi } from './fdi'
@@ -238,7 +239,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   </>
 }
 
-function OrderLine({index,row,update,isLabStaff,remove}) {
+function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous}) {
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
   const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
   const chooseKind=catalog?.journal_kind==='ask'
@@ -265,7 +266,7 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
         type="number" value={byTeeth||chooseKind&&kind==='model'?quantity:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth||chooseKind&&kind==='model'}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
-      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(catalog.price/100).toFixed(2):price}
+      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
         onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
       {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={basis=>update({basis})}
         placeholder="Выберите способ расчёта" options={[[ 'single','Отдельные изделия' ],[ 'bridge','Звенья моста' ],[ 'set','Комплект' ],[ 'service','Услуга' ]]}/>}
@@ -287,8 +288,13 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
     {kind&&!error&&<div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm" aria-live="polite">
       {!valid?<p className="text-amber-900">{kind==='bridge'?'Для моста нужны минимум два звена.':'Проверьте количество изделий.'}</p>:
         <p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
-          {(isLabStaff||catalog)&&<strong className="ml-3">{unitPrice===null?'Проверьте цену':unitPrice>0?
-            quantity+' × '+rub(unitPrice)+' = '+rub(unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
+          {(isLabStaff||catalog)&&<strong className="ml-3">{catalog&&repricing?'Проверяем цену…':unitPrice===null?'Проверьте цену':unitPrice>0?
+            quantity+' × '+rub(unitPrice)+(line?.change?' '+(line.change>0?'+ ':'− ')+rub(Math.abs(line.change)):'')+' = '+rub(line?.amount??unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
+      {catalog&&!repricing&&<p className="mt-1 text-muted-foreground">
+        {catalog.pricing_source==='doctor'?'Тариф врача':catalog.pricing_source==='contract'?'Прайс клиники':'Общий прайс'}
+        {!!catalog.rate_bp&&' · '+ruleText(catalog.rate_bp)}
+        {previous!=null&&previous!==catalog.price&&' · Раньше за единицу '+rub(previous)}
+      </p>}
     </div>}
     {!!missingFields.length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {missingFields.join(', ')}.</p>}
   </section>
@@ -332,7 +338,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const simple=isLabStaff&&!portal
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
-  const review=simple?officeReview(rows):null
+  const review=portal?null:officeReview(rows)
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
   const digital=simple&&!pickupId&&sourceKind==='digital'
@@ -350,6 +356,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
+  const rates=useOfficeRates(rows,setRows,clinic,doctorId,!portal)
   function pickClinic(id,doctor=null) {
     if (selectedClinic&&selectedClinic!==id) {
       setNextClinic({id,doctor})
@@ -370,7 +377,7 @@ function OrderForm({ user, csrf, params,initial }) {
     source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
   }:null)
   const waitForLink=digital&&linkWait(scanLink,files.length)
-  const blocked=simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+  const blocked=rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
   function readAssignment(text) {
     const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
@@ -403,7 +410,7 @@ function OrderForm({ user, csrf, params,initial }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (blocked||quote.blocked||!rows.length||review?.problem) return
+    if (blocked||quote.blocked||!rows.length||simple&&review.problem) return
     const accept=simple&&event.nativeEvent.submitter?.value==='accept'
     if (accept&&!review.ready) return
     let units=0
@@ -431,7 +438,7 @@ function OrderForm({ user, csrf, params,initial }) {
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       unit_mode:entryLine(rows[index]).kind,
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
-      ...(accept?{entry_revision:catalog.entry_revision}:{}),
+      ...(catalog?.entry_revision?{entry_revision:catalog.entry_revision}:{}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     const withSamples=physical&&samples.mode!=='pending'
@@ -529,25 +536,26 @@ function OrderForm({ user, csrf, params,initial }) {
               <CardTitle>Работы</CardTitle>
               <p className="text-sm text-muted-foreground">{isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
             </div>
-            <CatalogPicker showPlan={isLabStaff} triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
+            <CatalogPicker showPlan={isLabStaff} triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={doctorId}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
           <CardContent className="space-y-4">
-            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} csrf={csrf} value={assignment} onChange={readAssignment}
+            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
               hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
                 if (rows.length||mutation.pending) return
                 if (!due&&proposedDue) setDue(proposedDue)
                 setRows(items)
                 mutation.setError('')
               }}/>}
-            {simple&&!rows.length&&(pickupId||selectedClinic)&&<QuickWork clinic={pickupId?visit.clinic_id:selectedClinic} onAdd={addCatalog}/>}
+            {simple&&!rows.length&&clinic&&<QuickWork clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
             {rows.map(({key,catalog},index) => portal&&catalog?
             <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
               <PortalLine row={rows[index]} index={index} quote={quote}
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
             </div>:<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+              line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
               update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
               remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
@@ -555,9 +563,12 @@ function OrderForm({ user, csrf, params,initial }) {
         </Card>
         </fieldset>
         <Problem>{mutation.error}</Problem>
-        {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
+        {rates.blocked&&<Problem>{rates.error}</Problem>}
+        {!portal&&rows.some(r=>r.catalog)&&(rates.error||mutation.error)&&<Button variant="outline" type="button" onClick={()=>{rates.refresh();mutation.setError('')}}>Обновить расчёт</Button>}
+        {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
           source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
-          waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex justify-end gap-2">
+          waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex flex-wrap justify-end gap-2">
+          {review&&!review.problem&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>}

@@ -14,25 +14,25 @@ const fold=s=>s.toLowerCase().replaceAll('ё','е').trim()
 
 // Discard the previous result on the very first keystroke. Neither a slow
 // reply nor Enter during the debounce can pick an earlier doctor or price.
-function useSuggestions(action,csrf,term,clinic) {
+function useSuggestions(action,csrf,term,clinic,doctor) {
   const [state,setState]=useState(null)
   const [attempt,setAttempt]=useState(0)
   useEffect(()=>{
     if (!term) {setState(null);return}
     const controller=new AbortController()
     const timer=setTimeout(async()=>{
-      const data=clinic?{clinic,assignment:term}:{q:term}
+      const data=clinic?{clinic,doctor_id:doctor,assignment:term}:{q:term}
       try {
         const value=await api(action,{},{csrf,data,signal:controller.signal})
-        if (!controller.signal.aborted) setState({term,clinic,value})
+        if (!controller.signal.aborted) setState({term,clinic,doctor,value})
       } catch (e) {
-        if (!controller.signal.aborted) setState({term,clinic,error:e.message})
+        if (!controller.signal.aborted) setState({term,clinic,doctor,error:e.message})
       }
     },clinic?320:160)
     return ()=>{clearTimeout(timer);controller.abort()}
-  },[term,clinic,action,csrf,attempt])
+  },[term,clinic,doctor,action,csrf,attempt])
   if (!term) return {}
-  return state?.term===term&&state.clinic===clinic?
+  return state?.term===term&&state.clinic===clinic&&state.doctor===doctor?
     {...state,retry:()=>{setState(null);setAttempt(n=>n+1)}}:{pending:true}
 }
 
@@ -85,7 +85,7 @@ function prepare(work,catalog) {
   return {row,skipped}
 }
 
-function Proposal({proposal,clinic,due,apply}) {
+function Proposal({proposal,clinic,doctor,due,apply}) {
   const [chosen,select]=useState({})
   const {works,warnings}=proposal
   const lines=works.map((work,i)=>{
@@ -113,7 +113,7 @@ function Proposal({proposal,clinic,due,apply}) {
         </div>}
         {details&&<p>{details}</p>}
         {line?.skipped.map(note=><p key={note} className="text-amber-900">{note}</p>)}
-        {(!line||line.skipped.length>0||chosen[i])&&<QuickWork clinic={clinic}
+        {(!line||line.skipped.length>0||chosen[i])&&<QuickWork clinic={clinic} doctor={doctor}
           label={'Уточнить работу № '+(i+1)} onAdd={([item])=>select(current=>({...current,[i]:item}))}/>}
       </div>
     })}
@@ -126,12 +126,12 @@ function Proposal({proposal,clinic,due,apply}) {
   </div>
 }
 
-export function OfficeAssignment({clinic,csrf,value,onChange,hasRows,due,apply}) {
+export function OfficeAssignment({clinic,doctor,csrf,value,onChange,hasRows,due,apply}) {
   const id=useId()
   const [open,setOpen]=useState(!!value)
   const [warning,warn]=useState('')
   const term=hasRows?'':value.trim()
-  const state=useSuggestions('office-assignment',csrf,term,clinic)
+  const state=useSuggestions('office-assignment',csrf,term,clinic,doctor)
   if (!open) return <Button type="button" variant="outline" size="sm" onClick={()=>setOpen(true)}>
     <ClipboardPaste/>Вставить задание врача
   </Button>
@@ -155,6 +155,6 @@ export function OfficeAssignment({clinic,csrf,value,onChange,hasRows,due,apply})
     <Problem>{warning||state.error}</Problem>
     {state.error&&<Button variant="outline" type="button" onClick={state.retry}>Повторить поиск</Button>}
     {state.pending&&<p role="status" className="text-sm text-muted-foreground">Сверяем с прайсом…</p>}
-    {state.value&&<Proposal key={term} proposal={state.value} clinic={clinic} due={due} apply={apply}/>}
+    {state.value&&<Proposal key={JSON.stringify([term,doctor])} proposal={state.value} clinic={clinic} doctor={doctor} due={due} apply={apply}/>}
   </section>
 }

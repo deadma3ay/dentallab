@@ -985,6 +985,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if (in_array($action,['clinic-doctor','clinic-doctor-active'],true)) return writeClinicDoctor($db,$user,$action,$data);
     if (in_array($action,['clinic-chat-send','clinic-chat-read'],true)) return writeClinicChat($db,$user,$action,$data);
     if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
+    if ($action==='clinic-doctor-rate') return saveDoctorRate($db,$user,$data);
     if (in_array($action,['invite-technician','invite-courier'],true)) {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
@@ -1060,7 +1061,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
         requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)+$count<=20,
             'В заказе может быть до 20 позиций.');
         $sampleIds=officeAppendSamples($db,$user,$order,$data);
-        if (journalPilot($db,$user)) {
+        if (journalPilot($db,$user)||isset($data['basket_version'])) {
             requireValue(!$order['handover_mode'],'Состав наряда уже зафиксирован.',409);
             $doctor=portalDoctor($db,$user,$order['clinic_id'],['doctor_id'=>$order['doctor_id']??'']);
             $basket=portalBasket($db,$user,$order['clinic_id'],$doctor,$items,$order['id']);
@@ -1290,7 +1291,11 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
     requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
     $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
-    if (!$acceptance&&($data['entry_units']??false)===true) $items=entryUnits($db,$lab,$clinic,$items,$portal,$acceptNow);
+    $rates=$pricedLines=[];
+    if (!$acceptance&&($data['entry_units']??false)===true) {
+        if (!$portal) $rates=portalRates($db,$lab,$clinic,$doctorId,array_map('id',array_column($items,'catalog_id')));
+        $items=entryUnits($items,$portal,$acceptNow,$rates);
+    }
     if ($portal) {
         $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
         checkPortalBasket($data,$basket);
@@ -1300,7 +1305,18 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     }
     foreach ($basket?[]:$items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
-        $line = orderLine($db,$user,$clinic,$item);
+        $quote=$rates&&isset($item['catalog_id'])?$rates[$item['catalog_id']]:null;
+        $line = orderLine($db,$user,$clinic,$item,$quote?['price'=>$quote['display']]+$quote['item']:null);
+        if ($rates) {
+            $rate=$quote['rate']??null;
+            if ($rate) {
+                $rate['kind']=$item['entry_kind']??$rate['kind'];
+                $rate['work_number']=$index+1;
+                $line[5]=$rate['price'];
+                if ($rate['source']==='doctor') $line[9]='contract';
+            }
+            $pricedLines[]=['rate'=>$rate,'unit_price'=>$line[5],'quantity'=>$line[4],'price_adjustment'=>0];
+        }
         if ($acceptance) {
             $acceptedRate=$acceptance['units'][$index]['rate'];
             requireValue($acceptedRate['catalog_id']===$line[6]&&$acceptedRate['doctor_id']===$doctorId&&$acceptedRate['clinic']===$clinic,
@@ -1312,6 +1328,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         $lines[] = $line;
         $total += $line[4]*$line[5]+($acceptance['units'][$index]['rate']['adjustment']??0);
     }
+    if ($pricedLines) $total=portalAllocate($pricedLines);
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
     $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot)
@@ -1321,7 +1338,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     if ($basket) insertPortalItems($db,$lab,$order,$basket['lines']);
     foreach ($lines as $index=>$line) {
-        $accepted=$acceptance['units'][$index]??null;
+        $accepted=$acceptance['units'][$index]??(isset($pricedLines[$index]['rate'])?$pricedLines[$index]:null);
         $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100),
             text($items[$index],'work_content','Состав работы',300),
             !$acceptance&&($data['entry_units']??false)===true?($items[$index]['entry_kind']??null):null);

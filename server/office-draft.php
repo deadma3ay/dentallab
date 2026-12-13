@@ -37,12 +37,13 @@ function officeAssignmentPreview(PDO $db,array $user,array $params): array {
     $rows=query($db,"$sql WHERE i.lab_id=? AND i.active AND i.id=ANY(?::uuid[])",
         [$clinic,$lab,'{'.implode(',',$ids).'}'])->fetchAll();
     $catalog=array_column($rows,null,'id');
+    $rates=portalRates($db,$lab,$clinic,portalDoctor($db,$user,$clinic,$params),$ids);
     foreach ($result['works'] as &$work) {
         if (!$work['item']) continue;
         $item=$catalog[$work['item']['id']]??null;
         requireValue($item!==null&&array_intersect_key($item,$work['item'])==$work['item'],
             'Прайс изменился. Проверьте задание ещё раз.',409);
-        $work['item']=$item;
+        $work['item']=officeQuote($item,$rates[$item['id']]);
     }
     unset($work);
     return $result;
@@ -86,10 +87,15 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
     $body=json_decode($row['body'],false,12,JSON_THROW_ON_ERROR);
     $row['body']=$body;
     $row['scans']=json_decode($row['scans'],true,5,JSON_THROW_ON_ERROR);
+    $active=[];
     foreach ($body->rows as $item) {
         if (!isset($item->catalog_id)) continue;
         $item->catalog=officeDraftCatalog($db,$scope[0],$body->clinic,$item->catalog_id);
+        if ($item->catalog['active']) $active[]=$item->catalog_id;
     }
+    $rates=portalRates($db,$scope[0],$body->clinic,($body->doctor_id??'')?:null,$active);
+    foreach ($body->rows as $item) if (isset($item->catalog_id,$rates[$item->catalog_id]))
+        $item->catalog=officeQuote($item->catalog,$rates[$item->catalog_id]);
     return $row;
 }
 

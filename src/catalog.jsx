@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
 import { ruleText } from './journal-amounts'
+import { labDay } from './lab-time'
 import { PresetField } from './dental-presets'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, fields, rub } from './ui'
@@ -33,7 +34,7 @@ function useCatalogSearch(active,clinic,doctor,plan='all') {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const params={active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})}
+  const params={active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:clinic?{clinic_context:1}:{}),...(doctor?{doctor_id:doctor}:{})}
   const state=useQuery('catalog',params)
   const pending=query.trim()!==committed||state.loading||(!state.error&&state.dataKey!==JSON.stringify(params))
   return {query,setQuery,page,setPage,state,pending}
@@ -44,7 +45,7 @@ export function QuickWork({clinic,doctor,onAdd,label='Работа из прай
   const rows=pending?[]:state.data?.rows||[]
   return <Choice label={label} placeholder="Название или артикул" value="" maxLength={100}
     onSearchChange={setQuery} pending={pending} emptyMessage={state.error||'Работа не найдена. Проверьте название или артикул.'}
-    options={rows.map(row=>[row.id,[row.name,row.sku,Number(row.price)?rub(row.price)+' / '+row.unit:'Нужна оценка'].filter(Boolean).join(' · ')])}
+    options={rows.map(row=>[row.id,[row.name,row.sku,row.pricing_source==='doctor'&&'Тариф врача',Number(row.price)?rub(row.price)+' / '+row.unit:'Нужна оценка'].filter(Boolean).join(' · ')])}
     onValueChange={id=>{
       const item=rows.find(row=>row.id===id)
       if (item) onAdd([item])
@@ -335,7 +336,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
         <DialogHeader><DialogTitle>Новая позиция каталога</DialogTitle><DialogDescription>Укажите артикул, единицу и цену.</DialogDescription></DialogHeader>
         <CatalogForm csrf={csrf} onSave={async result=>{
           try {
-            const item=await api('catalog',{id:result.id,...(clinic?{clinic}:{})})
+            const item=await api('catalog',{id:result.id,portal:1,...(clinic?{clinic}:{}),...(doctor?{doctor_id:doctor}:{})})
             setLimit(remaining())
             setSelected({...selected,[item.id]:item})
             setNewItem(false)
@@ -400,26 +401,33 @@ function ClinicRule({party,mutation,onSaved,reload}) {
         <Button type="submit" disabled={mutation.pending||conflict}>Сохранить правило</Button>
         {conflict&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');reload()}}>Загрузить сохранённое правило</Button>}
       </form>
-      <p className="text-sm text-muted-foreground">Действует на новые работы по общему прайсу. Тарифы врача и индивидуальные цены клиники сохраняются. В журнале процент считается от суммы подходящих работ за весь наряд.</p>
+      <p className="text-sm text-muted-foreground">Процент считается один раз за наряд, только по работам из общего прайса. Сначала применяется цена врача, если её нет — цена клиники.</p>
     </CardContent>
   </Card>
 }
 
 export function ClinicPricing({ id,csrf }) {
   const clinic=useQuery('clinic-pricing',{clinic:id})
-  const search=useCatalogSearch(false,id)
+  const doctors=useQuery('clinic-doctors',{clinic:id})
+  const [doctor,selectDoctor]=useState('')
+  const search=useCatalogSearch(false,id,doctor)
   const mutation=useMutation(csrf)
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
   const [comparison,setComparison]=useState(null)
   function savePrice(input) {
     if (comparison) return
+    if (doctor) {
+      mutation.send('clinic-doctor-rate',{clinic:id,doctor_id:doctor,catalog_id:editing.id,
+        revision:editing.doctor_rate?.revision??0,...input},refresh)
+      return
+    }
     const {tariff_revision,contract_revision,pricing_revision}=editing
     mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,tariff_revision,contract_revision,pricing_revision,...input},
       refresh,async error=>{
         if (error.status!==409) return
         try {
-          const current=await api('catalog',{clinic:id,id:editing.id})
+          const current=await api('catalog',{clinic:id,id:editing.id,clinic_context:1})
           setComparison(current)
         } catch (failure) { mutation.setError(failure.message) }
       })
@@ -436,27 +444,44 @@ export function ClinicPricing({ id,csrf }) {
     {!editing&&<Problem>{mutation.error}</Problem>}
     {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}
     <section className="panel" aria-label="Прайс клиники">
-      <div className="p-4"><CatalogSearch search={search} className="max-w-sm" /></div>
+      <div className="flex flex-wrap items-end gap-4 p-4">
+        <Result state={doctors}>{rows=>rows.length>0&&<Choice className="w-full max-w-sm" label="Цены для"
+          value={doctor||'all'} options={[['all','Вся клиника'],...rows.map(d=>[d.id,[d.name,d.specialty].filter(Boolean).join(' · ')])]}
+          onValueChange={value=>{selectDoctor(value==='all'?'':value);search.setPage(1);setSaved('')}}/>}</Result>
+        <CatalogSearch search={search} className="max-w-sm"/>
+      </div>
       <Result state={search.state}>{data=>data.rows.length?<Table className="min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Общий прайс</TableHead><TableHead>Индивидуальная</TableHead>
+        <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Общий прайс</TableHead><TableHead>Цена клиники</TableHead>
           <TableHead>К оплате за ед.</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{data.rows.map(item=><TableRow key={item.id}>
           <TableCell>{item.name}<small className="block text-muted-foreground">{item.sku}{!item.active&&' · В архиве'}</small></TableCell>
           <TableCell>{rub(item.list_price)}</TableCell><TableCell>{item.clinic_price===null?'—':rub(item.clinic_price)}</TableCell>
-          <TableCell className="font-medium">{rub(item.price)}</TableCell>
-          <TableCell><Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');setComparison(null);mutation.setError('');setEditing(item)}}>Изменить</Button></TableCell>
+          <TableCell className="font-medium">{rub(item.price)}
+            {doctor&&<small className="block text-muted-foreground">{item.pricing_source==='doctor'?'Тариф врача':
+              item.doctor_rate?'Вне срока тарифа врача':item.clinic_price!==null?'Прайс клиники':'Общий прайс'}</small>}
+          </TableCell>
+          <TableCell><Button type="button" size="sm" variant="outline" disabled={search.pending||!!doctor&&!item.active}
+            onClick={()=>{setSaved('');setComparison(null);mutation.setError('');setEditing(item)}}>{doctor?'Цена врача':'Изменить'}</Button></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Package} title="Позиции не найдены" />}</Result>
       <CatalogPages search={search} count={search.state.data?.count??0} />
     </section>
     <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open&&!mutation.pending){setEditing(null);mutation.setError('');search.state.refresh()}}}>
       {editing&&<DialogContent>
-        <DialogHeader><DialogTitle>Индивидуальная цена</DialogTitle><DialogDescription>{editing.name}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{doctor?'Цена врача':'Индивидуальная цена'}</DialogTitle><DialogDescription>
+          {doctor&&doctors.data?.find(d=>d.id===doctor)?.name+' · '}{editing.name}</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
           savePrice(fields(event.currentTarget))
         }}>
-          <Field label="Цена за единицу, ₽" name="price" required inputMode="decimal" defaultValue={(editing.price/100).toFixed(2)} />
+          <Field label="Цена за единицу, ₽" name="price" required inputMode="decimal" defaultValue={((editing.doctor_rate?.price??editing.price)/100).toFixed(2)} />
+          {doctor&&<>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field type="date" label="Действует с" name="valid_from" required defaultValue={editing.doctor_rate?.valid_from||labDay()}/>
+              <Field type="date" label="По включительно" name="valid_to" defaultValue={editing.doctor_rate?.valid_to||''}/>
+            </div>
+            <p className="text-sm text-muted-foreground">Без даты окончания цена действует бессрочно. После этой даты вернётся цена клиники или общего прайса. Сохранённые наряды не изменятся.</p>
+          </>}
           <Problem>{mutation.error}</Problem>
           {comparison&&<section aria-label="Сверка прайса" className="space-y-2 rounded-lg border p-3 text-sm">
             <p>{comparison.name} · {comparison.sku} · {comparison.unit}</p>
@@ -465,7 +490,7 @@ export function ClinicPricing({ id,csrf }) {
             <Button type="button" variant="outline" onClick={()=>{setEditing(comparison);setComparison(null);mutation.setError('')}}>Сверить и продолжить</Button>
           </section>}
           <div className="flex flex-wrap justify-end gap-2">
-            {editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending||!!comparison}
+            {!doctor&&editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending||!!comparison}
               onClick={()=>savePrice({remove:true})}>Убрать индивидуальную цену</Button>}
             <Button type="submit" disabled={mutation.pending||!!comparison}>Сохранить</Button>
           </div>

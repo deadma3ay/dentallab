@@ -32,10 +32,12 @@ function catalogRead(PDO $db, array $user, array $params): array {
             [$user['lab_id']])->fetchAll(PDO::FETCH_COLUMN);
         return ['materials'=>$names];
     }
-    $pilot=$clinic&&journalPilot($db,$user);
-    $doctor=$pilot?portalDoctor($db,$user,$clinic['id'],$params):null;
+    $canQuote=$clinic&&(canManageClinic($user)||$user['role']==='clinic');
+    $doctor=$canQuote?portalDoctor($db,$user,$clinic['id'],$params):null;
+    $context=isset($params['clinic_context']);
+    if ($context) owner($user);
     if (isset($params['basket'])) {
-        requireValue($pilot&&(canManageClinic($user)||$user['role']==='clinic'),'Расчёт недоступен.',403);
+        requireValue($canQuote,'Расчёт недоступен.',403);
         return portalPreview($db,$user,$clinic['id'],$doctor,$params);
     }
     $priced=catalogPriceQuery($user['role']==='owner',false,canManageClinic($user));
@@ -47,10 +49,20 @@ function catalogRead(PDO $db, array $user, array $params): array {
         $row['production_template']=json_decode($row['production_template'],true,8,JSON_THROW_ON_ERROR);
         $row['quality_checks']=json_decode($row['quality_checks'],true,8,JSON_THROW_ON_ERROR);
         if (journalPilot($db,$user)) $row+=toothSettings($db,$user['lab_id'],$row['id']);
-        return $row+query($db,"$priced WHERE i.lab_id=? AND i.id=?",[$clinic['id']??null,$user['lab_id'],$row['id']])->fetch();
+        $row+=query($db,"$priced WHERE i.lab_id=? AND i.id=?",[$clinic['id']??null,$user['lab_id'],$row['id']])->fetch();
+        if ($canQuote&&$row['active']&&($doctor||isset($params['portal'])||$context))
+            $row=officeQuote($row,portalRates($db,$user['lab_id'],$clinic['id'],$doctor,[$row['id']])[$row['id']]);
+        return $row;
     }
     $args = [$user['lab_id']];
     $where = 'WHERE i.lab_id=?';
+    if (isset($params['reprice'])) {
+        requireValue($canQuote,'Выберите клинику для расчёта.',403);
+        $ids=explode(',',text($params,'reprice','Работы',740,true));
+        requireValue(count($ids)<=20,'Добавьте до 20 работ.');
+        $where.=' AND i.active AND i.id=ANY(?::uuid[])';
+        $args[]='{'.implode(',',array_map('id',$ids)).'}';
+    }
     if ($user['clinic_id'] || ($params['active'] ?? '')==='1') $where .= ' AND i.active';
     $plan=$params['plan']??'all';
     if ($plan!=='all') {
@@ -74,14 +86,15 @@ function catalogRead(PDO $db, array $user, array $params): array {
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*30;
     $rows=query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll();
-    if ($pilot&&$rows&&($doctor||isset($params['portal']))) {
+    if ($canQuote&&$rows&&($doctor||canManageClinic($user)||isset($params['portal'])||isset($params['reprice']))) {
         $active=array_column(array_filter($rows,fn($r)=>$r['active']),'id');
         $rates=portalRates($db,$user['lab_id'],$clinic['id'],$doctor,$active);
+        $personal=$context&&$doctor?array_column(query($db,'SELECT catalog_item_id,price,valid_from,valid_to,revision
+            FROM doctor_rates WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=ANY(?::uuid[])',
+            [$user['lab_id'],$clinic['id'],$doctor,'{'.implode(',',$active).'}'])->fetchAll(),null,'catalog_item_id'):[];
         foreach ($rows as &$row) if (isset($rates[$row['id']])) {
-            $r=$rates[$row['id']];
-            $row['price']=$r['display'];
-            $row['clinic_adjusted']=$r['rate']['clinic_bp']!==0;
-            if ($r['rate']['source']==='doctor') $row['pricing_source']='doctor';
+            $row=officeQuote($row,$rates[$row['id']]);
+            if ($context&&$doctor) $row['doctor_rate']=$personal[$row['id']]??null;
         }
         unset($row);
     }
@@ -166,7 +179,7 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
 
 // The journal and the portal already split catalogue positions. The ordinary
 // form sends one row per construction, including works outside the price list.
-function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal,bool $accept=false): array {
+function entryUnits(array $items,bool $portal,bool $accept,array $rates): array {
     $out=[];
     $seen=[];
     foreach ($items as $index=>$item) {
@@ -177,7 +190,8 @@ function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal
                 $out[]=$item;
                 continue;
             }
-            $catalog=findCatalogItem($db,$lab,$clinic,$item['catalog_id'],$accept);
+            $quote=$rates[$item['catalog_id']];
+            $catalog=officeQuote($quote['item'],$quote);
             $kind=$catalog['journal_kind']??'ask';
             if ($kind==='ask') {
                 $kind=$item['unit_mode']??null;
@@ -186,10 +200,12 @@ function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal
             } else {
                 requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
             }
-            if ($accept) {
+            if ($accept||isset($item['entry_revision'])) {
                 requireValue(($item['entry_revision']??null)===$catalog['entry_revision']&&
                     ($item['catalog_price']??null)===$catalog['price'],
                     'Цена или план работ изменились. Выберите работу в прайсе заново.',409);
+            }
+            if ($accept) {
                 requireValue($catalog['price']>0&&$catalog['template_steps']>0&&!$catalog['extra_billing'],
                     'Проверьте цену и план работ. Пока можно сохранить заявку.',409);
                 workFieldValues($catalog,$kind,$item,true,$index+1);

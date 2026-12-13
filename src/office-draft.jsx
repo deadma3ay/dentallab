@@ -211,6 +211,40 @@ export function OfficeDraftBar({draft,release,csrf,back,progress}) {
   </div>
 }
 
+// A change of doctor should not rebuild the form or lose work in progress.
+// Only replace the catalogue data, even if teeth or shades changed in flight.
+export function useOfficeRates(rows,setRows,clinic,doctor,enabled) {
+  const [retry,setRetry]=useState(0)
+  const [error,setError]=useState('')
+  const [previous,setPrevious]=useState(null)
+  const selected=enabled?rows.filter(r=>r.catalog?.active):[]
+  const changed=selected.some(r=>(r.catalog.rate_doctor||'')!==doctor)
+  const ids=(changed||retry)?[...new Set(selected.map(r=>r.catalog.id))].join(','):''
+  useEffect(()=>{
+    setError('')
+    if (!ids) {
+      if (retry) setRetry(0)
+      return
+    }
+    const controller=new AbortController()
+    api('catalog',{clinic,doctor_id:doctor,reprice:ids},{signal:controller.signal}).then(data=>{
+      if (controller.signal.aborted) return
+      const fresh=new Map(data.rows.map(c=>[c.id,c]))
+      if (ids.split(',').some(id=>!fresh.has(id))) throw new Error('Работу убрали из прайса. Удалите её или выберите другую.')
+      setPrevious(new Map(selected.map(r=>[r.key,r.catalog.price])))
+      setRows(current=>current.map(row=>{
+        const catalog=fresh.get(row.catalog?.id)
+        if (!catalog) return row
+        if (officeRevision(row)) return {...row,catalog}
+        return {...row,catalog,shown_price:catalog.price,shown_revision:catalog.entry_revision}
+      }))
+      setRetry(0)
+    }).catch(e=>{if (!controller.signal.aborted) setError(e.message)})
+    return ()=>controller.abort()
+  },[ids,clinic,doctor,retry,setRows])
+  return {blocked:!!ids,error,previous,refresh:()=>setRetry(n=>n+1)}
+}
+
 export function officeRevision(row) {
   return row.catalog&&(!row.catalog.active||row.shown_price!=null&&(
     row.shown_price!==row.catalog.price||row.shown_revision!==row.catalog.entry_revision))

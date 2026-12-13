@@ -159,11 +159,11 @@ export function portalFields(row,index,form,quote) {
     teeth:numbers(row).join(' '),work_content:form['work_content'+index],shade:form['shade'+index],implant_system:form['implant_system'+index],material:form['material'+index]}
 }
 
-export function AppendWorks({order,csrf,owner,disabled,save,error,onRefresh}) {
+export function AppendWorks({order,csrf,owner,disabled,save,error,onRefresh,showPlan=false}) {
   const [rows,setRows]=useState([])
   const quote=usePortalBasket(rows,true,order.clinic_id,order.doctor_id,order)
   return <>
-    <CatalogPicker owner={owner} csrf={csrf} clinic={order.clinic_id} doctor={order.doctor_id}
+    <CatalogPicker owner={owner} csrf={csrf} clinic={order.clinic_id} doctor={order.doctor_id} showPlan={showPlan}
       remaining={()=>20-order.items.length} disabled={disabled} addLabel="Указать параметры"
       onAdd={selected=>setRows(selected.map(portalRow))}/>
     <Dialog open={rows.length>0} onOpenChange={open=>{if (!open&&!disabled) setRows([])}}>

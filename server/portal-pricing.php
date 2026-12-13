@@ -20,7 +20,7 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
     if (!$ids) return [];
     $in=implode(',',array_fill(0,count($ids),'?'));
     $day=journalToday();
-    $sql=catalogPriceQuery(true,true)." LEFT JOIN doctor_rates d ON d.lab_id=i.lab_id
+    $sql=catalogPriceQuery(true,true,true)." LEFT JOIN doctor_rates d ON d.lab_id=i.lab_id
         AND d.clinic_id=c.id AND d.doctor_id=? AND d.catalog_item_id=i.id
         AND d.valid_from<=? AND (d.valid_to IS NULL OR d.valid_to>=?)
         WHERE i.lab_id=? AND i.active AND i.id IN ($in)";
@@ -31,7 +31,7 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
         $source=$c['doctor_price']!==null?'doctor':($c['clinic_price']!==null?'contract':'catalog');
         $price=(int)($c['doctor_price']??$c['clinic_price']??$c['list_price']);
         $bp=$source==='catalog'?(int)$c['clinic_bp']:0;
-        $amount=$source==='doctor'?$price:(int)$c['price'];
+        $amount=$price+($bp<=>0)*intdiv($price*abs($bp)+5000,10000);
         $rate=['portal'=>true,'catalog_id'=>$id,'clinic'=>$clinic,'doctor_id'=>$doctor,'as_of'=>$day,
             'currency'=>'RUB','source'=>$source,'revision'=>(int)($c['doctor_revision']??0),
             'pricing_revision'=>(int)$c['pricing_revision'],'price'=>$price,'clinic_bp'=>$bp,
@@ -42,6 +42,24 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
     }
     requireValue(count($rates)===count($ids),'Одна из позиций больше недоступна. Проверьте каталог.',409);
     return $rates;
+}
+
+// Project only the applicable price onto a row already scoped to the reader.
+// Never expose the private plan or another doctor's tariff to a clinic.
+function officeQuote(array $row,array $quote): array {
+    $rate=$quote['rate'];
+    $row['price']=$quote['display'];
+    $row['rate_base']=$rate['price'];
+    $row['rate_bp']=$rate['clinic_bp'];
+    $row['rate_doctor']=$rate['doctor_id'];
+    $row['clinic_adjusted']=$rate['clinic_bp']!==0;
+    if ($rate['source']==='doctor') $row['pricing_source']='doctor';
+    if (isset($row['entry_revision'])) {
+        $row['entry_revision']=hash('sha256',json_encode([$row['entry_revision'],$rate['source'],
+            $rate['price'],$rate['clinic_bp'],$rate['pricing_revision'],$rate['contract_revision'],
+            $rate['revision'],$rate['source']==='doctor'?$rate['doctor_id']:null],JSON_THROW_ON_ERROR));
+    }
+    return $row;
 }
 
 // A pending order may grow before intake. Redistribute only the rounding

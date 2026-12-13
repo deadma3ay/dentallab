@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
-import { CatalogPicker, PlanHint } from './catalog'
+import { PlanHint } from './catalog'
 import { AppendWorks } from './portal-basket'
 import { IssueDocuments } from './document-preview'
 import { IssueWorkOrder } from './work-order'
@@ -224,10 +224,8 @@ export function Order({ id, params, user, csrf }) {
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            {order.handover_mode?null:user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
-              disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
-              <CatalogPicker showPlan={canManage} owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending || !!places.length&&!placeIds.length}
-                onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />}
+            {!order.handover_mode&&<AppendWorks order={order} owner={isOwner} csrf={csrf} showPlan={canManage}
+              disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>}
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>

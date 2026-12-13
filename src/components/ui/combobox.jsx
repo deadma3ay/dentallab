@@ -27,10 +27,18 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
   const search = query ?? partial
   const terms = fold(search).split(/\s+/).filter(Boolean)
-  const results = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
+  const filtered = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
+  // Keep the catalogue's order within each group. A short exact name must
+  // win over a longer material that merely contains it (also Cyrillic А2).
+  const rank = title => fold(title)===fold(search)?0:fold(title).startsWith(terms[0])?1:2
+  const results = editable && terms.length && !onSearchChange ?
+    [...filtered].sort((a,b)=>rank(a[1])-rank(b[1])) : filtered
+  const completeOnTab = open && editable && query!==null && terms.length>0 &&
+    results.length===1 && results[0][0]!==current && !pending
+  const replaceSelection = query===null && !partial && !!chosen
   const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
   const canClear = !disabled && !!(editable ? partial : query)
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
@@ -101,7 +109,13 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   function navigate(event) {
     if (event.nativeEvent.isComposing) return
     const key=event.key
-    if (key==='Tab') { close(); return }
+    if (key==='Tab') {
+      // Do not trap focus. Shift+Tab, Escape, a click outside or ambiguous
+      // input keep a custom designation exactly as typed.
+      if (!event.shiftKey && completeOnTab) change(results[0][0])
+      close()
+      return
+    }
     if (open && key==='Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -134,8 +148,16 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
           aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={open&&index>=0?optionId(index):undefined}
           className={cn("truncate pr-10",canClear&&"pr-[4.5rem]")} value={editable?current:query??chosen} disabled={disabled} required={required}
           placeholder={placeholder} autoComplete="off" spellCheck={false}
+          onMouseDown={e=>{
+            // After Tab the preset is already selected. A second press inside
+            // that selection can collapse it on mouseup before typing starts.
+            if (e.button===0 && replaceSelection && document.activeElement===e.currentTarget) {
+              e.preventDefault()
+              e.currentTarget.select()
+            }
+          }}
           onClick={e=>{
-            if (query===null && !partial && chosen && !e.currentTarget.matches(':disabled')) e.currentTarget.select()
+            if (replaceSelection && !e.currentTarget.matches(':disabled')) e.currentTarget.select()
             show()
           }}
           onFocus={e=>{
@@ -173,13 +195,14 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
       className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
-      <div className={cn(swatches&&'grid grid-cols-4 gap-1')}>
+      <div className={cn('@container',swatches&&'grid grid-cols-4 gap-1')}>
         {results.map(([key,title],i)=><button type="button" role="option" aria-selected={current===key} key={key}
           id={optionId(i)} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
           className={cn('flex min-h-9 w-full items-center gap-1 rounded-md py-2 text-left text-sm leading-5 hover:bg-accent hover:text-accent-foreground max-lg:min-h-11',
             swatches?'justify-center px-1':'justify-between px-2.5',i===index&&'bg-accent text-accent-foreground',
             key===current&&(swatches?'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground':'font-semibold text-primary'))}>
           <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+          {completeOnTab&&!swatches&&<kbd aria-hidden="true" className="hidden shrink-0 rounded border bg-card px-1 text-xs text-muted-foreground lg:@min-[212px]:block">Tab</kbd>}
           {!swatches&&current===key&&<Check className="size-4 shrink-0"/>}
         </button>)}
       </div>

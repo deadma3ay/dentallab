@@ -5,6 +5,7 @@ import { readFdi } from './fdi'
 import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { Problem, rub } from './ui'
+import { distributeAdjustment, ruleText } from './journal-amounts'
 
 // Use the very same count for the editable row, the total and the submit action.
 export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
@@ -13,13 +14,15 @@ export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) 
   const {values:teeth=[],error}=readFdi(model?'':text,kind)
   const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
   const quantity=model?1:byTeeth?teeth.length:Number(count)
-  const unitPrice=catalog?catalog.price:/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
+  const unitPrice=catalog?(catalog.rate_base??catalog.price):/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
   const valid=!!kind&&Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
   return {kind,teeth,error,byTeeth,quantity,unitPrice,valid}
 }
 
 export function officeReview(rows) {
-  let total=0,units=0,priced=true,problem=''
+  let subtotal=0,units=0,priced=true,problem=''
+  const groups=new Map()
+  const lines=rows.map(()=>({amount:0,change:0}))
   const reasons=[]
   const selected=new Set()
   for (const [i,row] of rows.entries()) {
@@ -35,7 +38,14 @@ export function officeReview(rows) {
       continue
     }
     units+=kind==='single'?quantity:1
-    total+=unitPrice*quantity
+    subtotal+=unitPrice*quantity
+    lines[i].amount=unitPrice*quantity
+    if (c?.rate_bp&&unitPrice) {
+      if (!groups.has(c.rate_bp)) groups.set(c.rate_bp,[])
+      const shares=groups.get(c.rate_bp)
+      const count=kind==='single'?quantity:1
+      for (let n=0;n<count;n++) shares.push({number:shares.length+1,base:unitPrice*quantity/count,index:i})
+    }
     const missing=[]
     if (!unitPrice) {priced=false;missing.push('цену')}
     if (!c||!c.template_steps) missing.push('план работ')
@@ -58,8 +68,17 @@ export function officeReview(rows) {
     if (missing.length) reasons.push(prefix+'Уточните '+missing.join(', ')+'.')
   }
   if (units>20) problem='В наряде может быть до 20 выдаваемых изделий.'
-  if (total>10000000000) problem='Сумма заказа превышает допустимый предел.'
-  return {total,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
+  let total=subtotal
+  for (const [bp,shares] of groups) {
+    problem=distributeAdjustment(shares,bp)||problem
+    for (const share of shares) {
+      lines[share.index].change+=share.change
+      lines[share.index].amount+=share.change
+      total+=share.change
+    }
+  }
+  if (total>10000000000) problem='Сумма наряда превышает допустимый предел.'
+  return {total,subtotal,lines,bp:groups.keys().next().value,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
 }
 
 export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
@@ -68,6 +87,7 @@ export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,block
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
       {problem?<Problem>{problem}</Problem>:<>
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
+        {priced&&review.subtotal!==total&&<p>{ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         {!waitForLink&&<p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':

@@ -24,13 +24,30 @@ export function priceTargets(work) {
     {bridge:'Мост',kit:'Комплект',repair:'Ремонт',model:'Модель'}[work.kind]]]
 }
 
+// Every form distributes the same rounded adjustment, in production unit order.
+export function distributeAdjustment(shares,bp) {
+  let fractions=0,invalid=''
+  for (const row of shares) {
+    const scaled=row.base*Math.abs(bp)
+    row.change=Math.floor(scaled/10000)
+    row.remainder=scaled%10000
+    fractions+=row.remainder
+  }
+  const extra=Math.floor((fractions+5000)/10000)
+  shares.sort((a,b)=>b.remainder-a.remainder||a.number-b.number).forEach((row,i)=>{
+    row.change=(row.change+Number(i<extra))*Math.sign(bp)
+    if (row.base+row.change<=0) invalid='Скидка обнуляет изделие. Уменьшите процент или укажите основание бесплатной работы.'
+  })
+  return invalid
+}
+
 // Mirror journalAllocate. The server independently checks the rule, permissions,
 // version, and every kopeck before creating production work or reserving stock.
 export function estimate(works,rates,free=()=>false,override=null) {
   const policy=rates[works[0].catalog_id]
   const bp=override??policy.clinic_bp
   const lines=works.map(()=>({amount:0,units:[]}))
-  let subtotal=0,eligible=0,fractions=0,invalid=''
+  let subtotal=0,eligible=0,invalid=''
   const shares=[]
   const units=[]
   works.forEach((w,index)=>{
@@ -56,18 +73,10 @@ export function estimate(works,rates,free=()=>false,override=null) {
         invalid='После надбавки цена превышает 10 000 000 ₽ за единицу.'
         continue
       }
-      const scaled=base*Math.abs(bp)
-      row.change=Math.floor(scaled/10000)
-      row.remainder=scaled%10000
-      fractions+=row.remainder
       shares.push(row)
     }
   })
-  const extra=Math.floor((fractions+5000)/10000)
-  shares.sort((a,b)=>b.remainder-a.remainder||a.number-b.number).forEach((row,i)=>{
-    row.change=(row.change+Number(i<extra))*Math.sign(bp)
-    if (row.base+row.change<=0) invalid='Скидка обнуляет изделие. Уменьшите процент или укажите основание бесплатной работы.'
-  })
+  invalid=distributeAdjustment(shares,bp)||invalid
   for (const line of lines) line.amount=line.units.reduce((sum,row)=>sum+row.base+row.change,0)
   const amount=lines.reduce((sum,line)=>sum+line.amount,0)
   if (amount>10000000000) invalid='Сумма наряда превышает допустимый предел.'

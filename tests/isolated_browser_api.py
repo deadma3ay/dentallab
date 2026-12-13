@@ -26,6 +26,10 @@ def exercise():
         from office_samples_browser import fixture
         users,context=fixture()
         send(context)
+    elif sys.argv[2:]==["--office-pricing"]:
+        from office_pricing_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--office-link"]:
         from office_link_browser import fixture
         users,context=fixture()
