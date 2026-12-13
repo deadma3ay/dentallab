@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/office-scans.php';
+require_once __DIR__.'/incoming-scans.php';
 
 const OFFICE_CONFLICT='Черновик уже изменили, удалили или оформили в другой вкладке. Ваш ввод остался в форме.';
 
@@ -62,7 +63,14 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
         $page=max(1,min((int)($params['page']??1),(int)ceil($count/20)));
         $offset=($page-1)*20;
         $rows=query($db,"SELECT d.draft_id,d.updated_at,c.name AS clinic,t.name AS doctor,
-            d.body#>>'{rows,0,name}' AS work,jsonb_array_length(d.body->'rows') AS work_count
+            d.body#>>'{rows,0,name}' AS work,jsonb_array_length(d.body->'rows') AS work_count,
+            CASE WHEN d.body->>'source'='digital' AND d.body->>'source_url' IS NOT NULL THEN
+                CASE WHEN d.body->>'link_expired'='true' THEN 'expired'
+                    WHEN COALESCE((d.body->>'file_count')::int,0)>0 AND
+                        (SELECT count(*) FROM office_draft_scans s WHERE s.lab_id=d.lab_id AND s.author_id=d.author_id
+                            AND s.draft_id=d.draft_id AND s.clinic_id=c.id)=(d.body->>'file_count')::int THEN 'attached'
+                    ELSE 'download' END
+            END AS link_state
             FROM office_drafts d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=(d.body->>'clinic')::uuid
             LEFT JOIN clinic_doctors t ON t.lab_id=c.lab_id AND t.clinic_id=c.id AND t.id=NULLIF(d.body->>'doctor_id','')::uuid
             WHERE d.lab_id=? AND d.author_id=? ORDER BY d.updated_at DESC,d.draft_id LIMIT 20 OFFSET $offset",$scope)->fetchAll();
@@ -99,6 +107,13 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
     if ($assignment!=='') $body['assignment']=$assignment;
     requireValue(in_array($body['source']??null,['digital','physical'],true)&&
         in_array($body['priority']??null,['normal','urgent'],true),'Проверьте источник и приоритет.');
+    $url=scanLink($raw);
+    requireValue(is_bool($raw['link_expired']??false),'Проверьте состояние ссылки на сканы.');
+    if ($url!=='') {
+        requireValue($body['source']==='digital'&&empty($body['pickup']),'Ссылку можно добавить только к цифровому наряду.');
+        $body['source_url']=$url;
+        if (!empty($raw['link_expired'])) $body['link_expired']=true;
+    } else requireValue(empty($raw['link_expired']),'Укажите ссылку на сканы.');
     foreach (['branch'=>'clinic_branches','doctor_id'=>'clinic_doctors','pickup'=>'logistics_requests'] as $field=>$table)
         if (!empty($body[$field])) requireValue((bool)query($db,"SELECT 1 FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
             [...$scope,id($body[$field])])->fetchColumn(),'Связь с другой клиникой недопустима.');
@@ -168,8 +183,16 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
     $prior=query($db,'SELECT body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? FOR UPDATE',
         [...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetchColumn();
     requireValue((bool)$prior,OFFICE_CONFLICT,409);
-    syncOfficeScans($db,[...$scope,$data['draft_id']],json_decode($prior,true,12,JSON_THROW_ON_ERROR),
-        json_decode($body,true,12,JSON_THROW_ON_ERROR));
+    $before=json_decode($prior,true,12,JSON_THROW_ON_ERROR);
+    $after=json_decode($body,true,12,JSON_THROW_ON_ERROR);
+    if (isset($before['source_url'])) {
+        requireValue(array_key_exists('source_url',$data['body']),'Откройте черновик в обновлённой версии Dental.',409);
+        requireValue($before['clinic']===$after['clinic']||!isset($after['source_url']),
+            'При смене клиники уберите ссылку предыдущей клиники.',409);
+        requireValue(empty($before['link_expired'])||!empty($after['link_expired'])||$before['source_url']!==($after['source_url']??''),
+            'Срок действия этой ссылки истёк. Вставьте новую ссылку.');
+    }
+    syncOfficeScans($db,[...$scope,$data['draft_id']],$before,$after);
     $row=query($db,'UPDATE office_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
         WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? RETURNING draft_id,revision,updated_at',
         [$body,...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();

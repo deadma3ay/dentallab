@@ -5,6 +5,7 @@ import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
 import { OfficeClinic, OfficeAssignment } from './office-input'
+import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft } from './office-draft'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
@@ -314,6 +315,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??saved?.clinic??params.get('clinic')??'')
   const [nextClinic,setNextClinic]=useState(null)
   const [assignment,setAssignment]=useState(saved?.assignment||'')
+  const [scanLink,setScanLink]=useState({url:saved?.source_url||'',expired:saved?.link_expired})
+  const [switchSource,askSwitch]=useState(false)
   const [doctorChoice,resetDoctorChoice]=useState(0)
   const [formVersion,resetForm]=useState(0)
   const [sourceKind,chooseSource]=useState(saved?.source||'digital')
@@ -332,6 +335,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const review=simple?officeReview(rows):null
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
+  const digital=simple&&!pickupId&&sourceKind==='digital'
   const pieces=physical?rows.flatMap((row,index)=>{
     const {kind,teeth,quantity,error,valid}=entryLine(row)
     if (!valid||error) return []
@@ -363,9 +367,18 @@ function OrderForm({ user, csrf, params,initial }) {
   const {draft,files,missing,changeFiles,release,progress}=useOfficeDraft(initial,csrf,simple?{
     clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
     reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,assignment,
+    source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
   }:null)
-  const blocked=simple&&(!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+  const waitForLink=digital&&linkWait(scanLink,files.length)
+  const blocked=simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
+  function readAssignment(text) {
+    const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
+    if (found&&found.url!==scanLink.url) {
+      setScanLink({url:found.url})
+      setAssignment(found.assignment)
+    } else setAssignment(text)
+  }
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
@@ -473,11 +486,15 @@ function OrderForm({ user, csrf, params,initial }) {
             <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
+                if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing)) return askSwitch(true)
                 chooseSource(value);setSamples({mode:'pending'})
               }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
-            {simple&&!pickupId&&sourceKind==='digital'&&<>
-              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}/>
+            {digital&&<>
+              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}>
+                <OfficeScanLink link={scanLink} change={setScanLink} files={files.length} ready={clinic&&draft.ready()}
+                  clinic={clinic} request={!assignment.trim()&&!rows.length}/>
+              </EntryScans>
               {missing>0&&<div className="col-span-full space-y-2 text-sm text-amber-900">
                 <p>Не все сканы успели сохраниться. Прикрепите недостающие файлы ({missing}) или добавьте их после регистрации.</p>
                 <Button type="button" variant="outline" onClick={()=>changeFiles(files,0)}>Прикрепить позже</Button>
@@ -517,7 +534,7 @@ function OrderForm({ user, csrf, params,initial }) {
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
           <CardContent className="space-y-4">
-            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} csrf={csrf} value={assignment} onChange={setAssignment}
+            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} csrf={csrf} value={assignment} onChange={readAssignment}
               hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
                 if (rows.length||mutation.pending) return
                 if (!due&&proposedDue) setDue(proposedDue)
@@ -539,22 +556,36 @@ function OrderForm({ user, csrf, params,initial }) {
         </fieldset>
         <Problem>{mutation.error}</Problem>
         {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
-          source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending}/>:<div className="flex justify-end gap-2">
+          source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
+          waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>}
       </form>}
     </Result>}</Result>
+    <Dialog open={switchSource} onOpenChange={askSwitch}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Перейти к слепку или модели?</DialogTitle>
+          <DialogDescription>Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={()=>askSwitch(false)}>Отмена</Button>
+          <Button onClick={()=>{
+            changeFiles([],0);setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
+          }}>Перейти к слепку</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic(null)}}>
       <DialogContent>
         <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{assignment?' Текст задания будет удалён.':''}{files.length>0?' Выбранные сканы будут убраны из формы.':''}</DialogDescription>
+          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{assignment?' Текст задания будет удалён.':''}{files.length>0?' Выбранные сканы будут убраны из формы.':''}{scanLink.url||scanLink.invalid?' Ссылка на сканы будет удалена.':''}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={()=>setNextClinic(null)}>Отмена</Button>
           <Button onClick={()=>{
             setSelectedClinic(nextClinic.id);setDoctor(nextClinic.doctor);setNextClinic(null);setBranch(null);setRows(initialRows())
-            setAssignment('');changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
+            setAssignment('');setScanLink({url:''});changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
             setDue('');setDoctorName('');setManual(false);setTitleText('');setUrgency('normal');setReference('')
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>

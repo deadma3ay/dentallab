@@ -83,6 +83,13 @@ function officeRegistrationScans(PDO $db,array $user,array $data): array {
     $body=json_decode($json,true,12,JSON_THROW_ON_ERROR);
     requireValue($body['clinic']===($data['clinic']??null)&&$body['source']===($data['source']??null)
         &&($body['pickup']??'')===($data['pickup']??''),'Проверьте клинику и способ получения исходников.',409);
+    // A private sender link is not a checked scan. Never consume a link-only
+    // draft silently. Only the files, not the URL, can travel with the order.
+    if (isset($body['source_url'])) {
+        requireValue(empty($body['link_expired']),'Попросите новую ссылку или уберите истёкшую.',409);
+        requireValue(!empty($body['scan_keys'])&&!empty($body['file_count']),
+            'Скачайте и прикрепите сканы или уберите ссылку. Черновик сохранён.',409);
+    }
     if ($body['source']!=='digital'||!isset($body['scan_keys'])||empty($body['file_count'])) {
         requireValue(empty($data['office_scans']),'Проверьте список сканов перед регистрацией.',409);
         return [];

@@ -62,31 +62,34 @@ export function officeReview(rows) {
   return {total,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
 }
 
-export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked,uploading}) {
+export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
   const {ready,problem,units,priced,total,reasons}=review
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
       {problem?<Problem>{problem}</Problem>:<>
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
-        <p className="text-muted-foreground">{ready?
+        {!waitForLink&&<p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
             hasFiles?'Сканы перейдут в наряд. Начать работу можно после проверки.':
               'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
-          'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>
+          'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>}
       </>}
     </div>}
+    {waitForLink&&<p role="status" className="basis-full text-sm text-amber-900">
+      {waitForLink} {!invalidLink&&(draft?'Можно отложить наряд и продолжить из «Моих черновиков».':'Выберите клинику для сохранения.')}
+    </p>}
     <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:w-full">
-      {draft?<Button type="button" variant="ghost" disabled={busy||!draft.ready()||uploading}
+      {draft?<Button type="button" variant={waitForLink?'default':'ghost'} disabled={busy||!draft.ready()||uploading}
         onClick={()=>{window.location.hash=back}}>Отложить</Button>:<Button variant="ghost" asChild><a href={back}>Отмена</a></Button>}
-      <Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||blocked||empty||!!problem}>
-        {busy&&!ready?'Сохраняю…':'Сохранить заявку'}</Button>
-      {ready&&<Button type="submit" value="accept" disabled={busy||blocked}>{busy?'Сохраняю…':'Принять наряд'}</Button>}
+      {!waitForLink&&<Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||blocked||empty||!!problem}>
+        {busy&&!ready?'Сохраняю…':'Сохранить заявку'}</Button>}
+      {ready&&!waitForLink&&<Button type="submit" value="accept" disabled={busy||blocked}>{busy?'Сохраняю…':'Принять наряд'}</Button>}
     </div>
   </section>
 }
 
-export function EntryScans({files,change,busy,progress}) {
+export function EntryScans({files,change,busy,progress,children}) {
   const id=useId()
   const [message,setMessage]=useState('')
   function add(list) {
@@ -103,7 +106,8 @@ export function EntryScans({files,change,busy,progress}) {
     change(next)
   }
   return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]"
-    onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}>
+    onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
+    onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();add(e.dataTransfer.files)}}}>
     <div className="flex flex-wrap items-center gap-3">
       <Button asChild size="sm" variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
         <span><Paperclip/>Прикрепить сканы
@@ -111,7 +115,8 @@ export function EntryScans({files,change,busy,progress}) {
             className="absolute inset-0 size-full cursor-pointer opacity-0" onChange={e=>{add(e.target.files);e.target.value=''}}/>
         </span>
       </Button>
-      <span className="text-muted-foreground" id={id}>Перетащите сюда STL, PLY или OBJ до 20 МБ каждый. Можно добавить позже.</span>
+      {children}
+      <span className="text-muted-foreground" id={id}>Перетащите сюда STL, PLY или OBJ до 20 МБ каждый.</span>
     </div>
     {!!files.length&&<ul>{files.map(file=><li key={file.name} className="flex items-center gap-2">
       <span>{file.name}</span>

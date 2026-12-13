@@ -46,6 +46,9 @@ export function OfficeDraftList() {
             <div className="min-w-0 flex-1 basis-52 space-y-1 [overflow-wrap:anywhere]">
               <strong>{[row.clinic,row.doctor].filter(Boolean).join(' · ')}</strong>
               <p>{row.work||'Работа не выбрана'}{row.work_count>1?' и ещё '+(row.work_count-1):''}</p>
+              {row.link_state&&<p className={row.link_state==='attached'?'text-muted-foreground':'font-medium text-amber-900'}>
+                {{download:'Нужно скачать файлы',expired:'Нужна новая ссылка на сканы',attached:'Сканы прикреплены'}[row.link_state]}
+              </p>}
               <time className="text-muted-foreground" dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
             </div>
             <Button asChild size="sm" className="max-lg:min-h-11" variant="outline"><a href={link(row.draft_id)}>Продолжить</a></Button>
