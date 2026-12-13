@@ -79,6 +79,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
           {lines&&<Table aria-label="Позиции документа">
             <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
             <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}
+              {item.no_charge&&<small className="block text-muted-foreground">Без оплаты</small>}
               {!!item.price_adjustment&&<small className="block text-muted-foreground">{ruleText(item.applied_bp)} · {rub(Math.abs(item.price_adjustment))}</small>}
               {item.order_number&&<small className="block text-muted-foreground">Заказ № {item.order_number}</small>}</TableCell>
               <TableCell>{item.quantity} {item.unit??'шт.'}</TableCell><TableCell className="text-right">{rub(workTotal(item))}</TableCell></TableRow>)}

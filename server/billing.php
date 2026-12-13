@@ -1,8 +1,20 @@
 <?php
 declare(strict_types=1);
 
+// A waiver is an explicit decision. Do not infer it from a missing tariff.
+const OFFICE_FREE_ORDER = "(o.handover_mode IS NULL AND o.total=0 AND EXISTS (
+    SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
+        AND i.no_charge AND i.canceled_at IS NULL))";
+
+function officeFreeOrder(PDO $db,array $order): bool {
+    return !$order['handover_mode']&&(int)$order['total']===0&&(bool)query($db,
+        'SELECT 1 FROM orders o WHERE o.lab_id=? AND o.id=? AND '.OFFICE_FREE_ORDER,
+        [$order['lab_id'],$order['id']])->fetchColumn();
+}
+
 function prepareBilling(PDO $db,array $order): void {
     if ($order['warranty']||!empty($order['handover_mode'])) return;
+    if (officeFreeOrder($db,$order)) return;
     query($db,"INSERT INTO billing_preparations(lab_id,order_id,mode)
         SELECT lab_id,?,billing_mode FROM clinics WHERE lab_id=? AND id=? AND billing_mode<>'manual'
         ON CONFLICT(lab_id,order_id) DO NOTHING",[$order['id'],$order['lab_id'],$order['clinic_id']]);
@@ -182,7 +194,9 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,$first,$first,...$ids])->fetchAll();
     requireValue(count($orders)===count($ids),'Заказы должны быть готовы, относиться к одной клинике и месяцу и не иметь выпущенных документов.',409);
-    $items=query($db,"SELECT i.name,i.quantity,i.unit_price,i.sku,i.unit,o.number AS order_number
+    $items=query($db,"SELECT concat_ws(' · ',i.name,CASE WHEN i.catalog_item_id IS NOT NULL AND i.teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN i.teeth END) AS name,
+        i.quantity,i.unit_price,i.sku,i.unit,o.number AS order_number,
+        i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,i.no_charge
         FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
         WHERE i.lab_id=? AND i.order_id IN ($in) ORDER BY o.number,i.id",[$lab,...$ids])->fetchAll();
     $operations=query($db,"SELECT w.name,w.minutes,w.rate,w.included,w.billing_unit,w.billing_quantity,w.billing_amount,o.number AS order_number
@@ -190,6 +204,9 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         WHERE w.lab_id=? AND w.order_id IN ($in) ORDER BY o.number,w.id",[$lab,...$ids])->fetchAll();
     requireValue(count($items)+count($operations)<=500,'Выберите меньшую группу: в комплекте может быть до 500 строк.');
     $total=array_sum(array_column($orders,'total'));
+    $details=array_sum(array_map(static fn($i)=>$i['quantity']*$i['unit_price']+$i['price_adjustment'],$items))
+        +array_sum(array_map('operationAmount',$operations));
+    requireValue($details===$total,'Стоимость работ за месяц не совпала с итогом нарядов. Проверьте детализацию.',409);
     requireValue($total<=10000000000,'Итог превышает допустимую сумму комплекта.');
     $snapshot=['order_number'=>$orders[0]['number'],'title'=>'Работы за '.$period,'period'=>$period,'orders'=>$orders,
         'seller'=>query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch(),

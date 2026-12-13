@@ -92,7 +92,7 @@ function officeRegistrationScans(PDO $db,array $user,array $data): array {
             requireValue(is_array($line),OFFICE_CONFLICT,409);
             if (!isset($row['one_time'])&&!isset($line['one_time'])) continue;
             requireValue(($row['catalog_id']??null)===($line['catalog_id']??null)
-                &&journalOneTimePrices($user,$row)===journalOneTimePrices($user,$line),
+                &&journalOneTimePrices($user,$row,true)===journalOneTimePrices($user,$line,true),
                 'Черновик содержит другие разовые цены. Обновите страницу.',409);
         }
     }

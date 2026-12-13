@@ -399,6 +399,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
+        requireValue(($params['kind']??'invoice')==='act'||!officeFreeOrder($db,$order),
+            'Наряд без оплаты. Выберите акт.',409);
         requireValue(!$order['handover_mode']||$order['total']>0,'Бесплатный наряд можно закрыть актом выдачи без счёта.',409);
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(billableAfterAcceptance($db,$order),
@@ -428,9 +430,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
                     (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
-        if ($grant) $eligible.=" AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')";
+        if ($grant) $eligible.=" AND NOT ".OFFICE_FREE_ORDER." AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')";
+        $actOnly=($params['kind']??'')==='work_order'?'false':OFFICE_FREE_ORDER;
         $info=$grant?"'' AS title,'' AS doctor,'' AS case_code,'' AS clinic_reference":'o.title,o.doctor,o.case_code,o.clinic_reference';
-        return billingSearch($db,"SELECT o.id,o.number,c.name AS clinic,$info,
+        return billingSearch($db,"SELECT o.id,o.number,c.name AS clinic,$info,$actOnly AS act_only,
             (o.accrual_basis='ready' AND o.status IN ('ready','transferred')) AS separate_act
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             WHERE o.lab_id=? $clinicFilter AND ($eligible)",$scope,$params,false);
@@ -1301,8 +1304,11 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     $entered=$items;
     $overrides=[];
     foreach ($items as $index=>$item) {
+        if (!$acceptance&&is_array($item))
+            requireValue(!array_key_exists('no_charge',$item)&&!array_key_exists('no_charge_reason',$item),
+                'Подтвердите работу без оплаты у конкретного изделия.');
         if (!is_array($item)||!array_key_exists('one_time',$item)) continue;
-        $overrides[$index]=journalOneTimePrices($user,$item);
+        $overrides[$index]=journalOneTimePrices($user,$item,true);
         requireValue(!$acceptance&&!$portal&&($data['entry_units']??false)===true&&isset($item['catalog_id'])
             &&!isset($item['no_charge_reason']),'Разовая цена доступна для работы из прайса в обычном наряде.');
     }
@@ -1339,7 +1345,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
                 if ($rate['source']==='doctor') $line[9]='contract';
             }
             $pricedLines[]=['rate'=>$rate,'unit_price'=>$line[5],'quantity'=>$line[4],'price_adjustment'=>0];
-            if (isset($item['one_time'])) $pricedLines[$index]['price_reason']=$item['one_time']['reason'];
+            if (isset($item['one_time'])) {
+                $key=!empty($item['one_time']['no_charge'])?'no_charge_reason':'price_reason';
+                $pricedLines[$index][$key]=$item['one_time']['reason'];
+            }
         }
         if ($acceptance) {
             $acceptedRate=$acceptance['units'][$index]['rate'];
@@ -1475,6 +1484,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     $kind = text($data,'kind','Тип документа',20,true);
     if ($kind==='work_order') return issueWorkOrder($db,$order,$data);
     $byReceipt=$order['handover_mode']&&$kind==='act';
+    requireValue($kind==='act'||!officeFreeOrder($db,$order),'Наряд без оплаты. Выберите акт.',409);
     requireValue($byReceipt||!$order['handover_mode']||$order['total']>0,'У бесплатного наряда доступен акт выдачи без счёта.',409);
     requireValue(!isset($data['handoff_id'])||$byReceipt,'Выдачу можно указать только для акта.');
     requireValue($byReceipt||billableAfterAcceptance($db,$order),'Сначала подтвердите основание начисления по наряду.',409);
@@ -1602,7 +1612,8 @@ function documentSnapshot(PDO $db, array $order,bool $newInvoice=false): array {
     }
     // Keep individual crowns distinguishable on the invoice and its breakdown.
     // Only the FDI codes belong here, never a case note or other free text.
-    $itemName=$order['handover_mode']?"concat_ws(' · ',name,CASE WHEN teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN teeth END)":'name';
+    $identified=$order['handover_mode']?'true':'catalog_item_id IS NOT NULL';
+    $itemName="concat_ws(' · ',name,CASE WHEN $identified AND teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN teeth END)";
     $operationName=$order['handover_mode']?"concat_ws(' · ',op.name,(SELECT i.teeth FROM production_tasks t
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
         WHERE t.lab_id=op.lab_id AND t.order_id=op.order_id AND t.id=op.production_task_id
@@ -1611,7 +1622,7 @@ function documentSnapshot(PDO $db, array $order,bool $newInvoice=false): array {
         'order_number'=>$order['number'],'title'=>$order['title'],'doctor'=>$order['doctor'],
         'seller'=>query($db,'SELECT ' . partyColumns('lab') . ' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT ' . partyColumns('clinic') . ' FROM clinics WHERE lab_id=? AND id=?',[$lab,$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT '.$itemName.' AS name,quantity,unit_price,price_adjustment,
+        'items'=>query($db,'SELECT '.$itemName.' AS name,quantity,unit_price,price_adjustment,no_charge,
             (price_snapshot->>\'applied_bp\')::integer AS applied_bp,sku,unit,catalog_item_id FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',[$lab,$order['id']])->fetchAll(),
         'operations'=>query($db,'SELECT '.$operationName.' AS name,minutes,rate,included,'.OPERATION_AMOUNT_FIELDS.' FROM operations op

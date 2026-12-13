@@ -114,7 +114,8 @@ function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $ov
     $freeItems=$data['no_charge_items']??[];
     requireValue(is_array($freeItems)&&array_is_list($freeItems)&&count($freeItems)<=count($lines),'Проверьте бесплатные позиции.');
     if ($freeItems) {
-        requireValue($override&&journalEnabled($db,$user),'Бесплатные работы согласует владелец в журнале.',403);
+        requireValue($override,'Бесплатные работы согласует владелец при изменении цен.',403);
+        requireValue($hasIntake||isset($data['price_version']),'Проверьте текущие цены перед согласованием бесплатной работы.',409);
         foreach ($freeItems as $item) requireValue(in_array($item,array_column($lines,'id'),true),'Проверьте состав бесплатных работ.');
         requireValue(count(array_unique($freeItems))===count($freeItems),'Бесплатная позиция повторяется.');
         $reason=noChargeReason($user,$data,'reason');

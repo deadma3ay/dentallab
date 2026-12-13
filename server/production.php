@@ -77,7 +77,7 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
 
 function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[],array $extraChecks=[]): void {
     $scope=[$user['lab_id'],$order['id']];
-    $lines=query($db,'SELECT i.id,i.name,i.quantity,c.production_template,c.quality_checks FROM order_items i
+    $lines=query($db,'SELECT i.id,i.name,i.quantity,i.no_charge,c.production_template,c.quality_checks FROM order_items i
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
@@ -145,7 +145,7 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
                     $technician,$step['minutes']*(!empty($step['outsourced'])?1:$factor),$material,
                     $step['quantity']*$factor,$step['billing_unit']??'minute',$step['billing_rate']??0,
-                    $order['warranty']||($step['billing_included']??true)?'true':'false',
+                    $order['warranty']||$line['no_charge']||($step['billing_included']??true)?'true':'false',
                     $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null,
                     $workCode,$batch,materialSnapshot($step),!empty($step['outsourced'])?'true':'false'])->fetchColumn();
             $created[$task]=$candidate===null&&$workCode!==null;

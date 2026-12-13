@@ -37,7 +37,7 @@ function orderAdjustmentRule(array $user,array $data,array $rate): array {
 
 // A price belongs to one deliverable item. Keep the selected FDI number
 // instead of the array offset, and bind indivisible items to their composition.
-function journalOneTimePrices(array $user,array $work): array {
+function journalOneTimePrices(array $user,array $work,bool $office=false): array {
     if (!array_key_exists('one_time',$work)) return [];
     owner($user);
     $entries=$work['one_time'];
@@ -53,11 +53,18 @@ function journalOneTimePrices(array $user,array $work): array {
         requireValue(preg_match('/^[a-f0-9]{64}$/D',$version)===1,'Обновите тариф работы.',409);
         $price=$entry['price']??null;
         $amount=money($price);
-        requireValue($amount>0,'Для нулевой цены укажите основание бесплатной работы.');
+        // A missing quote or a typed zero is never a waiver. The journal
+        // already has a separate, whole-work approval path.
+        $free=array_key_exists('no_charge',$entry);
+        if ($free) {
+            requireValue($office&&$entry['no_charge']===true&&$amount===0,
+                'Для работы без оплаты подтвердите нулевую цену и основание.');
+        } else requireValue($amount>0,'Для нулевой цены укажите основание бесплатной работы.');
         $price=intdiv($amount,100).'.'.str_pad((string)($amount%100),2,'0',STR_PAD_LEFT);
-        $reason=text($entry,'reason','Причина разовой цены',300,true);
+        $reason=$free?noChargeReason($user,$entry,'reason'):text($entry,'reason','Причина разовой цены',300,true);
         requireValue((bool)preg_match('/\p{L}/u',$reason),'Укажите причину разовой цены словами.');
         $prices[$target]=compact('target','version','price','reason');
+        if ($free) $prices[$target]['no_charge']=true;
     }
     return $prices;
 }

@@ -106,14 +106,14 @@ export function OrderPrices({order,csrf,onClose}) {
             return <div key={item.id} className="space-y-2">
               <Field label={lineTitle(item)+', ₽ за ед.'} name={String(item.id)} inputMode="decimal" required
                 value={row.free?'0.00':row.price} readOnly={conflict||row.free} onChange={e=>change({price:e.target.value})} />
-              {base.intake&&<Label className="flex items-center gap-2 font-normal">
+              <Label className="flex items-center gap-2 font-normal">
                 <Checkbox disabled={conflict} checked={row.free} onCheckedChange={v=>change({free:v===true})} />
                 Без оплаты по этой позиции
-              </Label>}
+              </Label>
             </div>
           })}
           <Field label="Причина корректировки" name="reason" maxLength={300} required readOnly={conflict} value={reason} onChange={e=>setReason(e.target.value)}/>
-          {base.intake&&<p className="text-sm text-muted-foreground">Для бесплатных работ укажите основание. Причина сохранится в истории цен владельца.</p>}
+          {Object.values(values).some(row=>row.free)&&<p className="text-sm text-muted-foreground">Для бесплатных работ укажите основание. Причина сохранится в истории цен владельца.</p>}
         </fieldset>
         <DialogFooter>
           {conflict?<Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={()=>onClose(true)}>Загрузить сохранённые цены</Button>:

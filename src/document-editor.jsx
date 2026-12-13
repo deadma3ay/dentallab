@@ -12,6 +12,7 @@ import { CatalogPicker } from './catalog'
 import { bankFields, missingBank } from './invoice-bank'
 import { DocumentPaper, useDocumentPanel } from './document-preview'
 import { operationAmount } from './operation-billing'
+import { distributeAdjustment, ruleText, workTotal } from './journal-amounts'
 import { WorkOrderEditor } from './work-order'
 import { isClinicActivityPath } from './clinic-sections'
 import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
@@ -63,13 +64,26 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   const types=[current,...current.related.filter(row=>row.kind!=='work_order')]
   const missing=types.some(row=>row.kind==='invoice')?missingBank(parties.seller):[]
   const consolidated=Boolean(current.snapshot.period)
-  const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
+  const freeAct=current.kind==='act'&&!Number(current.total)&&current.snapshot.items.some(row=>row.no_charge)
+  const calculated=lines.map(row=>({...row,unit_price:cents(row.price)}))
+  const groups=new Map()
+  calculated.forEach((row,number)=>{
+    if (!row.applied_bp||!row.unit_price) return
+    const shares=groups.get(row.applied_bp)||[]
+    shares.push({number,base:row.unit_price*Number(row.quantity)})
+    groups.set(row.applied_bp,shares)
+  })
+  for (const [bp,shares] of groups) {
+    distributeAdjustment(shares,bp)
+    for (const part of shares) calculated[part.number].price_adjustment=part.change
+  }
+  const base=calculated.reduce((sum,row)=>sum+workTotal(row),0)+
     current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)
   const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
-  const financialEdit=owner&&!consolidated
+  const financialEdit=owner&&!consolidated&&!freeAct
   const total=financialEdit?base-reduction+cents(delivery):current.total
   const snapshot={...current.snapshot,...parties,conditions,
-    ...(financialEdit&&{items:lines.map(row=>({...row,unit_price:cents(row.price)})),
+    ...(financialEdit&&{items:calculated,
       billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)}}),
   }
   const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
@@ -95,7 +109,8 @@ function Editing({ current,csrf,units,back,reload,owner }) {
 
   return <>
     <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
-      description={consolidated?'Реквизиты и условия можно уточнить в редакции. Для изменений состава или суммы требуется корректировка.':
+      description={freeAct?'Акт без оплаты. Можно уточнить реквизиты, дату и условия.':
+        consolidated?'Реквизиты и условия можно уточнить в редакции. Для изменений состава или суммы требуется корректировка.':
         !owner?'Можно уточнить реквизиты контрагента, даты и условия. Состав и сумму меняет владелец.':
         types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
     <div className="document-editor-layout">
@@ -107,7 +122,8 @@ function Editing({ current,csrf,units,back,reload,owner }) {
             <CatalogPicker owner={owner} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
               onAdd={addCatalog} remaining={()=>20-lines.length} disabled={lines.length>=20} /></CardHeader>
           <CardContent className="space-y-4">
-            {lines.map((row,index)=>{
+            {calculated.map((row,index)=>{
+              if (row.no_charge) return <p key={row.key} className="rounded-lg border p-3 text-sm">{row.name} · {row.quantity} {row.unit} · Без оплаты</p>
               const fixed=Boolean(row.catalog_id||row.catalog_item_id)
               const set=(name,event)=>updateLine(row.key,{[name]:event.target.value})
               return <div key={row.key} className="space-y-3 rounded-lg border p-3">
@@ -118,7 +134,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
                   <Field label="Кол-во" type="number" min="1" max="100" required value={row.quantity} onChange={event=>set('quantity',event)} />
                   <Field label="Цена, ₽" value={row.price} onChange={event=>set('price',event)} required inputMode="decimal" readOnly={fixed} />
                 </div>
-                <div className="flex items-center justify-between gap-2 text-sm"><span>Сумма {rub(row.quantity*cents(row.price))}</span>
+                <div className="flex items-center justify-between gap-2 text-sm"><span>Сумма {rub(workTotal(row))}{!!row.applied_bp&&' · '+ruleText(row.applied_bp)}</span>
                   <Button type="button" size="icon-sm" variant="outline" aria-label={'Удалить позицию '+(index+1)}
                     disabled={lines.length===1} onClick={()=>setLines(lines.filter(item=>item.key!==row.key))}><Trash2 /></Button>
                 </div>

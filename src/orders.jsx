@@ -299,10 +299,10 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
         custom?<div className="space-y-1">
           {repricing?'Проверяем цену…':line.stale?'Проверьте разовую цену':<>
             {line.parts.map(part=><p key={part.number}>
-              {part.label} · {part.base?rub(part.base+part.change):'Нужна оценка'}
-              {part.custom?' · разовая цена':catalog.rate_bp?' · '+ruleText(catalog.rate_bp):''}
+              {part.label} · {part.free?'Без оплаты':part.base?rub(part.base+part.change):'Нужна оценка'}
+              {!part.free&&(part.custom?' · разовая цена':catalog.rate_bp?' · '+ruleText(catalog.rate_bp):'')}
             </p>)}
-            {line.parts.every(part=>part.base)&&<p className="font-semibold">Итого за работу · {rub(line.amount)}</p>}
+            {line.parts.every(part=>part.base||part.free)&&<p className="font-semibold">Итого за работу · {rub(line.amount)}</p>}
           </>}
         </div>:<p>{kind==='single'?'Отдельных изделий · '+quantity:kind==='bridge'?'Один мост · звеньев '+quantity:'Одна позиция'}
           {(isLabStaff||catalog)&&<strong className="ml-3">{catalog&&repricing?'Проверяем цену…':unitPrice===null?'Проверьте цену':unitPrice>0?
@@ -314,7 +314,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
       </p>}
     </div>}
     {editor&&(editor.rate.can_override||custom)&&<div className="space-y-2 text-sm">
-      <OneTimePrice {...editor} canWaive={false} disabled={repricing||officeRevision(row)}
+      <OneTimePrice {...editor} office disabled={repricing||officeRevision(row)}
         onChange={values=>update({one_time:values.length?values:undefined})}/>
     </div>}
     {!!missingFields.length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {missingFields.join(', ')}.</p>}

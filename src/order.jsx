@@ -516,7 +516,8 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
       {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.total>0&&(order.accrual_basis==='ready'||['delivered','closed'].includes(order.status)))&&canIssue.includes(order.status)&&
-        <IssueDocuments orderId={order.id} csrf={csrf} from={from} separateAct={order.accrual_basis==='ready'&&!['delivered','closed'].includes(order.status)} />}
+        <IssueDocuments orderId={order.id} csrf={csrf} from={from} actOnly={!order.total&&order.items.some(i=>i.no_charge&&!i.canceled_at)}
+          separateAct={order.accrual_basis==='ready'&&!['delivered','closed'].includes(order.status)} />}
     </div>
   </>
 }

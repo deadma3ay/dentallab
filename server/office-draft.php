@@ -147,7 +147,7 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
         $keys[$key]=true;
         $line=officeDraftStrings($row,['key','teeth','count','basis','name','price','material','shade','implant_system','work_content']);
-        $prices=journalOneTimePrices($user,$row);
+        $prices=journalOneTimePrices($user,$row,true);
         if ($prices) {
             requireValue(isset($row['catalog_id']),'Разовая цена доступна для работы из прайса.');
             $line['one_time']=array_values($prices);

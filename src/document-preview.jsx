@@ -45,6 +45,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
         <TableBody>
           {items.map((item,index)=><TableRow key={'item'+index}><TableCell>{item.name}
+            {item.no_charge&&<small className="block text-muted-foreground">Без оплаты</small>}
             {!!item.price_adjustment&&<small className="block text-muted-foreground">{ruleText(item.applied_bp)} · {rub(Math.abs(item.price_adjustment))}</small>}
             {(item.sku||item.order_number)&&<div className="text-xs text-muted-foreground">
               {[item.order_number&&orderLabel(item.order_number),item.sku].filter(Boolean).join(' · ')}</div>}</TableCell>
@@ -136,13 +137,14 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
       </Empty></Card>
       if (!selected) return form(null)
       if (workOrder) return form(<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />)
-      return <IssueDocuments invoiceOnly={invoiceOnly} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly&&params?.get('prepared')==='1'} wrapForm={form} />
+      return <IssueDocuments invoiceOnly={invoiceOnly} actOnly={selected.act_only} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly&&params?.get('prepared')==='1'} wrapForm={form} />
     }}</Result>
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,invoiceOnly=false,separateAct=false }) {
-  const [kind,setKind]=useState(initialKind)
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,invoiceOnly=false,separateAct=false,actOnly=false }) {
+  const [selectedKind,setKind]=useState(initialKind)
+  const kind=actOnly?'act':selectedKind
   const [act,setAct]=useState(prepared&&!separateAct)
   const [detail,setDetail]=useState(prepared)
   const [due,setDue]=useState('')
@@ -151,9 +153,10 @@ export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind=
   const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]].filter(([key])=>key!=='act'||!separateAct)
   const inputs=<form className="space-y-3" onSubmit={event=>{event.preventDefault();if(!wide)setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
-        {!handoffId&&!invoiceOnly&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
+        {actOnly?<p className="self-center text-sm">Наряд без оплаты. Можно выпустить акт на 0 ₽.</p>:
+          !handoffId&&!invoiceOnly&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
-        {!wide&&<Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId?'Предпросмотр акта':'Предпросмотр'}</Button>}
+        {!wide&&<Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId||actOnly?'Предпросмотр акта':'Предпросмотр'}</Button>}
       </div>
       {separateAct&&<p className="text-sm text-muted-foreground">Акты оформляются по фактическим выдачам в журнале.</p>}
       {kind==='invoice'&&!invoiceOnly&&<div className="flex flex-wrap gap-4">

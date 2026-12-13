@@ -65,6 +65,7 @@ function documentPdfSource(array $document): array {
         'Заказ № '.$number.(!empty($doctors[$number])?' · '.$doctors[$number]:'');
     foreach ($snapshot['items'] as $item) {
         $name = $item['name'] . (!empty($item['sku'])?' · ' . $item['sku']:'');
+        if (!empty($item['no_charge'])) $name.=' · Без оплаты';
         if (isset($item['order_number'])) $name=$orderLabel($item['order_number']) . ' · ' . $name;
         $change=(int)($item['price_adjustment']??0);
         if ($change) {

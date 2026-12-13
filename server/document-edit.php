@@ -25,10 +25,12 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         requireValue(is_array($submitted),'Проверьте реквизиты.');
         $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);
     }
-    if (isset($snapshot['period'])||$user['role']==='administrator') {
-        if (isset($snapshot['period'])) {
+    $freeAct=$document['kind']==='act'&&!$document['total']&&in_array(true,array_column($snapshot['items'],'no_charge'),true);
+    if ($freeAct||isset($snapshot['period'])||$user['role']==='administrator') {
+        if ($freeAct||isset($snapshot['period'])) {
             requireValue(!array_intersect(['items','discount','delivery'],array_keys($data)),
-                'Для изменения стоимости или состава сводного комплекта нужна отдельная корректировка.',409);
+                $freeAct?'В акте без оплаты можно изменить только реквизиты, дату и условия.':
+                    'Для изменения стоимости или состава сводного комплекта нужна отдельная корректировка.',409);
         } else {
             // Older clients can echo the original positions. Never rebuild a financial
             // snapshot or default an existing discount to zero for a metadata edit.
@@ -56,7 +58,7 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     requireValue(is_array($submitted)&&array_is_list($submitted)&&count($submitted)>=1&&count($submitted)<=20,
         'Укажите от 1 до 20 позиций.');
     $positions=[];
-    $base=0;
+    $allocation=[];
     $previousUsed=[];
     foreach ($submitted as $item) {
         requireValue(is_array($item),'Проверьте позиции документа.');
@@ -68,7 +70,11 @@ function reviseDocument(PDO $db,array $user,array $data): array {
             $past=$snapshot['items'][$original];
         } else $past=null;
 
-        if (isset($item['catalog_id'])) {
+        if (!empty($past['no_charge'])) {
+            requireValue(!isset($item['catalog_id'])&&$quantity===$past['quantity']&&
+                (!isset($item['price'])||money($item['price'])===0),'Работа без оплаты уже согласована.',409);
+            $line=$past;
+        } elseif (isset($item['catalog_id'])) {
             $selected=findCatalogItem($db,$lab,$document['clinic_id'],$item['catalog_id']);
             requireValue((string)($item['catalog_price']??'')===(string)$selected['price'],
                 'Цена в каталоге изменилась. Выберите позицию заново.',409);
@@ -83,9 +89,17 @@ function reviseDocument(PDO $db,array $user,array $data): array {
             $line=['name'=>text($item,'name','Наименование',120,true),'sku'=>text($item,'sku','Артикул',48),'unit'=>$unit,
                 'unit_price'=>money($item['price']??null),'quantity'=>$quantity];
         }
-        $base+=(int)$line['unit_price']*$quantity;
+        // Re-use the accepted percentage, not today's clinic price. Keep the
+        // document order for the same rounding tie-breaker as at intake.
+        $allocation[]=['quantity'=>$quantity,'unit_price'=>$line['unit_price'],
+            'price_adjustment'=>$line['price_adjustment']??0,
+            'rate'=>!empty($line['applied_bp'])?['portal'=>true,'source'=>'catalog','clinic_bp'=>$line['applied_bp']]:null];
         $positions[]=$line;
     }
+    foreach ($snapshot['items'] as $index=>$past)
+        requireValue(empty($past['no_charge'])||isset($previousUsed[$index]),'Оставьте согласованные работы без оплаты в документе.',409);
+    $base=portalAllocate($allocation);
+    foreach ($allocation as $i=>$row) if ($row['rate']) $positions[$i]['price_adjustment']=$row['price_adjustment'];
     foreach ($snapshot['operations'] as $operation) {
         $base+=operationAmount($operation);
     }

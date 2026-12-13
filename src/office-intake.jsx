@@ -124,7 +124,7 @@ export function officeReview(rows) {
       const {work,rate}=officePriceWork(row)
       targets=priceTargets(work)
       if (!rate.can_override||[...prices.values()].some(entry=>entry.version!==rate.version||
-          !targets.some(([key])=>key===entry.target)||!oneTimeCents(entry.price))) {
+          !targets.some(([key])=>key===entry.target)||(entry.no_charge?oneTimeCents(entry.price)!==0:!oneTimeCents(entry.price)))) {
         problem ||= prefix+'Проверьте разовые цены. Изменились врач, тариф или состав работы.'
         line.stale=true
         continue
@@ -134,7 +134,7 @@ export function officeReview(rows) {
       const entry=prices.get(targets[n]?.[0])
       const price=entry?oneTimeCents(entry.price):unitPrice
       const base=price*(kind==='single'?1:quantity)
-      const part={number:++units,base,change:0,index:i,label:targets[n]?.[1],custom:!!entry}
+      const part={number:++units,base,change:0,index:i,label:targets[n]?.[1],custom:!!entry,free:entry?.no_charge===true}
       line.parts.push(part)
       subtotal+=base
       line.amount+=base
@@ -144,7 +144,7 @@ export function officeReview(rows) {
       }
     }
     const missing=[]
-    if (line.parts.some(p=>!p.base)) {priced=false;missing.push('цену')}
+    if (line.parts.some(p=>!p.base&&!p.free)) {priced=false;missing.push('цену')}
     if (!c||!c.template_steps) missing.push('план работ')
     if (c?.extra_billing) missing.push('доплату за операции')
     if (c) {
@@ -180,7 +180,7 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
       <ToothReview check={pairs} onRefresh={onRefresh}/>
       {!pairs.blocked&&(problem?<Problem>{problem}</Problem>:<>
-        <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
+        <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{!priced?' · Сумма после оценки':total?' на '+rub(total):' · Без оплаты'}</p>
         {priced&&review.subtotal!==total&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         {!waitForLink&&<p className="text-muted-foreground">{ready?
