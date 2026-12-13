@@ -21,7 +21,7 @@ const LAB_EXPORT_TABLES = [
     'logistics_requests','logistics_events','logistics_shipments','logistics_shipment_events','shipment_incidents','delivery_items',
     'sample_assignments','sample_items','sample_reviews',
     'courier_route_versions','courier_marks','lab_routing_inputs','courier_shift_inputs','warranty_claims','warranty_handoff_items',
-    'messages','clinic_messages','cad_series','cad_item_sources',
+    'messages','order_lab_notes','clinic_messages','cad_series','cad_item_sources',
 ];
 const LAB_EXPORT_ATTACHMENTS = [
     'document_pdf_files'=>['id','contents','pdf',true],

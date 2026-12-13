@@ -2,7 +2,7 @@ import { workTotal } from './journal-amounts'
 import { OrderQuestions } from './clarifications'
 import { useState } from 'react'
 import { Fittings } from './fittings'
-import { ArrowRight, ClipboardList, FileText, MessageSquare, Pause, Play, Plus, RefreshCw, Timer } from 'lucide-react'
+import { ArrowRight, ClipboardList, FileText, Pause, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -25,7 +25,7 @@ import { operationAmount, operationQuantityLabel, operationRateUnit, operationUn
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
-import { ChatComposer, ChatPhotos } from './chat-composer'
+import { OrderChat } from './order-chat'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
 
 const transitionLabels = {
@@ -181,16 +181,8 @@ export function Order({ id, params, user, csrf }) {
       {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
       {isOwner&&<TabsContent value="costs"><OrderCosts order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
       <TabsContent value="files"><CadFiles orderId={id} csrf={csrf} onChange={result.refresh} /></TabsContent>
-      <TabsContent value="chat" className="p-5">
-        <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button></div>
-        {order.messages.length ? <ul className="mb-4 space-y-3">
-          {order.messages.slice().reverse().map(message => <li key={message.id} className="max-w-3xl rounded-lg border bg-background px-3 py-2">
-            <div className="mb-1 flex flex-wrap items-baseline gap-2"><strong className="text-sm">{message.author}</strong><time className="text-xs text-muted-foreground" dateTime={message.created_at}>{date(message.created_at,true)}</time></div>
-            {message.body&&<p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>}
-            <ChatPhotos ids={message.photos} />
-          </li>)}
-        </ul> : <Empty icon={MessageSquare} title="Сообщений пока нет" message="Переписка видна лаборатории и этой клинике." />}
-        <ChatComposer send={data=>save('message',data)} pending={update.pending} />
+      <TabsContent forceMount value="chat" className="min-w-0 data-[state=inactive]:hidden">
+        <OrderChat key={id} order={order} user={user} csrf={csrf} active={tab==='chat'} />
       </TabsContent>
       <TabsContent value="logistics" className="p-5">
         {canManage&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>

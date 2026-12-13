@@ -163,6 +163,17 @@ CREATE TABLE IF NOT EXISTS messages (
     FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
 );
 CREATE INDEX IF NOT EXISTS messages_order_latest ON messages(lab_id,order_id,id DESC);
+-- Deliberately separate from client-facing messages and their attachments.
+CREATE TABLE IF NOT EXISTS order_lab_notes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 3000),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_lab_notes_latest ON order_lab_notes(lab_id,order_id,id DESC);
 CREATE TABLE IF NOT EXISTS operations (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

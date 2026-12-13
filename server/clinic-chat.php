@@ -7,6 +7,24 @@ function clinicChatMessageId(mixed $value): int {
     return $number;
 }
 
+function orderThread(PDO $db,array $user,array $params,bool $internal): array {
+    if ($internal||$user['role']!=='clinic') manageClinic($user);
+    $order=visibleOrder($db,$user,$params['id']??null);
+    $scope=[$user['lab_id'],$order['id']];
+    $filter='';
+    if (($params['before']??'')!=='') {
+        $filter=' AND m.id<?';
+        $scope[]=clinicChatMessageId($params['before']);
+    }
+    $table=$internal?'order_lab_notes':'messages';
+    $photos=$internal?'':','.chatPhotoSql(false);
+    $rows=query($db,"SELECT m.id::text AS id,m.body,m.author_id,m.created_at,u.name AS author$photos
+        FROM $table m JOIN users u ON u.id=m.author_id AND u.lab_id=m.lab_id
+        WHERE m.lab_id=? AND m.order_id=? $filter ORDER BY m.id DESC LIMIT 51",$scope)->fetchAll();
+    $page=array_slice($rows,0,50);
+    return ['rows'=>$internal?$page:decodeChatPhotos($page),'older'=>count($rows)>50?$page[49]['id']:null];
+}
+
 function clinicChatThreads(PDO $db,array $user,array $params): array {
     $search=text($params,'q','Поиск клиники',100);
     $scope=[$user['lab_id'],$search];

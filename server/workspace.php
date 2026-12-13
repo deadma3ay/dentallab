@@ -94,6 +94,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
     if ($action==='clinic-doctor-review') return clinicDoctorReview($db,$user,$params);
+    if ($action==='order-chat'||$action==='order-notes') return orderThread($db,$user,$params,$action==='order-notes');
     if ($action==='clinic-chat') return readClinicChat($db,$user,$params);
     if ($action==='clinic-chat-threads') return clinicChatThreads($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
@@ -723,7 +724,15 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
         return ['ok'=>true];
     }
+    if ($action==='order-note') {
+        manageClinic($user);
+        $note=text($data,'note','Заметка',3000,true);
+        $saved=query($db,'INSERT INTO order_lab_notes(lab_id,order_id,author_id,body) VALUES (?,?,?,?) RETURNING id::text',
+            [$lab,$order['id'],$user['id'],$note])->fetchColumn();
+        return ['id'=>$saved];
+    }
     if ($action === 'message') {
+        requireValue(!array_key_exists('note',$data),'Для заметки откройте внутренний раздел.');
         [$body,$photos]=chatMessageContent($data);
         $message=query($db,'INSERT INTO messages(lab_id,order_id,author_id,body) VALUES (?,?,?,?) RETURNING id',
             [$lab,$order['id'],$user['id'],$body])->fetchColumn();

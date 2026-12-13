@@ -108,6 +108,7 @@ export function ClinicChat({ clinic,user,csrf,returnTo,refreshCount }) {
         <Button type="button" variant="outline" size="sm" disabled={!history.length} onClick={()=>setHistory(history.slice(0,-1))}>Более новые</Button>
       </div>}
     </>}</Result>
-    <ChatComposer className="border-t p-4" send={send} pending={mutation.pending} error={mutation.error} allowOrderLink />
+    <ChatComposer key={clinic} className="border-t p-4" send={send} pending={mutation.pending||!result.data} error={mutation.error}
+      recipient={managesClinics(user.role)?'Клиника · '+(result.data?.clinic.name??'загрузка…'):'Лаборатория · '+user.lab_name} allowOrderLink />
   </section>
 }
