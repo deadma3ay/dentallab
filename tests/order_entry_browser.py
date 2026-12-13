@@ -98,6 +98,43 @@ def run(pw,peer,folder):
         expect(p.locator("body")).to_contain_text("8 469,12")
         assert len(saved)==1 and not errors,(len(saved),errors)
         print("PASS ordinary lab, 32 icons, 320–1366, manual and catalog, price material, A2, custom shade, physical, K-142, 8469.12")
+        # Outside the journal there is no intake version. Two owner sessions
+        # must nevertheless agree on the exact price revision under review.
+        rival=visit("second",p.url.split("#/")[1])
+        def edit(page,price,reason):
+            button(page,"Скорректировать цены").click()
+            dialog=page.get_by_role("dialog",name="Цены позиций")
+            dialog.get_by_label(re.compile("^Временная коронка")).fill(price)
+            dialog.get_by_label("Причина корректировки").fill(reason)
+            return dialog
+        first=edit(p,"1400","Первая стоимость")
+        other=edit(rival,"1450,16","Уточнённая стоимость")
+        button(first,"Сохранить цены").click()
+        expect(first).to_have_count(0)
+        expect(p.get_by_role("table",name="Позиции заказа")).to_contain_text(re.compile(r"2\s*800,00"))
+        with rival.expect_response(lambda r:"action=order-price-override" in r.url) as reply:
+            button(other,"Сохранить цены").click()
+        assert reply.value.status==409
+        compare=other.get_by_role("region",name="Сравнение цен")
+        expect(compare).to_contain_text("Первая стоимость")
+        expect(button(compare,"Перенести выбор в форму")).to_be_disabled()
+        rival.set_viewport_size(dict(width=320,height=660))
+        expect(compare).to_be_visible()
+        assert other.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        expect(other.get_by_role("checkbox")).to_have_count(0)
+        compare.get_by_role("button",name=re.compile("^Моя цена")).click()
+        button(compare,"Перенести выбор в форму").click()
+        expect(other.get_by_label("Причина корректировки")).to_have_value("Уточнённая стоимость")
+        button(other,"Сохранить цены").click()
+        expect(other).to_have_count(0)
+        p.reload()
+        expect(p.locator("body")).to_contain_text("8 900,32")
+        p.get_by_role("tab",name="История",exact=True).click()
+        history=p.get_by_role("region",name="История цен")
+        expect(history).to_contain_text("Первая стоимость")
+        expect(history).to_contain_text("Уточнённая стоимость")
+        assert not errors,errors
+        print("OR13 OK. Ordinary lab, 320px, reviewed and saved 1450.16 after 1400.00, total 8900.32, both reasons kept.")
     finally:
         if errors:
             print(errors)

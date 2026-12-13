@@ -288,6 +288,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         $order['intake']=portalIntake($db,$user,$order);
+        if ($user['role']==='owner'&&!$order['intake']&&!$order['handover_mode']&&!$order['warranty']&&
+            in_array($order['status'],['new','waiting'],true)) {
+            $order['price_version']=orderPriceVersion($order,$order['items'],
+                isset($order['price_history'][0])?(string)$order['price_history'][0]['id']:null);
+        }
         if (journalEnabled($db,$user)) $order['intake_decision']=portalDecision($db,$scope);
         $order['clarifications']=($clinic||canManageClinic($user))?clarificationHistory($db,$scope,$clinic?$user['id']:null):[];
         $order['clarification_pending']=$order['status']==='waiting'&&(bool)openClarification($db,$scope);
@@ -915,8 +920,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     } elseif (in_array($action,['quote','order-price-override'],true)) {
         requireValue(!$order['handover_mode'],'Тариф зафиксирован при приёмке наряда.',409);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
-        confirmPortalIntake($db,$user,$order,$data,false);
-        return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override');
+        $hasIntake=confirmPortalIntake($db,$user,$order,$data,false);
+        return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override',$hasIntake);
     } elseif ($action === 'timer-start' || $action==='timer-cancel') {
         requireActiveProduction($order);
         requireValue(!$order['planned_production'],'Таймер запускается в производственном задании.',409);

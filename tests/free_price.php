@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
+foreach (['core','photos','operation-billing','operation-corrections','usage-corrections','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
 
@@ -132,5 +132,25 @@ try {
     echo "OR13 OK. Two authorized identities, stale price rejected even after restoring the old amount.\n";
     $approve($intake()['version']);
     checked(count($history($order))===3&&$read($order)['handover_mode']==='self','portal free acceptance');
+    query($db,'UPDATE labs SET journal_enabled=false WHERE id=?',[$lab]);
+    $plain=createOrder($db,$owner,['title'=>'Вне журнала','clinic'=>$clinic,'due_on'=>$day,'source'=>'digital',
+        'priority'=>'normal','items'=>[['name'=>'Модель','quantity'=>2,'price'=>'2500']]])['id'];
+    $fetch=fn()=>readWorkspace($db,$owner,'order',['id'=>$plain]);
+    $version=$fetch()['price_version'];
+    $manual=['id'=>$plain,'prices'=>['2400'],'reason'=>'Договор'];
+    $correct(['price_version'=>$version]+$manual);
+    $last=$fetch()['price_version'];
+    checked($last!==$version&&$fetch()['total']===480000,'ordinary price revision');
+    blocked(fn()=>$correct(['prices'=>['2200'],'price_version'=>$version]+$manual,$peer),409);
+    blocked(fn()=>$correct(['prices'=>['2200']]+$manual,$peer),409);
+    blocked(fn()=>applyChange($db,$peer,'quote',['prices'=>['2200']]+$manual),409);
+    $correct(['prices'=>['2500'],'price_version'=>$last]+$manual,$peer);
+    blocked(fn()=>$correct(['price_version'=>$version]+$manual),409);
+    checked($fetch()['total']===500000&&count($fetch()['price_history'])===2,'ordinary restored price protected');
+    $initial=createOrder($db,$owner,['title'=>'Первичная оценка','clinic'=>$clinic,'due_on'=>$day,'source'=>'digital',
+        'priority'=>'normal','items'=>[['name'=>'Первая работа','quantity'=>1,'price'=>'0']]])['id'];
+    $correct(['id'=>$initial]+$manual);
+    checked($read($initial)['total']===240000,'legacy first quote');
+    echo "OR13 OK. Ordinary workspace, legacy first correction, lost updates and stale restoration rejected.\n";
     echo "OR12 OK. Missing price, authority, reason, stale price, missing plan, review, intake, reprice, QC, two split handoffs, acts and 9000 RUB in charges.\n";
 } finally { $db->rollBack(); }

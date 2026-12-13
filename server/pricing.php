@@ -83,11 +83,31 @@ function priceDecision(PDO $db,array $user,string $order,string $item,int $prior
         VALUES (?,?,?,?,?,?,?,?)',[...$scope,$user['id'],$prior,$price,$reason,(int)$free]);
 }
 
-function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $override): array {
+// Outside the journal there is no intake version. Include the latest event
+// even if a colleague has since restored exactly the original prices.
+function orderPriceVersion(array $order,array $items,?string $lastEvent): string {
+    $rows=[];
+    foreach ($items as $item) {
+        $rows[]=[(string)$item['id'],(int)$item['quantity'],(int)$item['unit_price'],
+            (int)$item['price_adjustment'],(bool)$item['no_charge']];
+    }
+    return hash('sha256',json_encode([$order['lab_id'],$order['id'],$order['status'],$lastEvent,$rows],JSON_THROW_ON_ERROR));
+}
+
+function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $override,bool $hasIntake): array {
     owner($user);
     requireValue(in_array($order['status'],['new','waiting'],true),'Цены фиксируются при приёмке.',409);
     $scope=[$user['lab_id'],$order['id']];
-    $lines=query($db,'SELECT id::text,quantity,unit_price,catalog_item_id,no_charge FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
+    $lines=query($db,'SELECT id::text,quantity,unit_price,price_adjustment,catalog_item_id,no_charge FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
+    if (!$hasIntake) {
+        $event=query($db,'SELECT max(id)::text FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+        // Keep the first quote available to old clients. A subsequent correction
+        // must always refer to the revision the owner actually reviewed.
+        $legacy=$event===null&&!array_key_exists('price_version',$data);
+        requireValue(!isset($data['intake_version'])&&($legacy||
+            ($data['price_version']??null)===orderPriceVersion($order,$lines,$event)),
+            'Изменились цены или состав заказа. Сравните с сохранённой версией.',409);
+    }
     $prices=$data['prices']??null;
     requireValue(is_array($prices)&&array_is_list($prices)&&count($lines)===count($prices),'Проверьте цены всех позиций.');
     $reason=text($data,'reason','Причина корректировки',300,$override);

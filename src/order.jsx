@@ -1,3 +1,4 @@
+import { OrderPrices } from './order-prices'
 import { pointLabel } from './delivery-point'
 import { workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
@@ -294,46 +295,11 @@ export function Order({ id, params, user, csrf }) {
         </form>
       </DialogContent>
     </Dialog>
-    <Dialog open={showPricing} onOpenChange={setShowPricing}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Цены позиций</DialogTitle><DialogDescription>Цены фиксируются при приёмке заказа.</DialogDescription></DialogHeader>
-        <form className="space-y-4" onSubmit={event => {
-          event.preventDefault()
-          const data = fields(event.currentTarget)
-          save('order-price-override',{prices:order.items.map(item=>data[String(item.id)]),reason:data.reason,
-            no_charge_items:order.items.filter(item=>data['free-'+item.id]).map(item=>String(item.id)),
-            intake_version:order.intake?.version},()=>setShowPricing(false))
-        }}>
-          <div className="grid max-h-[55vh] gap-3 overflow-y-auto p-0.5">
-            {order.items.map(item=><PriceLine key={item.id} item={item} intake={order.intake} />)}
-          </div>
-          <Field label="Причина корректировки" name="reason" maxLength={300} required />
-          {order.intake&&<p className="text-sm text-muted-foreground">Для бесплатных работ укажите основание. Причина сохранится в истории цен владельца.</p>}
-          <Problem>{update.error}</Problem>
-          <DialogFooter>
-            {order.intake&&update.error&&<Button type="button" variant="outline" onClick={()=>{
-              setShowPricing(false);update.setError('');result.refresh()
-            }}>Загрузить сохранённые цены</Button>}
-            <Button type="submit" disabled={update.pending}>Сохранить цены</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    {showPricing&&<OrderPrices key={order.id} order={order} csrf={csrf} onClose={refresh=>{
+      setShowPricing(false)
+      if (refresh) result.refresh()
+    }}/>}
   </>}</Result>
-}
-
-function PriceLine({item,intake}) {
-  const [free,setFree]=useState(!!item.no_charge)
-  const [price,setPrice]=useState((item.unit_price/100).toFixed(2))
-  const title=[item.name,item.teeth].filter(Boolean).join(' · ')
-  return <div className="space-y-2">
-    <Field label={title+', ₽ за ед.'} name={String(item.id)} inputMode="decimal" required
-      value={free?'0.00':price} readOnly={free} onChange={e=>setPrice(e.target.value)} />
-    {intake&&<Label className="flex items-center gap-2 font-normal">
-      <Checkbox checked={free} name={'free-'+item.id} onCheckedChange={v=>setFree(v===true)} />
-      Без оплаты по этой позиции
-    </Label>}
-  </div>
 }
 
 function MaterialChangeCell({ snapshot }) {

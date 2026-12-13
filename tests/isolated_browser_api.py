@@ -21,7 +21,12 @@ def exercise():
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
-    if sys.argv[2:]==["--incoming-scans"]:
+    branch_visits=sys.argv[2:]==["--branch-visits"]
+    if branch_visits:
+        from branch_visits_browser import fixture,support
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--incoming-scans"]:
         from incoming_scans import fixture
         users,context=fixture()
         send({"ready":True})
@@ -72,6 +77,7 @@ def exercise():
                     assert sorted(selected)==[11,12] and paper["issued"]["revision"]==1
                     assert preview==owner.request("document-preview",**params)
         if sys.argv[2:]==["--order-entry"]:
+            users["second"]=sign_in(f["email"],f["password"])
             owner.request("catalog-item",dict(name="Коронка прессованная",sku="TEST-CER",unit="шт.",price="3000",
                 journal_kind="single",material="Керамика из прайса"))
             archived=owner.request("catalog-item",dict(name="Архив",sku="TEST-HIDE",unit="шт.",
@@ -184,6 +190,9 @@ def exercise():
             return
         signal.alarm(150)
         data=json.loads(line)
+        if branch_visits and "branch_action" in data:
+            send(support(users,data["branch_action"],data["params"]))
+            continue
         if row_actions and data.get("simulation") in ("read","finish","issue","revoke"):
             from journal_row_actions_browser import simulate as row_state
             send(row_state(users["email"],context,data["simulation"]))
