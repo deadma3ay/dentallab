@@ -38,7 +38,7 @@ def setup(invoice_bank=True):
                 lab=lab, clinic=clinic, branch=branch, doctors=doctors, catalog=catalog)
 
 
-def main():
+def main(*, receipt_plan=False):
     os.umask(0o077)
     fixture = Path("server/private/journal-shift.json")
     if os.environ.get("DENTAL_KEEP_SHIFT") and fixture.is_file():
@@ -111,23 +111,56 @@ def main():
     assert act["snapshot"]["handoff"]["recipient"] == handoff["recipient"] and act["total"] == 900000
     payment = dict(id=order, amount="3000", reference="TEST-"+created["case_code"], received_on=today)
     admin.request("journal-payment", payment, expect=403)
-    owner.request("journal-payment", payment)
-    owner.request("journal-payment", payment)
-    owner.request("journal-payment", dict(payment, amount="2000"), expect=409)
-    owner.request("journal-payment", dict(payment, amount="7000", reference="excess"), expect=409)
+    if receipt_plan:
+        # Exercise the journal form's current two-step contract. The legacy
+        # journal-payment path remains covered by the standalone shift.
+        details = dict(order=order, clinic=f["clinic"], received_on=today, amount="3000", method="bank",
+                       reference=payment["reference"], note="", auto=True, lines=[], expected_balance=900000)
+        preview = owner.request("receipt-plan", details)
+        assert preview["free"] == 0 and preview["amount"] == 300000 and read()["balance"] == 900000
+        row, = preview["rows"]
+        assert row["order_id"] == order and row["teeth"] == "11" and row["amount"] == 300000
+        post = dict(details, version=preview["version"])
+        owner.request("receipt-confirm", dict(post, amount="2000"), expect=409)
+        key = str(uuid.uuid4())
+        receipt = owner.request("receipt-confirm", post, key=key)
+        assert receipt == owner.request("receipt-confirm", post, key=key)
+        assert receipt == owner.request("receipt-confirm", post)
+        owner.request("receipt-plan", dict(details, expected_balance=600000), expect=409)
+    else:
+        owner.request("journal-payment", payment)
+        owner.request("journal-payment", payment)
+        owner.request("journal-payment", dict(payment, amount="2000"), expect=409)
+        owner.request("journal-payment", dict(payment, amount="7000", reference="excess"), expect=409)
     owner = sign_in(f["email"], f["password"])
     assert read()["balance"] == 600000
     reg = owner.request("journal", filter="debt", q=created["case_code"])
     assert reg["debt"] == reg["rows"][0]["balance"] == 600000
     settlement = dict(clinic=f["clinic"], to=today, **{"from": today})
     report = owner.request("reconciliation", **settlement)
-    rows = [r for r in report["rows"] if r["number"]==card["number"] and r["kind"] in ("handoff","order_payment")]
+    if receipt_plan:
+        rows = [r for r in report["rows"] if r["kind"]=="handoff" and r["number"]==card["number"]]
+        receipt_row, = [r for r in report["rows"] if r["kind"]=="receipt"]
+        allocation, = [r for r in report["rows"] if r["kind"]=="order_allocate"]
+        assert receipt_row["reference"] == payment["reference"] and receipt_row["paid"] == 300000
+        assert allocation["number"] == card["number"] and allocation["transferred"] == 300000
+        assert allocation["paid"] == 0
+        rows.append(receipt_row)
+    else:
+        rows = [r for r in report["rows"] if r["number"]==card["number"] and r["kind"] in ("handoff","order_payment")]
     assert len(rows)==3 and sum(r["charged"]-r["paid"] for r in rows)==600000
     if not os.environ.get("DENTAL_KEEP_SHIFT"):
         assert int(report["closing"]) == 600000
         draft = owner.request("document-preview", id=order, kind="invoice", with_act="1")
         invoice = owner.request("issue", dict(id=order, kind="invoice", with_act=True, preview_hash=draft["preview_hash"]))["id"]
-        assert owner.request("document", id=invoice)["payments"][0]["reference"] == payment["reference"]
+        document = owner.request("document", id=invoice)
+        if receipt_plan:
+            line, = document["order_allocations"]
+            assert line["reference"] == payment["reference"] and line["amount"] == document["applied_paid"] == 300000
+            assert not document["payments"]
+            print("OK receipt-plan and confirm, 3000 once, invoice and reconciliation agree")
+        else:
+            assert document["payments"][0]["reference"] == payment["reference"]
         assert read()["balance"]==600000 and int(owner.request("reconciliation", **settlement)["closing"])==600000
         toggle(f["lab"], False)
         owner.request("journal", expect=403)
