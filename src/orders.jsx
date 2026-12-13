@@ -306,6 +306,51 @@ function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,i
   </section>
 }
 
+// Rebuild each row from the destination price list. Free text, old amounts,
+// sample keys and saved revisions must never be copied between clinics.
+function KeepWorks({rows,next,apply}) {
+  const ids=[...new Set(rows.map(r=>r.catalog.id))].join(',')
+  const state=useQuery('catalog',{clinic:next.id,doctor_id:next.doctor||'',reprice:ids})
+  if (state.loading) return <p role="status" className="text-sm">Проверяем цены новой клиники…</p>
+  if (state.error) return <div className="space-y-2">
+    <Problem>{state.error}</Problem>
+    <Button type="button" variant="outline" onClick={state.refresh}>Проверить цены ещё раз</Button>
+  </div>
+  const fresh=new Map(state.data.rows.map(c=>[c.id,c]))
+  const works=[]
+  for (const row of rows) {
+    const catalog=fresh.get(row.catalog.id)
+    if (!catalog||catalog.journal_kind!==row.catalog.journal_kind||catalog.unit!==row.catalog.unit)
+      return <Problem>Работа «{row.catalog.name}» изменилась или недоступна. Вернитесь к наряду и проверьте её.</Problem>
+    const {kind,teeth,error,quantity,valid,byTeeth}=entryLine(row)
+    if (error||!valid||catalog.journal_kind==='ask'&&!['single','bridge','model'].includes(kind))
+      return <Problem>Чтобы оставить работу «{catalog.name}», вернитесь к наряду и проверьте {error?'номера зубов':!kind?'единицу расчёта':'количество'}.</Problem>
+    works.push({catalog,teeth:kind==='model'?'':teeth.join(' '),
+      count:byTeeth?(kind==='bridge'?'':'1'):String(quantity),
+      ...(catalog.journal_kind==='ask'?{basis:kind}:{})})
+  }
+  const before=officeReview(rows),after=officeReview(works)
+  if (after.problem) return <Problem>{after.problem}</Problem>
+  return <div className="space-y-3 rounded-lg border p-4 text-sm">
+    <p className="font-semibold">Можно оставить из прайса</p>
+    <ul className="space-y-2 [overflow-wrap:anywhere]">
+      {works.map((work,i)=>{
+        const {quantity,teeth}=entryLine(work)
+        return <li key={rows[i].key}>
+          {work.catalog.name} × {quantity}
+          {!!teeth.length&&<span className="text-muted-foreground"> · {teeth.length===1?'зуб':'зубы'} {teeth.join(', ')}</span>}
+        </li>
+      })}
+    </ul>
+    <p aria-live="polite">{after.priced?<>{before.priced&&before.total!==after.total&&
+      <span className="text-muted-foreground">Было {rub(before.total)} · </span>}
+      <strong>Станет {rub(after.total)}</strong></>:'Для новой клиники нужна оценка'}</p>
+    <Button type="button" className="w-full max-lg:min-h-11" onClick={()=>apply(works.map(work=>({...work,key:crypto.randomUUID()})))}>
+      Оставить работы и зубы
+    </Button>
+  </div>
+}
+
 export function NewOrder(props) {
   const {params,user}=props
   if (!params.has('draft')) return <OrderForm {...props}/>
@@ -318,8 +363,6 @@ function OrderForm({ user, csrf, params,initial }) {
   const saved=initial?.body
   const isLabStaff=managesClinics(user.role)
   const pickupId=saved?saved.pickup:params.get('pickup')
-  const from=params.get('from')
-  const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
   const clinics = useQuery(isLabStaff ? 'clinics' : 'session')
   const mutation = useMutation(csrf)
@@ -331,6 +374,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const [switchSource,askSwitch]=useState(false)
   const [doctorChoice,resetDoctorChoice]=useState(0)
   const [formVersion,resetForm]=useState(0)
+  const from=formVersion===0?params.get('from'):null
+  const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const [sourceKind,chooseSource]=useState(saved?.source||'digital')
   const [branch,setBranch]=useState(saved?.branch?{id:saved.branch,restoring:true}:null)
   const [pickedDoctor,setDoctor]=useState(saved?.doctor_id??null)
@@ -364,9 +409,12 @@ function OrderForm({ user, csrf, params,initial }) {
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
   const rates=useOfficeRates(rows,setRows,clinic,doctorId,!portal)
-  function pickClinic(id,doctor=null) {
+  function pickClinic(id,doctor=null,doctorLabel='') {
     if (selectedClinic&&selectedClinic!==id) {
-      setNextClinic({id,doctor})
+      const clinic=clinics.data.find(c=>c.id===id)
+      const duplicate=clinics.data.some(c=>c.id!==id&&c.name===clinic.name)
+      const label=[clinic.name,duplicate&&(clinic.inn?'ИНН '+clinic.inn:id.slice(0,6)),doctorLabel].filter(Boolean).join(' · ')
+      setNextClinic({id,doctor,label})
       return
     }
     if (doctor) {
@@ -383,6 +431,29 @@ function OrderForm({ user, csrf, params,initial }) {
     reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,assignment,
     source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
   }:null)
+  const reusable=nextClinic&&simple?rows.filter(row=>row.catalog):[]
+  function changeClinic(works) {
+    setSelectedClinic(nextClinic.id)
+    setDoctor(nextClinic.doctor)
+    setNextClinic(null)
+    setBranch(null)
+    setRows(works)
+    setAssignment('')
+    setScanLink({url:''})
+    changeFiles([],0)
+    chooseSource('digital')
+    setSamples({mode:'pending'})
+    setDue('')
+    setDoctorName('')
+    setManual(false)
+    setTitleText('')
+    setUrgency('normal')
+    setReference('')
+    resetForm(v=>v+1)
+    mutation.setError('')
+    // The old clinic's activity page is no longer a valid return destination.
+    if (from||params.has('clinic')) history.replaceState(history.state,'','#/orders/new'+(draft.id?'?draft='+draft.id:''))
+  }
   const waitForLink=digital&&linkWait(scanLink,files.length)
   const blocked=pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
@@ -599,18 +670,29 @@ function OrderForm({ user, csrf, params,initial }) {
       </DialogContent>
     </Dialog>
     <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic(null)}}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{assignment?' Текст задания будет удалён.':''}{files.length>0?' Выбранные сканы будут убраны из формы.':''}{scanLink.url||scanLink.invalid?' Ссылка на сканы будет удалена.':''}</DialogDescription>
+      <DialogContent className="max-h-[90svh] overflow-y-auto">
+        <DialogHeader className="pr-5 text-left">
+          <DialogTitle>Сменить клинику?</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            <strong className="text-foreground">{nextClinic?.label}</strong>
+          </DialogDescription>
         </DialogHeader>
-        <DialogFooter>
+        <div className="space-y-1 text-sm">
+          <p>Данные прежней клиники{rows.length?', срок и параметры работ':''} очистятся.</p>
+          {(assignment||files.length>0||missing>0||scanLink.url||scanLink.invalid)&&<p>
+            {assignment?'Текст задания будет удалён. ':''}
+            {files.length||missing?'Сканы уберём из черновика. ':''}
+            {scanLink.url||scanLink.invalid?'Ссылка на сканы будет удалена.':''}
+          </p>}
+          {physical&&<p>Укажите заново, как получить слепки.</p>}
+        </div>
+        {simple&&rows.length>reusable.length&&<p className="text-sm font-medium text-amber-900">
+          Работы вне прайса не перенесутся · {rows.length-reusable.length}
+        </p>}
+        {!!reusable.length&&<KeepWorks rows={reusable} next={nextClinic} apply={changeClinic}/>}
+        <DialogFooter className="max-lg:[&>button]:min-h-11">
           <Button variant="outline" onClick={()=>setNextClinic(null)}>Отмена</Button>
-          <Button onClick={()=>{
-            setSelectedClinic(nextClinic.id);setDoctor(nextClinic.doctor);setNextClinic(null);setBranch(null);setRows(initialRows())
-            setAssignment('');setScanLink({url:''});changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
-            setDue('');setDoctorName('');setManual(false);setTitleText('');setUrgency('normal');setReference('')
-            resetForm(v=>v+1);mutation.setError('')
-          }}>Очистить форму</Button>
+          <Button variant={reusable.length?'outline':'default'} onClick={()=>changeClinic(initialRows())}>Очистить форму</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

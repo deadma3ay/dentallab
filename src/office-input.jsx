@@ -62,7 +62,7 @@ export function OfficeClinic({clinics,csrf,selected,pick,disabled}) {
     emptyMessage="Не нашли клинику или врача. Проверьте написание."
     onValueChange={key=>{
       const doctor=doctors.find(d=>'doctor-'+d.id===key)
-      if (doctor) pick(doctor.clinic_id,doctor.id)
+      if (doctor) pick(doctor.clinic_id,doctor.id,doctor.name)
       else if (matching.some(c=>c.id===key)) pick(key,null)
     }}/>
 }
