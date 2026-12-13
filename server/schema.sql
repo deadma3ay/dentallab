@@ -1170,6 +1170,14 @@ CREATE TABLE IF NOT EXISTS production_task_supplies (
     FOREIGN KEY(lab_id,material_id) REFERENCES materials(lab_id,id)
 );
 CREATE INDEX IF NOT EXISTS production_supply_demand ON production_task_supplies(lab_id,material_id,order_id);
+-- NULL keeps pre-existing manual plans unrestricted. Restricted rows include
+-- the original SKU and must retain an approved material through every edit.
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS material_options jsonb
+    CHECK (material_options IS NULL OR (material_id IS NOT NULL AND jsonb_typeof(material_options)='array'
+        AND material_options @> jsonb_build_array(material_id)));
+ALTER TABLE production_task_supplies ADD COLUMN IF NOT EXISTS material_options jsonb
+    CHECK (material_options IS NULL OR (jsonb_typeof(material_options)='array'
+        AND material_options @> jsonb_build_array(material_id)));
 CREATE OR REPLACE VIEW dental_production_demands AS
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,t.material_id,

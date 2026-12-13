@@ -331,6 +331,7 @@ function PriceLine({item,intake}) {
 
 function MaterialChangeCell({ snapshot }) {
   return <TableCell className="whitespace-normal">{snapshot.name?<>{snapshot.name} · {snapshot.sku}
+    {snapshot.approved_replacement&&<small className="block text-primary">Замена по шаблону</small>}
     <small className="block text-muted-foreground">
       Резерв {quantity(snapshot.reserved)} из {quantity(snapshot.quantity)} {snapshot.unit}
     </small></>:'Без материала'}</TableCell>

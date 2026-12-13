@@ -35,6 +35,7 @@ CASES = {
     "production_dispatch.py": "06 (technician suggestions and automatic assignment)",
     "production_handover.py": "06 (shift handover, time and shared production)",
     "production_equipment.py": "06 (station use and cost)",
+    "material_options.py": "06 (approved material substitutions, stock and rework)",
     "cad_updates.py": "06 (CAD scanner updates and availability)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",

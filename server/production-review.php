@@ -155,10 +155,12 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
         'Исходники для контроля изменились. Обновите наряд.',409);
     $material=$step['material_id'];
     $required=$material?milliQuantity($data['quantity']??null,true):0;
+    $options=$material!==null?[$material=>$step['material_options']]:[];
     $extra=[];
-    foreach (query($db,'SELECT material_id FROM production_task_supplies WHERE lab_id=? AND task_id=? ORDER BY ordinal',
+    foreach (query($db,'SELECT material_id,material_options FROM production_task_supplies WHERE lab_id=? AND task_id=? ORDER BY ordinal',
         [$scope[0],$step['id']]) as $s) {
         $mid=$s['material_id'];
+        $options[$mid]=$s['material_options'];
         $qty=milliQuantity($data['repeat_'.$mid]??null,true);
         if ($qty) $extra[$mid]=$qty;
     }
@@ -170,11 +172,12 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     $minutes=countValue($data['minutes']??null,1440);
     $new=query($db,"INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
         material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,
-        material_cost_unit,rework_of,rework_reason)
-        VALUES (?,?,?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?,?) RETURNING id",
+        material_cost_unit,rework_of,rework_reason,material_options)
+        VALUES (?,?,?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?,?,?) RETURNING id",
         [...$scope,$item,(int)$step['last_position']+1,$step['name'],$step['active_assignee']??'',$step['active_technician'],
             $minutes,$required?$material:null,$required,$step['labor_cost_hour'],$step['equipment_cost_hour'],
-            $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason])->fetchColumn();
+            $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason,
+            $required?$options[$material]:null])->fetchColumn();
     if ($step['work_code_id']) query($db,'UPDATE production_tasks SET work_code_id=? WHERE lab_id=? AND id=?',
         [$step['work_code_id'],$scope[0],$new]);
     query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,repeat_task,reason,
@@ -188,7 +191,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     if ($required) allocateProductionMaterial($db,$user,$material,false);
     $ordinal=0;
     foreach ($extra as $mid=>$qty) {
-        addTaskSupply($db,$scope,$new,$mid,++$ordinal,$qty,plannedMaterialUnitCost($db,$scope[0],$mid));
+        addTaskSupply($db,$scope,$new,$mid,++$ordinal,$qty,plannedMaterialUnitCost($db,$scope[0],$mid),$options[$mid]);
         allocateProductionMaterial($db,$user,$mid,false);
     }
     if ($step['active_technician'])

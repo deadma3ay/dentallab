@@ -17,6 +17,7 @@ import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
 import { ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
+import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const qty = amount => String(Number(amount)/1000).replace('.',',')
@@ -69,7 +70,7 @@ function ExtraSupplies({step,materials,order,update}) {
       const current=materials.find(m=>m.id===row.material_id)
       return <div className="flex flex-wrap items-end gap-2" key={row.key}>
         <Choice className="min-w-0 flex-[2_1_210px]" label={'Дополнительный материал '+(i+1)}
-          value={row.material_id} onValueChange={material_id=>edit(i,{material_id})}
+          value={row.material_id} onValueChange={material_id=>edit(i,{material_id,replacement_ids:[]})}
           options={available.filter(m=>!rows.some((s,j)=>i!==j&&s.material_id===m.id))
             .map(m=>[m.id,m.name+' · '+m.sku+' ('+m.unit+')'])} />
         <Field className="min-w-0 flex-[1_1_150px]" required inputMode="decimal" value={row.quantity}
@@ -77,6 +78,7 @@ function ExtraSupplies({step,materials,order,update}) {
           onChange={event=>edit(i,{quantity:event.target.value})} />
         <Button type="button" variant="outline" size="icon" aria-label={'Убрать материал '+(i+1)}
           onClick={()=>update(rows.filter((_,j)=>i!==j))}><Trash2 /></Button>
+        <MaterialRule materials={materials} line={row} onChange={replacement_ids=>edit(i,{replacement_ids})}/>
       </div>
     })}
     {available.length>rows.length&&<Button size="sm" type="button" variant="outline" disabled={rows.some(s=>!s.material_id)}
@@ -137,12 +139,13 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
           <Field label="Норматив, мин." name={'minutes-'+index} type="number" min={1} max={480} required
             value={step.minutes} onChange={event=>change(index,{minutes:event.target.value})} />
           <Choice label={step.extra_materials?.length?'Основной материал':'Складской материал'} name={'material-'+index} value={step.material_id||'none'}
-            onValueChange={value=>change(index,{material_id:value==='none'?'':value})}
+            onValueChange={value=>change(index,{material_id:value==='none'?'':value,replacement_ids:value==='none'?undefined:[]})}
             options={[...(step.extra_materials?.length?[]:[['none','Без расхода']]),
               ...materials.filter(m=>!step.extra_materials?.some(s=>s.material_id===m.id)).map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
           {step.material_id&&<Field label={work(step)?.basis==='order'?'Расход на наряд':'Расход на конструкцию'} name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
         </div>
+        <MaterialRule materials={materials} line={step} onChange={replacement_ids=>change(index,{replacement_ids})}/>
         {step.material_id&&<ExtraSupplies step={step} materials={materials} order={work(step)?.basis==='order'}
           update={extra_materials=>change(index,{extra_materials})} />}
         <div className="form-grid">
@@ -538,11 +541,11 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
             <span className="text-sm">{taskState(task)}</span>
             {active&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&<>
               {[task,...(task.extra_materials||[])].map(s=><Button key={s.material_id||'none'} size="sm" type="button" variant="outline"
-                onClick={()=>setMaterialTask({...task,...s,primary_id:task.material_id})}>
+                onClick={()=>setMaterialTask(asMaterialLine(task,s))}>
                 {task.extra_materials?.length?'Изменить · '+s.material_sku:task.material?'Изменить материал':'Назначить материал'}
               </Button>)}
               {task.material_id&&<Button size="sm" type="button" variant="outline"
-                onClick={()=>setMaterialTask({...task,primary_id:task.material_id,adding:true,material_id:'',required_quantity:0})}>
+                onClick={()=>setMaterialTask({...task,material_options:undefined,primary_id:task.material_id,adding:true,material_id:'',required_quantity:0})}>
                 <Plus />Ещё материал
               </Button>}
             </>}
@@ -618,42 +621,4 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         onSaved={()=>{setMaterialTask(null);refresh()}} />}
     </Dialog>
   </section>
-}
-
-function ProductionMaterialForm({ orderId,task,csrf,onSaved }) {
-  const stock=useQuery('stock',{options:'1'})
-  const mutation=useMutation(csrf)
-  const [materialId,setMaterialId]=useState(task.material_id||'none')
-  const [quantity,setQuantity]=useState(qty(task.required_quantity))
-  const extra=task.adding||!!task.ordinal
-  const billedByMaterial=!extra&&['gram','ml'].includes(task.billing_unit)
-  return <DialogContent>
-    <DialogHeader><DialogTitle>План материала</DialogTitle>
-      <DialogDescription>{[task.name,task.item_name].join(' · ')}</DialogDescription>
-    </DialogHeader>
-    <Result state={stock}>{materials=>{
-      const used=[task.primary_id,...(task.extra_materials??[]).map(s=>s.material_id)]
-      const options=materials.filter(row=>(row.id===task.material_id||!used.includes(row.id))&&
-        (!billedByMaterial||row.unit===(task.billing_unit==='gram'?'г':'мл')))
-      const selected=options.find(row=>row.id===materialId)
-      return <form className="space-y-4" onSubmit={event=>{
-        event.preventDefault()
-        mutation.send('production-material-change',{order_id:orderId,id:task.id,
-          add_supply:!!task.adding,previous_material_id:task.material_id||undefined,
-          material_id:materialId==='none'?'':materialId,material_revision:Number(task.material_revision),
-          quantity,reason:fields(event.currentTarget).reason},onSaved)
-      }}>
-        <Choice label="Складской материал" name="material" value={materialId} onValueChange={value=>{
-          setMaterialId(value)
-          setQuantity(value===task.material_id?qty(task.required_quantity):'')
-        }} options={[...(billedByMaterial||task.adding||(!extra&&task.extra_materials?.length)?[]:[['none',extra?'Убрать материал':'Без материала']]),
-          ...options.map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
-        {selected&&<Field label={'Норма на всё задание, '+selected.unit} value={quantity}
-          inputMode="decimal" required onChange={event=>setQuantity(event.target.value)} />}
-        <Field label="Причина изменения" name="reason" maxLength={300} required />
-        <Problem>{mutation.error}</Problem>
-        <DialogFooter><Button type="submit" disabled={mutation.pending||(task.adding||materialId!=='none')&&!selected}>Сохранить</Button></DialogFooter>
-      </form>
-    }}</Result>
-  </DialogContent>
 }

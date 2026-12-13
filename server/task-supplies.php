@@ -10,15 +10,16 @@ function normalizeTaskSupplies(PDO $db,string $lab,array $step,?string $primary)
         requireValue(is_array($extra),'Проверьте материал и норму.');
         $id=id($extra['material_id']??null);
         requireValue($id!==$primary&&!isset($rows[$id]),'Материал уже в операции. Укажите общую норму в одной строке.');
-        stockMaterial($db,$lab,$id);
-        $rows[$id]=['material_id'=>$id,'quantity'=>milliQuantity($extra['quantity']??null)];
+        $material=stockMaterial($db,$lab,$id);
+        $rows[$id]=['material_id'=>$id,'quantity'=>milliQuantity($extra['quantity']??null)]
+            +replacementRule($db,$lab,$extra,$material);
     }
     return array_values($rows);
 }
 
-function addTaskSupply(PDO $db,array $scope,string $task,string $mid,int $ordinal,int $quantity,?int $cost): void {
-    query($db,'INSERT INTO production_task_supplies(lab_id,order_id,task_id,material_id,ordinal,required_quantity,material_cost_unit)
-        VALUES (?,?,?,?,?,?,?)',[...$scope,$task,$mid,$ordinal,$quantity,$cost]);
+function addTaskSupply(PDO $db,array $scope,string $task,string $mid,int $ordinal,int $quantity,?int $cost,?string $options=null): void {
+    query($db,'INSERT INTO production_task_supplies(lab_id,order_id,task_id,material_id,ordinal,required_quantity,material_cost_unit,material_options)
+        VALUES (?,?,?,?,?,?,?,?)',[...$scope,$task,$mid,$ordinal,$quantity,$cost,$options]);
 }
 
 function adjustTaskHold(PDO $db,string $lab,string $task,string $material,int $delta): void {
@@ -43,7 +44,7 @@ function clearTaskReserves(PDO $db,array $scope): array {
 function attachTaskSupplies(PDO $db,array $user,array &$tasks): void {
     if (!$tasks) return;
     $cost=$user['role']==='owner'?',s.material_cost_unit':'';
-    $rows=query($db,"SELECT s.task_id,s.material_id,s.ordinal,s.required_quantity,s.reserved_quantity,
+    $rows=query($db,"SELECT s.task_id,s.material_id,s.ordinal,s.required_quantity,s.reserved_quantity,s.material_options,
         s.base_material_quantity,s.actual_quantity,m.name AS material,m.sku AS material_sku,m.unit,
         m.stock-".STOCK_UNAVAILABLE_QUANTITY."<s.required_quantity AS expired_short,
         (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,'status',r.status,'decision_note',r.decision_note)
@@ -65,7 +66,7 @@ function attachTaskSupplies(PDO $db,array $user,array &$tasks): void {
 
 function taskSupply(array $task,string $material): array {
     if ($task['material_id']===$material) return $task;
-    foreach ($task['extra_materials'] as $line) if ($line['material_id']===$material) return $line+$task;
+    foreach ($task['extra_materials'] as $line) if ($line['material_id']===$material) return $line+['material_options'=>null]+$task;
     throw new RequestError('Такого материала нет в задании. Обновите состав.',409);
 }
 

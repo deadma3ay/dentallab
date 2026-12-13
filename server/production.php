@@ -4,6 +4,7 @@ require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/production-shifts.php';
 require_once __DIR__.'/production-equipment.php';
 require_once __DIR__.'/task-supplies.php';
+require_once __DIR__.'/material-options.php';
 require_once __DIR__.'/production-review.php';
 require_once __DIR__.'/quality-queue.php';
 require_once __DIR__.'/piecework.php';
@@ -35,7 +36,8 @@ function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
             'quantity'=>$material?milliQuantity($step['quantity']??null):0,
             'labor_cost_hour'=>optionalCost($step,'labor_cost_hour'),
             'equipment_cost_hour'=>optionalCost($step,'equipment_cost_hour'),
-            'billing_unit'=>$unit,'billing_included'=>$included,'billing_rate'=>$included?0:money($step['billing_rate']??null)];
+            'billing_unit'=>$unit,'billing_included'=>$included,'billing_rate'=>$included?0:money($step['billing_rate']??null)]
+            +replacementRule($db,$user['lab_id'],$step,$material);
     }
     return $template;
 }
@@ -44,10 +46,13 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
     owner($user);
     $template=normalizeProductionSteps($db,$user,$data['steps']??null);
     $scope=[$user['lab_id'],id($data['id']??null)];
-    $row=query($db,'SELECT production_revision,quality_checks FROM catalog_items WHERE lab_id=? AND id=? FOR UPDATE',$scope)->fetch();
+    $row=query($db,"SELECT production_revision,quality_checks,
+        (jsonb_path_exists(production_template,'$[*].replacement_ids')
+         OR jsonb_path_exists(production_template,'$[*].extra_materials[*].replacement_ids')) AS restricted
+        FROM catalog_items WHERE lab_id=? AND id=? FOR UPDATE",$scope)->fetch();
     requireValue((bool)$row,'Позиция каталога не найдена.',404);
     $checks=$row['quality_checks'];
-    if (array_key_exists('quality_checks',$data)||isset($data['production_revision'])) {
+    if (array_key_exists('quality_checks',$data)||isset($data['production_revision'])||$row['restricted']) {
         requireValue(($data['production_revision']??null)===$row['production_revision'],
             'Шаблон уже изменён. Обновите страницу и сверьте операции и контроль.',409);
         if (array_key_exists('quality_checks',$data))
@@ -123,18 +128,18 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
             $assignee=$candidate===null||$technician!==null?$step['assignee']:'';
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
                 material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit,
-                work_code_id,batch_task_id)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
+                work_code_id,batch_task_id,material_options)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
                     $technician,$step['minutes']*$factor,$material,
                     $step['quantity']*$factor,$step['billing_unit']??'minute',$step['billing_rate']??0,
                     $order['warranty']||($step['billing_included']??true)?'true':'false',
                     $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null,
-                    $workCode,$batch])->fetchColumn();
+                    $workCode,$batch,materialSnapshot($step)])->fetchColumn();
             $created[$task]=$candidate===null&&$workCode!==null;
             foreach ($step['extra_materials']??[] as $index=>$supply) {
                 $mid=$supply['material_id'];
                 if (!array_key_exists($mid,$materials)) $materials[$mid]=plannedMaterialUnitCost($db,$scope[0],$mid);
-                addTaskSupply($db,$scope,$task,$mid,$index+1,$supply['quantity']*$factor,$materials[$mid]);
+                addTaskSupply($db,$scope,$task,$mid,$index+1,$supply['quantity']*$factor,$materials[$mid],materialSnapshot($supply));
             }
             if ($shared) {
                 $batches[$workCode]=[$task,$step];
@@ -313,6 +318,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     attachTaskShifts($db,$user,$tasks);
     attachEquipment($db,$user,$tasks);
     attachTaskSupplies($db,$user,$tasks);
+    attachMaterialOptions($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
     return $tasks;
 }
@@ -335,7 +341,7 @@ function changeProductionMaterial(PDO $db,array $user,array $order,array $task,a
     if ($adding) {
         requireValue($main!==null,'Сначала выберите основной материал.',409);
         $task=['ordinal'=>max([0,...array_column($task['extra_materials'],'ordinal')])+1,
-            'material_id'=>null,'material'=>null,'material_sku'=>null,'unit'=>null,
+            'material_id'=>null,'material'=>null,'material_sku'=>null,'unit'=>null,'material_options'=>null,
             'required_quantity'=>0,'reserved_quantity'=>0]+$task;
     } elseif (isset($data['previous_material_id'])) $task=taskSupply($task,id($data['previous_material_id']));
     $extra=!empty($task['ordinal']);
@@ -349,6 +355,7 @@ function changeProductionMaterial(PDO $db,array $user,array $order,array $task,a
         requireValue(($material['unit']??null)===OPERATION_BILLING_UNITS[$task['billing_unit']],
             'Для тарифа по расходу выберите складской материал с той же единицей учёта.');
     $required=$next?milliQuantity($data['quantity']??null):0;
+    $expected=checkMaterialOption($task,$next,$required,$data);
     $previousRequired=(int)$task['required_quantity'];
     requireValue($previous!==$next||$previousRequired!==$required,'Укажите новый материал или измените норматив.');
     $reserved=(int)$task['reserved_quantity'];
@@ -376,6 +383,10 @@ function changeProductionMaterial(PDO $db,array $user,array $order,array $task,a
         'quantity'=>$previousRequired,'reserved'=>$reserved];
     $after=['id'=>$next,'name'=>$material['name']??null,'sku'=>$material['sku']??null,'unit'=>$material['unit']??null,
         'quantity'=>$required,'reserved'=>$newReserve];
+    if ($expected!==null) {
+        requireValue($newReserve>=$expected,'Свободный остаток уменьшился. Обновите наряд и проверьте резерв. Замена отменена.',409);
+        $after['approved_replacement']=true;
+    }
     query($db,'INSERT INTO production_material_changes
         (lab_id,order_id,task_id,revision,before_change,after_change,reason,author_id) VALUES (?,?,?,?,?,?,?,?)',
         [$lab,$order['id'],$task['id'],$newRevision,json_encode($before,JSON_THROW_ON_ERROR),
