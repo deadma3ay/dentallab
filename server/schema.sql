@@ -1977,6 +1977,13 @@ CREATE INDEX IF NOT EXISTS route_calculations_queue ON route_calculations(sequen
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_id text;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_dispatches integer NOT NULL DEFAULT 0;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_next_poll_at timestamptz;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_token text;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_attempts jsonb NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(provider_attempts)='array');
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS provider_review jsonb
+    CHECK (jsonb_typeof(provider_review)='object');
+CREATE INDEX IF NOT EXISTS route_unconfirmed_day ON route_calculations(lab_id,route_date)
+    WHERE provider_dispatches>0 AND provider_id IS NULL AND provider_review IS NULL;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS published_revisions jsonb;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS replan_reasons jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();

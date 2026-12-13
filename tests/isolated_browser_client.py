@@ -83,7 +83,7 @@ def session(pw,peer):
             data=read_peer(peer)
             if data["status"]>=400:
                 print("HTTP",role,action,data["status"],data["body"][:180])
-            if data["status"]==200 and action in ("journal-tooth-pair","new-order","journal-create","routing-calculate","routing-publish"):
+            if data["status"]==200 and action in ("journal-tooth-pair","new-order","journal-create","routing-calculate","routing-reconcile","routing-publish"):
                 saved.append((role,action,json.loads(data["body"])))
             return route.fulfill(status=data["status"],content_type="application/json",body=data["body"])
         ctx.route("**/*",serve)

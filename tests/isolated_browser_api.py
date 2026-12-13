@@ -37,6 +37,16 @@ def exercise():
             simulate(owner,f)
             send({"ready":True})
             continue
+        if routing and data.get("simulation") in ("lost","poll"):
+            from routing_reconciliation import lose_receipt,result
+            if data["simulation"]=="lost":
+                lose_receipt(owner,f)
+            else:
+                job=owner.request("routing-calculation",date=f["date"])["calculation"]
+                assert job["state"]=="provider_waiting" and job["usage"]["requests"]==1
+                result(job["id"])
+            send({"ready":True})
+            continue
         user=users[data["user"]]
         body=data.get("body")
         headers={k:v for k,v in data["headers"].items()

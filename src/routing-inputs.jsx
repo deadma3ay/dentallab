@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { Field, Problem, Result, fields } from './ui'
+import { RoutingReconciliation, RouteUsage } from './routing-reconciliation'
 
 const reasons={
   depot_missing:'Укажите координаты лаборатории.',
@@ -27,7 +28,7 @@ const calculationLabels={
   published:'Предложение опубликовано.',
   failed:'Расчёт завершился ошибкой. Можно запросить его повторно.',
   interrupted:'Расчёт прерван. Можно запросить его повторно.',
-  provider_waiting:'Задача принята сервисом. Ожидается получение результата.',
+  provider_waiting:'Задача принята сервисом. Для получения результата нужен разрешённый запрос статуса.',
   submission_unknown:'Сервис не подтвердил приём. Проверьте отправку перед повторным запуском.',
   stale:'Данные изменились. Запросите новый расчёт.',
   needs_input:'Перерасчёт ожидает уточнения данных.',
@@ -156,7 +157,8 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
   const [confirm,setConfirm]=useState(false)
   const {partial,ready,fingerprint}=inputs
   const outdated=state.data?.fingerprint&&state.data.fingerprint!==fingerprint
-  const busy=['queued','running','ready','provider_waiting','submission_unknown'].includes(state.data?.calculation?.state)
+  const held=!!state.data?.submissions?.pending.length
+  const busy=held||['queued','running','ready','provider_waiting','submission_unknown'].includes(state.data?.calculation?.state)
   const disabled=mutation.pending||busy||!!outdated
   function calculate() {
     mutation.send('routing-calculate',{...params,fingerprint,...(partial?{partial:true}:{})},state.refresh)
@@ -165,11 +167,17 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
     <Problem>{mutation.error}</Problem>
     {outdated&&<Problem>Заявки или смены изменились. Обновите данные для расчёта.</Problem>}
-    <Result state={state}>{({calculation,day_replan})=><>
+    <Result state={state}>{({calculation,day_replan,submissions})=><>
       {day_replan&&<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         Есть перерасчёт на весь день. <Button type="button" size="sm" variant="outline" onClick={showDay}>Открыть перерасчёт дня</Button>
       </div>}
-      {calculation&&<p className="text-sm text-muted-foreground" role="status">{calculationLabels[calculation.state]}</p>}
+      <RoutingReconciliation submissions={submissions} csrf={csrf} refresh={state.refresh}/>
+      {calculation&&!submissions?.pending.some(item=>item.id===calculation.id)&&<>
+        <p className="text-sm text-muted-foreground" role="status">{calculationLabels[calculation.state]}</p>
+        <RouteUsage usage={calculation.usage}/>
+        {calculation.state==='provider_waiting'&&calculation.usage?.limit&&calculation.usage.requests>=calculation.usage.limit&&
+          <Problem>Лимит запросов исчерпан. Действующий маршрут сохранён, доступно ручное планирование.</Problem>}
+      </>}
       {!!calculation?.held_count&&calculation.state!=='stale'&&<p className="text-sm">
         Частичный расчёт · вне расчёта {calculation.held_count}
       </p>}

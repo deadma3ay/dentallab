@@ -192,6 +192,11 @@ def main():
     assert owner.request("routing-calculate", scope)["id"] == uncertain
     transport_fixture(uncertain, 3, [], "unavailable")
     owner.request("routing-visit", dict(id=pickup, latitude="56.85", longitude="60.64", minutes=14, urgent=True))
+    owner.request("routing-calculate",scope,expect=409)
+    review=owner.request("routing-calculation",**day_scope)["submissions"]["pending"]
+    assert [r["id"] for r in review]==[uncertain]
+    outcome=owner.request("routing-reconcile",dict(id=uncertain,confirmed=True,decision="absent",reference="TEST-429"))
+    assert outcome["status"]=="stale"
     late = owner.request("routing-calculate", scope)["id"]
     assert late != uncertain
     calculation_fixture(late, "claim")

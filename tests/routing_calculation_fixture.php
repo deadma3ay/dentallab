@@ -28,12 +28,18 @@ if (($argv[2]??'')==='claim-replan') {
 if (($argv[2]??'')==='yandex') {
     $steps=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
     $permit=['job_id'=>$jobId,'expires_at'=>time()+60,'request_limit'=>$steps['cap'],
-        'worst_request_kopecks'=>500,'max_cost_kopecks'=>$steps['budget']??($steps['cap']*500)];
+        'worst_request_kopecks'=>$steps['price']??500,'max_cost_kopecks'=>$steps['budget']??($steps['cap']*500)];
     $call=0;
     try {
-        $result=processYandexRouting($db,$jobId,$permit,static function (string $path,?array $body) use (&$call,$steps): array {
+        $result=processYandexRouting($db,$jobId,$permit,static function (string $path,?array $body) use (&$call,$steps,$db,$jobId): array {
             $step=$steps['responses'][$call++]??null;
             if (!$step||$step['path']!==$path) throw new RuntimeException('Unexpected transport call.');
+            $token=query($db,'SELECT provider_token FROM route_calculations WHERE id=?',[$jobId])->fetchColumn();
+            if (!preg_match('/^[a-f0-9]{16}$/D',$token)) throw new RuntimeException('Missing dispatch token.');
+            // Echo the per-job stop suffix in fixture responses. Explicit foreign codes stay unchanged.
+            array_walk_recursive($step,static function (&$value,$key) use ($token): void {
+                if ($key==='id'&&is_string($value)&&preg_match('/^visit-[0-9]+$/D',$value)) $value.='-'.$token;
+            });
             if (isset($step['payload'])&&$step['payload']) {
                 $encoded=json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
                 if (!isset($body['locations'][0]['hard_window'])||!isset($body['options']['time_zone'])
@@ -42,6 +48,9 @@ if (($argv[2]??'')==='yandex') {
                 $mode=str_ends_with($path,'svrp')?'vehicle':'vehicles';
                 if (!isset($body[$mode])) throw new RuntimeException('Wrong solve request type.');
                 $locations=array_column($body['locations'],null,'id');
+                foreach (array_keys($locations) as $code)
+                    if (str_starts_with($code,'visit-')&&!str_ends_with($code,'-'.$token))
+                        throw new RuntimeException('Unbound visit code.');
                 if (isset($step['expected_visit_count'])&&count(array_filter(array_keys($locations),
                     static fn($key)=>str_starts_with($key,'visit-')))!==$step['expected_visit_count'])
                     throw new RuntimeException('Unexpected visit in simulation.');

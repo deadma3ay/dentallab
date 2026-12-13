@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/route-scope.php';
+require_once __DIR__.'/route-reconciliation.php';
 
 const ROUTE_CALCULATION_IN_PROGRESS=['queued','running','ready','provider_waiting','submission_unknown'];
 
@@ -25,7 +26,8 @@ function latestRouteCalculation(PDO $db,string $lab,string $day,?string $courier
 }
 
 function supersedeRouteCalculation(PDO $db,string $lab,string $day,?string $courier): void {
-    query($db,"UPDATE route_calculations SET state='stale',lease_until=NULL
+    query($db,"UPDATE route_calculations SET state='stale',
+        lease_until=CASE WHEN provider_dispatches>0 AND provider_id IS NULL THEN lease_until END
         WHERE lab_id=? AND route_date=? AND courier_id IS NOT DISTINCT FROM ?::uuid
         AND state IN ('queued','running','ready') AND published_revisions IS NULL",[$lab,$day,$courier]);
 }
@@ -159,7 +161,9 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $dayJob=latestRouteCalculation($db,$lab,$day,null);
         $dayReplan=$dayJob&&$dayJob['published_revisions']===null&&$dayJob['state']!=='stale'&&$dayJob['replan_reasons']!=='[]';
     }
-    if (!$row) return ['calculation'=>null,'day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint']];
+    $info=['day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint'],
+        'submissions'=>routingSubmissions($db,$lab,$day,$courier)];
+    if (!$row) return ['calculation'=>null]+$info;
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
@@ -181,7 +185,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $result['published_exclusions']=array_values(array_filter($result['excluded'],
             static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
-    return ['calculation'=>$calculation+['result'=>$result],'day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint']];
+    return ['calculation'=>$calculation+['result'=>$result,'usage'=>routingUsage($row)]]+$info;
 }
 
 function queueRouteCalculation(PDO $db,array $user,array $data): array {
@@ -202,6 +206,8 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     $last=latestRouteCalculation($db,$lab,$day,$courier);
     if ($last&&$last['input_ready']&&in_array(routeCalculationState($last,$snapshot['fingerprint']),ROUTE_CALCULATION_IN_PROGRESS,true))
         return ['ok'=>true,'id'=>$last['id']];
+    requireValue(!routingSubmissionHeld($db,$lab,$day,$courier),
+        'Сначала сверьте предыдущую отправку с сервисом маршрутизации.',409);
     supersedeRouteCalculation($db,$lab,$day,$courier);
     $reasons=$last&&!$last['input_ready']&&$last['fingerprint']===$snapshot['fingerprint']?$last['replan_reasons']:'[]';
     $id=query($db,"INSERT INTO route_calculations(lab_id,courier_id,route_date,author_id,fingerprint,input_exclusions,replan_reasons)

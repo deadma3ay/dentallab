@@ -13,8 +13,41 @@ function yandexRoutingPermit(array $config,string $job,int $now): int {
 }
 
 function yandexRoutingRelease(PDO $db,array $job): void {
-    query($db,"UPDATE route_calculations SET lease_until=NULL WHERE id=? AND state='running' AND lease_until=?",
+    query($db,"UPDATE route_calculations SET lease_until=NULL WHERE id=? AND state IN ('running','stale') AND lease_until=?",
         [$job['id'],$job['lease_until']]);
+}
+
+function reserveRoutingAttempt(PDO $db,array $job,string $token,array $permit,bool $poll): string {
+    $db->beginTransaction();
+    try {
+        // Serialize only the reservation with the laboratory's dispatcher. Never hold a lock during I/O.
+        query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$job['lab_id']]);
+        if (!$poll&&routingSubmissionHeld($db,$job['lab_id'],$job['route_date'],$job['courier_id'])) {
+            query($db,"UPDATE route_calculations SET state='queued',lease_until=NULL
+                WHERE id=? AND state='running' AND lease_until=? AND provider_dispatches=0",[$job['id'],$job['lease_until']]);
+            $db->commit();
+            return 'review_required';
+        }
+        $attempt=['kind'=>$poll?'poll':'submit','reserve'=>$permit['worst_request_kopecks'],
+            'limit'=>$permit['request_limit'],'budget'=>$permit['max_cost_kopecks']];
+        $reserved=query($db,"UPDATE route_calculations SET provider_dispatches=provider_dispatches+1,
+            provider_attempts=provider_attempts||jsonb_build_array(?::jsonb||jsonb_build_object('at',clock_timestamp())),
+            provider_token=?,provider_next_poll_at=clock_timestamp()+interval '30 seconds'
+            WHERE id=? AND state='running' AND lease_until=? AND lease_until>clock_timestamp() AND provider_dispatches<?
+            AND dental_subscription_state(lab_id)<>'expired' AND extract(epoch FROM clock_timestamp())<?
+            AND (provider_dispatches=0 OR provider_id IS NOT NULL)
+            AND jsonb_array_length(provider_attempts)=provider_dispatches
+            AND COALESCE((SELECT sum((a->>'reserve')::numeric) FROM jsonb_array_elements(provider_attempts) a),0)
+                +?::numeric<=?::numeric
+            AND (provider_next_poll_at IS NULL OR provider_next_poll_at<=clock_timestamp())",
+            [json_encode($attempt,JSON_THROW_ON_ERROR),$token,$job['id'],$job['lease_until'],$permit['request_limit'],
+             $permit['expires_at'],$permit['worst_request_kopecks'],$permit['max_cost_kopecks']])->rowCount();
+        $db->commit();
+        return $reserved===1?'reserved':'waiting';
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
 }
 
 function processYandexRouting(PDO $db,string $id,array $permit,callable $transport,callable $wait): array {
@@ -25,7 +58,8 @@ function processYandexRouting(PDO $db,string $id,array $permit,callable $transpo
     $snapshot=$claimed['snapshot'];
     $requests=0;
     try {
-        $plan=yandexRoutingPlan($snapshot);
+        $token=$job['provider_token']??bin2hex(random_bytes(8));
+        $plan=yandexRoutingPlan($snapshot,$token);
     } catch (RequestError) {
         finishRouteCalculation($db,$job,null);
         return ['outcome'=>'invalid_input','requests'=>0];
@@ -45,22 +79,19 @@ function processYandexRouting(PDO $db,string $id,array $permit,callable $transpo
         }
         if (time()>=$permit['expires_at']) break;
         // Reserve each request before transport. Crashes can consume a slot but cannot add a call.
-        $reserved=query($db,"UPDATE route_calculations SET provider_dispatches=provider_dispatches+1,
-            provider_next_poll_at=clock_timestamp()+interval '30 seconds'
-            WHERE id=? AND state='running' AND lease_until=? AND lease_until>now() AND provider_dispatches<?
-            AND dental_subscription_state(lab_id)<>'expired'
-            AND (provider_dispatches=0 OR provider_id IS NOT NULL)
-            AND (provider_next_poll_at IS NULL OR provider_next_poll_at<=clock_timestamp())",
-            [$id,$job['lease_until'],$limit])->rowCount();
-        if ($reserved!==1) break;
+        $reservation=reserveRoutingAttempt($db,$job,$token,$permit,$providerId!==null);
+        if ($reservation==='review_required') return ['outcome'=>$reservation,'requests'=>$requests];
+        if ($reservation!=='reserved') break;
         $requests++;
         [$status,$body]=$transport(yandexRoutingPath($mode,$providerId),$providerId===null?$plan['body']:null);
         if ($providerId===null) {
             $ref=$body['id']??null;
             if (in_array($status,[201,202],true)&&is_string($ref)&&preg_match('/^[A-Za-z0-9-]{8,100}$/D',$ref)===1) {
-                $saved=query($db,"UPDATE route_calculations SET provider_id=? WHERE id=? AND state='running' AND lease_until=?",
-                    [$ref,$id,$job['lease_until']])->rowCount();
-                if ($saved!==1) return ['outcome'=>'superseded','requests'=>$requests];
+                $saved=query($db,"UPDATE route_calculations SET provider_id=?,
+                    lease_until=CASE WHEN state='running' THEN lease_until END
+                    WHERE id=? AND state IN ('running','stale') AND lease_until=? RETURNING state",
+                    [$ref,$id,$job['lease_until']])->fetchColumn();
+                if ($saved!=='running') return ['outcome'=>'superseded','requests'=>$requests];
                 $providerId=$ref;
                 continue;
             }

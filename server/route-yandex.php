@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function yandexRoutingPlan(array $snapshot): array {
+function yandexRoutingPlan(array $snapshot,?string $token=null): array {
     $couriers=[];
     $stops=[];
     $locations=[];
@@ -15,7 +15,8 @@ function yandexRoutingPlan(array $snapshot): array {
     }
     foreach(routeCalculationStops($snapshot) as $key=>$visits) {
         $first=$visits[0];
-        $code='visit-'.(count($stops)+1);
+        // A task number copied from a different dispatch cannot supply this plan's stops.
+        $code='visit-'.(count($stops)+1).($token===null?'':'-'.$token);
         $kinds=array_column($visits,'kind');
         $pickup=in_array('pickup',$kinds,true);
         $onlyPickup=count(array_unique($kinds))===1&&$pickup;

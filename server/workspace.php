@@ -643,6 +643,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);
+    if ($action==='routing-reconcile') return reconcileRoutingSubmission($db,$user,$data);
     if ($action==='routing-publish') return publishRouteCalculation($db,$user,$data);
     if ($action==='order-wait-rule') return setWaitRule($db,$user,$data);
     if ($action==='cad-scope') return scopeCadReview($db,$user,$data);
