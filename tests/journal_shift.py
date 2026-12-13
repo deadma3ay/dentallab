@@ -16,12 +16,14 @@ def toggle(lab, enabled):
     subprocess.run(["php8.5", "server/admin.php", "journal", lab, "on" if enabled else "off"], check=True)
 
 
-def setup():
+def setup(invoice_bank=True):
     secret = secrets.token_urlsafe(24)
     owner = Client()
     email = owner.register("Dental · Проверочная смена", owner_token(), secret)
     lab = owner.session()["lab_id"]
     owner.request("journal", expect=403)
+    if invoice_bank and not os.getenv("DENTAL_KEEP_SHIFT"):
+        owner.fixture_bank()
     tech = Client()
     technician = tech.register("Техник смены", owner.request("invite-technician", {})["token"], secret)
     admin, profile = invite(owner, "administrator", secret, uuid.uuid4().hex[:8])
@@ -123,7 +125,8 @@ def main():
     assert len(rows)==3 and sum(r["charged"]-r["paid"] for r in rows)==600000
     if not os.environ.get("DENTAL_KEEP_SHIFT"):
         assert int(report["closing"]) == 600000
-        invoice = owner.request("issue", dict(id=order, kind="invoice", with_act=True))["id"]
+        draft = owner.request("document-preview", id=order, kind="invoice", with_act="1")
+        invoice = owner.request("issue", dict(id=order, kind="invoice", with_act=True, preview_hash=draft["preview_hash"]))["id"]
         assert owner.request("document", id=invoice)["payments"][0]["reference"] == payment["reference"]
         assert read()["balance"]==600000 and int(owner.request("reconciliation", **settlement)["closing"])==600000
         toggle(f["lab"], False)

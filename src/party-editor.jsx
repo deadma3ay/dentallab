@@ -9,15 +9,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { Field, Problem, fields } from './ui'
 import { RequisitesImport } from './requisites-import'
 import { clinicPath } from './clinic-sections'
+import { bankFields } from './invoice-bank'
 
 const identifiers=[
   ['inn','ИНН',12,'[0-9]{10}|[0-9]{12}'],
   ['kpp','КПП',9,'[0-9]{9}'],
   ['ogrn','ОГРН или ОГРНИП',15,'[0-9]{13}|[0-9]{15}'],
-]
-const bankAccounts=[
-  ['bank_account','Расчётный счёт',20,'[0-9]{20}'],
-  ['correspondent_account','Корреспондентский счёт',20,'[0-9]{20}'],
 ]
 
 function SimilarClinics({review,confirmed,confirm}) {
@@ -46,6 +43,7 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
   const [mode,setMode]=useState('manual')
   const [extra,setExtra]=useState(lab)
   const [entry,setEntry]=useState(party)
+  const [bankVersion,setBankVersion]=useState(party.bank_version)
   const [filled,setFilled]=useState(false)
   const [matches,setMatches]=useState(null)
   const [confirmed,confirm]=useState(false)
@@ -67,7 +65,7 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
     setMode(value)
   }
   function identifier([name,label,maxLength,pattern]) {
-    return <Field key={name} name={name} label={label} maxLength={maxLength} pattern={pattern} inputMode="numeric" defaultValue={entry[name]} />
+    return <Field key={name} name={name} label={label} maxLength={maxLength} pattern={pattern} inputMode={pattern?'numeric':undefined} defaultValue={entry[name]} />
   }
   const saveButton=<Button type="submit" disabled={mutation.pending||(!!matches&&!confirmed)}>
     {!matches?'Сохранить':party.id?'Сохранить изменения':'Создать отдельную клинику'}
@@ -83,12 +81,15 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
         event.preventDefault()
         if (matches&&!confirmed) return
         const values=fields(event.currentTarget)
-        const payload=lab?values:{...values,id:party.id}
+        const payload=lab?{...values,bank_version:bankVersion}:{...values,id:party.id}
         if (!lab&&!supplier) {
           if (party.party_version) payload.party_version=party.party_version
           if (matches) payload.reviewed_matches=matches.version
         }
-        mutation.send(lab?'settings':supplier?'supplier':'clinic',payload,onSave,error=>{
+        mutation.send(lab?'settings':supplier?'supplier':'clinic',payload,result=>{
+          if (lab) setBankVersion(result.bank_version)
+          return onSave(result)
+        },error=>{
           confirm(false)
           setMatches(error.clinicMatches??null)
           if (error.clinicMatches) mutation.setError('')
@@ -117,9 +118,7 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
           <section className="space-y-4 rounded-lg border p-4" aria-label="Банковские реквизиты">
             <h2 className="font-[650]">Банковские реквизиты</h2>
             <div className="form-grid items-end">
-              <Field label="Наименование банка" name="bank_name" maxLength={160} defaultValue={entry.bank_name} />
-              {identifier(['bik','БИК',9,'[0-9]{9}'])}
-              {bankAccounts.map(identifier)}
+              {bankFields.map(identifier)}
             </div>
             {lab&&<div className="field"><Label htmlFor={bankDetailsId}>Дополнительные банковские сведения</Label>
               <Textarea id={bankDetailsId} name="bank_details" maxLength={500} defaultValue={entry.bank_details} /></div>}

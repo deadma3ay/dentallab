@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { DocumentPaper } from './document-preview'
+import { InvoiceBank } from './invoice-bank'
 import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub, date } from './ui'
 import { BillingSearch, useBillingSearch } from './billing-search'
 
@@ -134,6 +135,8 @@ function PeriodPreview({ csrf,params }) {
     <DialogHeader><DialogTitle>{handoff?'Общий счёт':'Комплект'} за {params.period}</DialogTitle>
       <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт, акт и детализация для выбранных заказов.'}</DialogDescription></DialogHeader>
     <Result state={result}>{draft=><>
+      <InvoiceBank check={draft.bank_check} seller={draft.snapshot.seller} csrf={csrf}
+        refresh={()=>{mutation.setError('');result.refresh()}}/>
       {draft.offered?.length>0&&<Label className="items-start leading-normal">
         <Checkbox checked={credit} onCheckedChange={v=>setCredit(v===true)} />
         Зачесть аванс клиники · {draft.offered.map(r=>r.reference+' — '+rub(r.amount)).join(', ')}
@@ -146,6 +149,7 @@ function PeriodPreview({ csrf,params }) {
       </Tabs>}
       <form className="space-y-3" onSubmit={event=>{
         event.preventDefault()
+        if (draft.bank_check) return
         mutation.send('period-document-issue',{...request,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
           window.location.hash='/documents/'+response.id
         })
@@ -153,7 +157,8 @@ function PeriodPreview({ csrf,params }) {
         <Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />
         <Problem>{mutation.error}</Problem>
         <DialogFooter><DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
-          <Button type="submit" disabled={mutation.pending}>{handoff?'Выпустить счёт':'Выпустить комплект'}</Button></DialogFooter>
+          {mutation.error&&!draft.bank_check&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
+          <Button type="submit" disabled={mutation.pending||!!draft.bank_check}>{handoff?'Выпустить счёт':'Выпустить комплект'}</Button></DialogFooter>
       </form>
     </>}</Result>
   </DialogContent>

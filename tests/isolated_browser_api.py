@@ -20,7 +20,11 @@ def exercise():
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
-    if sys.argv[2:]==["--owner-start"]:
+    if sys.argv[2:]==["--invoice-bank"]:
+        from invoice_bank import fixture
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--owner-start"]:
         from owner_start import empty
         fresh=empty()
         f=setup()

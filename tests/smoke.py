@@ -68,6 +68,12 @@ class Client:
         self.csrf = session["csrf"]
         return session["user"]
 
+    def fixture_bank(self):
+        # Only call on a newly registered synthetic lab.
+        assert self.session()["email"].endswith("@example.test")
+        self.request("settings",dict(bank_name="Учебный банк",bik="000000000",
+            bank_account="0"*19+"1",correspondent_account="0"*19+"2"))
+
     def register(self, label, token, password):
         assert self.session() is None
         email = f"synthetic-{secrets.token_hex(5)}@example.test"

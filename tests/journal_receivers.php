@@ -24,6 +24,8 @@ $db->beginTransaction();
 try {
     if (getenv('DENTAL_CHECK_SCHEMA')) for ($i=0;$i<2;$i++) $db->exec(file_get_contents('server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Приём оплат',true) RETURNING id")->fetchColumn();
+    require_once __DIR__.'/invoice_fixture.php';
+    fixtureInvoiceBank($db,$lab);
     $newUser=fn($role)=>query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
         VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!',?) RETURNING id",[$lab,$role])->fetchColumn();
     $owner=['lab_id'=>$lab,'id'=>$newUser('owner'),'role'=>'owner','clinic_id'=>null];
@@ -138,7 +140,13 @@ try {
         VALUES (?,?,100,'Старый заказ','','Врач','digital','normal','delivered',current_date,450000) RETURNING *",[$lab,$clinic])->fetch();
     query($db,"INSERT INTO order_items(lab_id,order_id,catalog_item_id,name,teeth,material,shade,quantity,unit_price)
         VALUES (?,?,?,'Коронка','11','','A2',1,450000)",[$lab,$old['id'],$item]);
-    $doc=issueDocument($db,$old,['kind'=>'invoice','with_act'=>true])['id'];
+    $before=readWorkspace($db,$owner,'document-preview',['id'=>$old['id'],'kind'=>'invoice']);
+    $doc=issueDocument($db,$old,['kind'=>'invoice','with_act'=>true,'preview_hash'=>$before['preview_hash']])['id'];
+    $sibling=query($db,"SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind='act'",[$lab,$old['id']])->fetchColumn();
+    blocked(fn()=>reviseDocument($db,$owner,['id'=>$sibling,'revision'=>1,'items'=>[['original_index'=>0,'quantity'=>1]],
+        'seller'=>['bank_account'=>'']]),409);
+    checked(query($db,'SELECT count(*) FROM document_revisions WHERE lab_id=? AND document_id IN (?,?)',
+        [$lab,$doc,$sibling])->fetchColumn()===0,'Failed edit created no revision');
     $edit=fn($changes)=>reviseDocument($db,$admin,$changes+['id'=>$doc,'revision'=>2,'conditions'=>'Новые условия']);
     $rows=[['original_index'=>0,'quantity'=>1]];
     reviseDocument($db,$owner,['id'=>$doc,'revision'=>1,'items'=>$rows,'discount'=>'10','delivery'=>'100']);

@@ -30,6 +30,50 @@ function partyColumns(string $kind): string {
     return implode(',',array_keys(PARTY_FIELDS)) . ($kind==='lab'?',bank_details':',contact');
 }
 
+const INVOICE_BANK_FIELDS=['bank_name','bik','bank_account','correspondent_account'];
+
+function labBankVersion(string $lab,array $seller): string {
+    // Include the recipient as well. Do not apply a bank form to a different legal entity.
+    $values=[$lab];
+    foreach (['name','legal_name','inn','kpp',...INVOICE_BANK_FIELDS] as $key) $values[]=$seller[$key]??'';
+    return hash('sha256',json_encode($values,JSON_THROW_ON_ERROR));
+}
+
+function invoiceBankMissing(array $seller): array {
+    $missing=[];
+    foreach (INVOICE_BANK_FIELDS as $key) {
+        $value=trim((string)($seller[$key]??''));
+        if ($value===''||isset(PARTY_DIGITS[$key])&&(!ctype_digit($value)||!in_array(strlen($value),PARTY_DIGITS[$key],true)))
+            $missing[$key]=PARTY_FIELDS[$key];
+    }
+    return $missing;
+}
+
+function invoiceBankNotice(array $user,array $seller): array {
+    $missing=invoiceBankMissing($seller);
+    if (!$missing) return [];
+    return ['bank_check'=>['missing'=>array_values($missing),
+        'version'=>$user['role']==='owner'?labBankVersion($user['lab_id'],$seller):null]];
+}
+
+function requireInvoiceBank(array $seller): void {
+    $missing=invoiceBankMissing($seller);
+    requireValue(!$missing,'Для выпуска счёта заполните банковские реквизиты лаборатории. Проверьте поля «'.
+        implode('», «',$missing).'». Обновите предпросмотр.',409);
+}
+
+function saveInvoiceBank(PDO $db,array $user,array $data): array {
+    owner($user);
+    $bank=['bank_version'=>text($data,'bank_version','Версия реквизитов',64,true)];
+    foreach (INVOICE_BANK_FIELDS as $key) {
+        $bank[$key]=isset(PARTY_DIGITS[$key])?optionalDigits($data,$key,PARTY_FIELDS[$key],PARTY_DIGITS[$key]):
+            text($data,$key,PARTY_FIELDS[$key],PARTY_LIMITS[$key],true);
+    }
+    requireInvoiceBank($bank);
+    saveParty($db,$user,'lab',$bank);
+    return ['ok'=>true];
+}
+
 function partyValues(array $data,string $kind): array {
     $values = [];
     foreach (PARTY_FIELDS as $field=>$label) {
@@ -55,6 +99,8 @@ function saveParty(PDO $db,array $user,string $kind,array $data): array {
     if ($key) {
         $existing = query($db,"SELECT $columns FROM $table WHERE $where",$key)->fetch();
         requireValue((bool)$existing,'Карточка организации не найдена.',404);
+        if ($isLab&&isset($data['bank_version'])) requireValue(labBankVersion($lab,$existing)===$data['bank_version'],
+            'Получатель или банковские реквизиты уже изменились. Обновите данные и проверьте их ещё раз.',409);
         $data += $existing;
     }
     $values = partyValues($data,$kind);
@@ -69,5 +115,5 @@ function saveParty(PDO $db,array $user,string $kind,array $data): array {
         $placeholders=implode(',',array_fill(0,count($values),'?'));
         $record=query($db,"INSERT INTO $table($columns) VALUES ($placeholders) RETURNING id",array_values($values))->fetchColumn();
     }
-    return ['id'=>$record];
+    return ['id'=>$record]+($isLab?['bank_version'=>labBankVersion($lab,$values)]:[]);
 }

@@ -110,6 +110,7 @@ function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=
         'total'=>$sum,'paid'=>$paid-$advance,'advance'=>$advance,'balance'=>$balance,'has_credit'=>$hasCredit,
         'step'=>MONTHLY_PDF_STEP];
     $result['preview_hash']=documentVersion([$scope,$doctor,$period,$useCredit,$withActs,$result],$sum);
+    if ($papers) $result+=invoiceBankNotice($user,$papers[0]['snapshot']['seller']);
     if ($history) {
         $sets=query($db,"SELECT id,created_at FROM monthly_document_sets
             WHERE lab_id=? AND clinic_id=? AND period=? AND (?::uuid IS NULL OR doctor_id=?)
@@ -138,6 +139,8 @@ function checkedMonthlyPreview(PDO $db,array $user,array $data): array {
     $preview=monthlyDocumentPreview($db,$user,$data,false);
     requireValue($preview['papers']&&hash_equals($preview['preview_hash'],text($data,'preview_hash','Версия',64,true)),
         'Состав, оплаты или реквизиты изменились. Обновите подборку перед выпуском.',409);
+    foreach ($preview['papers'] as $paper)
+        if ($paper['kind']==='invoice') requireInvoiceBank($paper['snapshot']['seller']);
     return $preview;
 }
 

@@ -33,6 +33,7 @@ def create():
     client = Client()
     password = uuid.uuid4().hex
     email = client.register("QA нагрузка " + uuid.uuid4().hex[:8], owner_token(), password)
+    client.fixture_bank()
     clinic = client.request("clinic", dict(name="QA нагрузочная клиника"))["id"]
     order = client.request("new-order", new_order(clinic, "QA контрольный заказ"))["id"]
     for status in ("accepted", "production", "quality", "ready"):

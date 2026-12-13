@@ -201,6 +201,7 @@ function issuePeriodDocuments(PDO $db,array $user,array $data,bool $preparedOnly
         'Данные изменились. Обновите предпросмотр перед выпуском.',409);
     $lab=$user['lab_id'];
     $snapshot=$draft['snapshot'];
+    requireInvoiceBank($snapshot['seller']);
     $anchor=$snapshot['orders'][0]['id'];
     foreach($snapshot['orders'] as $order) {
         query($db,'INSERT INTO period_invoice_orders(lab_id,order_id,anchor_order_id,amount) VALUES (?,?,?,?)',

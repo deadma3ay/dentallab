@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 import { DocumentPaper } from './document-preview'
+import { InvoiceBank } from './invoice-bank'
 
 const states={
   partial:'Ждём полного начисления',free:'Без оплаты',other_period:'Начисление за другой месяц',
@@ -74,7 +75,7 @@ function Papers({draft}) {
   </section>
 }
 
-function MonthReview({clinic,period,doctor,owner,mutation,onIssue,progress,setProgress}) {
+function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,setProgress}) {
   const [credit,setCredit]=useState(owner&&doctor==='all')
   const [withActs,setActs]=useState(true)
   const [due,setDue]=useState('')
@@ -85,7 +86,7 @@ function MonthReview({clinic,period,doctor,owner,mutation,onIssue,progress,setPr
   useEffect(()=>()=>{task.current=null},[])
   const busy=mutation.pending||progress!==null
   async function issue(draft) {
-    if (busy||task.current) return
+    if (busy||task.current||draft.bank_check) return
     const token=Symbol()
     task.current=token
     const command={...params,pay_due_on:draft.invoices?due:'',preview_hash:draft.preview_hash}
@@ -123,6 +124,7 @@ function MonthReview({clinic,period,doctor,owner,mutation,onIssue,progress,setPr
         <div className="min-w-0 space-y-4">
           {draft.papers.length?<section className="panel space-y-4 p-4 sm:p-5" aria-label="Состав комплекта">
             <h2 className="font-semibold">Счета · {draft.invoices} · Акты · {draft.acts}</h2>
+            <InvoiceBank check={draft.bank_check} seller={draft.papers[0].snapshot.seller} csrf={csrf} refresh={refresh}/>
             {draft.invoices>0&&<>
               <dl className="space-y-2 text-sm">{[['Сумма счетов',draft.total],['Уже оплачено',draft.paid],['Зачёт аванса',draft.advance],
                 ['К оплате',draft.balance]].map(([label,amount])=><div key={label} className="flex flex-wrap justify-between gap-2 last:border-t last:pt-3 last:text-base last:font-semibold">
@@ -131,7 +133,7 @@ function MonthReview({clinic,period,doctor,owner,mutation,onIssue,progress,setPr
             </>}
             <Problem>{mutation.error}</Problem>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={()=>issue(draft)}>
+              <Button disabled={busy||!!draft.bank_check} onClick={()=>issue(draft)}>
                 <Files/><span aria-live="polite">{progress??'Выпустить комплект'}</span></Button>
               <Button variant="outline" disabled={busy} onClick={refresh}>Обновить подборку</Button>
             </div>
@@ -172,7 +174,7 @@ export function MonthlyDocuments({csrf,owner,params}) {
       </section>
       {batch?<section className="panel space-y-4 p-5"><DocumentList batch={batch}/>
         <Button variant="outline" onClick={reset}>Вернуться к подборке</Button></section>:
-        clinic&&period?<MonthReview key={[clinic,period,doctor].join('/')} {...{clinic,period,doctor,owner,mutation,progress,setProgress}} onIssue={setBatch}/>:
+        clinic&&period?<MonthReview key={[clinic,period,doctor].join('/')} {...{clinic,period,doctor,owner,csrf,mutation,progress,setProgress}} onIssue={setBatch}/>:
           <p className="text-sm text-muted-foreground">Выберите клинику и месяц. Наряды подберутся автоматически.</p>}
     </div>:<Empty title="Добавьте клинику для подготовки документов"/>}</Result>
   </>

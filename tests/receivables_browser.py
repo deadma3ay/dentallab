@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="receivables-",ignore_cleanup_errors=Tru
         post("journal-handoff",id=order,item_ids=[i["id"] for i in record["items"]],recipient="Представитель",handed_on=day)
         return record
     first,second=create(0),create(1)
-    post("issue",id=first["id"],kind="invoice",with_act=True,pay_due_on=day)
+    post("issue",id=first["id"],kind="invoice",preview_hash=get("document-preview",id=first["id"])["preview_hash"],with_act=True,pay_due_on=day)
     post("advance-receive",clinic=clinic,amount="1000",reference="Свободный аванс "+tag)
     period={"clinic":clinic,"from":day,"to":day}
     path="/api.php?action=receivables&clinic="+clinic+"&from="+day+"&to="+day

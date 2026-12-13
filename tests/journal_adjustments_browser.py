@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix="adjustments-",ignore_cleanup_errors=Tru
     post("production-quality",order_id=ident,checked=True)
     sent=post("journal-handoff",id=ident,item_ids=[i["id"] for i in card["items"]],recipient="QA",handed_on=day)
     assert sent["charged"]==17008
-    doc=post("issue",id=ident,kind="invoice",with_detail=True,pay_due_on=day)["id"]
+    doc=post("issue",id=ident,kind="invoice",preview_hash=get("document-preview",id=ident)["preview_hash"],with_detail=True,pay_due_on=day)["id"]
     p.goto(ORIGIN+"/#/documents/"+doc)
     paper=p.locator(".print-document").first
     for value in ("170,08","30,02","Скидка 15%"):

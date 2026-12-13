@@ -99,7 +99,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return query($db,'SELECT c.id,c.name,l.journal_enabled FROM clinics c JOIN labs l ON l.id=c.lab_id
             WHERE c.lab_id=? ORDER BY c.name,c.id',[$lab])->fetchAll();
     }
-    if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
+    if ($action==='period-document-preview') {
+        $draft=periodBillingDraft($db,$user,$params);
+        return $draft+invoiceBankNotice($user,$draft['snapshot']['seller']);
+    }
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='warranty-quote') return billableClaimQuote($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
@@ -148,8 +151,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'settings') {
         owner($user);
-        return query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch()
-            +reserveRuleSettings($db,$lab);
+        $seller=query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch();
+        return $seller+reserveRuleSettings($db,$lab)+['bank_version'=>labBankVersion($lab,$seller)];
     }
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
@@ -350,13 +353,14 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             'Для частичной выдачи откройте акт в журнале. Счёт доступен после полного начисления.',409);
         requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
         if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
-        $snapshot = documentDraftSnapshot($db,$order,$params['kind']??'invoice');
+        $snapshot = documentDraftSnapshot($db,$order,$params['kind']??'invoice',$newInvoice);
         $total=documentTotalForOrder($db,$order);
         $multiple=$order['handover_mode']&&query($db,'SELECT count(*) FROM order_handoffs WHERE lab_id=? AND order_id=?',
             [$lab,$order['id']])->fetchColumn()>1;
         $act=$order['handover_mode']&&!$multiple&&($params['with_act']??'')==='1'?handoffDraft($db,$order,$params):null;
+        $bank=$newInvoice?invoiceBankNotice($user,$snapshot['seller']):[];
         return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),
-            'multiple_handoffs'=>$multiple,'act'=>$act];
+            'multiple_handoffs'=>$multiple,'act'=>$act]+$bank;
     }
     if ($action==='document-orders') {
         manageClinic($user);
@@ -715,9 +719,10 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $doctor=assignedClinicAccess($db,[$lab,$clinic],$data,true);
         return ['token'=>newToken($db,$lab,$clinic,null,$doctor)];
     }
+    if ($action==='settings-bank') return saveInvoiceBank($db,$user,$data);
     if ($action === 'settings') {
-        saveParty($db,$user,'lab',$data);
-        return ['ok'=>true];
+        $saved=saveParty($db,$user,'lab',$data);
+        return ['ok'=>true,'bank_version'=>$saved['bank_version']];
     }
     if ($action === 'new-order') return createOrder($db,$user,$data);
     if ($action === 'warranty-report') return warrantyReport($db,$user,$data);
@@ -1101,6 +1106,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
             $issued[$current] = $prior;
             continue;
         }
+        if ($current==='invoice') requireValue(isset($data['preview_hash']),'Сначала откройте предпросмотр счёта.',409);
         $paper=$receipt['snapshot']??$snapshot;
         if ($current!=='invoice') unset($paper['paid_before_issue']);
         $issued[$current]=insertIssuedDocument($db,$lab,$order['id'],$current,$paper,$receipt['total']??$total,
@@ -1114,6 +1120,7 @@ function periodBilled(PDO $db,array $order): bool {
 }
 
 function insertIssuedDocument(PDO $db,string $lab,string $order,string $kind,array $snapshot,int $total,?string $due,?string $receipt=null,bool $preparedOnly=false): string {
+    if ($kind==='invoice') requireInvoiceBank($snapshot['seller']??[]);
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM documents WHERE lab_id=? AND kind=?',[$lab,$kind])->fetchColumn();
     $row=query($db,'INSERT INTO documents(lab_id,order_id,kind,number,snapshot,total,pay_due_on,handoff_id)
         VALUES (?,?,?,?,?,?,?,?) RETURNING *',[$lab,$order,$kind,$number,json_encode($snapshot,JSON_THROW_ON_ERROR),$total,$due,$receipt])->fetch();
@@ -1150,8 +1157,15 @@ function releasedAdjustment(PDO $db,array $order): int {
         [$order['lab_id'],$order['id']])->fetchColumn();
 }
 
-function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
-    $snapshot=documentSnapshot($db,$order);
+function documentDraftSnapshot(PDO $db,array $order,mixed $kind,?bool &$newInvoice=null): array {
+    $newInvoice=false;
+    if ($kind==='invoice') {
+        $issued=query($db,"SELECT snapshot FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind='invoice'",
+            [$order['lab_id'],$order['id']])->fetchColumn();
+        if ($issued!==false) return json_decode($issued,true,16,JSON_THROW_ON_ERROR);
+        $newInvoice=true;
+    }
+    $snapshot=documentSnapshot($db,$order,$newInvoice);
     if ($order['handover_mode']) {
         $snapshot['accrual_basis']=$order['accrual_basis'];
         $snapshot['accrual_revision']=$order['accrual_revision'];
@@ -1165,8 +1179,6 @@ function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
     if ($order['handover_mode']&&($delta=releasedAdjustment($db,$order))) $snapshot['prior_correction']=$delta;
     if (!$order['handover_mode']||$kind!=='invoice') return $snapshot;
     $scope=[$order['lab_id'],$order['id']];
-    $issued=query($db,"SELECT snapshot FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind='invoice'",$scope)->fetchColumn();
-    if ($issued!==false) return json_decode($issued,true,16,JSON_THROW_ON_ERROR);
     // Included in documentVersion. A change between preview and issue invalidates that preview.
     $snapshot['paid_before_issue']=(int)query($db,'SELECT COALESCE(sum(amount),0) FROM (
         SELECT amount FROM payments WHERE lab_id=? AND order_id=? AND document_id IS NULL
@@ -1175,13 +1187,15 @@ function documentDraftSnapshot(PDO $db,array $order,mixed $kind): array {
     return $snapshot;
 }
 
-function documentSnapshot(PDO $db, array $order): array {
+function documentSnapshot(PDO $db, array $order,bool $newInvoice=false): array {
     $lab = $order['lab_id'];
     $prior = query($db,"SELECT snapshot FROM dental_current_documents WHERE lab_id=? AND order_id=? AND kind<>'work_order' AND handoff_id IS NULL
         AND snapshot->>'by_handoff' IS NULL
         ORDER BY CASE WHEN kind='invoice' THEN 0 ELSE 1 END,created_at,id LIMIT 1",[$lab,$order['id']])->fetchColumn();
     if ($prior) {
         $snapshot=json_decode($prior,true,16,JSON_THROW_ON_ERROR);
+        // An earlier act or breakdown can predate bank setup. Its issued PDF stays frozen.
+        if ($newInvoice) $snapshot['seller']=query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch();
         unset($snapshot['paid_before_issue'],$snapshot['prior_correction']);
         return $snapshot;
     }

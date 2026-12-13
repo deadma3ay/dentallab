@@ -24,6 +24,8 @@ $db->beginTransaction();
 try {
     if (getenv('DENTAL_CHECK_SCHEMA')) for ($i=0;$i<2;$i++) $db->exec(file_get_contents('server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Приём оплат',true) RETURNING id")->fetchColumn();
+    require_once __DIR__.'/invoice_fixture.php';
+    fixtureInvoiceBank($db,$lab);
     $newUser=fn($role)=>query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
         VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!',?) RETURNING id",[$lab,$role])->fetchColumn();
     $owner=['lab_id'=>$lab,'id'=>$newUser('owner'),'role'=>'owner','clinic_id'=>null];
@@ -106,7 +108,8 @@ try {
     checked($first['charged']===9005,'second unit first');
     $act=issueDocument($db,$read($two),['kind'=>'act','handoff_id'=>$first['handoff_id']]);
     checked($deliver($two,[$a])['charged']===9004&&$card($two)['balance']===18009,'next day');
-    $invoice=issueDocument($db,$read($two),['kind'=>'invoice','with_detail'=>true]);
+    $before=readWorkspace($db,$owner,'document-preview',['id'=>$two,'kind'=>'invoice']);
+    $invoice=issueDocument($db,$read($two),['kind'=>'invoice','with_detail'=>true,'preview_hash'=>$before['preview_hash']]);
     $inspect=function($id) use($db,$lab) {
         $doc=query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,$id])->fetch();
         $doc['snapshot']=json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);

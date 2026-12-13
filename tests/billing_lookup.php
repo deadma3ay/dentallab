@@ -16,6 +16,8 @@ $db->beginTransaction();
 try {
     if (getenv('DENTAL_CHECK_SCHEMA')) $db->exec(file_get_contents(__DIR__.'/../server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name) VALUES ('QA поиск начислений') RETURNING id",[])->fetchColumn();
+    require_once __DIR__.'/invoice_fixture.php';
+    fixtureInvoiceBank($db,$lab);
     $clinic=query($db,"INSERT INTO clinics(lab_id,name) VALUES (?,'QA архив') RETURNING id",[$lab])->fetchColumn();
     $user=['lab_id'=>$lab,'clinic_id'=>null,'role'=>'owner'];
     $author=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)

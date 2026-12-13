@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { CatalogPicker } from './catalog'
+import { bankFields, missingBank } from './invoice-bank'
 import { DocumentPaper, useDocumentPanel } from './document-preview'
 import { operationAmount } from './operation-billing'
 import { WorkOrderEditor } from './work-order'
@@ -26,8 +27,7 @@ const partyMain=[
   ['inn','ИНН',12],['kpp','КПП',9],['ogrn','ОГРН или ОГРНИП',15],['address','Юридический адрес',240],
 ]
 const partyMore=[
-  ['mailing_address','Почтовый адрес',240],['delivery_address','Адрес доставки',240],['bank_name','Наименование банка',160],
-  ['bik','БИК',9],['bank_account','Расчётный счёт',20],['correspondent_account','Корреспондентский счёт',20],
+  ['mailing_address','Почтовый адрес',240],['delivery_address','Адрес доставки',240],...bankFields,
   ['phone','Телефон',40],['email','Электронная почта',254],['signer_position','Должность подписанта',100],
   ['signer_name','ФИО подписанта',160],['signer_authority','Основание полномочий',240],
 ]
@@ -60,6 +60,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     ...row,original_index:index,key:crypto.randomUUID(),unit:row.unit??'шт.',price:textMoney(row.unit_price),
   })))
   const types=[current,...current.related.filter(row=>row.kind!=='work_order')]
+  const missing=types.some(row=>row.kind==='invoice')?missingBank(parties.seller):[]
   const consolidated=Boolean(current.snapshot.period)
   const base=lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*cents(row.price),0)+
     current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)
@@ -81,7 +82,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     return true
   }
   function save() {
-    if (!form.current?.reportValidity() || !lines.length) return
+    if (missing.length||!form.current?.reportValidity() || !lines.length) return
     mutation.send('document-revise',{id:current.id,revision:current.revision,client:parties.client,...(owner&&{seller:parties.seller}),
       ...(financialEdit&&{items:lines.map(({key,...item})=>item),discount,delivery}),
       conditions,issued_on:issued,pay_due_on:due},
@@ -89,7 +90,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   }
   const presentPreview=()=>form.current?.reportValidity() && setDialog(true)
   const preview=<RevisionPreview types={types} snapshot={snapshot} total={total}
-    issued={issued} save={save} mutation={mutation} reload={reload} />
+    issued={issued} save={save} mutation={mutation} reload={reload} missing={missing} owner={owner} />
 
   return <>
     <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
@@ -99,7 +100,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     <div className="document-editor-layout">
       <form ref={form} onSubmit={event=>{event.preventDefault();wide?save():presentPreview()}} className="min-w-0 space-y-4">
         <PartyFields title="Контрагент" party={parties.client} change={values=>setParties({...parties,client:{...parties.client,...values}})} />
-        {owner&&<PartyFields title="Исполнитель" party={parties.seller} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />}
+        {owner&&<PartyFields title="Исполнитель" party={parties.seller} missing={missing} change={values=>setParties({...parties,seller:{...parties.seller,...values}})} />}
         {financialEdit&&<Card className="shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Позиции документа</CardTitle>
             <CatalogPicker owner={owner} csrf={csrf} clinic={current.clinic_id} addLabel="Добавить в документ"
@@ -162,10 +163,11 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   </>
 }
 
-function PartyFields({title,party,change}) {
-  const [expanded,setExpanded]=useState(title==='Контрагент')
-  const [extra,setExtra]=useState(false)
-  const field=([name,label,maxLength])=><Field key={name} label={label} maxLength={maxLength}
+function PartyFields({title,party,change,missing=[]}) {
+  const [expanded,setExpanded]=useState(title==='Контрагент'||!!missing.length)
+  const [extra,setExtra]=useState(!!missing.length)
+  const field=([name,label,maxLength,pattern])=><Field key={name} label={label} maxLength={maxLength} pattern={pattern}
+    inputMode={pattern?'numeric':undefined}
     value={party[name]??''} onChange={event=>change({[name]:event.target.value})} required={name==='name'} />
   return <Card className="gap-3 shadow-none">
     <CardHeader className="flex items-center justify-between gap-2">
@@ -173,6 +175,7 @@ function PartyFields({title,party,change}) {
         onClick={()=>setExpanded(!expanded)}>{expanded?'Свернуть':'Редактировать'}</Button>
     </CardHeader>
     <CardContent>
+      {!!missing.length&&<p className="mb-3 text-sm text-destructive">Для связанного счёта проверьте поля «{missing.join('», «')}» в дополнительных реквизитах.</p>}
       {!expanded&&<p className="text-sm">{party.legal_name || party.name}</p>}
       <div hidden={!expanded}>
         <div className="form-grid">{partyMain.map(field)}</div>
@@ -183,7 +186,7 @@ function PartyFields({title,party,change}) {
   </Card>
 }
 
-function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload }) {
+function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload,missing,owner }) {
   return <div className="space-y-3">
     <Tabs defaultValue={types[0].kind}>
       <TabsList aria-label="Предпросмотр документов">{types.map(row=><TabsTrigger key={row.id} value={row.kind}>{docLabels[row.kind]}</TabsTrigger>)}</TabsList>
@@ -192,12 +195,14 @@ function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload }) {
           title={docLabels[row.kind]+' № '+row.number+' от '+date(index===0&&issued?issued:row.issued_on??row.created_at)} />
       </TabsContent>)}
     </Tabs>
+    {!!missing.length&&<Problem>{owner?'Проверьте банковские реквизиты в разделе «Исполнитель».':
+      'Для новой редакции попросите владельца заполнить банковские реквизиты в документе.'}</Problem>}
     <Problem>{mutation.error}</Problem>
     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
       <span className="text-sm">К оплате <strong>{rub(total)}</strong></span>
       <div className="flex flex-wrap gap-2">
         {mutation.error?.includes('новая редакция')&&<Button type="button" variant="outline" onClick={reload}>Открыть новую редакцию</Button>}
-        <Button type="button" disabled={mutation.pending} onClick={save}>Сохранить изменения</Button>
+        <Button type="button" disabled={mutation.pending||!!missing.length} onClick={save}>Сохранить изменения</Button>
       </div>
     </div>
   </div>

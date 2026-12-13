@@ -22,6 +22,8 @@ $db=db();
 $db->beginTransaction();
 try {
     $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('QA переезд',true) RETURNING id")->fetchColumn();
+    require_once __DIR__.'/invoice_fixture.php';
+    fixtureInvoiceBank($db,$lab);
     $uid=query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
         VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!','owner') RETURNING id",[$lab])->fetchColumn();
     $u=['lab_id'=>$lab,'id'=>$uid,'role'=>'owner','clinic_id'=>null];

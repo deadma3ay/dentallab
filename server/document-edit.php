@@ -113,6 +113,7 @@ function saveDocumentRevision(PDO $db,array $user,array $document,array $snapsho
     $id=$document['id'];
     $scope=$document['kind']==='work_order'?"kind='work_order'":"kind<>'work_order'";
     $family=query($db,"SELECT * FROM documents WHERE lab_id=? AND order_id=? AND $scope",[$lab,$document['order_id']])->fetchAll();
+    if (in_array('invoice',array_column($family,'kind'),true)) requireInvoiceBank($snapshot['seller']??[]);
     $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
     require_once __DIR__.'/statement.php';
     foreach($family as $member) {

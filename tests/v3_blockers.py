@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
+    "invoice_bank.py": "02 07 T22 (bank setup, invoice issue and PDF integrity)",
     "owner_start.py": "02 (owner setup and read-only practice order)",
     "clinic_directory.py": "02 (clinic search and duplicates)",
     "doctor_archive.py": "02 (archive, history and personal access)",
@@ -131,6 +132,7 @@ def check_margin():
     owner, buyer = Client(), Client()
     secret = secrets.token_urlsafe(24)
     owner.register("Проверка себестоимости", owner_token(), secret)
+    owner.fixture_bank()
     clinic = owner.request("clinic", dict(name="Отдельная клиника"))["id"]
     buyer.register("Клиника", owner.request("invite", dict(id=clinic))["token"], secret)
     buyer.session()

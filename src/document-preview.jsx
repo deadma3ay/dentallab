@@ -13,6 +13,7 @@ import { operationAmount, operationQuantityLabel, operationRateUnit } from './op
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { IssueWorkOrder, WorkOrderPaper } from './work-order'
 import { BillingSearch, useBillingSearch } from './billing-search'
+import { InvoiceBank } from './invoice-bank'
 import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, date, docLabels, rub } from './ui'
 
 export function documentScopeLabel(snapshot) {
@@ -183,6 +184,8 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
   const types=[kind,...(extra.with_act?['act']:[]),...(extra.with_detail?['detail']:[])]
   const content=<Result state={result}>{data=>data.multiple_handoffs&&extra.with_act?
       <Problem>Для каждой выдачи нужен отдельный акт. Снимите отметку «Выпустить акт» и откройте нужную выдачу в журнале.</Problem>:<>
+      <InvoiceBank check={data.bank_check} seller={data.snapshot.seller} csrf={csrf}
+        refresh={()=>{mutation.setError('');result.refresh()}}/>
       <Tabs defaultValue={inline||data.snapshot.handoff&&kind==='act'?kind:'data'} className="min-w-0 overflow-x-auto">
         <TabsList aria-label="Предпросмотр документов"><TabsTrigger value="data">Данные</TabsTrigger>
           {types.map(type=><TabsTrigger key={type} value={type}>{docLabels[type]}</TabsTrigger>)}
@@ -212,7 +215,7 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
       <DialogFooter>
         {!inline&&<DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>}
         {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
-        <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
+        <Button type="button" disabled={mutation.pending||!!data.bank_check} onClick={()=>mutation.send(
           'issue',{id:orderId,kind,preview_hash:data.preview_hash,act_hash:data.act?.preview_hash,...extra},response=>{
             window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
           },

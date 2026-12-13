@@ -24,6 +24,8 @@ $db->beginTransaction();
 try {
     if (getenv('DENTAL_CHECK_SCHEMA')) for ($i=0;$i<2;$i++) $db->exec(file_get_contents('server/schema.sql'));
     $lab=query($db,"INSERT INTO labs(name,journal_enabled) VALUES ('Договор и ОТК',true) RETURNING id")->fetchColumn();
+    require_once __DIR__.'/invoice_fixture.php';
+    fixtureInvoiceBank($db,$lab);
     $newUser=fn($role)=>query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
         VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!',?) RETURNING id",[$lab,$role])->fetchColumn();
     $owner=['lab_id'=>$lab,'id'=>$newUser('owner'),'role'=>'owner','clinic_id'=>null];

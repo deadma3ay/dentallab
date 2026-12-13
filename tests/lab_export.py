@@ -28,7 +28,8 @@ def main():
     own_order = owner.request("new-order", dict(sample, clinic=clinic, title="QA свой заказ " + suffix))["id"]
     for status in ("accepted", "production", "quality", "ready"):
         owner.request("status", dict(id=own_order, status=status))
-    invoice = owner.request("issue", dict(id=own_order, kind="invoice"))["id"]
+    invoice = owner.request("issue", dict(id=own_order, kind="invoice",
+        preview_hash=owner.request("document-preview",id=own_order)["preview_hash"]))["id"]
     owner.request("payment", dict(id=invoice, amount="30", reference="QA-" + suffix))
     material = owner.request("material",
         dict(name="QA склад", sku="QA-EXPORT-" + suffix, unit="г", minimum="1", target="2"))["id"]

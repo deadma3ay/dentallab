@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="receivers-",ignore_cleanup_errors=True)
         post("journal-handoff",id=order,item_ids=[i["id"] for i in record["items"]],recipient="Представитель",handed_on=day)
         return record
     order=create(0)["id"]
-    post("issue",id=order,kind="invoice",with_act=True,pay_due_on=day)
+    post("issue",id=order,kind="invoice",preview_hash=get("document-preview",id=order)["preview_hash"],with_act=True,pay_due_on=day)
     member=next(m for m in get("staff")["accounts"] if m["role"]=="administrator" and m["email"]==fixture["administrator"])
     if member["receipt_enabled"]:
         post("staff-receipt-access",id=member["id"],enabled=False,revision=member["receipt_revision"])
