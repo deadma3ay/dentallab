@@ -217,6 +217,7 @@ try {
             $result=match ($action) {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'journal-forecast'=>previewReadiness($db,$user,$data),
+                'journal-practice'=>previewPracticeOrder($db,$user,$data),
                 'journal-month-prepare'=>prepareMonthlyPdfs($db,$user,$data),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),

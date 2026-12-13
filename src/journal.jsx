@@ -193,6 +193,11 @@ function Registry({id,route,user,csrf,storage}) {
       <Button variant="outline" asChild><a href="#/logistics">Заборы и доставка</a></Button>
       <Button asChild><a href="#/journal/new"><Plus />Новый наряд</a></Button>
     </Heading>
+    {owner&&current?.first_order&&<section className="panel mb-4 flex flex-wrap items-center justify-between gap-3 p-5">
+      <div><h2 className="font-semibold">Первый запуск</h2>
+        <p className="text-sm text-muted-foreground">Добавьте клинику и врача, проверьте цену и шаблон на пробном наряде.</p></div>
+      <Button variant="outline" asChild><a href="#/settings/start">Настроить лабораторию</a></Button>
+    </section>}
     <section className="panel journal-list" aria-label="Журнал нарядов" ref={focus.root}>
       <div className="registry-toolbar">
         <Tabs className="min-w-0 overflow-x-auto" value={filter} onValueChange={value=>{setFilter(value);navigate()}}>

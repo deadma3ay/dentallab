@@ -15,6 +15,7 @@ require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/auto-intake.php';
 require_once __DIR__.'/month-documents.php';
+require_once __DIR__.'/owner-start.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -105,6 +106,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-start'=>ownerStart($db,$user),
         'journal-month-documents'=>monthlyDocumentPreview($db,$user,$params),
         'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
         'journal-batch'=>journalBatch($db,$user,explode(',',(string)($params['orders']??'')),($params['papers']??'')==='1'),
@@ -688,6 +690,8 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;
     $list=['rows'=>$rows,'page'=>$current,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
+    if ($owner&&!$list['count']&&!query($db,'SELECT 1 FROM orders WHERE lab_id=? LIMIT 1',[$user['lab_id']])->fetchColumn())
+        $list['first_order']=true;
     if ($result['has_waits']??false) $list['has_waits']=true;
     if ($term!==''&&$current===1&&($params['wait']??'')==='') $list+=trialSearchPage($db,$user,$term);
     return $list;

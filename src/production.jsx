@@ -119,6 +119,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
       else mutation.send('production-template',{id:item.id,steps,quality_checks,production_revision:revision},saved=>{
         setRevision(saved.production_revision)
         setSaved(true)
+        onSaved?.(saved)
       })
     }}>
       {steps.map((step,index)=><fieldset key={step.key} className="space-y-3 rounded-lg border p-4">

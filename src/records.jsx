@@ -125,6 +125,7 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
   const [saved, setSaved] = useState(false)
   return <>
     <Heading title="Настройки">
+      {journal&&<Button variant="outline" asChild><a href="#/settings/start">Первый запуск</a></Button>}
       {journal&&<Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>}
     </Heading>
     <CadHealth health={scanner} />

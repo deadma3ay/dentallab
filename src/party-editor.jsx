@@ -42,7 +42,7 @@ function SimilarClinics({review,confirmed,confirm}) {
   </section>
 }
 
-export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false }) {
+export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inline=false }) {
   const [mode,setMode]=useState('manual')
   const [extra,setExtra]=useState(lab)
   const [entry,setEntry]=useState(party)
@@ -136,7 +136,7 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false }) 
         {matches&&<SimilarClinics review={matches} confirmed={confirmed} confirm={confirm}/>}
         </fieldset>
         <Problem>{mutation.error}</Problem>
-        {lab||supplier? <div className="flex justify-end">{saveButton}</div>
+        {lab||supplier||inline? <div className="flex justify-end">{saveButton}</div>
           : <DialogFooter><DialogClose asChild><Button variant="outline">Отмена</Button></DialogClose>{saveButton}</DialogFooter>}
       </form>
     </TabsContent>

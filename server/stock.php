@@ -46,6 +46,20 @@ function usableStock(array $row): int {
     return (int)$row['stock']-(int)$row['blocked_quantity'];
 }
 
+// Estimates only. Do not reserve lots or count an incoming purchase as available.
+function estimateStepStock(PDO $db,string $lab,array &$stock,array $step,int $factor): void {
+    foreach ([$step,...($step['extra_materials']??[])] as $supply) {
+        $m=$supply['material_id'];
+        if (!$m) continue;
+        if (!isset($stock[$m])) {
+            $material=stockMaterial($db,$lab,$m);
+            $stock[$m]=array_intersect_key($material,array_flip(['name','sku','unit']))+
+                ['required'=>0,'free'=>max(0,usableStock($material)-(int)$material['reserved'])];
+        }
+        $stock[$m]['required']+=$supply['quantity']*$factor;
+    }
+}
+
 function roundSupplyQuantity(int $need,?int $pack): int {
     if ($need<=0) return 0;
     return $pack===null?$need:intdiv($need-1,$pack)*$pack+$pack;

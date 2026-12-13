@@ -105,16 +105,7 @@ function resumeRoutes(PDO $db,string $lab,array $lines,array $works,array $items
             $step['line_qty']=$line['quantity'];
             $checkpoints[$key]=[$i,count($steps),$day];
             $steps[]=$step;
-            foreach ([$step,...($step['extra_materials']??[])] as $supply) {
-                $m=$supply['material_id'];
-                if (!$m) continue;
-                if (!isset($stock[$m])) {
-                    $material=stockMaterial($db,$lab,$m);
-                    $stock[$m]=array_intersect_key($material,array_flip(['name','sku','unit']))+
-                        ['required'=>0,'free'=>max(0,usableStock($material)-(int)$material['reserved'])];
-                }
-                $stock[$m]['required']+=$supply['quantity']*$line['quantity'];
-            }
+            estimateStepStock($db,$lab,$stock,$step,$line['quantity']);
         }
         requireValue($steps!==[],'Для каждого изделия укажите оставшиеся этапы.');
         $routes[]=$steps;

@@ -174,7 +174,7 @@ function CatalogConflict({before,latest,accept}) {
   </section>
 }
 
-function CatalogForm({ item:initial, csrf, onSave }) {
+export function CatalogForm({ item:initial, csrf, onSave }) {
   const reasonId=useId()
   const units=useQuery('stock-units')
   const mutation=useMutation(csrf)

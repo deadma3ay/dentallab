@@ -20,7 +20,19 @@ def exercise():
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
-    if waits:
+    if sys.argv[2:]==["--owner-start"]:
+        from owner_start import empty
+        fresh=empty()
+        f=setup()
+        users={k:sign_in(f[k],f["password"]) for k in ("email","administrator")}
+        users["fresh"]=fresh
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        day=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+        users["email"].request("journal-rate",dict(clinic=f["clinic"],doctor_id=f["doctors"][1],
+            catalog_id=f["catalog"],valid_from=day,price="4200",revision=0))
+        send({"ok":True})
+    elif waits:
         from journal_waits_fixture import prepare,resolve_stock
         users,context=prepare()
         send({"stock":context["order"],"question":context["question"]})

@@ -32,6 +32,7 @@ const records = () => import('./records')
 const Clinics = lazyPage(records, 'Clinics')
 const Document = lazyPage(records, 'Document')
 const Settings = lazyPage(records, 'Settings')
+const OwnerStart = lazyPage(() => import('./owner-start'), 'OwnerStart')
 const ProductionCalendar = lazyPage(() => import('./readiness'), 'ProductionCalendar')
 const TrialImport = lazyPage(() => import('./trial-import'), 'TrialImport')
 const PilotObservations = lazyPage(() => import('./pilot-observations'), 'PilotObservations')
@@ -263,7 +264,8 @@ function Workspace({ session, route, refresh }) {
     else if (clinicMode==='branches') page=<ClinicBranches id={id} csrf={csrf} owner={owner} />
     else page=<ClinicWorkspace key={id+'-'+clinicMode} id={id} mode={clinicMode} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='settings' && owner) {
-    page=user.journal&&id==='import'?<TrialImport csrf={csrf} />:
+    page=user.journal&&id==='start'?<OwnerStart key={user.lab_id} csrf={csrf} refreshSession={refresh} />:
+      user.journal&&id==='import'?<TrialImport csrf={csrf} />:
       user.journal&&id==='calendar'?<ProductionCalendar csrf={csrf} />:
       user.journal&&id==='observations'?<PilotObservations csrf={csrf} />:
       <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} scanner={summary.data?.cad} />
