@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
 import { TransferStatus, useCadTransfer } from './cad-transfer'
+import { ProjectHistory } from './dental-projects'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
@@ -49,6 +50,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
       const current=groups.map(rows=>rows[0])
       const viewing=data.viewer&&data.files.find(row=>row.version_id===selected)
       return <>
+        <ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>
         {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
           <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
             <ScanView first={viewing} files={data.files} />

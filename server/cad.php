@@ -187,7 +187,8 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     unset($row);
     return ['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
         'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$started,
-        'review_positions'=>$selectable?$positions:null];
+        'review_positions'=>$selectable?$positions:null]+(canManageClinic($user)&&journalPilot($db,$user)?
+            ['projects'=>dentalProjectHistory($db,$order),'project_clinic'=>$order['clinic_id']]:[]);
 }
 
 function uploadCadFile(PDO $db,array $user,array $params,array $files): array {

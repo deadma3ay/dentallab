@@ -30,6 +30,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($action==='dental-projects') return dentalProjectList($db,$user,$params);
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
@@ -599,6 +600,8 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if ($action==='dental-project-submit') return submitDentalProject($db,$user,$data);
+    if ($action==='dental-project-review') return reviewDentalProject($db,$user,$data);
     if (in_array($action,['pilot-observe','pilot-exclude'],true)) return recordPilotObservation($db,$user,$action,$data);
     if (str_starts_with($action,'piecework-')) return pieceworkWrite($db,$user,$action,$data);
     if (str_starts_with($action,'fitting-')) return fittingWrite($db,$user,$action,$data);

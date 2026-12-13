@@ -155,7 +155,7 @@ try {
         } else {
             doctorRoute($user,$method,$action);
             officeRoute($user,$method,$action);
-            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','production-advice','production-shifts','piecework','cad-files','cad-download','notifications'],true),
+            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','production-advice','production-shifts','piecework','cad-files','cad-download','notifications','dental-projects'],true),
                 'Раздел недоступен технику.',403);
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
@@ -205,7 +205,7 @@ try {
                 doctorRoute($user,$method,$action);
                 officeRoute($user,$method,$action);
                 $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
-                if ($user['role']==='technician') requireValue($notification||in_array($action,TECH_TASK_COMMANDS,true),
+                if ($user['role']==='technician') requireValue($notification||$action==='dental-project-review'||in_array($action,TECH_TASK_COMMANDS,true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund',

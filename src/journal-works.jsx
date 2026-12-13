@@ -23,7 +23,8 @@ export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
     teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',
-    implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{}}
+    implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{},
+    ...(saved.requires_implant&&{requires_implant:true})}
 }
 
 export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
@@ -43,7 +44,7 @@ export function checkWorks(works) {
       if (w.teeth.length<(w.kind==='bridge'?2:1)) warn(w.kind==='bridge'?'Для моста выберите минимум два зуба.':'Выберите зубы.')
       if (!w.shade.trim()) warn('Укажите оттенок.')
     }
-    if (w.item?.implant_required&&!w.implant_system.trim()) warn('Укажите систему импланта.')
+    if ((w.item?.implant_required||w.requires_implant)&&!w.implant_system.trim()) warn('Укажите систему импланта.')
     for (const value of w.kind==='model'?[w.item?.id]:w.teeth) {
       if (used.has(value)) {
         const problem=w.kind==='model'?'Эта модель уже добавлена.':'Зуб '+value+' выбран в двух работах.'
@@ -65,7 +66,7 @@ export function checkWorks(works) {
   return {rows,issues,units}
 }
 
-export function WorkFields({works,update,current,select,checked,owner,clinic,doctor,csrf,pickup,recent}) {
+export function WorkFields({works,update,current,select,checked,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
   const w=works.find(work=>work.key===current)||works[0]
   const {kind,teeth,shade,input,custom,note,item}=w
   const incomplete=checked.issues[w.key]
@@ -106,12 +107,12 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
           {checked.issues[work.key]&&<span className="block text-destructive">{checked.issues[work.key]}</span>}
         </button>
         <Button type="button" variant="outline" size="icon" aria-label={'Изменить работу '+(index+1)} onClick={()=>select(work.key)}><Pencil /></Button>
-        <Button type="button" variant="ghost" size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}><Trash2 /></Button>
+        {!locked&&<Button type="button" variant="ghost" size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}><Trash2 /></Button>}
       </div>)}
     </div>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
       <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
-      <CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />
+      {!locked&&<CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />}
     </div>
     {!item&&recent?.length>0&&<div className="flex flex-wrap items-center gap-2">
       <span className="text-sm text-muted-foreground">Недавние работы</span>
@@ -119,33 +120,34 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
         className="h-auto max-w-full whitespace-normal" onClick={()=>choose([row])}>{row.name} · {row.sku}</Button>)}
     </div>}
     <div className="grid gap-4 sm:grid-cols-2">
-      {fixed?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}</div>:
+      {fixed||locked?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}{locked&&' · '+teeth.join(', ')}</div>:
         <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,teeth:[],shade:'',custom:{},input:input==='custom'?'digital':input})}
           options={Object.entries(types)} />}
       {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
       {item?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{item.material}</div>:
         <Field label="Материал" value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />}
-      <Field label={item?.implant_required?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
+      <Field label={item?.implant_required||w.requires_implant?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
         maxLength={100} onChange={e=>patch({implant_system:e.target.value})} />
     </div>
-    {kind!=='model'&&<fieldset className="min-w-0 space-y-2">
+    {!locked&&kind!=='model'&&<fieldset className="min-w-0 space-y-2">
       <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
       <ToothGrid teeth={teeth} toggle={toggle}/>
       <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}
     <Choice label="Исходник" value={input} onValueChange={v=>patch({input:v})}
-      options={[...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
+      options={locked?Object.entries(inputLabels).filter(([k])=>k!=='physical'):
+        [...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
     {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
       <Choice key={u} label={u} options={Object.entries(inputLabels)} value={custom[u]||'digital'}
         onValueChange={v=>patch({custom:{...custom,[u]:v}})} />)}</div>}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>patch({note:event.target.value})} />
     {works.length===1&&<Problem>{incomplete}</Problem>}
-    <div className="flex flex-wrap gap-2">
+    {!locked&&<div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={addBlank}
         disabled={!item||!!incomplete||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>
         <Plus />Добавить работу</Button>
       {works.length===1&&hasWork(w)&&<Button variant="ghost" type="button" onClick={()=>remove(w.key)}>Убрать работу</Button>}
-    </div>
+    </div>}
   </>
 }

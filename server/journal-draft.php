@@ -98,7 +98,9 @@ function draftList(mixed $value,int $limit): array {
 }
 
 function journalDraftWork(PDO $db,string $lab,array $work): array {
+    $requiresImplant=($work['requires_implant']??false)===true;
     $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom']));
+    if ($requiresImplant) $work['requires_implant']=true;
     foreach (['kind','shade','material','implant_system','note','input','key'] as $field)
         requireValue(is_string($work[$field]??''),'Проверьте поля работы.');
     if (isset($work['item'])) {
@@ -122,6 +124,11 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     $scope=clinicScope($db,$user,$body['clinic']);
     $raw=$body;
     $body=array_intersect_key($body,array_flip(['clinic','doctor','branch','due','mode','plan','pickup','reference','lead_id']));
+    if (isset($raw['project_id'])) {
+        $body['project_id']=id($raw['project_id']);
+        requireValue((bool)query($db,"SELECT 1 FROM dental_projects WHERE lab_id=? AND clinic_id=? AND id=? AND state='approved'",
+            [...$scope,$body['project_id']])->fetchColumn(),'Проверьте проект и клинику.',409);
+    }
     if (!empty($body['lead_id'])) {
         $body['lead_id']=id($body['lead_id']);
         requireValue((bool)query($db,"SELECT 1 FROM users WHERE lab_id=? AND role='technician' AND id=?",

@@ -4,7 +4,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { WorkFields, checkWorks, makeWork, quantity } from './journal-works'
+import { WorkFields, checkWorks, hasWork, makeWork, quantity } from './journal-works'
+import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
 import { api, useMutation, useQuery } from './api'
@@ -95,7 +96,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
-            {draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить работу и зубы</Button>}
+            {!draft.current.project_id&&draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить работу и зубы</Button>}
             <Button onClick={()=>changeClinic(next)}>Очистить форму</Button>
           </DialogFooter>
         </DialogContent>
@@ -169,6 +170,14 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const [branch,setBranch]=useState(saved.branch||(pickup&&presetBranch)||'')
   const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
   const [current,select]=useState(works[0].key)
+  const [project,setProject]=useState(saved.project_id||null)
+  function applyProject(row) {
+    const next=row?row.mapping.map(entry=>makeWork({...entry,material:entry.item.material||entry.material})):[makeWork()]
+    setWorks(next)
+    select(next[0].key)
+    setPlan({})
+    setProject(row?.id||null)
+  }
   const [due,setDue]=useState(saved.due||'')
   const [available,setAvailable]=useState(saved.available_at||'')
   const [lead,setLead]=useState(saved.lead_id||null)
@@ -186,8 +195,9 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available})})
-  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead,available])
+    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
+      ...(project&&{project_id:project})})
+  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead,available,project])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -222,7 +232,9 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
     </div>
-    <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked}
+    {!pickup&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
+      onAttach={applyProject} onRemove={()=>applyProject(null)}/>}
+    <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked} locked={!!project}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
     {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
       Выберите филиал, чтобы указать, как получить слепки и модели.</p>}
@@ -234,7 +246,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,
+      details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>

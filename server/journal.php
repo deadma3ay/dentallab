@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/journal-adjustment.php';
+require_once __DIR__.'/dental-projects.php';
 require_once __DIR__.'/readiness.php';
 require_once __DIR__.'/production-dispatch.php';
 require_once __DIR__.'/journal-queue.php';
@@ -357,6 +358,7 @@ function journalReference(PDO $db,array $user,array $params): array {
 }
 
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
+    $project=projectForAcceptance($db,$user,$data);
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
     if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision']);
     $mode=$data['handover_mode']??null;
@@ -379,6 +381,8 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     if ($ref['reference']!=='') query($db,'UPDATE orders SET clinic_reference=?,reference_duplicate_of=?
         WHERE lab_id=? AND clinic_id=? AND id=?',[$ref['reference'],$ref['matches'][0]['id']??null,
             $user['lab_id'],$first['clinic'],$order['id']]);
+    if ($project) query($db,'UPDATE dental_projects SET order_id=? WHERE lab_id=? AND id=?',
+        [$order['id'],$user['lab_id'],$project]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
     applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
     if (!empty($data['lead_id'])) assignOrderLead($db,$user,[

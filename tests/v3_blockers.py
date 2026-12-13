@@ -56,6 +56,7 @@ CASES = {
     "quality_role.py": "02 06 (controller workspace)",
     "cad-positional.test.php": "06 (controller and technician CAD scope)",
     "cad_scope.php": "03 06 (CAD review by item)",
+    "dental_projects.py": "04 06 (DentalCAD proposal and mapping)",
     "journal_receivers.php": "07 (payments after partial handoff)",
     "partial_handoff.py": "03 07 (independent handoff and act)",
     "task_pause.py": "06 (individual pauses)",

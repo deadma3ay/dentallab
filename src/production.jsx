@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
 import { ProductionTimer } from './production-timer'
+import { ProjectQueue } from './dental-projects'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const qty = amount => String(Number(amount)/1000).replace('.',',')
@@ -214,6 +215,7 @@ export function ProductionQueue({ technician=false, coordination=false, csrf, or
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
     <Button variant="outline" aria-label="Обновить задания" onClick={reload}><RefreshCw /></Button>
   </Heading>
+    {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion}/>}
     {technician&&<ShiftInbox key={refreshVersion} orderId={orderId} csrf={csrf} reload={reload}/>}
     <Problem>{mutation.error}</Problem>

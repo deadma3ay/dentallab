@@ -1296,6 +1296,29 @@ CREATE OR REPLACE VIEW dental_journal_discounts AS
     FROM dental_journal_receivers m
     LEFT JOIN LATERAL (SELECT r.* FROM journal_discount_access r
         WHERE r.lab_id=m.lab_id AND r.member_id=m.member_id ORDER BY r.revision DESC LIMIT 1) a ON true;
+-- A project is a technical proposal. Only final acceptance can bind one order
+-- to a case across all its revisions. No patient XML or scan is stored here.
+CREATE TABLE IF NOT EXISTS dental_projects (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    clinic_id uuid NOT NULL REFERENCES clinics(id),
+    guid uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    source_hash text NOT NULL,
+    teeth jsonb NOT NULL,
+    created_by uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    technician_id uuid NOT NULL REFERENCES users(id),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','approved','rejected')),
+    mapping jsonb,
+    decision_at timestamptz,
+    note text NOT NULL DEFAULT '',
+    order_id uuid UNIQUE REFERENCES orders(id),
+    UNIQUE(lab_id,clinic_id,guid,revision),
+    CHECK (order_id IS NULL OR state='approved')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dental_project_once ON dental_projects(lab_id,clinic_id,guid) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS dental_project_queue ON dental_projects(lab_id,technician_id,created_at) WHERE state='pending';
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
