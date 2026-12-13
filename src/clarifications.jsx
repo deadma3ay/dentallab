@@ -124,6 +124,8 @@ export function Ask({ order, csrf, refresh }) {
   }
   const subject=order.source==='digital'?'скан или файл':'слепок или модель'
   const question=missing.length?'Уточните, пожалуйста, параметры изделий по заказу № '+order.number+'.':
+    order.scan_state==='replace'?'Загрузите, пожалуйста, исправленный скан в разделе «Файлы» заказа № '+order.number+'. Причина отклонения указана рядом с файлом.':
+    ['review','verified'].includes(order.scan_state)?'':
     order.inquiry?'Подскажите, пожалуйста, когда сможете передать '+subject+' по заказу № '+order.number+'?':''
   return <div className="min-w-0 space-y-3">
     <Details rows={missing} items={order.items}/>

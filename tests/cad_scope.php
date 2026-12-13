@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','staff','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
+foreach (['core','staff','photos','operation-billing','operation-corrections','usage-corrections','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
 
@@ -113,6 +113,7 @@ try {
     checked($deliver($o,[$a])['charged']===450000,'11 handed over on previous revision');
     blocked(fn()=>$deliver($o,[$b]),409);
     $reject($pending);
+    checked($card($o)['scan_state']==='verified','Previously approved version still covers the work');
     checked($tasks($o)[1]['task_paused_at']!==null,'Never silently resume a technician');
     $resume();
     $finish($o,$tb);
@@ -159,6 +160,63 @@ try {
     $reject($new);
     checked($deliver($full,[$x,$y,$z])['charged']===1350000,'All delivered on original');
     echo "PASS full-kit agreement, partial and held handoff rejected, original version retained.\n";
+
+    $job=$make();
+    $scanNotices=fn()=>array_values(array_filter(readNotifications($db,$worker,[])['rows'],
+        fn($r)=>$r['type']==='scan_verified'&&$r['reference_id']===$job));
+    $state=fn($actor,$state)=>readWorkspace($db,$actor,'orders',['scan_state'=>$state]);
+    $checkState=function($state) use ($db,$owner,$admin,$job,$card) {
+        checked($card($job)['scan_state']===$state,'journal state '.$state);
+        foreach ([$owner,$admin] as $actor) {
+            $current=readWorkspace($db,$actor,'order',['id'=>$job]);
+            checked($current['scan_state']===$state,'card state '.$state);
+            $filter=['scan_state'=>$state,'worker'=>$current['team'][0]['worker'],'assignment'=>'assigned'];
+            $list=readWorkspace($db,$actor,'orders',$filter);
+            $queue=journalRows($db,$actor,$filter+['filter'=>'all','anchor'=>$job]);
+            foreach ([$list,$queue] as $page) {
+                checked($page['count']===1&&$page['rows'][0]['id']===$job&&$page['rows'][0]['scan_state']===$state,
+                    'combined filter and count '.$state);
+            }
+        }
+    };
+    $checkState('missing');
+    blocked(fn()=>$state($clinicUser,'review'),403);
+    blocked(fn()=>$state($admin,'unknown'),422);
+    $bad=$file($job,1);
+    $checkState('review');
+    $reject($bad);
+    $checkState('replace');
+    checked(!$scanNotices(),'never notify on first rejection');
+    foreach ([$owner,$admin] as $actor) {
+        $blocked=journalRows($db,$actor,['id'=>$job]);
+        checked($blocked['command']==='files'&&$blocked['next_action']==='Заменить скан'&&$blocked['responsible']==='Клиника',
+            'no request to re-approve a rejected file');
+        checked(array_values($blocked['team_progress'])[0]['cad_needs_replacement'],'office sees replacement');
+    }
+    $firstTask=$tasks($job)[0];
+    checked(!$firstTask['source_ready']&&$firstTask['cad_needs_replacement'],'blocked after rejection');
+    blocked(fn()=>$start($job,$firstTask),409);
+    $corrected=$file($job,2);
+    $checkState('review');
+    checked(!$state($admin,'replace')['count'],'stale replacement action');
+    decideCadVersion($db,$owner,['id'=>$corrected,'decision'=>'approved']);
+    $checkState('verified');
+    checked($tasks($job)[0]['source_ready'],'approved correction opens the step');
+    checked(count($scanNotices())===1,'one notification for three items');
+    $notice=$scanNotices()[0]['id'];
+    writeNotifications($db,$worker,'notification-read',['id'=>$notice]);
+    $again=$file($job,3);
+    checked(!$scanNotices(),'hide notice during review');
+    $reject($again);
+    checked($scanNotices()[0]['id']===$notice&&$scanNotices()[0]['read_at'],'fallback does not re-alert');
+    $next=$file($job,4);
+    decideCadVersion($db,$owner,['id'=>$next,'decision'=>'approved']);
+    checked(count($scanNotices())===1&&!$scanNotices()[0]['read_at']&&$scanNotices()[0]['id']!==$notice,
+        'new approval supersedes previous notification');
+    blocked(fn()=>writeNotifications($db,$worker,'notification-read',['id'=>$notice]),404);
+    foreach ($tasks($job) as $step) $finish($job,$step);
+    checked(!$scanNotices(),'source alerts retire when no tasks remain');
+    echo "PASS Missing scan, rejection, replacement, approval, safety gate, fallback and combined filters.\n";
 } finally {
     $db->rollBack();
 }

@@ -39,7 +39,7 @@ export function CadTransferProvider({ children, csrf }) {
     } catch (e) {
       if (!controller.signal.aborted) {
         const retry=!e.status||e.status>=500||e.status===429
-        update({label,error:e.message,retry:retry?{data,versions}:null})
+        update({label,error:e.message,conflict:e.status===409,retry:retry?{data,versions}:null})
       }
     } finally { active.current.delete(order) }
   }
@@ -49,7 +49,7 @@ export function CadTransferProvider({ children, csrf }) {
 function description(job) {
   if (job.pending) return job.percent===100?'Проверяем содержимое файла…':'Загрузка · '+job.percent+' %'
   if (job.error) return 'Не удалось загрузить исходник'
-  return job.existing?'Версия '+job.version+' уже загружена':'Проверка пройдена · версия '+job.version
+  return job.existing?'Версия '+job.version+' уже загружена':'Версия '+job.version+' загружена для согласования'
 }
 
 export function TransferNotice({ route }) {
@@ -69,7 +69,7 @@ export function TransferNotice({ route }) {
   })
 }
 
-export function TransferStatus({ order }) {
+export function TransferStatus({ order,onRefresh }) {
   const {jobs,dismiss,send}=useCadTransfer()
   const job=jobs[order]
   if (!job) return null
@@ -81,6 +81,7 @@ export function TransferStatus({ order }) {
       {job.error&&<div className="mt-1 text-destructive">{job.error}</div>}
     </div>
     {job.retry&&<Button variant="outline" type="button" onClick={()=>send(order,job.retry.data,job.retry.versions)}>Повторить загрузку</Button>}
+    {job.conflict&&onRefresh&&<Button variant="outline" type="button" onClick={()=>{dismiss(order);onRefresh()}}>Обновить файлы</Button>}
     {!job.pending&&<Button size="icon" variant="ghost" aria-label="Скрыть результат загрузки" onClick={()=>dismiss(order)}><X/></Button>}
   </div>
 }

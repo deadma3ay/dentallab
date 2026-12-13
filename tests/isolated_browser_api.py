@@ -26,6 +26,10 @@ def exercise():
         from ordinary_inquiry import browser_fixture
         users,context=browser_fixture()
         send(context)
+    elif sys.argv[2:]==["--scan-replacement"]:
+        from scan_replacement_browser import fixture
+        users,context=fixture()
+        send(context)
     elif branch_visits:
         from branch_visits_browser import fixture,support
         users,context=fixture()

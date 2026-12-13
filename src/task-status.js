@@ -7,7 +7,7 @@ export const shortages=task=>supplies(task).filter(s=>deficit(s)>0)
 export function taskBlocker(task) {
   if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
   if (task.order_paused) return 'Заказ на паузе'
-  if (task.cad_blocked) return 'Ждём согласования CAD'
+  if (task.cad_blocked) return task.cad_needs_replacement?'Нужна замена скана':'Ждём согласования CAD'
   if (task.task_paused_at) return 'Задание на паузе'
   if (!task.started_at&&(task.equipment_busy||task.equipment?.busy)) return 'Ожидает оборудование'
   if (task.material_short) return 'Не хватает материала'

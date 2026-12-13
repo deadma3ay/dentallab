@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
+require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/manufacturing.php';
 require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/production-shifts.php';
@@ -223,7 +224,7 @@ function allocateProductionMaterial(PDO $db,array $user,string $material,bool $n
 // raw task, an estimate, the stock ledger, pay or the names of other crew.
 function productionProgress(array $tasks): array {
     $result=[];
-    $keys=array_flip(['order_paused','fitting_blocked','fitting_status','cad_blocked','expired_short',
+    $keys=array_flip(['order_paused','fitting_blocked','fitting_status','cad_blocked','cad_needs_replacement','expired_short',
         'samples_ready','input_kind','batch_waiting','source_ready','prior_open','work_dispatch','no_admission']);
     foreach ($tasks as $task) {
         if ($task['finished_at']||$task['item_canceled_at']||$task['outsourced']) continue;
@@ -381,7 +382,14 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,
             least(o.due_on+time '23:59',t.agreed_due_on+time '23:59',ft.finish_by),o.number,t.item_id,t.position $limit",
         $scope)->fetchAll();
+    $replacements=[];
+    $blockedOrders=array_unique(array_column(array_filter($tasks,fn($t)=>$t['cad_blocked']),'order_id'));
+    if ($blockedOrders) {
+        $replacements=array_flip(query($db,"SELECT o.id FROM orders o WHERE o.lab_id=? AND o.id=ANY(?::uuid[])
+            AND (".ORDER_SCAN_STATE.")='replace'",[$user['lab_id'],'{'.implode(',',$blockedOrders).'}'])->fetchAll(PDO::FETCH_COLUMN));
+    }
     foreach($tasks as &$task) {
+        if ($task['cad_blocked']&&isset($replacements[$task['order_id']])) $task['cad_needs_replacement']=true;
         unset($task['order_pause_offset']);
         if ($task['time_estimate']!==null) $task['time_estimate']=json_decode($task['time_estimate'],true,4,JSON_THROW_ON_ERROR);
         if (isset($task['estimate_history'])) $task['estimate_history']=json_decode($task['estimate_history'],true,4,JSON_THROW_ON_ERROR);
@@ -583,6 +591,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
                 AND COALESCE(input_kind,'digital') IN ('digital','both') AND canceled_at IS NULL AND quality_checked_at IS NOT NULL LIMIT 1",
                 $scope)->fetchColumn(),'Общий исходник уже подтверждён при контроле изделия. Для замены укажите новую версию в разделе «Файлы».',409);
             query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',[$reference,...$scope]);
+            notifyScanVerified($db,$order);
         }
         return ['id'=>$id];
     }

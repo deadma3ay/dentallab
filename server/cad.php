@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cad-status.php';
 
 const CAD_FORMATS=['stl','ply','obj'];
 const CAD_MAX_BYTES=20971520;
@@ -232,6 +233,22 @@ function cadStoreVersion(PDO $db,array $user,array $series,string $path,int $siz
     return [$id,$version];
 }
 
+// A correction belongs to the rejected series even if the filename changed.
+// Check again under the lab lock after scanning. A lost response may be retried
+// with the same bytes, but a stale form must not supersede a newer upload.
+function cadUploadTarget(PDO $db,string $lab,array|false $series,string $digest,?string $replaces): array|false {
+    $same=$series?cadDuplicate($db,$lab,$series['id'],$digest):false;
+    if ($replaces===null) return $same;
+    requireValue((bool)$series,'Выберите исходник, который нужно заменить.',422);
+    $version=query($db,"SELECT version FROM cad_versions WHERE lab_id=? AND series_id=? AND id=? AND decision='rejected'",
+        [$lab,$series['id'],$replaces])->fetchColumn();
+    requireValue($version!==false,'Отклонённый скан не найден в этом заказе. Обновите список файлов.',409);
+    if ($same&&$same['version']===$series['current_version']&&$same['version']===$version+1) return $same;
+    requireValue($version===$series['current_version'],'Другой сотрудник уже загрузил замену. Обновите список файлов.',409);
+    requireValue(!$same,'Этот файл уже отклонён. Выберите исправленный скан.',409);
+    return false;
+}
+
 function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     requireValue(canManageClinic($user)||$user['role']==='clinic','Загрузка недоступна для этой роли.',403);
     $lab=$user['lab_id'];
@@ -239,8 +256,10 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
     requireValue(cadMayChange($db,$order),'В заказе нет позиций, доступных для изменения исходника.',409);
     [$path,$size,$format,$title,$digest]=cadUploadInfo($files);
     $requested=text($params,'series','Связанный файл',36);
+    $replaces=isset($params['replaces'])?id($params['replaces']):null;
+    requireValue(!$replaces||$requested!=='','Укажите исходник для замены.');
     $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
-    if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) return $existing;
+    if ($existing=cadUploadTarget($db,$lab,$series,$digest,$replaces)) return $existing;
     cadValidateUpload($db,$lab,$order['id'],$path,$format,$size);
     $stored=null;
     $db->beginTransaction();
@@ -250,7 +269,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
         requireValue(cadMayChange($db,cadOrder($db,$user,$order['id'])),
             'В заказе нет позиций, доступных для изменения исходника.',409);
         $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
-        if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) {
+        if ($existing=cadUploadTarget($db,$lab,$series,$digest,$replaces)) {
             $db->commit();
             return $existing;
         }
@@ -370,6 +389,7 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
         }
     }
     if ($scope!==null&&$decision==='rejected'&&$order['handover_mode']==='delivery') syncPositionDeliveryDraft($db,$order);
+    if ($decision==='approved') notifyScanVerified($db,$order,$targets);
     notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
     return ['id'=>$row['id']];
 }

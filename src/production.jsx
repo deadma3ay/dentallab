@@ -543,7 +543,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         onSaved={()=>{setPlanningItem(null);refresh()}} />}
     </section>}
     {order.planned_production&&active&&order.source==='digital'&&order.has_cad_files&&order.tasks.some(task=>!task.scan_ready)&&
-      <p className="text-sm text-muted-foreground">Согласуйте текущие версии на вкладке «Файлы».</p>}
+      <p className="text-sm text-muted-foreground">{order.scan_state==='replace'?
+        'В разделе «Файлы» нужен исправленный скан.':'Согласуйте текущие версии на вкладке «Файлы».'}</p>}
     {order.planned_production&&active&&order.source==='digital'&&!order.has_cad_files&&order.tasks.some(task=>!task.scan_ready)&&<form className="max-w-xl space-y-3" onSubmit={event=>submit('production-source',event)}>
       <Field label="Ссылка или номер проверенного исходного файла" name="reference" required maxLength={240} />
       <Button type="submit" variant="outline" disabled={mutation.pending}>Подтвердить получение файла</Button>

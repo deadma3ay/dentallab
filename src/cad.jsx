@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Download, Upload } from 'lucide-react'
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
+import { Download, Paperclip, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -17,6 +17,26 @@ const ScanView=lazy(()=>import('./scan-view').then(module=>({default:module.Scan
   default:()=> <DialogContent><DialogTitle>Просмотр недоступен</DialogTitle>
     <p>Проверьте связь и перезагрузите страницу. Оригинал доступен в списке файлов.</p></DialogContent>,
 })))
+
+function ScanPicker({label,disabled,accept}) {
+  const id=useId()
+  const [name,setName]=useState('')
+  return <div className="field min-w-0">
+    <Label htmlFor={id}>{label}</Label>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Button asChild variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
+        <span><Paperclip/>Выбрать файл
+          <input id={id} type="file" name="mesh" accept={accept} required disabled={disabled}
+            className="absolute inset-0 size-full cursor-pointer opacity-0" aria-describedby={id+'-name'}
+            onChange={event=>setName(event.target.files?.[0]?.name||'')}/>
+        </span>
+      </Button>
+      <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]" id={id+'-name'} aria-live="polite">
+        {name||'Файл не выбран'}
+      </span>
+    </div>
+  </div>
+}
 
 export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   const result=useQuery('cad-files',{order:orderId})
@@ -39,7 +59,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   }
   return <section className="space-y-4 p-5">
     {staff&&<Heading title="Исходники задания" back="#/production" />}
-    <TransferStatus order={orderId} />
+    <TransferStatus order={orderId} onRefresh={()=>{result.refresh();onChange?.()}} />
     <Result state={result}>{data=>{
       const bySeries=new Map()
       for (const row of data.files) {
@@ -48,6 +68,16 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
       }
       const groups=[...bySeries.values()]
       const current=groups.map(rows=>rows[0])
+      const needsReplacement=rows=>!staff&&data.editable&&rows[0].decision==='rejected'&&!rows.some(v=>v.decision==='approved')
+      const rejected=groups.filter(needsReplacement)
+      const uploadForm=data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
+        <div className="form-grid">
+          {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
+            options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
+          <ScanPicker label="Файл STL, PLY или OBJ до 20 МБ" disabled={uploading} accept=".stl,.ply,.obj"/>
+        </div>
+        <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':'Загрузить исходник'}</Button>
+      </form>:null
       const viewing=data.viewer&&data.files.find(row=>row.version_id===selected)
       return <>
         <ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>
@@ -56,19 +86,31 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
             <ScanView first={viewing} files={data.files} />
           </Suspense>
         </Dialog>}
-        {data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
-          <div className="form-grid">
-            {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
-              options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
-            <Field label="Файл STL, PLY или OBJ до 20 МБ" name="mesh" type="file" disabled={uploading} accept=".stl,.ply,.obj" required />
-          </div>
-          <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':'Загрузить исходник'}</Button>
-        </form>:data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. Сообщите владельцу лаборатории.</p>}
+        {!data.can_upload&&data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. Сообщите владельцу лаборатории.</p>}
+        {rejected.map(([row])=><section key={row.version_id} aria-label={'Замена '+row.title+'.'+row.format}
+          className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">Нужна замена · {row.title}.{row.format}</h3>
+          <p className="whitespace-pre-line">{row.decision_note}</p>
+          {data.can_upload&&<form className="space-y-3" onSubmit={upload}>
+            <input type="hidden" name="series" value={row.id}/>
+            <input type="hidden" name="replaces" value={row.version_id}/>
+            <ScanPicker label={'Исправленный скан · '+row.format.toUpperCase()+' до 20 МБ'}
+              disabled={uploading} accept={'.'+row.format}/>
+            <p className="text-muted-foreground">Имя файла может отличаться. Версию {row.version+1} проверит владелец лаборатории.</p>
+            <Button type="submit" disabled={uploading}><Upload/>Загрузить замену</Button>
+          </form>}
+        </section>)}
+        {rejected.length&&uploadForm?<details>
+          <summary className="mb-3 cursor-pointer text-sm font-medium text-primary">Загрузить другой исходник</summary>
+          {uploadForm}
+        </details>:uploadForm}
         {!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
         {groups.map(rows=>{
           const previous=rows[0].decision==='rejected'?rows.find(row=>row.decision==='approved'):null
           return <Card className="gap-3 shadow-none" key={rows[0].id}>
-          <CardHeader><CardTitle>{rows[0].title}.{rows[0].format}</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="[overflow-wrap:anywhere]">{rows[0].title}.{rows[0].format}</CardTitle>
+            {previous&&<p className="text-sm text-muted-foreground">Замена отклонена. Для работы доступна согласованная версия {previous.version}.</p>}
+          </CardHeader>
           <CardContent className="space-y-3">{rows.map(row=>{
             const latest=row.version===row.current_version
             return <article className="space-y-2 border-t pt-3" key={row.version_id}>

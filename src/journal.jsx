@@ -19,7 +19,7 @@ import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
 import { OrderTeam } from './order-team'
-import { AssignmentFilter, assignments } from './assignment-filter'
+import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -168,12 +168,14 @@ function Registry({id,route,user,csrf,storage}) {
   const [team,setTeam]=useState(()=>({
     worker:sessionStorage.getItem(storage+'-worker')||'',
     assignment:sessionStorage.getItem(storage+'-assignment')||'',
+    scan_state:sessionStorage.getItem(storage+'-scan')||'',
   }))
   const [editing,setEditing]=useState(null)
-  const teamActive=team.worker||team.assignment
-  function applyTeam(value={worker:'',assignment:''}) {
+  const teamActive=team.worker||team.assignment||team.scan_state
+  function applyTeam(value=clearedFilters) {
     sessionStorage.setItem(storage+'-worker',value.worker)
     sessionStorage.setItem(storage+'-assignment',value.assignment)
+    sessionStorage.setItem(storage+'-scan',value.scan_state)
     setTeam(value)
     setEditing(null)
     navigate()
@@ -238,7 +240,7 @@ function Registry({id,route,user,csrf,storage}) {
                 {editing&&<AssignmentFilter value={editing} change={setEditing}/>}
               </div>
               <SheetFooter>
-                <Button variant="outline" onClick={()=>setEditing({worker:'',assignment:''})}>Сбросить</Button>
+                <Button variant="outline" onClick={()=>setEditing(clearedFilters)}>Сбросить</Button>
                 <Button onClick={()=>applyTeam(editing)}>Применить</Button>
               </SheetFooter>
             </SheetContent>
@@ -260,8 +262,7 @@ function Registry({id,route,user,csrf,storage}) {
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
           {owner&&<span>Долг {rub(data.debt)}</span>}
           {(wait||data.has_waits)&&<WaitFilter value={wait} onChange={value=>{setWait(value);navigate()}}/>}
-          {teamActive&&<span className="break-words">{[team.worker&&(data.worker_name||'Нет открытых заданий'),
-            team.assignment&&assignments.find(([id])=>id===team.assignment)?.[1]].filter(Boolean).join(' · ')}</span>}
+          {teamActive&&<span className="break-words">{assignmentSummary(team,data.worker_name)}</span>}
           {term&&(filter!=='all'||wait||teamActive)&&<Button variant="link" size="sm" onClick={()=>{setWait('');setFilter('all');applyTeam()}}>Искать во всём архиве</Button>}
           {(filter!=='open'||term||wait||teamActive)&&<Button size="sm" variant="ghost" onClick={()=>{applyTeam();setFilter('open');setTerm('');setWait('')}}>Сбросить</Button>}
           <AssemblyTools selection={selection} rows={data.rows} csrf={csrf}/>
@@ -325,6 +326,7 @@ function Stage({row,list=false}) {
   if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
   if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
   const label=row.command==='plan'?'Нужен план работ':
+    row.scan_state==='replace'?'Нужна замена скана':
     row.active&&row.cad_blocked_count>0?'Проверить CAD · '+row.cad_blocked_count:
     row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
     row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
@@ -535,7 +537,8 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
           {item.adjustment_reason&&<> · По прайсу — {ruleText(item.clinic_bp).toLowerCase()} · {item.adjustment_reason}</>}</span>}
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
-          order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.cad_blocked?'Ждём согласования CAD':item.quality_checked_at?'Контроль пройден':
+          order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.cad_blocked?
+            (order.scan_state==='replace'?'Нужна замена скана':'Ждём согласования CAD'):item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&!order.cad_blocked_count&&order.source==='digital'&&!['physical','none'].includes(item.input_kind)?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
@@ -547,7 +550,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       {owner&&order.active&&!order.paused&&order.source==='digital'&&order.missing_source&&
         !['source','files'].includes(order.command)&&<details>
           <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить цифровой исходник</summary>
-          <NextAction row={{...order,command:order.has_files?'files':'source',next_action:order.has_files?'Проверить файлы':'Проверить исходник'}}
+          <NextAction row={{...order,command:order.has_files?'files':'source',next_action:order.scan_state==='replace'?'Заменить скан':order.has_files?'Проверить файлы':'Проверить исходник'}}
             csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
       {order.handoffs.length>0&&<div data-part="acts" tabIndex={-1} className="space-y-3">

@@ -3,6 +3,15 @@ import { Choice, FilterGroup, Result } from './ui'
 
 export const assignments=[['all','Все'],['assigned','Назначено'],['started','Выполняется'],['paused','На паузе'],['free','Без исполнителя'],['scan','По бирке']]
 const withoutWorker=value=>value==='free'||value==='scan'
+export const scanLabels={missing:'Ждём скан',review:'На проверке',replace:'Нужна замена',verified:'Проверен'}
+const scanStates=[['all','Все'],...Object.entries(scanLabels)]
+export const clearedFilters={worker:'',assignment:'',scan_state:''}
+
+export function assignmentSummary(value,name) {
+  return [value.worker&&(name||'Нет открытых заданий'),
+    value.assignment&&assignments.find(([id])=>id===value.assignment)?.[1],
+    value.scan_state&&'Скан · '+scanLabels[value.scan_state]].filter(Boolean).join(' · ')
+}
 
 export function AssignmentFilter({value,change}) {
   const result=useQuery('orders',{worker_options:'1'})
@@ -16,10 +25,12 @@ export function AssignmentFilter({value,change}) {
       })
       if (value.worker&&!workers.some(w=>w.worker===value.worker)) options.push([value.worker,'Нет открытых заданий'])
       return <Choice label="Исполнитель" options={[[ 'all','Все исполнители' ],...options]} value={value.worker||'all'}
-        onValueChange={worker=>change({worker:worker==='all'?'':worker,assignment:worker!=='all'&&withoutWorker(value.assignment)?'':value.assignment})}/>
+        onValueChange={worker=>change({...value,worker:worker==='all'?'':worker,assignment:worker!=='all'&&withoutWorker(value.assignment)?'':value.assignment})}/>
     }}</Result>
-    <FilterGroup label="Открытые задания" values={assignments} value={value.assignment||'all'}
-      onChange={v=>change({worker:withoutWorker(v)?'':value.worker,assignment:v==='all'?'':v})}/>
     <p className="text-xs text-muted-foreground">В скобках указано число нарядов с незавершёнными заданиями в лаборатории.</p>
+    <FilterGroup label="Открытые задания" values={assignments} value={value.assignment||'all'}
+      onChange={v=>change({...value,worker:withoutWorker(v)?'':value.worker,assignment:v==='all'?'':v})}/>
+    <FilterGroup label="Скан" values={scanStates} value={value.scan_state||'all'}
+      onChange={v=>change({...value,scan_state:v==='all'?'':v})}/>
   </div>
 }

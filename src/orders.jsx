@@ -1,4 +1,4 @@
-import { AssignmentFilter, assignments } from './assignment-filter'
+import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels } from './assignment-filter'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { PresetField } from './dental-presets'
@@ -86,6 +86,9 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office }
           {row.waiting_since?'Ждём ответ врача':row.missing_fields?'Уточнить данные':'Ответ получен'}
         </a>}
         {showTeam&&row.needs_plan&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>}
+        {row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
+          className="mt-1 block text-xs font-medium text-primary hover:underline">
+          {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?'Скан на проверке':showTeam?scanLabels.missing:'Загрузить скан'}</a>}
         {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
       </TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
@@ -120,9 +123,12 @@ export function Orders({ params, production=false,clinic,office=false }) {
   const [filterSort, setFilterSort] = useState(sort)
   const worker=office?params.get('worker')||'':''
   const assignment=office?params.get('assignment')||'':''
-  const [teamFilter,setTeamFilter]=useState({worker,assignment})
+  const scan_state=office?params.get('scan_state')||'':''
+  const activeFilters={worker,assignment,scan_state}
+  const filtered=worker||assignment||scan_state
+  const [teamFilter,setTeamFilter]=useState(activeFilters)
   const result = useQuery('orders', { q: initialQuery, status, sort, page, doctor_id:doctorId,clinic,
-    worker:worker||undefined,assignment:assignment||undefined })
+    worker:worker||undefined,assignment:assignment||undefined,scan_state:scan_state||undefined }, office?30000:0)
   const change = (updates, replace=false) => {
     const next = new URLSearchParams(params)
     for (const [k,v] of Object.entries(updates)) {
@@ -151,7 +157,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, клиника, врач, исполнитель или номер работы':'Номер, клиника, врач или номер работы'} />
-        <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter({worker,assignment}) } }}>
+        <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
           <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
           <SheetContent side="right" className="w-full sm:max-w-sm">
             <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Настройте список заказов.</SheetDescription></SheetHeader>
@@ -161,7 +167,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
               <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
             </div>
             <SheetFooter>
-              <Button variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(production?'work':'all');setTeamFilter({worker:'',assignment:''}) }}>Сбросить</Button>
+              <Button variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(production?'work':'all');setTeamFilter(clearedFilters) }}>Сбросить</Button>
               <Button onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1,...teamFilter }); setFilterOpen(false) }}>Применить</Button>
             </SheetFooter>
           </SheetContent>
@@ -171,16 +177,15 @@ export function Orders({ params, production=false,clinic,office=false }) {
         <TabsList className="line-tabs" aria-label="Статус заказа">{tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value={status}>
       <Result state={result}>{data => <>
-        {(worker||assignment)&&<div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-5 py-2 text-sm">
-          <span className="break-words">{[worker&&(data.worker_name||'Нет открытых заданий'),assignment&&assignments.find(([id])=>id===assignment)?.[1],
-            'Найдено '+data.count].filter(Boolean).join(' · ')}</span>
-          <Button size="sm" variant="link" onClick={()=>change({worker:'',assignment:'',page:1})}>Сбросить фильтр по заданиям</Button>
+        {filtered&&<div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-5 py-2 text-sm">
+          <span className="break-words">{assignmentSummary(activeFilters,data.worker_name)} · Найдено {data.count}</span>
+          <Button size="sm" variant="link" onClick={()=>change({...clearedFilters,page:1})}>{scan_state?'Сбросить фильтры по заданиям и сканам':'Сбросить фильтр по заданиям'}</Button>
         </div>}
         {data.doctor&&<div className="flex items-center gap-3 border-b px-5 py-2 text-sm">
           <span>{data.doctor}</span><Button variant="ghost" size="sm" onClick={()=>change({doctor_id:'',page:1})}>Сбросить фильтр по врачу</Button>
         </div>}
-        {!data.rows.length&&(worker||assignment)?<Empty icon={ClipboardList} title="Подходящих нарядов нет"
-          message="Измените исполнителя, состояние задания или статус наряда."/>:
+        {!data.rows.length&&filtered?<Empty icon={ClipboardList} title="Подходящих нарядов нет"
+          message="Проверьте выбранные фильтры и текст поиска."/>:
           <OrdersTable office={office} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>

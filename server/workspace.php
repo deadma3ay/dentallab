@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
+require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/pilot-observations.php';
@@ -170,6 +171,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($user['role']==='owner') $order['pause_history']=query($db,'SELECT e.id,e.action,e.reason,e.created_at,u.name AS author
             FROM order_pause_events e JOIN users u ON u.id=e.author_id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['has_cad_files']=hasCadFiles($db,$order);
+        $order['scan_state']=query($db,'SELECT '.ORDER_SCAN_STATE.' FROM orders o WHERE o.lab_id=? AND o.id=?',$scope)->fetchColumn();
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         $order['result_point']=resultPoint($order);
         unset($order['branch_snapshot'],$order['result_destination']);
@@ -467,6 +469,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             FROM ($active) jobs WHERE worker IS NOT NULL GROUP BY worker ORDER BY name,worker",[$lab,$lab])->fetchAll();
     }
     $worker=orderAssignmentFilter($user,$params,$scope,$filter);
+    scanFilter($user,$params,$scope,$filter);
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
         $doctorId=id($params['doctor_id']);
@@ -520,6 +523,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     $rows=query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
+            ".ORDER_SCAN_STATE." AS scan_state,
             o.production_paused_at,c.name AS clinic,$planField
             NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,

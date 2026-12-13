@@ -89,8 +89,14 @@ try {
     checked($byTeam(['assignment'=>'assigned','worker'=>$worker])['count']===1,'assigned before start');
     blocked(fn()=>$finish($pending,$first),409);
     $source($pending);
+    $notifications=fn()=>array_values(array_filter(readNotifications($db,$tech,[])['rows'],fn($row)=>$row['type']==='scan_verified'));
+    checked(count($notifications())===1&&$notifications()[0]['reference_id']===$pending,'manual verification notifies assignee');
+    $notice=$notifications()[0]['id'];
+    $source($pending);
+    checked($notifications()[0]['id']===$notice,'duplicate reference does not notify twice');
     checked($detail($pending)['team_progress'][$first]['source_ready'],'admin sees source');
     $finish($pending,$first);
+    checked(!$notifications(),'no more active tasks for this scan');
     checked(!$activeWorkers()&&!$byTeam(['worker'=>$worker])['count'],'completed history absent from open assignments');
     checked($card($pending)['status']==='production'&&$view($admin)['count']===1,'unplanned item still blocks whole order');
     $quality($pending,$lines[0]['id']);

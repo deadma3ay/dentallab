@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cad-status.php';
 
 // Work out the queue and totals first. Load detailed positions, staff and
 // shipment history for the selected 30 orders only, in the same SQL snapshot.
@@ -210,7 +211,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             COALESCE(sp.awaiting_receipt,false) AS awaiting_receipt,COALESCE(sp.awaiting_review,false) AS awaiting_review,
             COALESCE(sp.rejected,false) AS rejected_sample,COALESCE(sp.need_return,false) AS need_return,
             EXISTS(SELECT 1 FROM cad_series x WHERE x.lab_id=o.lab_id AND x.order_id=o.id) AS has_files,
-            $missingSource AS missing_source
+            ".ORDER_SCAN_STATE." AS scan_state,$missingSource AS missing_source
         FROM selection s JOIN found f ON f.id=s.id JOIN orders o ON o.id=s.id AND o.lab_id=(SELECT lab FROM input)
         LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id

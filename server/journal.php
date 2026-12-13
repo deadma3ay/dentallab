@@ -661,6 +661,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $offset=0;
     }
     $worker=$single?null:orderAssignmentFilter($user,$params,$scope,$extra);
+    if (!$single) scanFilter($user,$params,$scope,$extra);
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachOrderTeam($db,$user,$rows);
@@ -760,6 +761,8 @@ function journalAction(array $row,bool $owner): array {
     $self=$row['handover_mode']==='self';
     $open=['open','Открыть',''];
     $responsible=['open','Открыть','Владелец'];
+    $replace=($row['scan_state']??null)==='replace';
+    $replacement=['files','Заменить скан','Клиника'];
     return match (true) {
         !$row['active']&&$row['awaiting_receipt']=>['samples','Принять место','Администратор'],
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
@@ -771,9 +774,9 @@ function journalAction(array $row,bool $owner): array {
         !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
             $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],
         $row['needs_plan']=>['plan','Задать операции','Владелец'],
-        $row['cad_blocked_count']>0&&$row['handover_mode']&&$owner=>['files','Проверить CAD','Владелец'],
+        $row['cad_blocked_count']>0&&$row['handover_mode']&&$owner=>$replace?$replacement:['files','Проверить CAD','Владелец'],
         $row['cad_blocked_count']>0&&$row['handover_mode']&&(!$row['allow_partial_handoff']||!$row['available_count'])
-            &&!$row['awaiting_receipt']&&!$row['awaiting_review']&&!$row['rejected_sample']&&!$row['unassigned_samples']=>$responsible,
+            &&!$row['awaiting_receipt']&&!$row['awaiting_review']&&!$row['rejected_sample']&&!$row['unassigned_samples']=>$replace?$replacement:$responsible,
         $row['cad_blocked_count']>0&&$row['handover_mode']&&$row['allow_partial_handoff']&&$row['available_count']>0=>
             $self?['handoff','Сдать','Администратор']:['delivery','Оформить доставку','Администратор'],
         $row['cad_blocked_count']>0&&$row['handover_mode']=>['samples','Проверить образцы','Администратор'],
@@ -788,6 +791,7 @@ function journalAction(array $row,bool $owner): array {
         $row['unassigned_samples']=>['samples','Связать с забором','Администратор'],
         $row['allow_partial_handoff']&&$row['pending_quality']=>$responsible,
         $row['missing_source']&&$row['source']==='physical'=>['open','Уточнить забор','Диспетчер'],
+        $row['missing_source']&&$replace=>$replacement,
         $row['missing_source']=>!$owner?$responsible:($row['has_files']?['files','Проверить файлы','Владелец']:
             ['source','Проверить исходник','Владелец']),
         $row['missing_sample']=>['samples','Проверить забор','Диспетчер'],

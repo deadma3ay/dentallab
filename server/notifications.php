@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/project-handoff.php';
+require_once __DIR__.'/cad-status.php';
 
 function notify(PDO $db,string $lab,string $type,string $key,string $target,string $reference,
     string $audience='owners',?string $recipient=null,?string $except=null,?string $routeDate=null): void {
@@ -63,8 +64,12 @@ function notificationsFilter(array $user): array {
         AND a.kind='supplier_return' AND notifications.event_key='purchase-return:'||a.id
         AND NOT EXISTS (SELECT 1 FROM stock_lot_audits r WHERE r.lab_id=a.lab_id AND r.reverses_id=a.id)
         AND NOT EXISTS (SELECT 1 FROM purchase_return_settlements z WHERE z.lab_id=a.lab_id AND z.audit_id=a.id)))";
+    if ($user['role']!=='technician') $where.=" AND type<>'scan_verified'";
     if ($user['role']==='technician') {
         $states=LEAD_OPEN_STATES;
+        $where.=" AND (type<>'scan_verified' OR EXISTS(SELECT 1 ".SCAN_ASSIGNEES."
+            AND t.lab_id=notifications.lab_id AND t.order_id=notifications.reference_id
+            AND t.technician_id=notifications.user_id))";
         $where.=" AND (type<>'shift_offer' OR EXISTS(SELECT 1 FROM production_shift_requests s
             JOIN labs l ON l.id=s.lab_id JOIN orders o ON o.lab_id=s.lab_id AND o.id=s.order_id
             JOIN order_items i ON i.lab_id=s.lab_id AND i.order_id=s.order_id

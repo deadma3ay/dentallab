@@ -64,6 +64,24 @@ function MissingPlan({order,owner,open}) {
   </section>
 }
 
+function ScanAction({order,owner,office,open}) {
+  const state=order.scan_state
+  if (!state||state==='verified'&&order.status!=='waiting') return null
+  if (state==='missing'&&office&&order.status==='new') return null
+  const action={
+    missing:['Скан ещё не загружен',owner&&order.planned_production?'Если файл уже проверен вне Dental, укажите его номер в разделе «Работы».':'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
+    review:['Скан на проверке',owner?'Проверьте новую версию и примите решение.':'Скан проверяет владелец лаборатории.',owner?'Проверить скан':'Открыть файлы'],
+    replace:['Нужна замена скана','В разделе «Файлы» есть причина отказа и форма загрузки исправленного скана.','Заменить скан'],
+    verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
+  }[state]
+  if (!action) return null
+  return <section aria-label="Скан наряда" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+    <div className="min-w-0 flex-1 basis-64"><h2 className="font-semibold">{action[0]}</h2>
+      <p className="mt-1 text-muted-foreground">{action[1]}</p></div>
+    <Button size="sm" variant="outline" onClick={open}>{action[2]}</Button>
+  </section>
+}
+
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
@@ -115,11 +133,15 @@ export function Order({ id, params, user, csrf }) {
     <div className="mb-3"><Problem>{update.error}</Problem>
       <IntakeDecision order={order}/>
       {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
-      {canManage&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
+      {canManage&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
+        (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
         <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники.</p>
         {!!order.inquiry?.recipients.length&&<Button size="sm" onClick={()=>setShowWait(true)}>Уточнить у врача</Button>}
+        {order.scan_state==='missing'&&tab!=='files'&&<Button size="sm" variant="outline" onClick={()=>setTab('files')}>Загрузить скан</Button>}
         <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
       </div>}
+      {tab==='main'&&!(canManage&&order.status==='waiting'&&order.scan_state==='missing')&&
+        <ScanAction order={order} owner={isOwner} office={canManage} open={()=>setTab('files')}/>}
       {canManage&&!!order.team?.length&&<section aria-label="Исполнители" className="mb-4 space-y-2 rounded-xl border bg-card p-4">
         <h2 className="font-semibold">Исполнители</h2>
         <OrderTeam order={order} detail/>
