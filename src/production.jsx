@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { Coordination } from './order-leads'
 import { ReserveDelta } from './reserve-review'
@@ -179,12 +179,29 @@ export function ProductionQueue({ technician=false, coordination=false, piecewor
   return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId}/>
 }
 
+function taskRank(task) {
+  const blocked=taskBlocker(task)
+  if (task.started_at&&!blocked) return 0
+  if (task.task_paused_at&&!task.order_paused&&!task.cad_blocked) return 1
+  return blocked?3:2
+}
+
+function NoTasks({code,legacy,valid,filtered,scoped}) {
+  if (code&&!valid) return <Empty title={legacy?'Проверьте старый номер':'Введите номер наряда или полный код бирки'}
+    message={legacy?'Введите старый номер без пробелов.':'Например, 125. Если на коробке есть QR-код, нажмите «Сканировать».'}/>
+  if (code&&!filtered) return <Empty title="Для вас нет открытых заданий по этой бирке или номеру"
+    message={scoped?'Поиск идёт в одном наряде. Для поиска по всем нарядам нажмите «Все заказы».':
+      'Проверьте номер. Если он верный, уточните у старшего техника, кому назначена работа.'}/>
+  return <Empty title="Нет подходящих открытых заданий" message={filtered?'Выберите «Все открытые» в поле «Состояние».':undefined}/>
+}
+
 function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
   const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
   const [assignee,setAssignee]=useState('')
   const [tag,setTag]=useState('')
+  const tagInput=useRef(null)
   const [legacy,setLegacy]=useState(false)
   const [state,setState]=useState('all')
   const code=tag.trim().replace(/^№\s*/,'').toUpperCase()
@@ -212,10 +229,10 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
       reload()
     },reportAction(action)?undefined:reload)
   }
-  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
+  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
-    <Button variant="outline" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
+    <Button variant="outline" size="icon" className="max-lg:size-11" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
   </Heading>
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
@@ -223,14 +240,20 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
     <Problem>{mutation.error}</Problem>
     {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
       <a className="table-link" href="#/piecework">Моя выработка</a></p>}
-    {technician&&<div className="mb-4 flex flex-wrap items-end gap-3">
-      <Field label={legacy?'Старый номер или код случая':'Код бирки или номер наряда'} type="search" maxLength={legacy?80:48} autoComplete="off" value={tag}
+    {technician&&<div className="mb-4 flex flex-wrap items-end gap-3 max-lg:[&_[data-slot=button]]:min-h-11 max-lg:[&_input]:h-11">
+      <Field className="min-w-0 max-sm:w-full sm:w-80" ref={tagInput} label={legacy?'Старый номер или код случая':'Код бирки или номер наряда'}
+        type="search" maxLength={legacy?80:48} autoComplete="off" value={tag} placeholder={legacy?'Старый номер':'Например, 125'}
+        onKeyDown={event=>{if (event.key==='Enter'&&valid) {
+          event.preventDefault()
+          setLookup(code)
+          event.currentTarget.select()
+        }}}
         onChange={event=>changeTag(event.target.value)} />
-      <ScanTag legacy={legacy} onRead={changeTag} />
+      <ScanTag legacy={legacy} manualRef={tagInput} onRead={changeTag} />
       {tag&&<Button variant="ghost" onClick={()=>{setLegacy(false);changeTag('')}}>Все задания</Button>}
-      <Label className="basis-full gap-2"><Checkbox checked={legacy} onCheckedChange={v=>{
+      {(legacy||!isTag(code))&&<Label className="basis-full gap-2 max-lg:min-h-11"><Checkbox checked={legacy} onCheckedChange={v=>{
         changeTag('');setLookup('');setLegacy(v===true)
-      }}/>Старая бирка перенесённого наряда</Label>
+      }}/>Старая бирка перенесённого наряда</Label>}
     </div>}
     <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
@@ -240,8 +263,16 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
         (assignee==='all'||!assignee||executor(task)===assignee)&&
         ((['free','scan'].includes(state)&&!task.outsourced&&!task.assignee&&state===(task.work_dispatch==='scan'?'scan':'free'))||
         state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
+      // Keep active timers in reach after reload, and sort matches by readiness.
+      // Stable sort preserves the server's deadline order within each group.
+      if (technician) {
+        const rank=lookup?taskRank:task=>task.started_at?0:1
+        visible.sort((a,b)=>rank(a)-rank(b))
+      }
+      const byId=new Map(tasks.map(t=>[t.id,t]))
+      const showFilters=!technician||!lookup||state!=='all'||tasks.length>3
       return <section className="panel">
-        <div className="flex flex-wrap gap-3 p-4">
+        {showFilters&&<div className="flex flex-wrap gap-3 p-4">
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan'].includes(state)) setState('all')}}
             options={[['all','Все'],...options.map(name=>[name,name])]} />}
@@ -250,12 +281,13 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
             ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
           ]} />
-        </div>
+        </div>}
         {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
             const expanded=technician&&task.started_at&&Boolean(task.material_id||task.extra_materials?.length)
+            const preparation=technician&&task.prior_open&&byId.get(task.batch_task_id)
             return <Fragment key={task.id}><TableRow>
             <TableCell>{task.name}<small className="block text-muted-foreground">
               {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade,task.item_quantity&&task.item_quantity+' '+task.item_unit].filter(Boolean).join(' · ')}</small>
@@ -267,7 +299,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               {task.technical_note&&<small className="block max-w-64 whitespace-pre-wrap break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
-              <small className="block text-muted-foreground">{task.case_code}</small>
+              <small className="block max-w-52 whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{task.item_tag||task.case_code}</small>
               {task.technician_id&&<a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a>}</>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
@@ -279,7 +311,10 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               {task.contract&&<ContractDeadline task={task}/>}
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
               {!technician&&!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
-            </TableCell><TableCell className="whitespace-normal">{taskState(task)}
+            </TableCell><TableCell className="whitespace-normal">{taskState(task,preparation)}
+              {technician&&!task.started_at&&task.planned_minutes>0&&<small className="block text-muted-foreground">
+                По плану {task.planned_minutes} мин
+              </small>}
               {task.outsourced?<a className="table-link block text-sm" href={'#/orders/'+task.order_id+'?tab=work'}>Открыть наряд</a>:<>
               {!technician&&task.elapsed_seconds!=null&&<ProductionTimer task={task}/>}
               <EstimateControl task={task} csrf={csrf} refresh={()=>{mutation.setError('');reload()}}
@@ -302,7 +337,8 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
             </TableCell></TableRow>}
             </Fragment>
           })}</TableBody>
-        </Table>:<Empty title="Нет подходящих открытых заданий" />}
+        </Table>:technician?<NoTasks code={code} valid={valid} legacy={legacy} filtered={state!=='all'} scoped={!!orderId}/>:
+          <Empty title="Нет подходящих открытых заданий" />}
       </section>
     }}</Result>
     {!technician&&!orderId&&<UnplannedOrders csrf={csrf} onPlanned={result.refresh} />}
@@ -462,7 +498,7 @@ function TaskWork({ task,pending,run,error,technician=false }) {
   }}>
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
-    {!task.started_at&&<Button type="button" variant="outline" disabled={pending||task.expired_short||task.equipment?.busy}
+    {!task.started_at&&<Button type="button" variant={quick?'default':'outline'} disabled={pending||task.expired_short||task.equipment?.busy}
       onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
     {!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&<>
     <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />

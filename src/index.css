@@ -266,6 +266,20 @@
 [data-slot="table-head"]:first-child, [data-slot="table-cell"]:first-child { padding-left: 20px; }
 [data-slot="table-head"]:last-child, [data-slot="table-cell"]:last-child { padding-right: 20px; }
 [data-slot="card-title"] { font-size: 16px; line-height: 24px; font-weight: 650; }
+.tech-queue td[data-slot="table-cell"] { white-space: normal; overflow-wrap: anywhere; }
+.tech-queue td:first-child:not([colspan]) { font-weight: 600; }
+.tech-queue small { font-size: 13px; font-weight: 400; }
+@media (max-width: 1023px) {
+  .tech-queue [data-slot="button"] { min-height: 44px; }
+  .tech-queue, .tech-queue tbody, .tech-queue tr, .tech-queue td {
+    display: block; width: 100%; min-width: 0;
+  }
+  .tech-queue thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .tech-queue tr { padding: 12px 16px; }
+  .tech-queue td[data-slot="table-cell"] { padding: 4px 0; }
+  .tech-queue td:nth-child(3)::before { content: 'Срок · '; }
+  .tech-queue td:nth-child(4) { display: none; }
+}
 [data-slot="sheet-overlay"] { background: rgb(0 0 0 / 50%); }
 [data-slot="table-container"]:has(> .office-orders, > .order-price-history) { container-type: inline-size; }
 .order-price-history td[data-slot] { white-space: normal; overflow-wrap: anywhere; }
@@ -368,16 +382,6 @@
   .registry-tools [data-slot="input-group"] { width: auto; }
   .journal-list .registry-tools { flex-wrap: wrap; }
   .journal-list .registry-tools [data-slot="input-group"] { flex: 1 1 200px; }
-  .tech-queue, .tech-queue tbody, .tech-queue tr, .tech-queue td {
-    display: block; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
-  }
-  .tech-queue thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-  .tech-queue tr { padding: 12px 16px; }
-  .tech-queue td[data-slot="table-cell"] { padding: 4px 0; }
-  .tech-queue td:first-child { font-weight: 600; }
-  .tech-queue small { font-size: 13px; font-weight: 400; }
-  .tech-queue td:nth-child(3)::before { content: 'Срок · '; }
-  .tech-queue td:nth-child(4) { display: none; }
   .tech-queue form > * { width: 100%; min-width: 0; }
   .trial-rows, .trial-rows tbody, .trial-rows tr, .trial-rows td {
     display: block; width: 100%; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;

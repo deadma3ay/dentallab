@@ -44,6 +44,7 @@ CASES = {
     "journal_repeat.py": "04 (repeat and reprice)",
     "readiness_slots.php": "04 (shift capacity and skill validity)",
     "queue_time.py": "06 (remaining time and shared production steps)",
+    "production_tags.py": "06 (case, item, package, shared operation and admission)",
     "readiness.py": "04 (readiness and handover)",
     "production_dispatch.py": "06 (technician suggestions and automatic assignment)",
     "production_handover.py": "06 (shift handover, time and shared production)",

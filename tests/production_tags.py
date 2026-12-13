@@ -52,9 +52,72 @@ def exercise(f):
     return dict(order=order,tag=tag,request=boxes[0]["request_id"],units=ids,document=paper),pdf
 
 
+def shared_packages(f):
+    """The shared step is stored against tooth 11. The second box contains only tooth 12."""
+    day = datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    owner, tech, admin = [sign_in(f[k],f["password"]) for k in ("email","technician","administrator")]
+    other = Client()
+    other.register("Без допуска",owner.request("invite-technician",{})["token"],f["password"])
+    person = tech.session()["id"]
+    prep = owner.request("piecework-code", dict(code="PAIR",title="Подготовка партии",basis="order",dispatch="scan"))["id"]
+    owner.request("piecework-rate",dict(technician_id=person,work_code_id=prep,allowed=True,
+        amount=150,category="Основная",valid_from=day))
+    owner.request("production-template",dict(id=f["catalog"],steps=[
+        dict(name="Подготовка партии",minutes=5,work_code_id=prep,technician_id=""),
+        dict(name="Обработка",minutes=10,technician_id=person)]))
+    scope = dict(clinic=f["clinic"], catalog_id=f["catalog"], doctor_id=f["doctors"][0])
+    quote = admin.request("journal-quote",**scope)
+    created = admin.request("journal-create",dict(scope,branch=f["branch"],version=quote["version"],kind="single",
+        source="physical",handover_mode="self",teeth=["11","12"],due_on=day,shade="A2",samples=dict(mode="here",
+        received_from="Регистратура",shipment_count=2,shipment_contents=["Слепок 11","Слепок 12"],positions=[[0],[1]])))
+    order = created["id"]
+    card = admin.request("journal",id=order)
+    items = [card["case_code"]+"-I"+str(i["id"]) for i in card["items"]]
+    boxes = ["DLP-"+b["id"].replace("-","").upper() for b in card["samples"]]
+    def queue(tag):
+        return tech.request("production-queue",tag=tag)
+    def approve(n):
+        admin.request("journal-sample-review",dict(id=order,shipment_id=card["samples"][n]["id"],decision="approved",checked=True))
+    approve(0)
+    prep_task = next(t for t in queue(items[1]) if t["work_basis"]=="order")
+    key = prep_task["id"]
+    for tag in [boxes[1],boxes[0],items[1],items[0]]:
+        tasks = queue(tag)
+        assert sum(t["id"]==key for t in tasks)==1, ("missing shared preparation",tag,[t["name"] for t in tasks])
+        assert not next(t for t in tasks if t["id"]==key)["source_ready"]
+        assert not other.request("production-queue",tag=tag)
+        assert not any("billing_rate" in t or "price" in t for t in tasks)
+    cmd = dict(order_id=order,id=key,tag=boxes[1],start_version=prep_task["start_version"])
+    tech.request("production-start",cmd,expect=409)
+    approve(1)
+    for n in (0,1):
+        tasks = queue(boxes[n])
+        assert len(tasks)==2 and {t["id"] for t in tasks}=={t["id"] for t in queue(items[n])}
+        shared, = [t for t in tasks if t["id"]==key]
+        child, = [t for t in tasks if t["id"]!=key]
+        assert shared["source_ready"] and child["prior_open"] and child["item_teeth"]==str(11+n)
+        assert child["item_tag"]==items[n] and shared["item_tag"] is None
+    cmd.update(start_version=shared["start_version"])
+    other.request("production-start",cmd,expect=404)
+    tech.request("production-start",dict(cmd,tag="DLP-"+"F"*32),expect=404)
+    assert not next(t for t in queue(boxes[1]) if t["id"]==key)["started_at"]
+    print("PASS preparation via second package, guarded start, item labels, no sibling work or prices",flush=True)
+    return {"technician":tech,"other":other,"email":owner},dict(order=order,items=items,boxes=boxes,
+        tag=card["case_code"],number=card["number"],request=card["samples"][1]["request_id"],cmd=cmd)
+
+
 if __name__ == "__main__":
     f = setup()
     try:
         exercise(f)
+        users,ctx=shared_packages(f)
+        tech=users["technician"]
+        tech.request("production-start",ctx["cmd"])
+        tech.request("production-finish",dict(id=ctx["cmd"]["id"],order_id=ctx["order"]))
+        for n in (0,1):
+            task,=tech.request("production-queue",tag=ctx["boxes"][n])
+            assert task["item_tag"]==ctx["items"][n] and not task["prior_open"]
+        assert len(tech.request("piecework")["rows"])==1
+        print("PASS one preparation, one accrual, independent operations on both packages")
     finally:
         toggle(f["lab"], False)

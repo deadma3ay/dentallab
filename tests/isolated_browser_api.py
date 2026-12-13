@@ -180,6 +180,10 @@ def exercise():
         from pickup_receipts import browser_fixture
         users=browser_fixture()
         send({"ok":True})
+    elif sys.argv[2:]==["--production-tags"]:
+        from production_tags import shared_packages
+        users,context=shared_packages(setup())
+        send(context)
     elif sys.argv[2:]==["--queue-time"]:
         from queue_time import fixture
         f=setup()

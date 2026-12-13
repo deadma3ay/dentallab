@@ -149,16 +149,24 @@ function Camera({accept,validate}) {
 
 const isLegacyTag=value=>typeof value==='string'&&/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/iu.test(value)
 
-export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную'}) {
+export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную',manualRef}) {
   const [open,setOpen]=useState(false)
+  const manual=useRef(false)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button></DialogTrigger>
-    <DialogContent>
+    <DialogContent onCloseAutoFocus={event=>{
+      if (manual.current&&manualRef?.current) {
+        event.preventDefault()
+        manualRef.current.focus()
+        manualRef.current.select()
+      }
+      manual.current=false
+    }}>
       <DialogHeader><DialogTitle>{lot?'Сканировать партию':'Сканировать бирку'}</DialogTitle>
         <DialogDescription>Наведите камеру на один QR-код. Изображение обрабатывается на устройстве. Сервер получает только код бирки.</DialogDescription>
       </DialogHeader>
       {open&&<Camera validate={lot?isLotTag:legacy?isLegacyTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
-      <DialogFooter><Button variant="outline" type="button" onClick={()=>setOpen(false)}>{fallback}</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" type="button" onClick={()=>{manual.current=true;setOpen(false)}}>{fallback}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

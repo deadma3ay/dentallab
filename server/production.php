@@ -265,6 +265,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     if ($tag!=='') {
         $tag=mb_strtoupper($tag);
+        $itemFilter=null;
         if (preg_match('/^LEGACY:([А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._\/-]{0,79})$/uD',$tag,$match)) {
             // Only a confirmed transfer establishes a legacy alias. Resolve
             // ambiguity lab-wide before applying technician visibility.
@@ -279,21 +280,27 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             $where.=' AND o.handover_mode IS NOT NULL AND o.case_code=?';
             $scope[]=$match[1];
             if (isset($match[2])) {
-                $where.=' AND (t.item_id::text=? OR EXISTS(SELECT 1 FROM production_tasks child
-                    WHERE child.lab_id=t.lab_id AND child.batch_task_id=t.id AND child.item_id::text=?))';
-                array_push($scope,$match[2],$match[2]);
+                $itemFilter='tagged.id::text=?';
+                $scope[]=$match[2];
             }
         } elseif (preg_match('/^DLP-([0-9A-F]{32})$/D',$tag,$match)) {
-            $where.=" AND (EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
-                WHERE b.lab_id=t.lab_id AND b.order_id=t.order_id AND b.item_id=t.item_id
+            $itemFilter="(EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
+                WHERE b.lab_id=tagged.lab_id AND b.order_id=tagged.order_id AND b.item_id=tagged.id
                 AND b.shipment_id=?::uuid AND b.replaced_at IS NULL AND a.withdrawn_at IS NULL)
-                OR EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
-                    AND d.item_id=t.item_id AND d.shipment_id=?::uuid AND d.released_at IS NULL))";
+                OR EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=tagged.lab_id AND d.order_id=tagged.order_id
+                    AND d.item_id=tagged.id AND d.shipment_id=?::uuid AND d.released_at IS NULL))";
             array_push($scope,$match[1],$match[1]);
         } elseif (preg_match('/^[1-9][0-9]{0,18}$/D',$tag)) {
             $where.=' AND o.number::text=?';
             $scope[]=$tag;
         } else return [];
+        // A shared preparation belongs to every dependent item. Resolve the same
+        // active set when listing and when claiming, without exposing sibling steps.
+        if ($itemFilter!==null) $where.=" AND EXISTS(SELECT 1 FROM order_items tagged
+            WHERE tagged.lab_id=t.lab_id AND tagged.order_id=t.order_id AND tagged.canceled_at IS NULL
+            AND (tagged.id=t.item_id OR (w.basis='order' AND EXISTS(SELECT 1 FROM production_tasks child
+                WHERE child.lab_id=t.lab_id AND child.order_id=t.order_id
+                  AND child.batch_task_id=t.id AND child.item_id=tagged.id))) AND $itemFilter)";
     }
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;
@@ -390,6 +397,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     foreach($tasks as &$task) {
         if ($task['cad_blocked']&&isset($replacements[$task['order_id']])) $task['cad_needs_replacement']=true;
+        if ($queueOnly&&$user['role']==='technician') {
+            $task['item_tag']=$task['journal_order']&&$task['work_basis']!=='order'&&preg_match('/^DL-[0-9A-F]{12}$/D',$task['case_code']??'')
+                ?$task['case_code'].'-I'.$task['item_id']:null;
+        }
         unset($task['order_pause_offset']);
         if ($task['time_estimate']!==null) $task['time_estimate']=json_decode($task['time_estimate'],true,4,JSON_THROW_ON_ERROR);
         if (isset($task['estimate_history'])) $task['estimate_history']=json_decode($task['estimate_history'],true,4,JSON_THROW_ON_ERROR);
