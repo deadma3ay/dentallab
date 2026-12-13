@@ -23,7 +23,9 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM dental_charge_events WHERE charged_on='2025-01-31' AND kind='readiness')<>2
         OR (SELECT count(*) FROM trial_stock_imports)<>2
         OR (SELECT count(*) FROM clinic_openings)<>2 OR (SELECT count(*) FROM clinic_opening_lines)<>4
-        OR (SELECT count(*) FROM clinic_opening_allocations)<>2
+        OR (SELECT count(*) FROM clinic_opening_allocations)<>4
+        OR (SELECT count(*) FROM clinic_advances WHERE payment_purpose->>'text'='Долг № 0017')<>2
+        OR (SELECT count(*) FROM dental_reserve_authority WHERE reviewer_id IS NOT NULL AND allowance=25)<>2
         OR (SELECT sum(amount) FROM piecework_credits) IS DISTINCT FROM 90555
         OR (SELECT count(*) FROM piecework_sheets WHERE paid_at IS NOT NULL)<>2
         OR (SELECT count(*) FROM stock_opening_materials)<>1
@@ -58,6 +60,7 @@ SELECT jsonb_build_object(
     'users',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM users t),
     'clarifications',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM order_clarifications t),
     'wait_rules',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,kind,revision) FROM order_wait_rules t),
+    'reserve_rules',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,revision) FROM production_reserve_rules t),
     'waits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM order_waits t),
     'receipt_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM journal_receipt_access t),
     'discount_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM journal_discount_access t)

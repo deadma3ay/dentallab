@@ -51,6 +51,10 @@ INSERT INTO trial_work_transfers(lab_id,batch_number,source,organization,externa
 INSERT INTO users(lab_id,name,email,password_hash,role)
     SELECT id,'Synthetic tech',id::text||'@example.test','invalid','technician' FROM labs;
 UPDATE labs SET journal_enabled=true;
+UPDATE labs SET production_reserve_allowance=25;
+INSERT INTO production_reserve_rules(lab_id,revision,allowance,reviewer_id,member_revision,login_revision,changed_by)
+    SELECT t.lab_id,1,25,u.id,u.auth_revision,u.auth_revision,t.approved_by
+    FROM trial_work_transfers t JOIN users u ON u.lab_id=t.lab_id AND u.role='technician';
 INSERT INTO users(lab_id,name,email,password_hash,role)
     SELECT id,'Synthetic administrator','admin-'||id::text||'@example.test','invalid','administrator' FROM labs;
 INSERT INTO order_clarifications(lab_id,order_id,requested_by,recipient_id,recipient_name,
@@ -99,6 +103,14 @@ INSERT INTO clinic_opening_lines(lab_id,clinic_id,external_key,legacy_number,tit
 INSERT INTO clinic_opening_allocations(lab_id,clinic_id,line_id,advance_id,amount,author_id)
     SELECT l.lab_id,l.clinic_id,l.id,a.id,24005,a.author_id FROM clinic_opening_lines l
     JOIN clinic_advances a USING (lab_id,clinic_id) WHERE l.balance>0;
+-- A synthetic bank receipt distinct from the opening credit. Keep its original designation.
+INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id,request_hash,received_on,method,payment_purpose)
+    SELECT lab_id,clinic_id,1000,'Test bank receipt',author_id,md5(version||'QA receipt'),as_of+1,'bank',
+        '{"text":"Долг № 0017","count":1,"assigned":1000,"matches":[{"kind":"opening","number":"0017","label":"Начальный долг № 0017","date":null,"orders":["0017"],"balance":575995,"applied":1000}]}'::jsonb
+    FROM clinic_openings;
+INSERT INTO clinic_opening_allocations(lab_id,clinic_id,line_id,advance_id,amount,author_id)
+    SELECT l.lab_id,l.clinic_id,l.id,a.id,a.amount,a.author_id FROM clinic_opening_lines l
+    JOIN clinic_advances a USING(lab_id,clinic_id) WHERE l.legacy_number='0017' AND a.method='bank';
 INSERT INTO documents (id,lab_id,order_id,kind,number,snapshot,total) VALUES
     ('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000001','invoice',1,'{"title":"Synthetic snapshot"}',25000);

@@ -49,7 +49,20 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM trial_document_files)<>1 OR (SELECT count(*) FROM trial_work_transfers)<>1
         OR (SELECT count(*) FROM trial_stock_imports)<>1 OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM clinic_openings)<>1 OR (SELECT count(*) FROM clinic_opening_lines)<>2
-        OR (SELECT count(*) FROM clinic_opening_allocations)<>1 OR (SELECT count(*) FROM clinic_advances)<>1
+        OR (SELECT count(*) FROM clinic_opening_allocations)<>2 OR (SELECT count(*) FROM clinic_advances)<>2
+        OR (SELECT sum(balance) FROM clinic_opening_lines WHERE balance>0)
+            -(SELECT sum(amount) FROM clinic_opening_allocations) IS DISTINCT FROM 574995
+        OR (SELECT sum(balance) FROM clinic_opening_lines)
+            -(SELECT sum(amount) FROM clinic_advances WHERE method='bank') IS DISTINCT FROM 549000
+        OR NOT EXISTS (SELECT 1 FROM clinic_advances a JOIN clinic_opening_allocations x
+            ON x.lab_id=a.lab_id AND x.clinic_id=a.clinic_id AND x.advance_id=a.id
+            JOIN clinic_opening_lines l ON l.lab_id=x.lab_id AND l.clinic_id=x.clinic_id AND l.id=x.line_id
+            WHERE a.payment_purpose->>'text'='Долг № 0017' AND a.payment_purpose#>>'{matches,0,number}'=l.legacy_number
+            AND a.payment_purpose#>>'{matches,0,applied}'=x.amount::text AND x.amount=a.amount AND a.amount=1000)
+        OR (SELECT count(*) FROM production_reserve_rules)<>1
+        OR NOT EXISTS(SELECT 1 FROM production_reserve_rules r JOIN users u ON u.lab_id=r.lab_id AND u.id=r.reviewer_id
+            WHERE u.disabled_at IS NOT NULL AND r.allowance=25 AND r.revision=1)
+        OR EXISTS(SELECT 1 FROM dental_reserve_authority WHERE reviewer_id IS NOT NULL)
         OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
         OR (SELECT count(*) FROM production_usage_corrections)<>1

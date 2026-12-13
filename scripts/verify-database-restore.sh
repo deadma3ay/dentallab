@@ -54,9 +54,9 @@ fi
 psql -X -v ON_ERROR_STOP=1 --single-transaction -d fixture -q -f "$project/tests/restore-fixture.sql"
 
 # Run the regular application backup entry point with a private test configuration.
-for file in admin.php core.php backup.php support.php notifications.php subscription.php; do
-    cp "$project/server/$file" "$work/$file"
-done
+# Keep the CLI's dependency tree together, including modules required by notifications.
+# Only copy top-level PHP code. The temporary server/private configuration is written below.
+cp "$project"/server/*.php "$work/"
 cat >"$work/private/database.php" <<PHP
 <?php
 return [
