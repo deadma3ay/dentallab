@@ -53,6 +53,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='trial-balance') return balanceInfo($db,$user,$params);
     if ($action==='trial-resume-options') return resumeOptions($db,$user,$params);
     if (str_starts_with($action,'journal')) return journalRead($db,$user,$action,$params);
+    if ($action==='order-sample-options') {
+        manageClinic($user);
+        return sampleOptions($db,$user,$params,true);
+    }
     if ($action==='subscription') return readSubscription($db,$user);
     if ($action==='notifications') return readNotifications($db,$user,$params);
     if ($action==='pickup-bot-settings') return pickupBotSettings($db,$user);
@@ -162,6 +166,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return $seller+reserveRuleSettings($db,$lab)+['bank_version'=>labBankVersion($lab,$seller)];
     }
     if ($action === 'order') {
+        require_once __DIR__.'/samples.php';
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         $page=[$order];
         attachOrderTeam($db,$user,$page);
@@ -186,6 +191,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        if (canManageClinic($user)&&officePhysicalOrder($order)) $order['office_samples']=officeSampleCard($db,$order);
         $order['history'] = query($db,"SELECT e.status,e.created_at,
             CASE WHEN e.status='accepted' AND d.outcome='accepted' THEN 'Автоприём · правило № '||d.revision
                  ELSE u.name END AS author FROM order_events e JOIN users u ON e.author_id=u.id
@@ -211,7 +217,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                     AND r.kind='return' AND r.status<>'canceled')
                 ORDER BY p.created_at DESC LIMIT 1",$scope)->fetch()?:null;
         }
-        if (!$clinic&&$order['handover_mode']&&in_array($order['status'],['canceled','delivered','closed'],true)) {
+        if (!$clinic&&($order['handover_mode']||officePhysicalOrder($order))&&in_array($order['status'],['canceled','delivered','closed'],true)) {
             $samples=orderSamples($db,$order);
             if ($samples) $order['return_draft']=null;
             if ($samples&&!array_filter($samples,fn($s)=>$s['state']==='courier')&&($returns=pendingSampleReturns($db,$order))) {
@@ -897,6 +903,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    require_once __DIR__.'/samples.php';
     if ($action==='dispatch-assign') return dispatchAssign($db,$user,$data);
     if ($user['role']==='dispatcher'&&in_array($action,['routing-visit','logistics-reschedule','logistics-branch-review'],true)) {
         $visit=checkDispatchVisit($db,$user,$data);
@@ -911,6 +918,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (str_starts_with($action,'fitting-')) return fittingWrite($db,$user,$action,$data);
     if (str_starts_with($action,'trial-')) return trialAction($db,$user,$action,$data);
     if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);
+    if (in_array($action,['order-sample-link','order-sample-accept','order-sample-review','order-sample-replace'],true))
+        return officeSampleAction($db,$user,$action,$data);
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
     if ($action==='pickup-receipt-review') return reviewPickupReceipt($db,$user,$data);
@@ -1020,12 +1029,13 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=?',[$lab,$order['id']])->fetchColumn();
         requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)+$count<=20,
             'В заказе может быть до 20 позиций.');
+        $sampleIds=officeAppendSamples($db,$user,$order,$data);
         if (journalPilot($db,$user)) {
             requireValue(!$order['handover_mode'],'Состав наряда уже зафиксирован.',409);
             $doctor=portalDoctor($db,$user,$order['clinic_id'],['doctor_id'=>$order['doctor_id']??'']);
             $basket=portalBasket($db,$user,$order['clinic_id'],$doctor,$items,$order['id']);
             checkPortalBasket($data,$basket);
-            insertPortalItems($db,$lab,$order['id'],$basket['lines']);
+            insertPortalItems($db,$lab,$order['id'],$basket['lines'],$sampleIds);
             query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$basket['total'],$lab,$order['id']]);
             return ['ok'=>true,'total'=>$basket['total']];
         }
@@ -1035,7 +1045,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
             $line = orderLine($db,$user,$order['clinic_id'],$item);
             $total += $line[4]*$line[5];
-            insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100),text($item,'work_content','Состав работы',300));
+            $itemId=insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100),text($item,'work_content','Состав работы',300));
+            if ($sampleIds) attachAddedSamples($db,$lab,$order['id'],$itemId,$sampleIds);
         }
         requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
@@ -1120,7 +1131,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             if ($next==='canceled') finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);
             if ($next==='canceled') {
-                if ($order['handover_mode']) withdrawUncollectedSamples($db,$user,$order['id']);
+                if ($order['handover_mode']||officePhysicalOrder($order)) withdrawUncollectedSamples($db,$user,$order['id']);
                 endProductionPause($db,$user,$order,'canceled');
                 closeTaskPauses($db,$user,$order['id']);
                 finishEquipment($db,$user,$order['id'],null);
@@ -1220,6 +1231,12 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),
         'Клиника не найдена.',404);
     $source = text($data,'source','Источник',20,true);
+    if (array_key_exists('office_samples',$data)) {
+        manageClinic($user);
+        requireValue(!$acceptance&&!$pickup&&!isset($data['collection'])&&$source==='physical'
+            &&!journalPilot($db,$user)&&($data['entry_units']??false)===true,
+            'Привязать слепок можно в обычном наряде без другого забора.',409);
+    }
     requireValue(!$pickup||$source==='physical','Создайте физический заказ из заявки на забор.',409);
     $branch=$pickup?$pickup['branch']:selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
     if ($assigned=$user['clinic_doctor_id']??null) {
@@ -1292,6 +1309,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',
             [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$rule['accrual_basis'],$rule['accrual_revision'],$lab,$order]);
     }
+    if (array_key_exists('office_samples',$data))
+        officeLinkSamples($db,$user,$order,count($lines),$data['office_samples']);
     if ($acceptNow) {
         requireValue(($data['expected_total']??null)===$total,'Сумма изменилась. Сравните цены перед приёмкой.',409);
         // Keep both history entries, but only notify about the final state.

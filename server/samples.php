@@ -4,17 +4,18 @@ require_once __DIR__.'/sample-distribution.php';
 
 // A box belongs to one order and can be needed by several of its units.
 // An unassigned pickup may supply distinct boxes to several orders.
-function sampleOptions(PDO $db,array $user,array $params): array {
+function sampleOptions(PDO $db,array $user,array $params,bool $office=false): array {
     [$lab,$clinic]=clinicScope($db,$user,$params['clinic']??null);
     $branch=selectClinicBranch($db,$lab,$clinic,$params['branch']??null);
     $request=isset($params['pickup'])?id($params['pickup']):null;
     $doctor=!empty($params['doctor_id'])?id($params['doctor_id']):null;
+    $available=$office?OFFICE_AVAILABLE_PICKUP:'';
     return query($db,"SELECT s.id,s.request_id,s.number,s.state,s.contents,p.visit_date,p.window_from,p.window_to,p.status
         FROM logistics_requests p JOIN logistics_shipments s ON p.lab_id=s.lab_id AND p.id=s.request_id
         WHERE p.lab_id=? AND p.clinic_id=? AND p.branch_snapshot->>'id' IS NOT DISTINCT FROM ?::text
         AND p.kind='pickup' AND p.order_id IS NULL AND p.status<>'canceled' AND NOT p.local_intake
         AND (p.requested_doctor_id IS NULL OR p.requested_doctor_id=?)
-        AND (?::uuid IS NULL OR p.id=?::uuid) AND s.state<>'unknown'
+        AND (?::uuid IS NULL OR p.id=?::uuid) AND s.state<>'unknown' $available
         AND NOT EXISTS(SELECT 1 FROM shipment_incidents e WHERE e.lab_id=s.lab_id AND e.shipment_id=s.id AND e.closed_at IS NULL)
         AND NOT EXISTS(SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id)
         ORDER BY p.status='completed',p.visit_date DESC,p.id,s.number LIMIT 200",
@@ -77,7 +78,10 @@ function localIntake(PDO $db,array $user,array $order,array $plan): string {
     return $request;
 }
 
-function linkSamplePackages(PDO $db,array $user,array $order,mixed $plan): array {
+const OFFICE_AVAILABLE_PICKUP=" AND NOT p.local_intake AND p.status<>'failed' AND p.fitting_id IS NULL
+    AND NOT EXISTS(SELECT 1 FROM dental_branch_visit_checks v WHERE v.lab_id=p.lab_id AND v.request_id=p.id)";
+
+function linkSamplePackages(PDO $db,array $user,array $order,mixed $plan,bool $office=false): array {
     requireValue(is_array($plan),'Укажите, как получить образцы.');
     $mode=$plan['mode']??null;
     $lab=$user['lab_id'];
@@ -93,21 +97,28 @@ function linkSamplePackages(PDO $db,array $user,array $order,mixed $plan): array
         $contents=$plan['shipment_contents']??array_fill(0,$count,'Слепок или модель');
         if ($mode==='here') $request=localIntake($db,$user,$order,$plan);
         else {
-            requireValue(!empty($branch['id']),'Для выезда выберите филиал.');
+            requireValue($office||!empty($branch['id']),'Для выезда выберите филиал.');
+            $extra=[];
+            if ($office) {
+                [$visit]=visitWindow($plan);
+                requireValue($visit<=$order['due_on'],'Забор назначен после срока сдачи. Проверьте даты.');
+                $extra=['pickup_review'=>$plan['pickup_review']??null,'address'=>$plan['address']??''];
+            }
             $request=logisticsWrite($db,$user,'logistics-new',[
-                'kind'=>'pickup','clinic'=>$order['clinic_id'],'branch'=>$branch['id'],'contact'=>$plan['contact']??'',
+                'kind'=>'pickup','clinic'=>$order['clinic_id'],'branch'=>$branch['id']??null,'contact'=>$plan['contact']??'',
                 'visit_date'=>$plan['visit_date']??null,'window_from'=>$plan['window_from']??null,'window_to'=>$plan['window_to']??null,
-                'shipment_count'=>$count,'shipment_contents'=>$contents,'comment'=>$plan['comment']??''])['id'];
+                'shipment_count'=>$count,'shipment_contents'=>$contents,'comment'=>$plan['comment']??'']+$extra)['id'];
         }
         $ids=array_column(logisticsShipments($db,$lab,$request),'id');
     }
+    $available=$office&&$mode==='existing'?OFFICE_AVAILABLE_PICKUP:'';
     foreach ($ids as $shipment) {
         $linked=query($db,"INSERT INTO sample_assignments(lab_id,order_id,request_id,shipment_id,linked_by)
             SELECT s.lab_id,?,s.request_id,s.id,? FROM logistics_shipments s
             JOIN logistics_requests p ON p.lab_id=s.lab_id AND p.id=s.request_id
             WHERE s.lab_id=? AND s.id=? AND s.state<>'unknown' AND p.kind='pickup' AND p.status<>'canceled'
             AND NOT EXISTS(SELECT 1 FROM shipment_incidents e WHERE e.lab_id=s.lab_id AND e.shipment_id=s.id AND e.closed_at IS NULL)
-            AND p.order_id IS NULL AND p.clinic_id=? AND p.branch_snapshot->>'id' IS NOT DISTINCT FROM ?::text
+            AND p.order_id IS NULL AND p.clinic_id=? AND p.branch_snapshot->>'id' IS NOT DISTINCT FROM ?::text $available
             AND (p.requested_doctor_id IS NULL OR p.requested_doctor_id=?)
             ON CONFLICT DO NOTHING RETURNING shipment_id",
             [$order['id'],$user['id'],$lab,$shipment,$order['clinic_id'],$branch['id']??null,$order['doctor_id']])->fetchColumn();
@@ -120,7 +131,71 @@ function attachSampleItem(PDO $db,string $lab,string $order,string $item,string 
     query($db,'INSERT INTO sample_items(lab_id,order_id,item_id,shipment_id) VALUES (?,?,?,?)',[$lab,$order,$item,$shipment]);
 }
 
-function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds,mixed $plan): void {
+// Keep the ordinary order workflow separate from journal permissions. A direct
+// pickup already attached to the whole order retains its original receipt flow.
+function officePhysicalOrder(array $order): bool {
+    return $order['source']==='physical'&&!$order['handover_mode']&&!$order['warranty'];
+}
+
+function officeSampleCard(PDO $db,array $order): ?array {
+    if (!officePhysicalOrder($order)) return null;
+    $scope=[$order['lab_id'],$order['id']];
+    $samples=orderSamples($db,$order);
+    if (!$samples&&(journalPilot($db,$order)||!in_array($order['status'],['new','waiting','accepted'],true)||
+        query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='pickup' AND status<>'canceled'
+            UNION ALL SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=? AND started_at IS NOT NULL
+            UNION ALL SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1",[...$scope,...$scope,...$scope])->fetchColumn())) return null;
+    $items=query($db,"SELECT i.id::text AS id,i.name,i.teeth,i.canceled_at,'physical' AS input_kind,
+        (SELECT string_agg(b.shipment_id::text,',') FROM sample_items b
+            WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids
+        FROM order_items i WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+    return ['office'=>true,'id'=>$order['id'],'clinic_id'=>$order['clinic_id'],'doctor_id'=>$order['doctor_id'],
+        'branch_id'=>$order['branch']['id']??null,'items'=>$items,'samples'=>$samples,'unassigned_samples'=>!$samples,
+        'version'=>hash('sha256',json_encode([$scope,$order['status'],$items],JSON_THROW_ON_ERROR)),
+        'unaccepted'=>in_array($order['status'],['new','waiting'],true),
+        'active'=>in_array($order['status'],['accepted','production','quality'],true)];
+}
+
+function officeLinkSamples(PDO $db,array $user,string $order,int $count,mixed $plan): void {
+    requireValue(is_array($plan)&&in_array($plan['mode']??null,['here','existing','collect'],true)
+        &&is_array($plan['positions']??null),'Укажите, где слепок и к каким изделиям он относится.');
+    configureJournalInputs($db,$user,$order,array_fill(0,$count,'physical'),$plan,true);
+}
+
+function officeSampleAction(PDO $db,array $user,string $action,array $data): array {
+    manageClinic($user);
+    $order=visibleOrder($db,$user,$data['id']??null);
+    requireValue(officePhysicalOrder($order),'Откройте наряд со слепком или моделью.',409);
+    if ($action==='order-sample-link') {
+        $card=officeSampleCard($db,$order);
+        requireValue($card&&$card['unassigned_samples']&&($data['version']??null)===$card['version'],
+            'Наряд или забор изменился. Обновите карточку и проверьте слепки.',409);
+        officeLinkSamples($db,$user,$order['id'],count($card['items']),$data['samples']??null);
+        return ['id'=>$order['id']];
+    }
+    return sampleAction($db,$user,str_replace('order-sample-','journal-sample-',$action),$data,true);
+}
+
+function officeAppendSamples(PDO $db,array $user,array $order,array $data): array {
+    if (!officePhysicalOrder($order)) return [];
+    $samples=orderSamples($db,$order);
+    if (!$samples) return [];
+    manageClinic($user);
+    $ids=$data['sample_ids']??null;
+    requireValue(is_array($ids)&&array_is_list($ids)&&$ids&&count($ids)<=20,'Выберите слепки для новых работ.');
+    $ids=array_map('id',$ids);
+    requireValue(count(array_unique($ids))===count($ids)&&!array_diff($ids,array_column($samples,'id')),
+        'Состав слепков изменился. Обновите карточку.',409);
+    return $ids;
+}
+
+function attachAddedSamples(PDO $db,string $lab,string $order,string $item,array $places): void {
+    if (!$places) return;
+    query($db,"UPDATE order_items SET input_kind='physical' WHERE lab_id=? AND order_id=? AND id=?",[$lab,$order,$item]);
+    foreach ($places as $place) attachSampleItem($db,$lab,$order,$item,$place);
+}
+
+function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds,mixed $plan,bool $office=false): void {
     $scope=[$user['lab_id'],$orderId];
     $rows=query($db,'SELECT i.id::text AS id,i.canceled_at FROM order_items i WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',$scope)->fetchAll();
     $items=array_column($rows,'id');
@@ -128,7 +203,7 @@ function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds
     $physical=in_array('physical',$kinds,true)||in_array('both',$kinds,true);
     $pending=$physical&&($plan['mode']??null)==='pending';
     if ($pending) requireValue(count($plan)===1,'При отложенной привязке не указывайте места.');
-    $places=$physical&&!$pending?linkSamplePackages($db,$user,visibleOrder($db,$user,$orderId),$plan):[];
+    $places=$physical&&!$pending?linkSamplePackages($db,$user,visibleOrder($db,$user,$orderId),$plan,$office):[];
     $map=$plan['positions']??null;
     if (($plan['mode']??null)==='existing'&&count($places)>1&&count(array_intersect($kinds,['physical','both']))>1)
         requireValue($map!==null,'Распределите выбранные места по изделиям.');
@@ -190,7 +265,7 @@ function orderSamples(PDO $db,array $order): array {
         WHERE a.lab_id=? AND a.order_id=? ORDER BY a.linked_at,a.request_id,s.number",[$order['lab_id'],$order['id']])->fetchAll();
 }
 
-function sampleAction(PDO $db,array $user,string $action,array $data): array {
+function sampleAction(PDO $db,array $user,string $action,array $data,bool $office=false): array {
     $order=visibleOrder($db,$user,$data['id']??null);
     $lab=$user['lab_id'];
     $shipment=id($data['shipment_id']??null);
@@ -207,7 +282,7 @@ function sampleAction(PDO $db,array $user,string $action,array $data): array {
         'Сначала примите место в лаборатории.',409);
     if ($action==='journal-sample-replace') {
         requireValue($missed||$sample['decision']==='rejected','Образец не требует замены.',409);
-        $replacement=linkSamplePackages($db,$user,$order,$data['samples']??null);
+        $replacement=linkSamplePackages($db,$user,$order,$data['samples']??null,$office);
         $items=query($db,'UPDATE sample_items SET replaced_at=now() WHERE lab_id=? AND order_id=?
             AND shipment_id=? AND replaced_at IS NULL RETURNING item_id',[$lab,$order['id'],$shipment])->fetchAll(PDO::FETCH_COLUMN);
         requireValue($items!==[],'Образец уже заменён.',409);

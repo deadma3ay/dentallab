@@ -48,7 +48,14 @@ try {
 
     $pending=$make([$priced,$manual]);
     $status($pending,'waiting');
-    checked($view($admin)['count']===0,'not accepted yet');
+    // The office needs to see a missing catalogue template before acceptance,
+    // without accidentally starting production for the waiting request.
+    $queue=$view($admin);
+    checked($queue['count']===1&&$queue['rows'][0]['id']===$pending&&$queue['rows'][0]['needs_plan'],
+        'waiting request with a missing catalogue template is visible');
+    $waiting=$card($pending);
+    checked($waiting['status']==='waiting'&&!$waiting['planned_production']&&empty($waiting['tasks']),
+        'visibility in the planning filter does not start production');
     applyChange($db,$admin,'status',['id'=>$pending,'status'=>'accepted']);
     $snapshot=$card($pending);
     checked($snapshot['planned_production']&&!$snapshot['tasks']&&$snapshot['next']===['canceled'],'no template must still use planning');
@@ -131,6 +138,7 @@ try {
     $status($mixed,'canceled');
     checked(!$view($admin)['count'],'canceled hidden');
     $only=$make([$manual]);
+    checked(!$view($admin)['count'],'manual lines are planned after intake');
     $status($only,'accepted');
     checked($card($only)['planned_production']&&$view($admin)['count']===1,'one-off work cannot skip');
     $status($only,'canceled');

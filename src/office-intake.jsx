@@ -65,7 +65,7 @@ export function OfficeSubmit({review,empty,back,busy,source,hasFiles}) {
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         <p className="text-muted-foreground">{ready?
-          source==='physical'?'Задания появятся сразу. Начать можно после получения слепка.':
+          source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
             hasFiles?'Сканы загрузятся в наряд. Начать работу можно после проверки.':
               'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
           'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>

@@ -128,6 +128,7 @@ export function NewLogistics({ user, csrf, params }) {
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
     <Result state={sourceOrder}>{source=>{
+      const alreadyLinked=kind==='pickup'&&source.office_samples?.samples.length>0
       const target=kind==='delivery'&&source.result_point
       const point=target||source.branch||branch
       const prefilled=kind==='return'?source.return_draft:kind==='delivery'?source.delivery_draft:null
@@ -162,6 +163,7 @@ export function NewLogistics({ user, csrf, params }) {
             {target?<p className="text-sm">Выдача · {target.name}</p>:source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
               <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} autoSingle={kind==='pickup'} />}
           </div>
+          {alreadyLinked?<p className="text-sm">Слепки уже указаны. <a className="table-link" href={'#/orders/'+order}>Открыть наряд</a></p>:<>
           {positionDelivery&&<fieldset className="space-y-2 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">Позиции к доставке</legend>
             {positions.length?positions.map(item=><Label key={item.id} className="flex items-start gap-2 whitespace-normal">
@@ -190,6 +192,7 @@ export function NewLogistics({ user, csrf, params }) {
           <Button type="submit" disabled={mutation.pending||!!review||(positionDelivery&&!positions.length)}>
             {kind==='pickup'?'Проверить заявку':'Создать заявку'}
           </Button>
+          </>}
         </form></CardContent>
       </Card>}
     </Result>}}</Result>
@@ -225,7 +228,9 @@ export function LogisticsItem({ id, csrf, user }) {
         subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
       }))} />}
       {available&&user.journal&&!row.branch_check&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
-      {available&&<Button asChild>
+      {available&&!user.journal&&!!row.linked_samples?.length?<div className="max-w-72 text-sm">
+        В <a className="table-link" href={'#/orders/new?clinic='+row.clinic_id}>новом наряде</a> выберите «Слепок или модель» и «Забор создан».
+      </div>:available&&<Button asChild>
         {user.journal?<a href={'#/journal/new?'+new URLSearchParams({pickup:row.id,clinic:row.clinic_id,
           branch:row.branch?.id||'',doctor:row.requested_doctor_id||''})}>
           Создать по заявке</a>:<a href={'#/orders/new?pickup='+row.id}>Создать заказ</a>}</Button>}

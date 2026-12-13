@@ -4,6 +4,7 @@ import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
+import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
@@ -282,6 +283,19 @@ export function NewOrder({ user, csrf, params }) {
   const [rows, setRows] = useState(initialRows)
   const review=simple?officeReview(rows):null
   const [files,setFiles]=useState([])
+  const [samples,setSamples]=useState({mode:'pending'})
+  const physical=simple&&!pickupId&&sourceKind==='physical'
+  const pieces=physical?rows.flatMap((row,index)=>{
+    const {kind,teeth,quantity,error,valid}=entryLine(row)
+    if (!valid||error) return []
+    return Array.from({length:kind==='single'?quantity:1},(_,i)=>{
+      const tooth=kind==='single'?teeth[i]:teeth.join(', ')
+      return {id:row.key+'/'+(tooth||'#'+i),label:[row.catalog?.name||'Работа '+(index+1),
+        tooth?'Зубы '+tooth:'Изделие '+(i+1)].join(' · ')}
+    })
+  }):[]
+  const keys=pieces.map(p=>p.id)
+  const kinds=pieces.map(()=>'physical')
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
@@ -339,11 +353,17 @@ export function NewOrder({ user, csrf, params }) {
       ...(accept?{entry_revision:catalog.entry_revision}:{}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
+    const withSamples=physical&&samples.mode!=='pending'
+    if (withSamples&&(!mappedSamples(samples,keys,kinds)||keys.length!==units))
+      return mutation.setError('Выберите места и укажите, к каким изделиям они относятся.')
+    if (withSamples&&samples.mode==='collect'&&!samples.ready)
+      return mutation.setError('Подтвердите готовность слепков к забору или выберите «Укажу позже».')
     const first=rows[0].catalog?.name||form.name0.trim()
     const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
       ...(accept?{accept_now:true,expected_total:review.total}:{}),
+      ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
       ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
@@ -365,15 +385,26 @@ export function NewOrder({ user, csrf, params }) {
                 if (!selectedClinic) setSelectedClinic(value)
                 else if (selectedClinic!==value) setNextClinic(value)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
-              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} autoSingle={portal||simple}/>
+              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={value=>{
+                setBranch(value);setSamples({mode:'pending'})
+              }} autoSingle={portal||simple}/>
             </>}
             {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
-              initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
+              initial={pickupId?visit.requested_doctor_id:null} onChange={value=>{
+                setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
+              }} />}
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
-              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource} disabled={mutation.pending}
+              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
+                chooseSource(value);setSamples({mode:'pending'})
+              }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
             {simple&&!pickupId&&sourceKind==='digital'&&<EntryScans files={files} change={setFiles} busy={mutation.pending}/>}
+            {physical&&selectedClinic&&<div className="col-span-full min-w-0">
+              <SamplePlan office allowPending clinic={selectedClinic} branch={branch} doctor={doctorId}
+                units={pieces.map(p=>p.label)} unitKeys={keys} kinds={kinds} plan={samples}
+                change={value=>{setSamples(value);mutation.setError('')}}/>
+            </div>}
             {simple&&sourceKind==='physical'&&files.length>0&&<p className="col-span-full text-sm text-amber-900">
               Выбран слепок. Сканы не загрузятся. Чтобы их приложить, вернитесь к варианту «Скан или файл».</p>}
             <details className="col-span-full" open={!simple}>
@@ -431,7 +462,7 @@ export function NewOrder({ user, csrf, params }) {
           <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
           <Button onClick={()=>{
             setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows(initialRows())
-            setDoctor(null);setFiles([]);chooseSource('digital')
+            setDoctor(null);setFiles([]);chooseSource('digital');setSamples({mode:'pending'})
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>
         </DialogFooter>

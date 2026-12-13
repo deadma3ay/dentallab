@@ -22,7 +22,11 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if sys.argv[2:]==["--office-intake"]:
+    if sys.argv[2:]==["--office-samples"]:
+        from office_samples_browser import fixture
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--office-intake"]:
         from office_intake_browser import fixture
         users,context=fixture()
         send(context)

@@ -43,27 +43,48 @@ export function samplePayload(plan,units,kinds) {
     window_from:plan.window_from,window_to:plan.window_to}
 }
 
-export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=units,kinds=[],pickup,allowPending=false}) {
-  const options=useQuery('journal-sample-options',{clinic,...(doctor?{doctor_id:doctor}:{}),
+function SampleOptions({clinic,doctor,branch,pickup,office,children}) {
+  const options=useQuery(office?'order-sample-options':'journal-sample-options',{clinic,...(doctor?{doctor_id:doctor}:{}),
     ...(branch?.id?{branch:branch.id}:{}),...(pickup?{pickup}:{})})
-  const update=patch=>change({...plan,...patch})
+  return <Result state={options}>{children}</Result>
+}
+
+export function officePayload(plan,keys,kinds) {
+  const data=samplePayload(plan,keys,kinds)
+  if (plan.mode!=='collect') return data
+  return {...data,address:plan.address,pickup_review:{ready:plan.ready===true,branch:plan.branch,
+    revision:plan.revision,date:data.visit_date,from:data.window_from,to:data.window_to,count:data.shipment_count}}
+}
+
+export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=units,kinds=[],pickup,allowPending=false,office=false}) {
+  const update=patch=>change({...plan,...(office?{ready:false}:{}),...patch})
   const ids=places(plan)
   const mode=plan.mode||''
-  const labels=[['existing','Связать с заявкой'],...(branch?[['collect','Нужен новый забор']]:[]),
+  const labels=office?[['here','Уже в лаборатории'],['collect','Нужен забор'],['existing','Забор создан'],
+    ...(allowPending?[['pending','Укажу позже']]:[])]:[['existing','Связать с заявкой'],...(branch?[['collect','Нужен новый забор']]:[]),
     ['here','Уже в лаборатории'],...(allowPending?[['pending','Связать позже']]:[])]
-  const selected=options.data?.filter(s=>ids.includes(s.id))||[]
-  return <section className="min-w-0 space-y-3 rounded-lg border p-3 text-sm">
-    <strong>Образцы для работы</strong>
-    <Result state={options}>{rows=><>
-      <p className="text-muted-foreground">{rows.length?'Доступных мест в заявках · '+rows.length:'Нет подходящих свободных мест. Проверьте филиал и врача.'}</p>
-      <Choice label="Получение образцов" value={mode} options={labels} onValueChange={value=>{
-        change({mode:value,...(value==='collect'?{
-          contact:[branch?.contact,branch?.phone].filter(Boolean).join(' · '),
-          window_from:branch?.opens_at?.slice(0,5)||'',window_to:branch?.closes_at?.slice(0,5)||'',
-        }:{})})
-      }} />
-      {mode==='pending'&&<p>Забор не будет создан. Зависимые задания останутся в ожидании до привязки и проверки образцов.</p>}
+  function select(value) {
+    if (value===mode) return
+    change({mode:value,...(value==='collect'?{
+      contact:[branch?.contact,branch?.phone].filter(Boolean).join(' · '),
+      address:branch?.address||'',branch:branch?.id,revision:branch?.revision,
+      window_from:branch?.opens_at?.slice(0,5)||'',window_to:branch?.closes_at?.slice(0,5)||'',
+    }:{})})
+  }
+  const packages=<div className="grid gap-3 pt-2 sm:grid-cols-2">
+    <Choice label="Количество мест" options={Array.from({length:20},(_,i)=>[String(i+1),String(i+1)])}
+      value={String(plan.shipment_count||1)} onValueChange={n=>update({shipment_count:Number(n),mapping:{}})} />
+    {contents(plan).map((value,i)=><Field key={i} label={'Состав места '+(i+1)} value={value}
+      placeholder="Слепок или модель" maxLength={240} onChange={e=>{
+        const next=contents(plan);next[i]=e.target.value;update({shipment_contents:next})
+      }} />)}
+  </div>
+  const fields=rows=><>
+      {!office&&<p className="text-muted-foreground">{rows.length?'Доступных мест в заявках · '+rows.length:'Нет подходящих свободных мест. Проверьте филиал и врача.'}</p>}
+      {!office&&<Choice label="Получение образцов" value={mode} options={labels} onValueChange={select} />}
+      {mode==='pending'&&<p className="text-muted-foreground">{office?'Где слепок, можно указать в карточке наряда. Курьера пока не вызываем.':'Забор не будет создан. Зависимые задания останутся в ожидании до привязки и проверки образцов.'}</p>}
       {mode==='existing'&&<div className="max-h-60 space-y-2 overflow-auto">
+        {office&&!rows.length&&<p>Свободных мест нет. Проверьте врача и филиал или выберите «Нужен забор».</p>}
         {rows.map(s=><Label key={s.id} className="items-start leading-normal">
           <Checkbox checked={ids.includes(s.id)} onCheckedChange={()=>update({shipment_ids:toggle(ids,s.id),mapping:{}})} />
           <span>{stamp(s)} · {s.contents}
@@ -72,25 +93,24 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
           </span>
         </Label>)}
       </div>}
-      {mode==='here'&&<Field label="Кто передал" value={plan.received_from||''} maxLength={140}
+      {mode==='here'&&<Field label="Кто передал" required={office} value={plan.received_from||''} maxLength={140}
         onChange={e=>update({received_from:e.target.value})} />}
       {mode==='collect'&&<div className="space-y-3">
-        {branch?<p>{branch.name} · {branch.address}</p>:<Problem>Выберите филиал для выезда.</Problem>}
-        <Field label="Контакт на точке" maxLength={200} value={plan.contact||''} onChange={e=>update({contact:e.target.value})}/>
-        <div className="grid gap-3 sm:grid-cols-3">
+        {branch?<p>{branch.name} · {branch.address}</p>:office?<Field label="Адрес забора" required value={plan.address||''}
+          maxLength={240} onChange={e=>update({address:e.target.value})}/>:<Problem>Выберите филиал для выезда.</Problem>}
+        <Field label={office?'Кому позвонить в клинике':'Контакт на точке'} placeholder={office?'Имя и телефон':undefined}
+          required={office} maxLength={200} value={plan.contact||''} onChange={e=>update({contact:e.target.value})}/>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {[['visit_date','Дата забора'],['window_from','С'],['window_to','До']].map(([key,title])=>
-            <Field key={key} type={key==='visit_date'?'date':'time'} label={title} value={plan[key]||''}
+            <Field key={key} className={key==='visit_date'?'col-span-full sm:col-span-1':'min-w-0'}
+              required={office} type={key==='visit_date'?'date':'time'} label={title} value={plan[key]||''}
               onChange={e=>update({[key]:e.target.value})} />)}
         </div>
       </div>}
-      {['here','collect'].includes(mode)&&<>
-        <Choice label="Количество мест" options={Array.from({length:20},(_,i)=>[String(i+1),String(i+1)])}
-          value={String(plan.shipment_count||1)} onValueChange={n=>update({shipment_count:Number(n),mapping:{}})} />
-        {contents(plan).map((value,i)=><Field key={i} label={'Состав места '+(i+1)} value={value}
-          placeholder="Слепок или модель" maxLength={240} onChange={e=>{
-            const next=contents(plan);next[i]=e.target.value;update({shipment_contents:next})
-          }} />)}
-      </>}
+      {['here','collect'].includes(mode)&&(office?<details>
+        <summary className="cursor-pointer font-medium text-primary">{ids.length===1?'1 место':ids.length+(ids.length<5?' места':' мест')} · Изменить количество и состав</summary>
+        {packages}
+      </details>:packages)}
       {mode&&ids.length>1&&kinds.filter(needsSample).length>1&&<div className="space-y-3 border-t pt-3">
         <p>Отметьте все места, необходимые для каждого изделия.</p>
         <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal" onClick={()=>update({
@@ -101,7 +121,7 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
           {ids.map((id,n)=><Label key={id} className="leading-normal">
             <Checkbox checked={assigned(plan,unitKeys[i]).includes(id)}
               onCheckedChange={()=>update({mapping:{...plan.mapping,[unitKeys[i]]:toggle(assigned(plan,unitKeys[i]),id)}})} />
-            {mode==='existing'?short(id)+' · '+(selected.find(s=>s.id===id)?.contents||''):
+            {mode==='existing'?short(id)+' · '+(rows.find(s=>s.id===id)?.contents||''):
               'Место '+(n+1)+' · '+(contents(plan)[n]||'Слепок или модель')}
           </Label>)}
         </fieldset>)}
@@ -109,8 +129,27 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
           Свяжите каждое изделие хотя бы с одним местом и проверьте, что использовали все выбранные места.
         </p>}
       </div>}
-    </>}</Result>
+      {office&&mode==='collect'&&<>
+        <Label className="leading-normal"><Checkbox checked={!!plan.ready} onCheckedChange={ready=>update({ready})}/>
+          К указанному времени всё будет готово к забору</Label>
+        {allowPending&&<p>Заявка на забор появится в логистике при сохранении или приёмке наряда.</p>}
+      </>}
+    </>
+  return <section className="min-w-0 space-y-3 rounded-lg border p-3 text-sm" aria-label={office?'Где слепок или модель?':undefined}>
+    <strong className="block">{office?'Где слепок или модель?':'Образцы для работы'}</strong>
+    {office&&<div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">{labels.map(([value,title])=>
+      <Button className="h-auto min-h-11 whitespace-normal px-2 py-2 sm:px-4" key={value} type="button"
+        aria-pressed={mode===value} variant={mode===value?'default':'outline'}
+        onClick={()=>select(value)}>{title}</Button>)}</div>}
+    {office&&mode!=='existing'?fields([]):
+      <SampleOptions {...{clinic,doctor,branch,pickup,office}}>{fields}</SampleOptions>}
   </section>
+}
+
+function OfficeReplacement({order,plan,change}) {
+  const branches=useQuery('clinic-branches',{clinic:order.clinic_id})
+  return <Result state={branches}>{rows=><SamplePlan office clinic={order.clinic_id} doctor={order.doctor_id}
+    branch={rows.find(b=>b.id===order.branch_id)} plan={plan} change={change}/>}</Result>
 }
 
 function BindSamples({order,csrf,refresh}) {
@@ -121,11 +160,14 @@ function BindSamples({order,csrf,refresh}) {
   const keys=order.items.map(i=>i.id)
   const kinds=order.items.map(i=>i.canceled_at?'none':i.input_kind)
   return <Result state={branches}>{rows=><div className="space-y-3">
-    <SamplePlan clinic={order.clinic_id} doctor={order.doctor_id} branch={rows.find(b=>b.id===order.branch_id)}
+    <SamplePlan office={order.office} clinic={order.clinic_id} doctor={order.doctor_id} branch={rows.find(b=>b.id===order.branch_id)}
       units={units} unitKeys={keys} kinds={kinds} plan={plan} change={setPlan}/>
     <Problem>{action.error}</Problem>
-    <Button size="sm" disabled={action.pending||!mappedSamples(plan,keys,kinds)}
-      onClick={()=>action.send('journal-sample-link',{id:order.id,samples:samplePayload(plan,keys,kinds)},refresh)}>Подтвердить привязку</Button>
+    <Button size="sm" disabled={action.pending||!mappedSamples(plan,keys,kinds)||(order.office&&plan.mode==='collect'&&!plan.ready)}
+      onClick={()=>order.office?
+        action.send('order-sample-link',{id:order.id,version:order.version,samples:officePayload(plan,keys,kinds)},refresh):
+        action.send('journal-sample-link',{id:order.id,samples:samplePayload(plan,keys,kinds)},refresh)}>
+      {!order.office?'Подтвердить привязку':plan.mode==='collect'?'Оформить забор':plan.mode==='here'?'Отметить получение':'Связать с нарядом'}</Button>
   </div>}</Result>
 }
 
@@ -135,7 +177,7 @@ function SampleRow({order,sample:s,csrf,refresh}) {
   const [reason,setReason]=useState('')
   const [plan,setPlan]=useState({})
   const items=order.items.filter(i=>i.sample_ids?.split(',').includes(s.id))
-  const send=(name,body={})=>action.send('journal-sample-'+name,{id:order.id,shipment_id:s.id,...body},refresh)
+  const send=(name,body={})=>action.send((order.office?'order-sample-':'journal-sample-')+name,{id:order.id,shipment_id:s.id,...body},refresh)
   const missed=s.state==='origin'&&s.status==='canceled'
   const state=s.withdrawn_at?'Забор отменён':s.return_state==='received'?'Возвращено в клинику':s.return_request?'Оформлен возврат':
     s.replaced?'Заменено':missed?'Забор отменён':s.decision==='approved'?'Пригодно':s.decision==='rejected'?'Нужна замена':
@@ -151,7 +193,17 @@ function SampleRow({order,sample:s,csrf,refresh}) {
     {s.checked_at&&<p className="text-muted-foreground">Проверка {date(s.checked_at,true)} {s.reason}</p>}
     {s.return_request&&<a className="table-link" href={'#/logistics/'+s.return_request}>Открыть возврат</a>}
     {s.state==='courier'&&!s.incident&&<Button size="sm" disabled={action.pending} onClick={()=>send('accept')}>Принять место {s.number}</Button>}
-    {order.active&&s.state==='received'&&!s.decision&&<>
+    {order.office&&!order.active&&order.unaccepted&&s.state==='received'&&<p>После приёмки наряда проверьте слепок.</p>}
+    {order.active&&s.state==='received'&&!s.decision&&order.office&&<div className="flex flex-wrap gap-2">
+      {!decision&&<Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={action.pending}
+        onClick={()=>send('review',{decision:'approved',checked:true})}>Слепок проверен и пригоден</Button>}
+      <Button variant="outline" onClick={()=>setDecision(decision?'':'rejected')}>{decision?'Отмена':'Нужна замена'}</Button>
+      {decision&&<div className="w-full space-y-3">
+        <Field label="Причина замены" maxLength={350} value={reason} onChange={e=>setReason(e.target.value)}/>
+        <Button disabled={!reason.trim()||action.pending} onClick={()=>send('review',{decision,checked:true,reason})}>Подтвердить причину</Button>
+      </div>}
+    </div>}
+    {order.active&&s.state==='received'&&!s.decision&&!order.office&&<>
       <Choice label="Состав и пригодность" value={decision} options={[['approved','Комплект проверен, пригоден'],['rejected','Нужна замена']]}
         onValueChange={setDecision} />
       {decision==='rejected'&&<Field label="Причина замены" maxLength={350} value={reason} onChange={e=>setReason(e.target.value)}/>}
@@ -160,9 +212,11 @@ function SampleRow({order,sample:s,csrf,refresh}) {
     </>}
     {order.active&&!s.withdrawn_at&&!s.replaced&&(s.decision==='rejected'||missed)&&<details>
       <summary className="cursor-pointer font-semibold text-primary">Заменить образец</summary>
-      <SamplePlan clinic={order.clinic_id} doctor={order.doctor_id} branch={order.branch_id?{id:order.branch_id,name:order.branch,address:s.address,contact:s.contact}:null}
-        plan={plan} change={setPlan} />
-      <Button className="mt-2" size="sm" disabled={action.pending||!plan.mode} onClick={()=>send('replace',{samples:samplePayload(plan,[],[])})}>
+      {order.office?<OfficeReplacement order={order} plan={plan} change={setPlan}/>:
+        <SamplePlan clinic={order.clinic_id} doctor={order.doctor_id} branch={order.branch_id?{id:order.branch_id,name:order.branch,address:s.address,contact:s.contact}:null}
+          plan={plan} change={setPlan} />}
+      <Button className="mt-2" size="sm" disabled={action.pending||!plan.mode||(order.office&&plan.mode==='collect'&&!plan.ready)}
+        onClick={()=>send('replace',{samples:(order.office?officePayload:samplePayload)(plan,[],[])})}>
         Подтвердить замену</Button>
     </details>}
     <Problem>{action.error}</Problem>
@@ -170,6 +224,10 @@ function SampleRow({order,sample:s,csrf,refresh}) {
 }
 
 export function OrderSamples({order,csrf,refresh}) {
+  if (order.office&&order.unassigned_samples) return <details className="rounded-xl border bg-card p-4">
+    <summary className="cursor-pointer font-medium text-primary">Указать, где слепок или модель</summary>
+    <div className="mt-3"><BindSamples order={order} csrf={csrf} refresh={refresh}/></div>
+  </details>
   if (order.active&&order.unassigned_samples) return <BindSamples order={order} csrf={csrf} refresh={refresh} />
   if (!order.samples?.length) return null
   return <section className="space-y-2">

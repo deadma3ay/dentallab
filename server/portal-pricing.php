@@ -220,9 +220,10 @@ function checkPortalBasket(array $data,array $basket): void {
         'Изменились состав или тариф. Обновите расчёт и сравните суммы.',409);
 }
 
-function insertPortalItems(PDO $db,string $lab,string $order,array $lines): void {
+function insertPortalItems(PDO $db,string $lab,string $order,array $lines,array $places=[]): void {
     portalSaveAdjustments($db,[$lab,$order],$lines);
     foreach ($lines as $entry) if (!isset($entry['id'])) {
-        insertOrderLine($db,$lab,$order,$entry['raw'],$entry['rate']?['rate'=>$entry['rate']]:null,$entry['implant_system'],$entry['work_content']??'');
+        $id=insertOrderLine($db,$lab,$order,$entry['raw'],$entry['rate']?['rate'=>$entry['rate']]:null,$entry['implant_system'],$entry['work_content']??'');
+        if ($places) attachAddedSamples($db,$lab,$order,$id,$places);
     }
 }

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/samples.php';
 
 function logisticsNext(array $request): array {
     if (!empty($request['branch_check'])) {
@@ -249,7 +250,9 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
         requireValue(($order['status']??null)!=='canceled'||$kind==='return','По отменённому заказу можно оформить возврат.',409);
         $returns=[];
-        if ($kind==='return'&&$order&&$order['handover_mode']&&($samples=orderSamples($db,$order))
+        if ($kind==='pickup'&&$order&&officePhysicalOrder($order))
+            requireValue(!orderSamples($db,$order),'Слепки уже указаны в наряде. Проверьте раздел «Слепки и модели».',409);
+        if ($kind==='return'&&$order&&($order['handover_mode']||officePhysicalOrder($order))&&($samples=orderSamples($db,$order))
             &&($order['status']==='canceled'||array_filter($samples,fn($s)=>$s['only_canceled']))) {
             $returns=pendingSampleReturns($db,$order);
             requireValue($returns&&!array_filter($samples,fn($s)=>$s['state']==='courier'),

@@ -1,4 +1,5 @@
 import { OrderPrices } from './order-prices'
+import { OrderSamples } from './samples'
 import { pointLabel } from './delivery-point'
 import { workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
@@ -129,12 +130,17 @@ export function Order({ id, params, user, csrf }) {
   const [showPause, setShowPause] = useState(false)
   const [timeEdit, setTimeEdit] = useState(null)
   const [showPricing, setShowPricing] = useState(false)
+  const [selectedPlaces,setSelectedPlaces]=useState([])
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
   const from = params.get('from')
   const back = from === '#/' || (canManage&&from==='#/dashboard') || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
     user.journal?'#/journal/'+id:'#/orders'
-  const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
+  const places=result.data?.office_samples?.samples||[]
+  const placeIds=places.filter(p=>places.length===1||selectedPlaces.includes(p.id)).map(p=>p.id)
+  const save = (action, data, after) => update.send(action, { id, ...data,
+    ...(action==='order-catalog'&&places.length?{sample_ids:placeIds}:{}) }, async response => {
+    if (action==='order-catalog') setSelectedPlaces([])
     await after?.(response)
     if (action !== 'issue') result.refresh()
   })
@@ -165,7 +171,10 @@ export function Order({ id, params, user, csrf }) {
       {canManage&&tab==='main'&&<OfficeRequest order={order} owner={isOwner} busy={update.pending} refresh={result.refresh}
         price={()=>setShowPricing(true)} accept={()=>save('status',{status:'accepted',inquiry_version:order.inquiry.version})}/>}
       {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
-      {canManage&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
+      {canManage&&tab==='main'&&order.office_samples&&<div className="mb-4">
+        <OrderSamples key={order.office_samples.version} order={order.office_samples} csrf={csrf} refresh={result.refresh}/>
+      </div>}
+      {canManage&&!order.office_samples?.samples.length&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
         (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
         <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники.</p>
         {!!order.inquiry?.recipients.length&&<Button size="sm" onClick={()=>setShowWait(true)}>Уточнить у врача</Button>}
@@ -215,12 +224,20 @@ export function Order({ id, params, user, csrf }) {
           <h2 className="font-[650]">Позиции</h2>
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
             {order.handover_mode?null:user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
-              disabled={update.pending||order.items.length>=20||order.clarification_pending} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
-              <CatalogPicker showPlan={canManage} owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
+              disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
+              <CatalogPicker showPlan={canManage} owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending || !!places.length&&!placeIds.length}
                 onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />}
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
+        {places.length>0&&order.office_samples?.unaccepted&&<div className="space-y-2 px-5 pb-4 text-sm">
+          {places.length===1?'Для новых работ будет использован тот же слепок.':<>
+            <p>Перед добавлением работ выберите нужные для них слепки.</p>
+            {places.map(p=><Label key={p.id}><Checkbox checked={placeIds.includes(p.id)} onCheckedChange={checked=>
+              setSelectedPlaces(checked?[...placeIds,p.id]:placeIds.filter(id=>id!==p.id))}/>
+              Место {p.number} · {p.contents}</Label>)}
+          </>}
+        </div>}
         {canManage&&!order.handover_mode&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
           При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
         </p>}
