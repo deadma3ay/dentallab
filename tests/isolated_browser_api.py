@@ -90,6 +90,10 @@ def exercise():
         from lab_clock import fixture
         users=fixture()
         send({"ready":True})
+    elif sys.argv[2:]==["--month-selection"]:
+        from month_selection import fixture
+        users,context=fixture(3)
+        send(context)
     elif sys.argv[2:]==["--finance-rights"]:
         from finance_rights import fixture
         users,context=fixture()

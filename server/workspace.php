@@ -575,6 +575,9 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
     $base .= $where;
+    // A personal act or breakdown may be attached to a multi-doctor invoice.
+    $doctor=$user['clinic_doctor_id']??null;
+    $parentVisible=$doctor?' AND '.doctorDocumentVisibility('parent'):'';
     $result = [
         'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
             d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,d.cancelled_at,
@@ -582,8 +585,9 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
             (SELECT parent.number FROM dental_current_documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=COALESCE(
                 (SELECT anchor_order_id FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id),d.order_id)
-                AND parent.kind='invoice') AS invoice_number,
-            CASE WHEN d.cancelled_at IS NULL THEN $paid END AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
+                AND parent.kind='invoice'$parentVisible) AS invoice_number,
+            CASE WHEN d.cancelled_at IS NULL THEN $paid END AS paid,$payState AS payment_state $base ORDER BY d.created_at DESC,d.id DESC LIMIT 20 OFFSET $offset",
+            $doctor?[$doctor,...$scope]:$scope)->fetchAll(),
         'count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
         'all'=>$all,
     ];

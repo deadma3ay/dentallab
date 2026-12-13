@@ -89,7 +89,9 @@ function clinicDoctorAccess(PDO $db,array $scope,mixed $value): ?string {
 function doctorDocumentVisibility(string $doc='d'): string {
     return "EXISTS (SELECT 1 FROM orders assigned
         WHERE assigned.lab_id=$doc.lab_id AND assigned.id=$doc.order_id AND assigned.doctor_id=?
-        AND ($doc.kind='work_order' OR $doc.handoff_id IS NOT NULL OR NOT EXISTS (
+        AND ($doc.kind='work_order' OR $doc.handoff_id IS NOT NULL
+            OR ($doc.kind='detail' AND $doc.snapshot->>'order_breakdown'='true' AND $doc.snapshot->'orders' IS NULL)
+            OR NOT EXISTS (
             SELECT 1 FROM period_invoice_orders billed
             JOIN orders member ON member.lab_id=billed.lab_id AND member.id=billed.order_id
             WHERE billed.lab_id=$doc.lab_id AND billed.anchor_order_id=$doc.order_id

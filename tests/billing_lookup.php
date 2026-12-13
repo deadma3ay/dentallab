@@ -52,6 +52,16 @@ try {
     }
     checkLookup($numbers===range(2,206),'complete month without duplicates or January');
     printf("Monthly preview 205 orders, 205 acts, 5 invoices, 922500 RUB, %.0f ms\n",1000*$seconds);
+    $deferred=array_column(array_slice($month['rows'],0,154),'id');
+    $selected=monthlyDocumentPreview($db,$user,['clinic'=>$clinic,'period'=>'2026-02','with_details'=>'1','exclude'=>$deferred]);
+    checkLookup($selected['invoices']===2&&$selected['acts']===51&&$selected['details']===51,'new split with exclusions');
+    checkLookup($selected['total']===51*450000&&$selected['balance']===$selected['total'],'selected value');
+    $kept=array_column(array_slice($month['rows'],154),'id');
+    $docs=array_filter($selected['papers'],fn($paper)=>$paper['kind']==='detail');
+    checkLookup(array_column($docs,'order_id')===$kept,'one breakdown per retained order across both invoices');
+    checkLookup(array_sum(array_column($docs,'total'))===$selected['total'],'details and invoice totals');
+    unset($selected,$docs);
+    echo "PASS exclusions 154 of 205, two invoices, 51 acts, 51 matching details.\n";
     if (getenv('DENTAL_CHECK_PDF_LOAD')==='1'&&getenv('DENTAL_TEST_ORIGIN')==='https://dental.invalid'
         &&str_starts_with((string)getenv('PGHOST'),'/tmp/dental-check-')) {
         $db->exec('SAVEPOINT large_month');

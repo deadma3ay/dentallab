@@ -179,7 +179,7 @@ function officeRoute(array $user,string $method,string $action): void {
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link','journal-sample-distribute','journal-lead',
             'journal-scan-register','journal-scan-update','journal-scan-upload','journal-scan-match',
             'journal-batch-review','journal-batch-create','journal-unpack','journal-forecast','dental-project-submit',
-            'journal-month-prepare','journal-month-issue',
+            'journal-month-documents','journal-month-prepare','journal-month-issue',
             'dental-project-transfer','dental-project-open',
             'fitting-new','fitting-move','fitting-cancel','fitting-feedback','fitting-handoff','fitting-receive',
             'receipt-plan','receipt-confirm'],

@@ -74,6 +74,16 @@ def exercise(f):
     only=inspect(doctor=f["doctors"][1],use_credit="0")
     assert len(only["rows"])==1 and only["acts"]==1 and not only["invoices"] and not only["has_credit"]
     assert admin.request(preview,**dict(query,use_credit="0"))["advance"]==0
+    separated=owner.request(preview,dict(query,with_details="1",exclude=[partial]))
+    assert (separated["invoices"],separated["details"],separated["acts"])==(2,2,0)
+    assert [s["order_id"] for s in separated["papers"][2:]]==[first,qc]
+    assert [s["snapshot"]["advance_at_issue"] for s in separated["papers"][:2]]==[900000,200025]
+    held=owner.request(preview,dict(query,with_details="1",exclude=[first]))
+    assert (held["total"],held["advance"],held["balance"])==(900000,900000,0)
+    assert [s["kind"] for s in held["papers"]]==["invoice","act","detail"]
+    assert held["papers"][1]["order_id"]==partial and held["papers"][2]["order_id"]==qc
+    assert held["rows"][0]["invoice_id"] is None
+    print("PASS exclusion before credit allocation, partial handoff keeps only the missing act, separate QC and delivery details.")
     data=inspect()
     assert data["advance"]==1100025 and data["balance"]==699975 and data["paid"]==0
     assert [r["snapshot"]["advance_at_issue"] for r in data["papers"][:2]]==[900000,200025]

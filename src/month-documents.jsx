@@ -31,47 +31,78 @@ function DocumentList({batch}) {
   </div>
 }
 
-function OrderReview({draft,withActs}) {
-  return <section className="panel min-w-0" aria-label="Наряды за месяц">
-    <h2 className="border-b px-4 py-3 font-semibold">Наряды · {draft.rows.length}</h2>
+function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect}) {
+  const jump=(label,content,kind,id)=><Button type="button" variant="link" aria-label={label}
+    className="h-auto whitespace-normal p-0 text-left leading-5" disabled={!inspect}
+    onClick={()=>inspect(kind,id)}>{content}</Button>
+  const skipping=new Set(excluded)
+  const eligible=row=>row.state==='included'||(withActs&&row.handoffs.some(h=>!h.act_id))
+  const available=draft.rows.filter(eligible)
+  const count=available.filter(row=>!skipping.has(row.id)).length
+  return <section className="panel month-orders min-w-0" aria-label="Наряды за месяц">
+    <div className="space-y-1 border-b px-4 py-3">
+      <h2 className="font-semibold">Наряды · {draft.rows.length}</h2>
+      {!!available.length&&<p className="text-sm text-muted-foreground" aria-live="polite">
+        В комплекте {count} из {available.length}. Снимите отметку, чтобы отложить все новые документы наряда.
+      </p>}
+    </div>
     <Table>
       <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Счёт</TableHead><TableHead>Акты выдачи</TableHead></TableRow></TableHeader>
-      <TableBody>{draft.rows.map(row=><TableRow key={row.id}>
-        <TableCell><a className="table-link font-semibold" href={'#/journal/'+row.id}>№ {row.number}</a>
-          <div className="text-xs text-muted-foreground">{row.doctor}</div></TableCell>
-        <TableCell data-label="Счёт">
-          {row.invoice_id?<a className="table-link" href={'#/documents/'+row.invoice_id}>Счёт № {row.invoice_number}</a>:
-            <span className={['later','partial'].includes(row.state)?'text-amber-800':''}>{states[row.state]}</span>}
-          {row.last_charge&&<div className="text-xs text-muted-foreground">
-            {row.basis==='ready'?'ОТК':'Выдача'} · {date(row.last_charge)}
-            {row.first_charge?.slice(0,7)!==row.last_charge.slice(0,7)&&' · с '+date(row.first_charge)}
-          </div>}
-        </TableCell>
-        <TableCell data-label="Акты выдачи">{!row.handoffs.length?'Нет выдач':row.handoffs.map(h=>
-          <div key={h.id}>{h.act_id?<a className="table-link" href={'#/documents/'+h.act_id}>Акт № {h.act_number}</a>:
-            (withActs?'В подборке':'Пропущен')} <span className="text-xs text-muted-foreground">{date(h.day)}</span></div>)}</TableCell>
-      </TableRow>)}</TableBody>
+      <TableBody>{draft.rows.map(row=>{
+        const skip=skipping.has(row.id)
+        return <TableRow key={row.id} className={skip?'bg-muted/40':''}>
+          <TableCell>
+            <div className="flex items-start gap-2">
+              {(eligible(row)||skip)&&<Label className="-m-2 cursor-pointer p-2 max-sm:min-h-11 max-sm:min-w-11 max-sm:justify-center">
+                <Checkbox aria-label={'Включить наряд № '+row.number} checked={!skip} disabled={busy}
+                  onCheckedChange={v=>toggle(row.id,v===true)}/>
+              </Label>}
+              <div>
+                <a className="table-link font-semibold" href={'#/journal/'+row.id}>№ {row.number}</a>
+                <div className="text-xs text-muted-foreground">{row.doctor}</div>
+                {skip&&<div className="text-xs font-medium text-amber-800">Отложен</div>}
+              </div>
+            </div>
+          </TableCell>
+          <TableCell data-label="Счёт">
+            {row.invoice_id?<a className="table-link" href={'#/documents/'+row.invoice_id}>Счёт № {row.invoice_number}</a>:
+              row.state==='included'?skip?<span className="text-muted-foreground line-through">{rub(row.amount)}</span>:
+                jump('Счёт по наряду № '+row.number,rub(row.amount),'invoice',row.id):
+              <span className={['later','partial'].includes(row.state)?'text-amber-800':''}>{states[row.state]}</span>}
+            {row.last_charge&&<div className="text-xs text-muted-foreground">
+              {row.basis==='ready'?'ОТК':'Выдача'} · {date(row.last_charge)}
+              {row.first_charge?.slice(0,7)!==row.last_charge.slice(0,7)&&' · с '+date(row.first_charge)}
+            </div>}
+            {row.detail_id?<a className="table-link block text-xs" href={'#/documents/'+row.detail_id}>Детализация № {row.detail_number}</a>:
+              withDetails&&!skip&&row.state==='included'&&<div>{jump('Детализация наряда № '+row.number,'Детализация','detail',row.id)}</div>}
+          </TableCell>
+          <TableCell data-label="Акты выдачи">{!row.handoffs.length?'Нет выдач':row.handoffs.map(h=>
+            <div key={h.id}>{h.act_id?<a className="table-link" href={'#/documents/'+h.act_id}>Акт № {h.act_number}</a>:
+              (withActs&&!skip?jump('Акт по наряду № '+row.number+' от '+date(h.day),'Акт','act',h.id):'Пропущен')} <span className="text-xs text-muted-foreground">{date(h.day)}</span></div>)}</TableCell>
+        </TableRow>
+      })}</TableBody>
     </Table>
   </section>
 }
 
 function paperLabel(paper,index) {
   const s=paper.snapshot
+  if (paper.kind==='detail') return 'Детализация · наряд № '+s.order_number+' · '+rub(paper.total)
   if (paper.kind==='act') return 'Акт · № '+s.order_number+' · '+date(s.handoff.handed_on)+' · '+s.handoff.recipient
   return 'Счёт '+(index+1)+' · '+(s.accrual_basis==='ready'?'после ОТК':'при выдаче')+' · '+rub(paper.total)
 }
 
-function Papers({draft}) {
-  const [index,show]=useState('0')
+function Papers({draft,index,show,panel,due}) {
   const paper=draft.papers[index]
-  return <section className="panel min-w-0 space-y-3 p-4" aria-label="Предпросмотр комплекта">
+  return <section ref={panel} tabIndex={-1} className="panel min-w-0 scroll-mt-12 space-y-3 p-4 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none xl:sticky xl:top-12 xl:max-h-[calc(100dvh-4rem)] xl:overflow-y-auto" aria-label="Предпросмотр комплекта">
     <h2 className="font-semibold">Предпросмотр</h2>
     <Choice label="Документ" value={index} onValueChange={show}
       options={draft.papers.map((p,i)=>[String(i),(i+1)+'. '+paperLabel(p,i)])}/>
     {paper.apply?.length>0&&<p className="text-sm text-muted-foreground">Зачёт аванса · {paper.apply.map(c=>c.reference+' — '+rub(c.amount)).join(', ')}</p>}
+    {paper.kind==='invoice'&&due&&<p className="text-sm">Оплатить до {date(due)}</p>}
     <div className="min-w-0 overflow-auto bg-muted/40 p-1 sm:p-3">
       <DocumentPaper snapshot={paper.snapshot} total={paper.total} kind={paper.kind}
-        title={paper.kind==='act'?'Акт выдачи':'Счёт за '+paper.snapshot.period}/>
+        title={paper.kind==='act'?'Акт выдачи':paper.kind==='detail'?'Детализация':'Счёт за '+paper.snapshot.period}/>
     </div>
   </section>
 }
@@ -80,14 +111,47 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
   const [credit,setCredit]=useState(owner&&doctor==='all')
   const [withActs,setActs]=useState(true)
   const [due,setDue]=useState('')
-  const params={clinic,period,doctor,use_credit:credit?'1':'0',with_acts:withActs?'1':'0'}
-  const preview=useQuery('journal-month-documents',params)
+  const [withDetails,setDetails]=useState(false)
+  const [excluded,setExcluded]=useState([])
+  const [previous,keep]=useState(null)
+  const [selection,selectPaper]=useState(null)
+  const panel=useRef(null)
+  const params={clinic,period,doctor,use_credit:credit?'1':'0',with_acts:withActs?'1':'0',
+    ...(withDetails&&{with_details:'1'}),...(excluded.length&&{exclude:excluded})}
+  const preview=useQuery('journal-month-documents',params,0,excluded.length?csrf:null)
+  const current=preview.dataKey===JSON.stringify(params)
+  // Keep the list in place while recalculating. Only the matching server
+  // response can enable issue, never the previous totals or selection.
+  const updating=!current&&!preview.error
+  const display=updating&&previous?{data:previous}:preview
+  function show(index) {
+    selectPaper({index,version:preview.data.preview_hash})
+    if (panel.current) panel.current.scrollTop=0
+  }
+  function inspect(kind,id) {
+    const index=preview.data.papers.findIndex(paper=>paper.kind===kind&&(
+      kind==='invoice'?paper.snapshot.orders.some(order=>order.id===id):
+      kind==='act'?paper.handoff_id===id:paper.order_id===id))
+    if (index<0) return
+    show(String(index))
+    const node=panel.current
+    if (!node) return
+    node.focus({preventScroll:true})
+    if (node.getBoundingClientRect().top<40||node.getBoundingClientRect().top>window.innerHeight/3)
+      node.scrollIntoView({block:'start'})
+  }
+  function revise(set,value) {
+    mutation.setError('')
+    if (preview.data) keep(preview.data)
+    set(value)
+  }
+  const toggle=(id,included)=>revise(setExcluded,list=>included?list.filter(x=>x!==id):[...list,id])
   const refresh=()=>{mutation.setError('');preview.refresh()}
   const task=useRef(null)
   useEffect(()=>()=>{task.current=null},[])
   const busy=mutation.pending||progress!==null
   async function issue(draft) {
-    if (busy||task.current||draft.bank_check) return
+    if (!current||busy||task.current||draft.bank_check) return
     const token=Symbol()
     task.current=token
     const command={...params,pay_due_on:draft.invoices?due:'',preview_hash:draft.preview_hash}
@@ -115,33 +179,45 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-x-6 gap-y-3">
       <Label className="leading-normal"><Checkbox checked={withActs} disabled={busy}
-        onCheckedChange={v=>{mutation.setError('');setActs(v===true)}}/>Включить недостающие акты</Label>
+        onCheckedChange={v=>revise(setActs,v===true)}/>Включить недостающие акты</Label>
+      <Label className="leading-normal"><Checkbox checked={withDetails} disabled={busy}
+        onCheckedChange={v=>revise(setDetails,v===true)}/>Добавить детализации к новым счетам</Label>
       {owner&&doctor==='all'?<Label className="leading-normal"><Checkbox checked={credit} disabled={busy}
-        onCheckedChange={v=>{mutation.setError('');setCredit(v===true)}}/>Зачесть свободный аванс клиники</Label>:
+        onCheckedChange={v=>revise(setCredit,v===true)}/>Зачесть свободный аванс клиники</Label>:
         <p className="text-sm text-muted-foreground">Без зачёта общего аванса клиники</p>}
     </div>
-    <Result state={preview}>{draft=>preview.dataKey!==JSON.stringify(params)?null:<>
+    {excluded.length>0&&<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      <span>Отложено нарядов · {excluded.length}</span>
+      <Button variant="link" className="h-auto p-0" disabled={busy} onClick={()=>revise(setExcluded,[])}>Вернуть все</Button>
+    </div>}
+    <Result state={display}>{draft=><>
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 space-y-4">
           {draft.papers.length?<section className="panel space-y-4 p-4 sm:p-5" aria-label="Состав комплекта">
-            <h2 className="font-semibold">Счета · {draft.invoices} · Акты · {draft.acts}</h2>
+            <h2 className="flex flex-wrap gap-x-4 gap-y-1 font-semibold" aria-live="polite">
+              {updating?'Пересчитываем комплект…':<>
+                <span>Счета · {draft.invoices}</span><span>Акты · {draft.acts}</span>
+                {withDetails&&<span>Детализации · {draft.details}</span>}
+              </>}
+            </h2>
             <InvoiceBank check={draft.bank_check} seller={draft.papers[0].snapshot.seller} csrf={csrf} refresh={refresh}/>
             {draft.invoices>0&&<>
-              <dl className="space-y-2 text-sm">{[['Сумма счетов',draft.total],['Уже оплачено',draft.paid],['Зачёт аванса',draft.advance],
+              <dl aria-busy={updating} className={updating?"space-y-2 text-sm opacity-50":"space-y-2 text-sm"}>{[['Сумма счетов',draft.total],['Уже оплачено',draft.paid],['Зачёт аванса',draft.advance],
                 ['К оплате',draft.balance]].map(([label,amount])=><div key={label} className="flex flex-wrap justify-between gap-2 last:border-t last:pt-3 last:text-base last:font-semibold">
                   <dt>{label}</dt><dd className="tabular-nums">{rub(amount)}</dd></div>)}</dl>
               <Field label="Оплатить до" type="date" disabled={busy} value={due} onChange={event=>setDue(event.target.value)} />
             </>}
             <Problem>{mutation.error}</Problem>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy||!!draft.bank_check} onClick={()=>issue(draft)}>
+              <Button disabled={!current||busy||!!draft.bank_check} onClick={()=>issue(draft)}>
                 <Files/><span aria-live="polite">{progress??'Выпустить комплект'}</span></Button>
-              <Button variant="outline" disabled={busy} onClick={refresh}>Обновить подборку</Button>
+              <Button variant="outline" disabled={busy||updating} onClick={refresh}>Обновить подборку</Button>
             </div>
-          </section>:<div className="panel p-5 text-sm" role="status">За этот месяц нет новых документов к выпуску.</div>}
-          {!!draft.rows.length&&<OrderReview draft={draft} withActs={withActs}/>}
+          </section>:<div className="panel p-5 text-sm" role="status">{updating?'Пересчитываем комплект…':excluded.length?'В подборке нет документов. Верните наряд, чтобы продолжить.':'За этот месяц нет новых документов к выпуску.'}</div>}
+          {!!draft.rows.length&&<OrderReview {...{draft,withActs,withDetails,excluded,toggle,busy}} inspect={current?inspect:null}/>}
         </div>
-        {!!draft.papers.length&&<Papers key={draft.preview_hash} draft={draft}/>}
+        {current&&!!draft.papers.length&&<Papers key={draft.preview_hash} {...{draft,show,panel,due}}
+          index={selection?.version===draft.preview_hash?selection.index:'0'}/>}
       </div>
       {!!draft.sets.length&&<section className="panel space-y-4 p-4 sm:p-5"><h2 className="font-semibold">Выпущенные комплекты</h2>
         {draft.sets.map(batch=><DocumentList key={batch.id} batch={batch}/>)}</section>}

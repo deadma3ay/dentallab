@@ -14,7 +14,8 @@ function monthlyDocumentOrders(PDO $db,array $scope,string $first,?string $docto
                 AND (p.doctor IS NULL OR o.doctor_id=p.doctor)
         )
         SELECT o.*,c.amount,c.qty,c.first_charge,c.last_charge,c.in_month,h.handoffs,
-            d.id AS invoice_id,d.number AS invoice_number,COALESCE(adj.delta,0) AS correction
+            d.id AS invoice_id,d.number AS invoice_number,COALESCE(adj.delta,0) AS correction,
+            det.id AS detail_id,det.number AS detail_number
         FROM candidates o
         LEFT JOIN LATERAL (
             SELECT sum(e.amount) AS amount,count(*) AS qty,min(e.charged_on) AS first_charge,max(e.charged_on) AS last_charge,
@@ -29,6 +30,7 @@ function monthlyDocumentOrders(PDO $db,array $scope,string $first,?string $docto
         ) h ON true
         LEFT JOIN dental_current_coverage b ON b.lab_id=o.lab_id AND b.order_id=o.id
         LEFT JOIN dental_current_documents d ON d.lab_id=o.lab_id AND d.order_id=COALESCE(b.anchor_order_id,o.id) AND d.kind='invoice'
+        LEFT JOIN dental_current_documents det ON det.lab_id=o.lab_id AND det.order_id=o.id AND det.kind='detail'
         LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
         WHERE c.in_month OR h.handoffs IS NOT NULL ORDER BY c.last_charge NULLS LAST,o.number",[...$scope,$first,$doctor])->fetchAll();
 }
@@ -54,6 +56,50 @@ function monthlySetFiles(PDO $db,array $scope): array {
         WHERE f.lab_id=? AND f.set_id=? ORDER BY f.position",$scope)->fetchAll();
 }
 
+// A breakdown belongs to one order, even when several doctors' work shares
+// an invoice. Read only the client tariff and the operations on charged items.
+function monthlyBreakdowns(PDO $db,string $lab,array $invoice,array $needed): array {
+    $source=$invoice['snapshot'];
+    $orders=array_filter($source['orders'],static fn($order)=>isset($needed[$order['id']]));
+    if (!$orders) return [];
+    $lines=$operations=$details=[];
+    foreach ($source['items'] as $item) {
+        $number=$item['order_number'];
+        unset($item['order_number'],$item['item_id'],$item['handoff_id'],$item['amount']);
+        $lines[$number][]=$item;
+    }
+    $ids='{'.implode(',',array_column($orders,'id')).'}';
+    $jobs=query($db,"SELECT op.order_id,concat_ws(' · ',op.name,
+            CASE WHEN i.teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN i.teeth END) AS name,
+            op.minutes,op.rate,op.included,op.billing_unit,op.billing_quantity,op.billing_amount
+        FROM operations op LEFT JOIN production_tasks t
+            ON t.lab_id=op.lab_id AND t.order_id=op.order_id AND t.id=op.production_task_id
+        LEFT JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        WHERE op.lab_id=? AND op.order_id=ANY(?::uuid[]) AND i.canceled_at IS NULL
+        ORDER BY op.order_id,op.id",[$lab,$ids]);
+    while ($job=$jobs->fetch()) {
+        $id=$job['order_id'];
+        unset($job['order_id']);
+        $operations[$id][]=$job;
+    }
+    foreach ($orders as $order) {
+        $id=$order['id'];
+        $number=$order['number'];
+        $items=$lines[$number]??[];
+        $work=$operations[$id]??[];
+        $amount=array_sum(array_map(static fn($i)=>$i['quantity']*$i['unit_price']+$i['price_adjustment'],$items))
+            +array_sum(array_map('operationAmount',$work))+(int)$order['prior_correction'];
+        requireValue($items&&$amount===(int)$order['total'],
+            'Проверьте начисления и тарифы операций в наряде № '.$number.'. Итог детализации отличается от счёта.',409);
+        $snapshot=['order_breakdown'=>true,'order_number'=>$number,'title'=>$order['title'],'doctor'=>$order['doctor'],
+            'seller'=>$source['seller'],'client'=>$source['client'],'items'=>$items,'operations'=>$work,
+            'accrual_basis'=>$order['accrual_basis'],'accrual_revision'=>$order['accrual_revision'],
+            'charge_label'=>$source['charge_label'],'prior_correction'=>(int)$order['prior_correction']];
+        $details[]=['kind'=>'detail','order_id'=>$id,'snapshot'=>$snapshot,'total'=>$amount];
+    }
+    return $details;
+}
+
 function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=true): array {
     requireValue(journalEnabled($db,$user),'Подготовка доступна сотрудникам журнала.',403);
     $scope=clinicScope($db,$user,$params['clinic']??null);
@@ -68,20 +114,31 @@ function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=
     requireValue(!$useCredit||($user['role']==='owner'&&!$doctor),'Аванс клиники доступен владельцу при подборе по всем врачам.',403);
     $withActs=($params['with_acts']??'1')==='1';
     $orders=monthlyDocumentOrders($db,$scope,$first,$doctor);
-    $rows=$receipts=$acts=$groups=$reserved=$papers=[];
+    $withDetails=($params['with_details']??'0')==='1';
+    $exclude=$params['exclude']??[];
+    requireValue(is_array($exclude)&&array_is_list($exclude),'Проверьте список исключённых нарядов.');
+    $excluded=array_fill_keys(array_map('id',$exclude),true);
+    requireValue(count($excluded)===count($exclude),'Наряд исключён дважды.');
+    requireValue(!array_diff_key($excluded,array_column($orders,null,'id')),
+        'Состав месяца изменился. Верните все наряды и проверьте подборку заново.',409);
+    $rows=$receipts=$acts=$groups=$reserved=$papers=$needed=$details=[];
     $sum=$paid=$advance=$balance=0;
     $hasCredit=false;
     foreach ($orders as $order) {
         $state=monthlyInvoiceState($order,$period);
         $handoffs=json_decode($order['handoffs']??'[]',true,6,JSON_THROW_ON_ERROR);
-        $rows[]=['id'=>$order['id'],'number'=>$order['number'],'doctor'=>$order['doctor'],'state'=>$state,
+        $skip=isset($excluded[$order['id']]);
+        $rows[]=['excluded'=>$skip,'detail_id'=>$order['detail_id'],'detail_number'=>$order['detail_number'],
+            'id'=>$order['id'],'number'=>$order['number'],'doctor'=>$order['doctor'],'state'=>$state,
             'invoice_id'=>$order['invoice_id'],'invoice_number'=>$order['invoice_number'],'handoffs'=>$handoffs,
             'first_charge'=>$order['first_charge'],'last_charge'=>$order['last_charge'],
             'amount'=>(int)$order['amount']+(int)$order['correction'],'basis'=>$order['accrual_basis']];
+        if ($skip) continue;
         if ($withActs) foreach ($handoffs as $h) if (!$h['act_id']) {
             $receipts[]=['order_id'=>$order['id'],'id'=>$h['id']];
         }
         if ($state!=='included') continue;
+        if ($withDetails&&!$order['detail_id']) $needed[$order['id']]=true;
         $basis=$order['accrual_basis'];
         $n=count($groups[$basis]??[])-1;
         if ($n<0||count($groups[$basis][$n]['ids'])>=50||$groups[$basis][$n]['qty']+$order['qty']>500||
@@ -104,12 +161,14 @@ function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=
         $balance+=max(0,$invoice['total']-$before);
         $advance+=$invoice['snapshot']['advance_at_issue'];
         unset($invoice['offered']);
+        if ($withDetails) array_push($details,...monthlyBreakdowns($db,$lab,$invoice,$needed));
         $papers[]=['kind'=>'invoice']+$invoice;
     }
-    $result=['rows'=>$rows,'papers'=>[...$papers,...$acts],'invoices'=>count($papers),'acts'=>count($acts),
+    $result=['rows'=>$rows,'papers'=>[...$papers,...$acts,...$details],
+        'invoices'=>count($papers),'acts'=>count($acts),'details'=>count($details),
         'total'=>$sum,'paid'=>$paid-$advance,'advance'=>$advance,'balance'=>$balance,'has_credit'=>$hasCredit,
         'step'=>MONTHLY_PDF_STEP];
-    $result['preview_hash']=documentVersion([$scope,$doctor,$period,$useCredit,$withActs,$result],$sum);
+    $result['preview_hash']=documentVersion([$scope,$doctor,$period,$useCredit,$withActs,$withDetails,$result],$sum);
     if ($papers) $result+=invoiceBankNotice($user,$papers[0]['snapshot']['seller']);
     if ($history) {
         $sets=query($db,"SELECT id,created_at FROM monthly_document_sets
@@ -144,6 +203,18 @@ function checkedMonthlyPreview(PDO $db,array $user,array $data): array {
     return $preview;
 }
 
+// Each document kind has its own numbering. Bind the prepared files to
+// this exact selection, issue day, due date and the next available numbers.
+function monthlySequence(PDO $db,string $lab,array $preview,array $data): array {
+    $numbers=query($db,"SELECT COALESCE(max(number) FILTER (WHERE kind='invoice'),0) AS invoice,
+        COALESCE(max(number) FILTER (WHERE kind='act'),0) AS act,
+        COALESCE(max(number) FILTER (WHERE kind='detail'),0) AS detail FROM documents WHERE lab_id=?",[$lab])->fetch();
+    $date=journalToday();
+    $due=optionalDate($data,'pay_due_on','Оплатить до');
+    $version=documentVersion([$preview['preview_hash'],$date,$due,$numbers],count($preview['papers']));
+    return [$numbers,$date,$due,$version];
+}
+
 // Generate a short slice outside the lab write lock. These speculative numbers
 // are never published. The final transaction validates the actual rendered HTML.
 function prepareMonthlyPdfs(PDO $db,array $user,array $data): array {
@@ -153,19 +224,16 @@ function prepareMonthlyPdfs(PDO $db,array $user,array $data): array {
     $count=count($preview['papers']);
     requireValue(is_int($offset)&&$offset>=0&&$offset<$count&&$offset%MONTHLY_PDF_STEP===0,'Проверьте этап подготовки.');
     $lab=$user['lab_id'];
-    $numbers=query($db,"SELECT COALESCE(max(number) FILTER (WHERE kind='invoice'),0) AS invoice,
-        COALESCE(max(number) FILTER (WHERE kind='act'),0) AS act FROM documents WHERE lab_id=?",[$lab])->fetch();
-    $date=journalToday();
-    $due=optionalDate($data,'pay_due_on','Оплатить до');
-    $version=documentVersion([$preview['preview_hash'],$date,$due,$numbers],$count);
+    [$numbers,$date,$due,$version]=monthlySequence($db,$lab,$preview,$data);
     if ($offset) requireValue(($data['preparation']??null)===$version,'Изменилась нумерация. Повторите подготовку.',409);
     else query($db,"DELETE FROM monthly_pdf_cache WHERE lab_id=? AND created_at<now()-interval '2 hours'",[$lab]);
     require_once __DIR__.'/statement.php';
     $end=min($count,$offset+MONTHLY_PDF_STEP);
+    for ($i=0;$i<$offset;$i++) $numbers[$preview['papers'][$i]['kind']]++;
     for ($i=$offset;$i<$end;$i++) {
         $paper=$preview['papers'][$i];
         $kind=$paper['kind'];
-        $number=$numbers[$kind]+1+($kind==='invoice'?$i:$i-$preview['invoices']);
+        $number=++$numbers[$kind];
         [$html,$filename]=documentPdfSource($paper+['number'=>$number,'revision'=>1,
             'created_at'=>(new DateTimeImmutable($date.' 12:00',LabClock::zone()))->format(DATE_ATOM),
             'issued_on'=>$date,'pay_due_on'=>$kind==='invoice'?$due:null]);
@@ -188,6 +256,11 @@ function issueMonthlySet(PDO $db,array $user,array $data): array {
     $preview=checkedMonthlyPreview($db,$user,$data);
     $prepared=count($preview['papers'])>MONTHLY_PDF_STEP||isset($data['preparation']);
     $lab=$user['lab_id'];
+    if ($prepared) {
+        [,,,$version]=monthlySequence($db,$lab,$preview,$data);
+        requireValue(($data['preparation']??null)===$version,
+            'Изменились номера или даты документов. Повторите подготовку.',409);
+    }
     $set=query($db,'INSERT INTO monthly_document_sets(lab_id,clinic_id,period,doctor_id,author_id,preview_hash)
         VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$data['clinic'],$data['period'].'-01',
         ($data['doctor']??'all')==='all'?null:$data['doctor'],$user['id'],$preview['preview_hash']])->fetchColumn();
@@ -199,8 +272,8 @@ function issueMonthlySet(PDO $db,array $user,array $data): array {
                 'pay_due_on'=>$data['pay_due_on']??null],$prepared);
         } else {
             // These exact drafts were rebuilt inside the locked transaction.
-            $result=['id'=>insertIssuedDocument($db,$lab,$paper['order_id'],'act',$paper['snapshot'],
-                $paper['total'],null,$paper['handoff_id'],$prepared)];
+            $result=['id'=>insertIssuedDocument($db,$lab,$paper['order_id'],$paper['kind'],$paper['snapshot'],
+                $paper['total'],null,$paper['handoff_id']??null,$prepared)];
         }
         $attached=query($db,'INSERT INTO monthly_document_files(lab_id,set_id,position,document_id,revision)
             SELECT lab_id,?,?,id,revision FROM dental_current_documents WHERE lab_id=? AND id=? RETURNING document_id',

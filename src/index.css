@@ -257,6 +257,15 @@
 [data-slot="table-head"]:last-child, [data-slot="table-cell"]:last-child { padding-right: 20px; }
 [data-slot="card-title"] { font-size: 16px; line-height: 24px; font-weight: 650; }
 [data-slot="sheet-overlay"] { background: rgb(0 0 0 / 50%); }
+.month-orders { container-type: inline-size; }
+.month-orders td[data-slot] { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+@container (width < 455px) {
+  .month-orders :is(table,tbody) { display: block; width: 100%; }
+  .month-orders thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .month-orders tr { display: grid; gap: 10px; padding: 16px; }
+  .month-orders tr td[data-slot] { display: block; min-width: 0; padding: 0; }
+  .month-orders td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted-foreground); }
+}
 .receivable-table td[data-slot] { white-space: normal; overflow-wrap: anywhere; }
 .clinic-directory td[data-slot] { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
 @media (max-width: 1000px) {

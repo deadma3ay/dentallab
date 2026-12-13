@@ -220,6 +220,8 @@ try {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'journal-forecast'=>previewReadiness($db,$user,$data),
                 'journal-practice'=>previewPracticeOrder($db,$user,$data),
+                // Lists of excluded UUIDs can exceed the query string limit.
+                'journal-month-documents'=>monthlyDocumentPreview($db,$user,$data),
                 'journal-month-prepare'=>prepareMonthlyPdfs($db,$user,$data),
                 'journal-scan-match'=>scanSenderMatches($db,$user,$data),
                 'journal-scan-upload'=>uploadIncomingScan($db,$user,$_POST,$_FILES),

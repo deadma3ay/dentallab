@@ -41,16 +41,16 @@ with tempfile.TemporaryDirectory(prefix="monthdocs-",ignore_cleanup_errors=True)
         line=dict(name="Коронка ZrO₂ · 11",quantity=1,unit="шт.",unit_price=450000,price_adjustment=0)
         base=dict(client=clinic,seller=office,title="Коронки",operations=[],order_number=41)
         row=dict(doctor=doctor["name"],basis="handoff",first_charge=day,last_charge=day)
-        rows=[dict(row,id="A",number=41,state="included",handoffs=[dict(id="r1",day=day,act_id="prior",act_number=25)]),
-              dict(row,id="B",number=42,state="partial",handoffs=[dict(id="r2",day=day)]),
-              dict(row,id="C",number=43,state="issued",handoffs=[],invoice_number=10,invoice_id="doc",basis="ready")]
-        inv=dict(base,period="2026-12",orders=[dict(number=41,doctor=doctor["name"])],accrual_basis="handoff",
+        rows=[dict(row,id="A",number=41,amount=900000,state="included",handoffs=[dict(id="r1",day=day,act_id="prior",act_number=25)]),
+              dict(row,id="B",number=42,amount=450000,state="partial",handoffs=[dict(id="r2",day=day)]),
+              dict(row,id="C",number=43,amount=900000,state="issued",handoffs=[],invoice_number=10,invoice_id="doc",basis="ready")]
+        inv=dict(base,period="2026-12",orders=[dict(id="A",number=41,doctor=doctor["name"])],accrual_basis="handoff",
             items=[dict(line,order_number=41),dict(line,name="Коронка ZrO₂ · 12",order_number=41)],
             advance_at_issue=300000 if credit else 0,paid_before_issue=400000 if credit else 100000)
         papers=[dict(kind="invoice",snapshot=inv,total=900000,apply=[dict(reference="ПП-881",amount=300000)] if credit else [])]
         if acts:
             act=dict(base,order_number=42,items=[line],handoff=dict(mode="self",handed_on=day,recipient="Ким"))
-            papers.append(dict(kind="act",snapshot=act,total=450000))
+            papers.append(dict(kind="act",handoff_id="r2",snapshot=act,total=450000))
         return dict(rows=rows,sets=[],papers=papers,step=1,preview_hash="credit" if credit else "none",invoices=1,acts=int(acts),
             total=900000,advance=inv["advance_at_issue"],paid=100000,balance=900000-inv["paid_before_issue"])
     def serve(route):
@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory(prefix="monthdocs-",ignore_cleanup_errors=True)
     expect(p.get_by_role("link",name="Счёт № 10")).to_have_attribute("href","#/documents/doc")
     assert recorded[-1]["use_credit"]==["1"]
     expect(p.get_by_text("Зачёт аванса · ПП-881",exact=False)).to_be_visible()
+    expect(p.get_by_role("button",name="Счёт по наряду № 41")).to_contain_text("9 000,00")
     capture(p.locator("body"),"preview")
     choose("Документ","2. Акт · № 42 · 10.12.2026 · Ким")
     expect(p.get_by_text("Получатель Ким",exact=False)).to_be_visible()
