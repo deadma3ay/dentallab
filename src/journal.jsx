@@ -15,6 +15,7 @@ import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft } from './journal-draft'
+import { ProjectDecision } from './dental-projects'
 import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
 import { journalShortcut } from './help'
@@ -34,6 +35,7 @@ const description=row=>[row.works||row.title,row.teeth,row.shades].filter(Boolea
 const muted='block text-sm text-muted-foreground'
 
 export function Journal({id,params,user,csrf}) {
+  if (id==='dental') return <ProjectDecision key={params.get('project')} focus={params.get('project')} csrf={csrf}/>
   if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
   if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
   return <Registry id={id} route={params} user={user} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />

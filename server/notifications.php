@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/project-handoff.php';
 
 function notify(PDO $db,string $lab,string $type,string $key,string $target,string $reference,
     string $audience='owners',?string $recipient=null,?string $except=null,?string $routeDate=null): void {
@@ -79,7 +80,7 @@ function notificationsFilter(array $user): array {
                 AND r.id=notifications.reference_id AND (CASE WHEN r.order_id IS NULL THEN r.requested_doctor_id ELSE o.doctor_id END)=?)))";
         array_push($scope,$doctor,$doctor,$doctor);
     }
-    return [$where,$scope];
+    return [$where.dentalNoticeFilter($user['role']),$scope];
 }
 
 function readNotifications(PDO $db,array $user,array $params): array {
@@ -97,6 +98,9 @@ function readNotifications(PDO $db,array $user,array $params): array {
                 JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.order_id
                 WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id) END AS wait_label,
             CASE target
+                WHEN 'dental_project' THEN (SELECT c.name||' · DentalCAD · версия '||r.revision
+                    FROM dental_current_reviews r JOIN clinics c ON c.lab_id=r.lab_id AND c.id=r.clinic_id
+                    WHERE r.lab_id=notifications.lab_id AND r.id=notifications.reference_id)
                 WHEN 'order' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
                 WHEN 'production' THEN (SELECT 'Заказ № '||o.number FROM orders o WHERE o.lab_id=notifications.lab_id AND o.id=reference_id)
                 WHEN 'document' THEN (SELECT 'Документ № '||d.number FROM documents d WHERE d.lab_id=notifications.lab_id AND d.id=reference_id)

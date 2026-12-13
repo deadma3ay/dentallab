@@ -1319,6 +1319,37 @@ CREATE TABLE IF NOT EXISTS dental_projects (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS dental_project_once ON dental_projects(lab_id,clinic_id,guid) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS dental_project_queue ON dental_projects(lab_id,technician_id,created_at) WHERE state='pending';
+ALTER TABLE dental_projects ADD COLUMN IF NOT EXISTS assignment_revision integer NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS dental_project_lab ON dental_projects(lab_id,id);
+CREATE TABLE IF NOT EXISTS dental_project_transfers (
+    lab_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    previous_id uuid NOT NULL REFERENCES users(id),
+    technician_id uuid NOT NULL REFERENCES users(id),
+    author_id uuid NOT NULL REFERENCES users(id),
+    reason text NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,project_id,revision),
+    FOREIGN KEY (lab_id,project_id) REFERENCES dental_projects(lab_id,id),
+    CHECK (technician_id<>previous_id)
+);
+-- The same live assignment controls the inbox, counters and deep links.
+CREATE OR REPLACE VIEW dental_current_reviews AS
+SELECT p.lab_id,p.id,p.clinic_id,p.guid,p.revision,p.assignment_revision,p.technician_id,p.created_by,p.state,
+       u.disabled_at IS NULL AND tech.disabled_at IS NULL AS technician_enabled,
+       a.disabled_at IS NULL AND creator.disabled_at IS NULL AS creator_enabled,
+       u.login_user_id AS technician_login,a.login_user_id AS creator_login,
+       u.auth_revision AS tech_access,tech.auth_revision AS tech_login_access,
+       a.auth_revision AS creator_access,creator.auth_revision AS creator_login_access
+FROM dental_projects p
+JOIN labs l ON l.id=p.lab_id AND l.journal_enabled
+JOIN users u ON u.lab_id=p.lab_id AND u.id=p.technician_id
+JOIN users tech ON tech.lab_id=u.lab_id AND tech.id=COALESCE(u.login_user_id,u.id)
+JOIN users a ON a.lab_id=p.lab_id AND a.id=p.created_by
+JOIN users creator ON creator.lab_id=a.lab_id AND creator.id=COALESCE(a.login_user_id,a.id)
+WHERE NOT EXISTS (SELECT 1 FROM dental_projects n WHERE n.lab_id=p.lab_id
+    AND n.clinic_id=p.clinic_id AND n.guid=p.guid AND n.revision>p.revision);
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

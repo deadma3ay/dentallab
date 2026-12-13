@@ -115,6 +115,7 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     if (!$enabled) {
         revokeWaitRules($db,$user,$id);
         revokeOrderLeads($db,$user,$id);
+        recheckDentalRecipients($db,$user['lab_id'],$id);
     }
     return ['id'=>$id];
 }
@@ -143,6 +144,7 @@ function officeRoute(array $user,string $method,string $action): void {
             'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link','journal-lead',
             'journal-batch-review','journal-batch-create','journal-unpack','journal-forecast','dental-project-submit',
+            'dental-project-transfer','dental-project-open',
             'fitting-new','fitting-move','fitting-cancel','fitting-feedback','fitting-handoff','fitting-receive',
             'receipt-plan','receipt-confirm'],
         default=>null,

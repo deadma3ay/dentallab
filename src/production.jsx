@@ -179,7 +179,12 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, coordination=false, csrf, orderId }) {
+export function ProductionQueue({ technician=false, coordination=false, csrf, orderId,project }) {
+  if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
+  return <TaskQueue technician={technician} coordination={coordination} csrf={csrf} orderId={orderId}/>
+}
+
+function TaskQueue({technician,coordination,csrf,orderId}) {
   const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)

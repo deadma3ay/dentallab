@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/project-handoff.php';
 
 // Project metadata never substitutes for the verified geometries in cad_versions.
 function dentalProjectTeeth(mixed $raw): array {
@@ -69,9 +70,13 @@ function dentalProjectList(PDO $db,array $user,array $params): array {
     $lab=$user['lab_id'];
     $tech=$user['role']==='technician';
     requireValue(($tech||canManageClinic($user))&&journalPilot($db,$user),'Проекты недоступны.',403);
+    $focus=isset($params['focus'])?id($params['focus']):null;
     if ($tech) {
         $filter="p.lab_id=? AND p.technician_id=? AND p.state='pending'";
         $args=[$lab,$user['id']];
+    } elseif ($focus) {
+        $filter='p.lab_id=?';
+        $args=[$lab];
     } else {
         $args=clinicScope($db,$user,$params['clinic']??null);
         $filter='p.lab_id=? AND p.clinic_id=?';
@@ -83,20 +88,27 @@ function dentalProjectList(PDO $db,array $user,array $params): array {
             $args[]=id($params['id']);
         } else $filter.=' AND bound.order_id IS NULL';
     }
-    $page=countValue($params['page']??1,99999);
+    if ($focus) {
+        $filter.=' AND p.id=?';
+        $args[]=$focus;
+    }
+    $page=$focus?1:countValue($params['page']??1,99999);
     $offset=($page-1)*12;
     $rows=query($db,"SELECT p.id,p.clinic_id,p.guid,p.revision,p.teeth,p.state,p.technician_id,p.note,p.mapping,p.source_hash,
-            p.created_at,p.decision_at,coalesce(root.name,u.name) AS technician,c.name AS clinic,
+            p.created_at,p.decision_at,p.assignment_revision,coalesce(root.name,u.name) AS technician,c.name AS clinic,
+            review.technician_enabled,transfer.reason AS transfer_reason,
             bound.order_id,o.number AS order_number,old.teeth AS previous,old.source_hash AS previous_hash
         FROM dental_projects p
+        JOIN dental_current_reviews review ON review.lab_id=p.lab_id AND review.id=p.id
+        LEFT JOIN dental_project_transfers transfer ON transfer.lab_id=p.lab_id AND transfer.project_id=p.id
+            AND transfer.revision=p.assignment_revision
         JOIN clinics c ON c.lab_id=p.lab_id AND c.id=p.clinic_id
         JOIN users u ON u.lab_id=p.lab_id AND u.id=p.technician_id
         LEFT JOIN users root ON root.lab_id=u.lab_id AND root.id=u.login_user_id
         LEFT JOIN dental_projects bound ON bound.lab_id=p.lab_id AND bound.clinic_id=p.clinic_id AND bound.guid=p.guid AND bound.order_id IS NOT NULL
         LEFT JOIN orders o ON o.lab_id=p.lab_id AND o.clinic_id=p.clinic_id AND o.id=bound.order_id
         LEFT JOIN dental_projects old ON old.lab_id=p.lab_id AND old.clinic_id=p.clinic_id AND old.guid=p.guid AND old.revision=p.revision-1
-        WHERE $filter AND NOT EXISTS (SELECT 1 FROM dental_projects n WHERE n.lab_id=p.lab_id
-            AND n.clinic_id=p.clinic_id AND n.guid=p.guid AND n.revision>p.revision)
+        WHERE $filter
         ORDER BY p.created_at DESC,p.id LIMIT 13 OFFSET $offset",$args)->fetchAll();
     $more=count($rows)>12;
     if ($more) array_pop($rows);
@@ -118,6 +130,10 @@ function dentalProjectList(PDO $db,array $user,array $params): array {
         }
     }
     unset($row);
+    if ($focus&&!$tech&&$rows) {
+        $rows[0]['draft']=projectDraftState($db,$user,$rows[0])[0];
+        $rows[0]['transfers']=dentalTransferHistory($db,$lab,[$focus])[$focus]??[];
+    }
     return ['rows'=>$rows,'more'=>$more]+($tech?['catalog'=>$catalog]:
         ['technicians'=>journalLeadOptions($db,$lab)]);
 }
@@ -132,7 +148,7 @@ function submitDentalProject(PDO $db,array $user,array $data): array {
     $tech=id($data['technician_id']??null);
     requireValue(in_array($tech,array_column(journalLeadOptions($db,$lab),'id'),true),'Выберите действующего техника.',409);
     $scope=[$lab,$clinic,$guid];
-    $last=query($db,"SELECT id,revision,state,technician_id,source_hash,(teeth=?::jsonb) AS same
+    $last=query($db,"SELECT id,revision,state,technician_id,assignment_revision,source_hash,(teeth=?::jsonb) AS same
         FROM dental_projects WHERE lab_id=? AND clinic_id=? AND guid=? ORDER BY revision DESC LIMIT 1",[$teeth,...$scope])->fetch();
     $repeat=($data['recheck']??false)===true;
     if ($last&&$last['source_hash']===$hash) {
@@ -142,6 +158,8 @@ function submitDentalProject(PDO $db,array $user,array $data): array {
     requireValue(($data['previous']??null)===($last['id']??null)&&($data['state']??null)===($last['state']??null),
         'Проект изменился. Откройте актуальную версию.',409);
     if ($last) {
+        requireValue($last['state']!=='pending'||($data['assignment_revision']??0)===$last['assignment_revision'],
+            'Ответственный за сверку менялся. Обновите проект и проверьте исполнителя.',409);
         requireValue(($data['confirmed']??false)===true,'Подтвердите повторную сверку.');
         $old=query($db,'SELECT 1 FROM dental_projects WHERE lab_id=? AND clinic_id=? AND guid=? AND source_hash=? AND revision<?',
             [...$scope,$hash,$last['revision']])->fetchColumn();
@@ -149,6 +167,7 @@ function submitDentalProject(PDO $db,array $user,array $data): array {
     }
     $row=query($db,"INSERT INTO dental_projects(lab_id,clinic_id,guid,revision,source_hash,teeth,created_by,technician_id)
         VALUES(?,?,?,?,?,?::jsonb,?,?) RETURNING id",[...$scope,($last['revision']??0)+1,$hash,$teeth,$user['id'],$tech])->fetch();
+    notifyDentalTechnician($db,$lab,$row['id'],$tech,0);
     return $row+['duplicate'=>false];
 }
 
@@ -193,6 +212,7 @@ function reviewDentalProject(PDO $db,array $user,array $data): array {
     $scope=[$lab,$row['clinic_id'],$row['guid']];
     $last=query($db,'SELECT id FROM dental_projects WHERE lab_id=? AND clinic_id=? AND guid=? ORDER BY revision DESC LIMIT 1',$scope)->fetchColumn();
     requireValue($row['state']==='pending'&&$row['id']===$last,'Сверка уже закрыта или есть новая версия.',409);
+    requireValue(($data['assignment_revision']??0)===$row['assignment_revision'],'Ответственный менялся. Откройте актуальную сверку.',409);
     $state=$data['decision']??'';
     requireValue(in_array($state,['approved','rejected'],true),'Выберите решение.');
     $linked=query($db,'SELECT 1 FROM dental_projects WHERE lab_id=? AND clinic_id=? AND guid=? AND order_id IS NOT NULL',$scope)->fetchColumn();
@@ -205,6 +225,7 @@ function reviewDentalProject(PDO $db,array $user,array $data): array {
     }
     query($db,'UPDATE dental_projects SET state=?,decision_at=now(),note=?,mapping=?::jsonb WHERE lab_id=? AND id=?',
         [$state,$note,$mapping,$lab,$row['id']]);
+    notifyDentalResult($db,$lab,$row['id']);
     return ['id'=>$row['id']];
 }
 
@@ -238,7 +259,7 @@ function projectForAcceptance(PDO $db,array $user,array $data): ?string {
 }
 
 function dentalProjectHistory(PDO $db,array $order): array {
-    $rows=query($db,"SELECT p.guid,p.revision,p.state,p.teeth,p.created_at,p.decision_at,p.note,p.order_id IS NOT NULL AS original,
+    $rows=query($db,"SELECT p.id,p.guid,p.revision,p.state,p.teeth,p.created_at,p.decision_at,p.note,p.order_id IS NOT NULL AS original,
             coalesce(root.name,u.name) AS technician,a.name AS author
         FROM dental_projects bound JOIN dental_projects p
             ON p.lab_id=bound.lab_id AND p.clinic_id=bound.clinic_id AND p.guid=bound.guid
@@ -246,6 +267,10 @@ function dentalProjectHistory(PDO $db,array $order): array {
         JOIN users a ON a.id=p.created_by AND a.lab_id=p.lab_id
         LEFT JOIN users root ON root.id=u.login_user_id AND root.lab_id=u.lab_id
         WHERE bound.lab_id=? AND bound.order_id=? ORDER BY p.revision DESC",[$order['lab_id'],$order['id']])->fetchAll();
-    foreach ($rows as &$row) $row['teeth']=json_decode($row['teeth'],true,8,JSON_THROW_ON_ERROR);
+    $transfers=dentalTransferHistory($db,$order['lab_id'],array_column($rows,'id'));
+    foreach ($rows as &$row) {
+        $row['teeth']=json_decode($row['teeth'],true,8,JSON_THROW_ON_ERROR);
+        $row['transfers']=$transfers[$row['id']]??[];
+    }
     return $rows;
 }

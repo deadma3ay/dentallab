@@ -224,7 +224,8 @@ function Workspace({ session, route, refresh }) {
     page=<QualityQueue csrf={csrf} />
   } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
-      <ProductionQueue technician coordination={user.piecework} csrf={csrf} orderId={section==='production'?params.get('order'):null} />
+      <ProductionQueue technician coordination={user.piecework} csrf={csrf} orderId={section==='production'?params.get('order'):null}
+        project={section==='production'?params.get('project'):null} />
   } else if (courier) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
   } else if (accountant) {

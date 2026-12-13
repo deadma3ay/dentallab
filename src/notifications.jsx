@@ -7,6 +7,8 @@ import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
 
 const descriptions={
+  project_review:'Сверить работы DentalCAD',project_approved:'Техник подтвердил состав DentalCAD',
+  project_rejected:'Техник вернул проект с замечанием',project_transfer:'Выбрать нового техника для сверки DentalCAD',
   order_lead:'Вы назначены главным техником',
   wait_lead_question:'Проконтролировать ответ врача',wait_backup_question:'Истёк срок ответа врача',
   wait_lead_stock:'Проверить дефицит по наряду',wait_backup_stock:'Материал всё ещё в дефиците',
@@ -51,6 +53,8 @@ const descriptions={
 function target(row) {
   if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
+  if (row.target==='dental_project')
+    return (row.type==='project_review'?'#/production?project=':'#/journal/dental?project=')+ref
   if (row.type==='clarification_answer'||row.type.startsWith('wait_')&&row.type.endsWith('_question')) return '#/journal/'+ref
   if (row.type.startsWith('wait_')&&row.type.endsWith('_cad')) return '#/orders/'+ref+'?tab=files'
   if (row.target==='order') {

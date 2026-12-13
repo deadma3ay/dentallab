@@ -601,6 +601,8 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='dental-project-submit') return submitDentalProject($db,$user,$data);
+    if ($action==='dental-project-transfer') return transferDentalProject($db,$user,$data);
+    if ($action==='dental-project-open') return openDentalProject($db,$user,$data);
     if ($action==='dental-project-review') return reviewDentalProject($db,$user,$data);
     if (in_array($action,['pilot-observe','pilot-exclude'],true)) return recordPilotObservation($db,$user,$action,$data);
     if (str_starts_with($action,'piecework-')) return pieceworkWrite($db,$user,$action,$data);

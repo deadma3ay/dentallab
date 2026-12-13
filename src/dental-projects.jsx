@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMutation, useQuery } from './api'
-import { Field, Choice, Problem, Result, date } from './ui'
+import { Field, Choice, Heading, Problem, Result, date } from './ui'
 import { readDentalProject } from './dental-project-file'
 
 const labels={AnatomicCrown:'Коронка',Coping:'Каркас',Veneer:'Винир',AnatomicInlay:'Вкладка',
@@ -63,7 +63,7 @@ function Send({csrf,clinic,options,meta,last,refresh}) {
       <Problem>{send.error}</Problem>
       <Button type="button" disabled={!tech||!!last&&!checked||send.pending}
         onClick={()=>send.send('dental-project-submit',{...meta,clinic,technician_id:tech,previous:last?.id,
-          state:last?.state,confirmed:checked,recheck:!!same},refresh)}>Передать технику</Button>
+          state:last?.state,assignment_revision:last?.assignment_revision??0,confirmed:checked,recheck:!!same},refresh)}>Передать технику</Button>
     </>}
   </div>
 }
@@ -72,6 +72,7 @@ function ProjectSummary({row,onAttach,filled,changed}) {
   return <div className="space-y-2 border-t pt-3 text-sm">
     <p className="break-all font-medium">{row.guid}</p>
     <p>Версия {row.revision} · {states[row.state]} · {row.technician}</p>
+    {row.state==='pending'&&row.technician_enabled===false&&<Problem>Доступ техника отозван. Передайте сверку.</Problem>}
     {row.note&&<p className="break-words">{row.note}</p>}
     <details>
       <summary className="mb-2 cursor-pointer text-primary">Зубы и материалы · {row.teeth.filter(t=>t.active).map(t=>t.tooth).join(', ')}</summary>
@@ -83,8 +84,10 @@ function ProjectSummary({row,onAttach,filled,changed}) {
         {row.mapping.map(w=><p key={w.teeth[0]}>{w.teeth.join(', ')} · {w.item.name} · {w.item.sku}</p>)}
         {changed?<p>Работы предыдущей версии доступны после снятия выбранного файла.</p>:
           filled?<p>Чтобы сохранить текущие работы, завершите этот наряд перед импортом.</p>:
-          <Button type="button" onClick={()=>onAttach(row)}>Заполнить работы</Button>}
+          onAttach&&<Button type="button" onClick={()=>onAttach(row)}>Заполнить работы</Button>}
       </div>}
+    <Button asChild size="sm" variant="outline"><a href={detailLink(row.id)}>
+      {row.state==='pending'?'Открыть назначение':'Открыть сверку'}</a></Button>
   </div>
 }
 
@@ -127,8 +130,8 @@ function Inbox({clinic,csrf,onAttach,filled,orderGuid,onChange}) {
           <p className="break-all font-medium">Случай {file.guid}</p>
           <Comparison teeth={file.teeth} previous={last?.teeth}/>
           <p>Проверьте клинику и технические поля до передачи. Файл, сведения из раздела пациента и общие заметки останутся в браузере.</p>
-          <Send key={file.source_hash+(last?.id||'')} clinic={clinic} csrf={csrf} meta={file} last={last}
-            options={technicians} refresh={()=>{projects.refresh();onChange?.()}}/>
+          <Send key={file.source_hash+(last?.id||'')+last?.assignment_revision+last?.state} clinic={clinic} csrf={csrf} meta={file} last={last}
+            options={technicians} refresh={saved=>{projects.refresh();onChange?.(saved)}}/>
         </section>}
         {rows.map(r=><ProjectSummary key={r.id} row={r} changed={file&&r.source_hash!==file.source_hash} filled={filled} onAttach={onAttach}/>)}
         {!guid&&<Pages page={page} set={setPage} more={more}/>}
@@ -172,6 +175,8 @@ export function ProjectHistory({clinic,projects,csrf,refresh}) {
       <p>{row.author} · {date(row.created_at,true)}</p>
       <Comparison teeth={row.teeth} previous={projects[i+1]?.teeth}/>
       {row.decision_at&&<p className="break-words">Сверка · {date(row.decision_at,true)} · {row.note}</p>}
+      <Transfers changes={row.transfers}/>
+      {i===0&&row.state==='pending'&&<Button asChild size="sm" variant="outline"><a href={detailLink(row.id)}>Открыть назначение</a></Button>}
     </details>)}
     <p>Сверка описания не меняет изделия, сканы и расчёты. Замену скана согласуйте в списке исходников.</p>
     <Button type="button" variant="outline" size="sm" onClick={()=>set(!open)}>Сравнить выгрузку</Button>
@@ -195,10 +200,11 @@ function Mapping({row,catalog,csrf,refresh}) {
     return {teeth:list.map(t=>t.tooth),catalog_id:item?.id,production_revision:item?.production_revision}
   })
   const ready=linked?!!note.trim():works.length<=20&&works.every(w=>!!w.catalog_id)
-  const submit=decision=>send.send('dental-project-review',{id:row.id,decision,note,confirmed,
+  const submit=decision=>send.send('dental-project-review',{id:row.id,decision,note,confirmed,assignment_revision:row.assignment_revision??0,
     ...(decision==='approved'&&!linked&&{works})},refresh)
   return <fieldset disabled={send.pending} className="min-w-0 space-y-3 py-3 text-sm">
     <p className="break-all text-muted-foreground">Случай {row.guid} · {date(row.created_at,true)}</p>
+    {row.transfer_reason&&<p className="break-words">Основание передачи · {row.transfer_reason}</p>}
     <Comparison teeth={row.teeth} previous={row.previous}/>
     {linked?<p>Сравните изменения с нарядом № {row.order_number}. Укажите, что нужно перепроверить. Сверка не меняет принятые работы или версии сканов.</p>:<>
       <p>Проверьте материал и выберите работу по каждой позиции. Для моста объедините его звенья с первым зубом конструкции. Антагонисты исключены.</p>
@@ -238,17 +244,121 @@ function Mapping({row,catalog,csrf,refresh}) {
   </fieldset>
 }
 
-export function ProjectQueue({csrf}) {
+const detailLink=id=>'#/journal/dental?project='+id
+const mappingKey=(row,catalog)=>JSON.stringify([row.assignment_revision,catalog,row.suggested])
+
+function Transfer({row,technicians,csrf,refresh}) {
+  const available=technicians.filter(t=>t.id!==row.technician_id)
+  const [tech,select]=useState(available.length===1?available[0].id:'')
+  const [reason,describe]=useState('')
+  const transfer=useMutation(csrf)
+  const disabled=!row.technician_enabled
+  return <details className="space-y-3 border-t pt-4" open={disabled||undefined}>
+    <summary className="cursor-pointer font-medium text-primary">Передать другому технику</summary>
+    {disabled&&<Problem>У назначенного техника больше нет доступа. Передайте задание для продолжения работы.</Problem>}
+    {available.length?<div className="space-y-3">
+      <Choice label="Новый исполнитель" value={tech} onValueChange={select}
+        options={available.map(t=>[t.id,t.name])}/>
+      <Field label="Основание передачи" value={reason} onChange={e=>describe(e.target.value)} maxLength={300}/>
+      <p className="text-sm text-muted-foreground">Прежний исполнитель потеряет доступ к этой сверке. Файл и номер версии сохранятся.</p>
+      <Problem>{transfer.error}</Problem>
+      <Button type="button" disabled={!reason.trim()||transfer.pending||!available.some(t=>t.id===tech)}
+        onClick={()=>transfer.send('dental-project-transfer',{id:row.id,technician_id:tech,reason,
+          assignment_revision:row.assignment_revision},refresh)}>Передать сверку</Button>
+    </div>:<p className="text-muted-foreground">Для передачи нужен ещё один действующий техник.</p>}
+  </details>
+}
+
+function LoadProject({row,csrf}) {
+  const open=useMutation(csrf)
+  const {revision,mode}=row.draft
+  if (mode==='busy'||mode==='same') return <div className="space-y-3">
+    <p>{mode==='same'?'Проект уже в вашем черновике.':'В форме остался другой незавершённый наряд. Его данные сохранены. Завершите его и вернитесь к этой сверке.'}</p>
+    <Button asChild variant="outline"><a href="#/journal/new">Продолжить черновик</a></Button>
+  </div>
+  return <div className="space-y-3">
+    <p className="text-muted-foreground">{mode==='compatible'?'Заполним только работы. Данные приёмки этой клиники сохранятся.':
+      'После переноса выберите врача и проверьте параметры. Резерв появится при приёмке наряда.'}</p>
+    <Problem>{open.error}</Problem>
+    <Button type="button" disabled={open.pending} onClick={()=>open.send('dental-project-open',
+      {id:row.id,draft_revision:revision},()=>{window.location.hash='#/journal/new'})}>Перенести в черновик</Button>
+  </div>
+}
+
+function Transfers({changes}) {
+  if (!changes?.length) return null
+  return <details className="space-y-2 text-sm">
+    <summary className="cursor-pointer font-medium">История передач · {changes.length}</summary>
+    {changes.map(h=><div key={h.revision} className="border-t pt-2 [overflow-wrap:anywhere]">
+      <p>{h.previous} → {h.technician}</p>
+      <p>{h.reason}</p>
+      <p className="text-muted-foreground">{h.author} · {date(h.changed_at,true)}</p>
+    </div>)}
+  </details>
+}
+
+export function ProjectDecision({focus,csrf}) {
+  const result=useQuery('dental-projects',{focus:focus||''},30000)
+  const [feedback,setFeedback]=useState('')
+  const [compare,setCompare]=useState(false)
+  return <>
+    <Heading title="Сверка DentalCAD" back="#/notifications">
+      <Button variant="outline" type="button" onClick={result.refresh}><RefreshCw/>Обновить</Button>
+    </Heading>
+    <Result state={result}>{({rows:[row],technicians})=>!row?
+      <p className="panel p-5">Версия больше недоступна. Проверьте последние уведомления.</p>:
+      <section className="panel min-w-0 space-y-4 p-4 sm:p-5" aria-label="Сверка проекта">
+        <header className="space-y-1">
+          <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{row.clinic}</h2>
+          <p className="break-all text-sm text-muted-foreground">Случай {row.guid} · версия {row.revision}</p>
+          <p className="text-sm">{states[row.state]} · {row.technician} · {date(row.decision_at||row.created_at,true)}</p>
+        </header>
+        {row.note&&<div className="rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+          <strong>Результат сверки</strong><p className="mt-1">{row.note}</p></div>}
+        {feedback&&<p role="status" className="text-sm text-primary">{feedback}</p>}
+        <Comparison teeth={row.teeth} previous={row.previous}/>
+        {row.mapping&&<div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+          <strong>Работы из каталога</strong>
+          {row.mapping.map(w=><p key={w.teeth[0]}>{w.teeth.join(', ')} · {w.item.name} · {w.item.sku}</p>)}
+        </div>}
+        {row.order_id?<Button asChild><a href={'#/orders/'+row.order_id+'?tab=files'}>Открыть наряд № {row.order_number}</a></Button>:
+          row.mapping&&<LoadProject row={row} csrf={csrf}/>}
+        {row.state==='pending'&&<Transfer key={row.assignment_revision} row={row} technicians={technicians} csrf={csrf}
+          refresh={()=>{setFeedback('Сверка передана. Новое задание появится у назначенного техника.');result.refresh()}}/>}
+        <Transfers changes={row.transfers}/>
+        {!row.order_id&&<>
+          <Button type="button" variant="outline" aria-expanded={compare} onClick={()=>setCompare(!compare)}>Сравнить выгрузку</Button>
+          {compare&&<Inbox clinic={row.clinic_id} orderGuid={row.guid} csrf={csrf}
+            onChange={saved=>{window.location.hash=detailLink(saved.id);result.refresh()}}/>}
+        </>}
+      </section>}
+    </Result>
+  </>
+}
+
+export function ProjectQueue({csrf,focus}) {
   const [page,set]=useState(1)
-  const projects=useQuery('dental-projects',{page},30000)
+  const [sent,done]=useState(false)
+  const projects=useQuery('dental-projects',focus?{focus}:{page},30000)
   const data=projects.data
+  if (focus) return <>
+    <Heading title="Сверка DentalCAD" back="#/production"/>
+    {sent?<div className="panel space-y-3 p-5" role="status">
+      <p>Результат отправлен сотруднику приёмки.</p>
+      <Button asChild variant="outline"><a href="#/production">К моим заданиям</a></Button>
+    </div>:<Result state={projects}>{({rows:[row],catalog})=>row?
+      <section className="panel min-w-0 p-4 sm:p-5" aria-label="Сверка DentalCAD">
+        <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{row.clinic} · {row.order_number?'Наряд № '+row.order_number:'Новый наряд'} · версия {row.revision}</h2>
+        <Mapping key={mappingKey(row,catalog)} row={row} catalog={catalog} csrf={csrf} refresh={()=>done(true)}/>
+      </section>:<p className="panel p-5">Сверка закрыта или передана другому сотруднику. Проверьте свои задания.</p>}</Result>}
+  </>
   if (projects.error) return <Problem>{projects.error}</Problem>
   if (!data||!data.rows.length&&page===1) return null
   return <section className="panel mb-4 min-w-0 space-y-2 p-4" aria-label="Сверка DentalCAD">
     <h2 className="font-semibold">Сверка DentalCAD</h2>
     {data.rows.map(row=><details key={row.id} className="min-w-0 border-t pt-2">
       <summary className="cursor-pointer break-words py-1 text-sm font-medium">{row.clinic} · {row.order_number?'Наряд № '+row.order_number:'Новый наряд'} · версия {row.revision} · {row.teeth.filter(t=>t.active).map(t=>t.tooth).join(', ')}</summary>
-      <Mapping key={JSON.stringify([data.catalog,row.suggested])} row={row} catalog={data.catalog} csrf={csrf} refresh={projects.refresh}/>
+      <Mapping key={mappingKey(row,data.catalog)} row={row} catalog={data.catalog} csrf={csrf} refresh={projects.refresh}/>
     </details>)}
     <Pages page={page} set={set} more={data.more}/>
   </section>
