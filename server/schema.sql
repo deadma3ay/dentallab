@@ -1690,6 +1690,26 @@ CREATE TABLE IF NOT EXISTS office_drafts (
 );
 CREATE INDEX IF NOT EXISTS office_drafts_recent ON office_drafts(lab_id,author_id,updated_at DESC,draft_id);
 
+-- Private and temporary. Draft contents are backed up with PostgreSQL and
+-- discarded atomically when the selection or the parent draft is removed.
+CREATE TABLE IF NOT EXISTS office_draft_scans (
+    lab_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    draft_id uuid NOT NULL,
+    scan_key uuid NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    clinic_id uuid NOT NULL,
+    title text NOT NULL,
+    format text NOT NULL CHECK (format IN ('stl','ply','obj')),
+    bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 20971520),
+    sha256 text NOT NULL,
+    uploaded_at timestamptz NOT NULL DEFAULT now(),
+    payload bytea NOT NULL CHECK (octet_length(payload)=bytes),
+    PRIMARY KEY (lab_id,author_id,draft_id,scan_key),
+    FOREIGN KEY (lab_id,author_id,draft_id) REFERENCES office_drafts(lab_id,author_id,draft_id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS office_draft_scan_name ON office_draft_scans(lab_id,author_id,draft_id,lower(title),format);
+
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

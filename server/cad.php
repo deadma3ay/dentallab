@@ -296,7 +296,10 @@ function cadCheckCapacity(PDO $db,string $lab,string $order,int $size): void {
     $volume=query($db,'SELECT COALESCE(sum(v.bytes),0) AS lab_bytes,
         COALESCE(sum(v.bytes) FILTER(WHERE COALESCE(s.order_id,s.incoming_id)=?),0) AS order_bytes FROM cad_versions v
         JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=?',[$order,$lab])->fetch();
-    requireValue((int)$volume['order_bytes']+$size<=CAD_ORDER_BYTES&&(int)$volume['lab_bytes']+$size<=CAD_LAB_BYTES,
+    $drafts=query($db,'SELECT COALESCE(sum(bytes),0) AS lab_bytes,COALESCE(sum(bytes) FILTER(WHERE draft_id=?),0) AS order_bytes
+        FROM office_draft_scans WHERE lab_id=?',[$order,$lab])->fetch();
+    requireValue((int)$volume['order_bytes']+(int)$drafts['order_bytes']+$size<=CAD_ORDER_BYTES&&
+        (int)$volume['lab_bytes']+(int)$drafts['lab_bytes']+$size<=CAD_LAB_BYTES,
         'В хранилище исходников достигнут лимит объёма.',413);
 }
 

@@ -110,10 +110,13 @@ def sample_photo():
             chunk(b"IEND",b""))
 
 
-def mesh_upload(client, order, name, contents, expect=200, series="", incoming_revision=None):
+def mesh_upload(client, order, name, contents, expect=200, series="", incoming_revision=None, draft_upload=None):
     boundary="DentalBoundary"+uuid.uuid4().hex
     fields={"order":order}
     action="cad-upload"
+    if draft_upload:
+        action="office-draft-upload"
+        fields={"draft_id":order,**draft_upload}
     if incoming_revision:
         action="journal-scan-upload"
         fields={"incoming":order,"revision":incoming_revision}

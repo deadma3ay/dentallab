@@ -840,6 +840,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     $lab = $user['lab_id'];
     $key = id($_SERVER['HTTP_X_REQUEST_ID'] ?? null);
     $digest = hash('sha256',$action . "\n" . $raw);
+    $written=[];
     $db->beginTransaction();
     try {
         if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true))
@@ -872,7 +873,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 (!isset($user['zone_revision'])||$user['zone_revision']===$clock['zone_revision']),
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
-            $result = applyChange($db,$user,$action,$data);
+            $result = applyChange($db,$user,$action,$data,$written);
             if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
@@ -884,7 +885,11 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         $db->commit();
         return $result;
     } catch (Throwable $e) {
-        $db->rollBack();
+        // Never unlink files if the outcome of COMMIT is unknown.
+        if ($db->inTransaction()) {
+            $db->rollBack();
+            foreach ($written as $path) if (is_file($path)) unlink($path);
+        }
         throw $e;
     }
 }
@@ -915,7 +920,7 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
         WHERE lab_id=? AND order_id=? AND ended_at IS NULL',[$result,$lab,$order]);
 }
 
-function applyChange(PDO $db, array $user, string $action, array $data): array {
+function applyChange(PDO $db, array $user, string $action, array $data,array &$written=[]): array {
     require_once __DIR__.'/samples.php';
     if ($action==='dispatch-assign') return dispatchAssign($db,$user,$data);
     if ($user['role']==='dispatcher'&&in_array($action,['routing-visit','logistics-reschedule','logistics-branch-review'],true)) {
@@ -1016,8 +1021,13 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='office-draft-clear') return clearOfficeDraft($db,$user,$data);
     if ($action === 'new-order') {
         // Consume once in the same transaction. A rejected registration leaves the draft intact.
-        if (isset($data['draft_id'])||isset($data['draft_revision']))
+        if (isset($data['draft_id'])||isset($data['draft_revision'])) {
+            $scans=officeRegistrationScans($db,$user,$data);
+            $order=createOrder($db,$user,$data);
+            if ($scans) $order['scan_count']=attachOfficeScans($db,$user,$order['id'],$scans,$written);
             clearOfficeDraft($db,$user,['draft_id'=>$data['draft_id']??null,'revision'=>$data['draft_revision']??null],$data);
+            return $order;
+        }
         return createOrder($db,$user,$data);
     }
     if ($action === 'warranty-report') return warrantyReport($db,$user,$data);

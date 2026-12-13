@@ -97,6 +97,13 @@ def run(pw,peer,folder):
         def file(name,content=mesh):
             return dict(name=name,mimeType="application/octet-stream",buffer=content)
         picker=p.locator('input[type=file]')
+        attempt=[]
+        def fail_second(route):
+            attempt.append("lower" if b"lower.stl" in route.request.post_data_buffer else "upper")
+            if attempt==["upper","lower"]:
+                return route.fulfill(status=503,content_type="application/json",body='{"error":"Ошибка связи"}')
+            route.fallback()
+        p.route("**/api.php?action=office-draft-upload",fail_second)
         picker.set_input_files([file("upper.stl"),file("lower.stl",mesh.replace(b"vertex 1",b"vertex 3"))])
         picker.set_input_files(file("upper.stl"))
         expect(p.get_by_text("В списке уже есть файл",exact=False)).to_be_visible()
@@ -108,22 +115,19 @@ def run(pw,peer,folder):
         expect(button(p,"Убрать upper.stl")).to_be_visible()
         choose(p,"Оттенок","A2")
         expect(region).to_contain_text(re.compile(r"2 изделия на 9\s*000,00"))
+        expect(p.locator("body")).to_contain_text("lower.stl — Ошибка связи")
+        expect(button(region,"Принять наряд")).to_be_disabled()
+        expect(button(region,"Отложить")).to_be_disabled()
+        assert not saved
+        button(p,"Повторить загрузку").click()
+        expect(p.locator("body")).to_contain_text("Сканов в черновике · 2 из 2")
         check(p,region,folder,"ready","office")
-        attempt=[]
-        def fail_second(route):
-            attempt.append("lower" if b"lower.stl" in route.request.post_data_buffer else "upper")
-            if len(attempt)==2:
-                return route.fulfill(status=503,content_type="application/json",body='{"error":"Ошибка связи"}')
-            route.fallback()
-        p.route("**/api.php?action=cad-upload",fail_second)
         button(region,"Принять наряд").click()
         p.wait_for_url(re.compile(r"#/orders/[0-9a-f-]{36}"))
         expect(p.locator(".page-heading")).to_contain_text("Принят")
         expect(p.get_by_role("region",name="Исполнители")).to_contain_text("Техник смены")
         expect(p.get_by_role("table",name="Позиции заказа").locator("tbody tr")).to_have_count(2)
-        p.get_by_role("link",name=re.compile("Загружено сканов · 1 из 2")).click()
-        expect(p.locator("body")).to_contain_text("lower.stl — Ошибка связи")
-        button(p,"Повторить загрузку").click()
+        p.get_by_role("link",name=re.compile("Загружено сканов · 2 из 2")).click()
         expect(p.locator("body")).to_contain_text("Загружено сканов · 2 из 2")
         for filename in ["upper.stl","lower.stl"]:
             expect(p.get_by_text(filename,exact=True)).to_be_visible()

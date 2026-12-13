@@ -8,10 +8,10 @@ export function setActiveWorkspace(id, revision = 0) {
   zoneRevision = revision
 }
 
-export function transferMesh(data,csrf,signal,progress) {
+export function transferMesh(data,csrf,signal,progress,action='cad-upload') {
   return new Promise((resolve,reject)=>{
     const request=new XMLHttpRequest()
-    request.open('POST','/api.php?action=cad-upload')
+    request.open('POST','/api.php?action='+action)
     request.timeout=180000
     request.responseType='json'
     request.setRequestHeader('X-CSRF-Token',csrf)

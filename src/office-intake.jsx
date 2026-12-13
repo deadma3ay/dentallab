@@ -57,7 +57,7 @@ export function officeReview(rows) {
   return {total,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
 }
 
-export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked}) {
+export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked,uploading}) {
   const {ready,problem,units,priced,total,reasons}=review
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
@@ -66,13 +66,13 @@ export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,block
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         <p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
-            hasFiles?'Сканы загрузятся в наряд. Начать работу можно после проверки.':
+            hasFiles?'Сканы перейдут в наряд. Начать работу можно после проверки.':
               'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
           'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>
       </>}
     </div>}
     <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:w-full">
-      {draft?<Button type="button" variant="ghost" disabled={busy||!draft.ready()}
+      {draft?<Button type="button" variant="ghost" disabled={busy||!draft.ready()||uploading}
         onClick={()=>{window.location.hash=back}}>Отложить</Button>:<Button variant="ghost" asChild><a href={back}>Отмена</a></Button>}
       <Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||blocked||empty||!!problem}>
         {busy&&!ready?'Сохраняю…':'Сохранить заявку'}</Button>
@@ -81,12 +81,13 @@ export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,block
   </section>
 }
 
-export function EntryScans({files,change,busy}) {
+export function EntryScans({files,change,busy,progress}) {
   const id=useId()
   const [message,setMessage]=useState('')
   function add(list) {
     if (busy) return
     const next=[...files,...list]
+    if (next.length>20) return setMessage('К наряду можно приложить до 20 сканов.')
     const invalid=next.find(file=>!/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>20*1024*1024)
     if (invalid) return setMessage('Проверьте файл «'+invalid.name+'». Нужен непустой STL, PLY или OBJ до 20 МБ.')
     if (next.reduce((sum,file)=>sum+file.size,0)>200*1024*1024)
@@ -112,6 +113,14 @@ export function EntryScans({files,change,busy}) {
       <Button type="button" size="icon-sm" variant="ghost" aria-label={'Убрать '+file.name} disabled={busy}
         onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}><X/></Button>
     </li>)}</ul>}
+    {!!files.length&&<div role="status" className="space-y-2">
+      {!progress.clinic?<p>Выберите клинику, чтобы сохранить сканы.</p>:progress.error?<div className="flex flex-wrap items-center gap-2">
+        <p className="text-destructive">{progress.error}</p>
+        <Button type="button" variant="outline" size="sm" onClick={progress.retry}>Повторить загрузку</Button>
+      </div>:progress.pending?<p>{progress.percent===100?'Проверяем':'Сохраняем'} {progress.current}
+        {progress.percent<100?' · '+progress.percent+' %':''}. Оставьте страницу открытой.</p>:
+        <p className="text-muted-foreground">Сканов в черновике · {progress.done} из {files.length}</p>}
+    </div>}
     <Problem>{message}</Problem>
   </div>
 }

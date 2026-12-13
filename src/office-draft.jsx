@@ -2,15 +2,15 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Files } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { api, useQuery } from './api'
+import { api, transferMesh, useQuery } from './api'
 import { date, Problem, Result, rub } from './ui'
 import { editor } from './journal-draft'
 
 const FileContext=createContext(null)
 const link=id=>'#/orders/new?draft='+id
 
-// A File belongs to this tab and session only. A changed selection gets a new key,
-// so another tab can never pick up the old set when a draft revision changes.
+// Only unfinished uploads need a browser File. Confirmed scans live in the
+// private draft and can be resumed from another device by the same employee.
 export function OfficeFiles({children}) {
   const [cache]=useState(()=>new Map())
   useEffect(()=>{
@@ -75,23 +75,32 @@ function savedRow({catalog,...row}) {
 export function useOfficeDraft(initial,csrf,body) {
   const cache=useContext(FileContext)
   const [,render]=useState(0)
-  const [batch,setBatch]=useState(()=>({
-    key:initial?.body.selection,files:cache?.get(initial?.body.selection)||[],expected:initial?.body.file_count||0,
-  }))
+  const [batch,setBatch]=useState(()=>{
+    const key=initial?.body.selection
+    const keys=initial?.body.scan_keys||[]
+    const known=new Map([...(cache?.get(key)||[]),...(initial?.scans||[])].map(item=>[item.key,item]))
+    return {key,keys,files:keys.map(k=>known.get(k)).filter(Boolean),expected:initial?.body.file_count||0}
+  })
+  const [error,setError]=useState('')
+  const [percent,setPercent]=useState(0)
+  const active=useRef(null)
   const token=useRef(batch.key)
   const missing=Math.max(0,batch.expected-batch.files.length)
-  function changeFiles(files,expected=missing?batch.expected:0) {
+  function changeFiles(items,expected=missing?batch.expected:0) {
+    const files=items.map(item=>item instanceof File?
+      {key:crypto.randomUUID(),file:item,name:item.name,size:item.size}:item)
     if (token.current) cache.delete(token.current)
     const key=files.length||expected?crypto.randomUUID():undefined
     token.current=key
-    if (files.length) cache.set(key,files)
-    setBatch({key,files,expected})
+    if (files.some(item=>item.file)) cache.set(key,files)
+    setBatch({key,keys:files.map(item=>item.key),files,expected})
   }
   function release() {
+    active.current?.abort()
     if (token.current) cache.delete(token.current)
     token.current=null
   }
-  const input=body?.clinic?JSON.stringify({...body,rows:body.rows.map(savedRow),
+  const input=body?.clinic?JSON.stringify({...body,rows:body.rows.map(savedRow),scan_keys:batch.keys,
     ...(batch.key&&{file_count:Math.max(batch.expected,batch.files.length),selection:batch.key})}):''
   // The read response also carries the live catalog. Opening a second tab must
   // not increment the stored revision just because those derived fields differ.
@@ -100,6 +109,45 @@ export function useOfficeDraft(initial,csrf,body) {
   useEffect(()=>{
     if (input) draft.update(JSON.parse(input))
   },[draft,input])
+  const clinic=body?.clinic
+  const digital=body?.source==='digital'
+  const next=batch.files.find(item=>item.file)
+  const ready=!!draft.ready()
+  useEffect(()=>{
+    setError('')
+    setPercent(0)
+    return ()=>{
+      active.current?.abort()
+      active.current=null
+    }
+  },[batch.key,clinic,digital,csrf])
+  // Serialize checked uploads. Typing in other fields never restarts an
+  // in-flight upload. A selection change invalidates late callbacks.
+  useEffect(()=>{
+    if (!digital||!clinic||!ready||!draft.ready()||!next||error||active.current) return
+    const controller=new AbortController()
+    active.current=controller
+    const data=new FormData()
+    data.set('mesh',next.file)
+    data.set('draft_id',draft.id)
+    data.set('selection',batch.key)
+    data.set('scan_key',next.key)
+    data.set('clinic',clinic)
+    const current=()=>!controller.signal.aborted&&token.current===batch.key
+    setPercent(0)
+    transferMesh(data,csrf,controller.signal,n=>{if(current()) setPercent(n)},'office-draft-upload').then(result=>{
+      if (!current()) return
+      active.current=null
+      const files=batch.files.map(item=>item===next?{key:item.key,name:item.name,size:item.size,id:result.id}:item)
+      if (files.some(item=>item.file)) cache.set(batch.key,files)
+      else cache.delete(batch.key)
+      setBatch({...batch,files})
+    }).catch(failure=>{
+      if (!current()) return
+      active.current=null
+      setError(next.name+' — '+failure.message)
+    })
+  },[batch,cache,clinic,csrf,digital,draft,error,next,ready])
   useEffect(()=>{
     if (!draft.id||!input) return
     const here=new URLSearchParams(location.hash.split('?')[1])
@@ -122,10 +170,12 @@ export function useOfficeDraft(initial,csrf,body) {
       if (!draft.error) draft.flush()
     }
   },[draft,!!body])
-  return {draft,files:batch.files,missing,changeFiles,release}
+  const progress={pending:!!next&&digital,clinic,error,percent,current:next?.name,retry:()=>setError(''),
+    done:batch.files.filter(item=>item.id).length}
+  return {draft,files:batch.files,missing,changeFiles,release,progress}
 }
 
-export function OfficeDraftBar({draft,release,csrf,back}) {
+export function OfficeDraftBar({draft,release,csrf,back,progress}) {
   const [error,setError]=useState('')
   async function remove() {
     if (!draft.ready()) return
@@ -140,7 +190,8 @@ export function OfficeDraftBar({draft,release,csrf,back}) {
     }
   }
   return <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-    <span role="status">{draft.status()}</span>
+    <span role="status">{progress.pending&&draft.ready()?
+      progress.error?'Проверьте загрузку сканов':'Сохраняем сканы…':draft.status()}</span>
     {draft.conflict&&draft.id?<Button type="button" variant="outline" onClick={()=>location.reload()}>Открыть сохранённую версию</Button>:
       draft.error?<Button type="button" variant="outline" onClick={draft.flush}>Повторить сохранение</Button>:null}
     {draft.id&&<Dialog>

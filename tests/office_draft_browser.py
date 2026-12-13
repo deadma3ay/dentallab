@@ -49,6 +49,52 @@ def fixture():
     assert admin.request(read)["count"]==0
     assert admin.request("orders")["count"]==before["count"]+1
     print("PASS private by employee, denied technician, stale save/delete/submit, rollback, replay, one order, no draft reservations",flush=True)
+    from smoke import mesh_upload
+    from scan_replacement_browser import mesh
+    def token():
+        return str(uuid.uuid4())
+    keys=[token(),token()]
+    source=dict(body,scan_keys=keys,selection=token(),file_count=2)
+    d=admin.request(save,dict(body=source))
+    def upload(client=admin,i=0,content=mesh,status=200,**changes):
+        target=dict(scope,selection=source["selection"],scan_key=keys[i])
+        target.update(changes)
+        return mesh_upload(client,d["draft_id"],("top.stl","base.stl")[i],content,expect=status,draft_upload=target)
+    upload(tech,status=403)
+    upload(owner,status=404)
+    upload(content=b"bad",status=422)
+    upload(status=409,scan_key=token())
+    upload(status=409,selection=token())
+    first=upload()["id"]
+    admin.request("cad-download",id=first,expect=404)
+    assert upload()==dict(id=first,duplicate=True)
+    other=mesh.replace(b"vertex 1",b"vertex 4")
+    upload(content=other,status=409)
+    state=admin.request(read,draft=d["draft_id"])
+    assert state["scans"]==[dict(id=first,name="top.stl",size=len(mesh),key=keys[0])]
+    assert "top.stl" not in str(admin.request(read))
+    data=dict(form,draft_id=d["draft_id"],draft_revision=d["revision"],office_scans=[first])
+    admin.request("new-order",data,expect=409)
+    second=upload(i=1,content=other)["id"]
+    admin.request("new-order",dict(data,office_scans=[second,first]),expect=409)
+    data.update(office_scans=[first,second])
+    code=token()
+    result=admin.request("new-order",data,key=code)
+    assert result["scan_count"]==2 and admin.request("new-order",data,key=code)==result
+    files=owner.request("cad-files",order=result["id"])["files"]
+    assert len(files)==2 and all(r["decision"]=="pending" for r in files)
+    assert sorted(r["title"] for r in files)==["base","top"]
+    for r in files:
+        with owner.http.open(ORIGIN+"/api.php?action=cad-download&id="+r["version_id"],timeout=15) as response:
+            assert response.read()==(mesh if r["title"]=="top" else other)
+    upload(status=404)
+    d=admin.request(save,dict(body=source))
+    upload()
+    d=admin.request(save,dict(d,body=dict(source,scan_keys=[],file_count=0)))
+    assert not admin.request(read,draft=d["draft_id"])["scans"]
+    upload(status=409)
+    admin.request(clear,d)
+    print("PASS private draft uploads, validation, deduplication, removal, stale keys, atomic registration, pending review and byte match",flush=True)
     return users,dict(change=admin.request(save,dict(body=body))["draft_id"])
 
 
@@ -105,16 +151,24 @@ def run(pw,peer,folder):
         expect(accept).to_be_enabled()
         expect(button(p,"Убрать top.stl")).to_be_visible()
         expect(button(p,"Убрать bottom.stl")).to_be_visible()
+        p.reload()
+        expect(p.locator("body")).to_contain_text("Сканов в черновике · 2 из 2")
+        expect(button(p,"Убрать top.stl")).to_be_visible()
+        expect(button(p,"Убрать bottom.stl")).to_be_visible()
+        expect(field("Оттенок")).to_have_value("A2")
+        expect(field("Материал")).to_have_value("Диоксид циркония")
+        expect(accept).to_be_enabled()
         check(p,p.locator("form.order-entry"),folder,"restored","office-draft")
         print("PASS revised tariff warning and deletion, resume clinic, branch, doctor, FDI, shade, reference, due date and both files, six sizes",flush=True)
         other=visit("administrator",link.split("#/")[1])
-        expect(button(other,"Прикрепить позже")).to_be_visible()
-        expect(button(other,"Принять наряд")).to_be_disabled()
-        expect(other.locator("body")).not_to_contain_text("top.stl")
+        expect(button(other,"Прикрепить позже")).to_have_count(0)
+        expect(button(other,"Принять наряд")).to_be_enabled()
+        expect(button(other,"Убрать top.stl")).to_be_visible()
+        expect(button(other,"Убрать bottom.stl")).to_be_visible()
         expect(button(other,"Отложить")).to_be_enabled()
         field("Номер работы в клинике").fill("ABC-28")
         saved_state()
-        button(other,"Прикрепить позже").click()
+        button(other,"Убрать top.stl").click()
         expect(other.get_by_text("Черновик уже изменили",exact=False)).to_be_visible()
         expect(button(other,"Принять наряд")).to_be_disabled()
         accept.click()
@@ -125,7 +179,7 @@ def run(pw,peer,folder):
         p.goto(link)
         expect(p.locator("body")).to_contain_text("Черновик недоступен")
         assert not errors,errors
-        print("PASS no silent missing files, conflict across tabs, one accepted order and both uploads, consumed link closed",flush=True)
+        print("PASS both files restored on reload and second session, stale removal blocked, one accepted order, consumed link closed",flush=True)
         p.goto(link.split("?")[0])
         choose(p,"Клиника","Белая линия")
         choose(p,"Филиал","Центральный · Тестовая, 1")

@@ -338,11 +338,12 @@ function OrderForm({ user, csrf, params,initial }) {
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
-  const {draft,files,missing,changeFiles,release}=useOfficeDraft(initial,csrf,simple?{
+  const {draft,files,missing,changeFiles,release,progress}=useOfficeDraft(initial,csrf,simple?{
     clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
     reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,
   }:null)
-  const blocked=simple&&(!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||sourceKind==='digital'&&missing>0)
+  const blocked=simple&&(!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+    !pickupId&&sourceKind==='digital'&&missing>0)
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
@@ -408,13 +409,14 @@ function OrderForm({ user, csrf, params,initial }) {
     if (simple) draft.lock(true)
     mutation.send('new-order', { clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
+      ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
       ...(accept?{accept_now:true,expected_total:review.total}:{}),
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
       ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
-      if (simple&&!pickupId&&source==='digital'&&files.length) transfer.sendScans(result.id,files)
+      if (result.scan_count) transfer.attached(result.id,result.scan_count)
       release()
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
     },()=>draft.lock(false))
@@ -425,7 +427,7 @@ function OrderForm({ user, csrf, params,initial }) {
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
-        {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back}/>}
+        {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back} progress={progress}/>}
         <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
@@ -454,11 +456,11 @@ function OrderForm({ user, csrf, params,initial }) {
               }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
             {simple&&!pickupId&&sourceKind==='digital'&&<>
-              <EntryScans files={files} change={changeFiles} busy={mutation.pending}/>
-              {missing>0?<div className="col-span-full space-y-2 text-sm text-amber-900">
-                <p>Сканы остались в другой вкладке или на другом устройстве. Прикрепите недостающие файлы ({missing}) или добавьте их после регистрации.</p>
+              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}/>
+              {missing>0&&<div className="col-span-full space-y-2 text-sm text-amber-900">
+                <p>Не все сканы успели сохраниться. Прикрепите недостающие файлы ({missing}) или добавьте их после регистрации.</p>
                 <Button type="button" variant="outline" onClick={()=>changeFiles(files,0)}>Прикрепить позже</Button>
-              </div>:!!files.length&&<p className="col-span-full text-sm text-muted-foreground">До регистрации сканы доступны только в этой вкладке. После перезагрузки их нужно выбрать снова.</p>}
+              </div>}
             </>}
             {physical&&selectedClinic&&<div className="col-span-full min-w-0">
               <SamplePlan office allowPending clinic={selectedClinic} branch={branch} doctor={doctorId}
@@ -509,7 +511,7 @@ function OrderForm({ user, csrf, params,initial }) {
         </fieldset>
         <Problem>{mutation.error}</Problem>
         {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
-          source={pickupId?'physical':sourceKind} hasFiles={!!files.length}/>:<div className="flex justify-end gap-2">
+          source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending}/>:<div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>}

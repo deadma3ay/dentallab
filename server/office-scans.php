@@ -1,0 +1,131 @@
+<?php
+declare(strict_types=1);
+
+// Keys are immutable per selected File. A slow upload must not repopulate a
+// deleted draft, attach to another clinic, or overwrite a newer selection.
+function syncOfficeScans(PDO $db,array $scope,array $before,array $after): void {
+    $old=$before['scan_keys']??[];
+    $keep=$after['scan_keys']??[];
+    if ($old) {
+        requireValue(isset($after['scan_keys']),'Откройте черновик в обновлённой версии Dental.',409);
+        if ($before['clinic']!==$after['clinic'])
+            requireValue(!array_intersect($old,$keep),'При смене клиники выберите сканы заново.',409);
+    }
+    if ($old===$keep) return;
+    query($db,"DELETE FROM office_draft_scans WHERE lab_id=? AND author_id=? AND draft_id=?
+        AND NOT (scan_key=ANY(CAST(? AS uuid[])))",[...$scope,'{'.implode(',',$keep).'}']);
+}
+
+function officeScanTarget(PDO $db,array $user,array $params,string $title,string $format,string $digest): array {
+    $scope=[...officeDraftScope($db,$user),id($params['draft_id']??null)];
+    $key=id($params['scan_key']??null);
+    $prior=query($db,'SELECT body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=?',$scope)->fetchColumn();
+    requireValue((bool)$prior,'Черновик недоступен.',404);
+    $body=json_decode($prior,true,12,JSON_THROW_ON_ERROR);
+    requireValue($body['source']==='digital'&&empty($body['pickup'])&&$body['clinic']===($params['clinic']??null)
+        &&($body['selection']??null)===id($params['selection']??null)
+        &&in_array($key,$body['scan_keys']??[],true),'Состав сканов изменился. Откройте сохранённый черновик.',409);
+    $existing=query($db,'SELECT id,scan_key,sha256,title,format FROM office_draft_scans
+        WHERE lab_id=? AND author_id=? AND draft_id=? AND (scan_key=? OR (lower(title)=lower(?) AND format=?))',
+        [...$scope,$key,$title,$format])->fetch();
+    if ($existing) {
+        requireValue($existing['scan_key']===$key&&hash_equals($existing['sha256'],$digest)
+            &&$existing['title']===$title&&$existing['format']===$format,
+            'Скан с таким именем уже сохранён. Уберите его перед заменой.',409);
+        return ['id'=>$existing['id'],'duplicate'=>true];
+    }
+    return ['scope'=>$scope,'key'=>$key,'clinic'=>$body['clinic']];
+}
+
+function uploadOfficeScan(PDO $db,array $user,array $params,array $files): array {
+    manageClinic($user);
+    [$path,$size,$format,$title,$digest]=cadUploadInfo($files);
+    $target=officeScanTarget($db,$user,$params,$title,$format,$digest);
+    if (isset($target['id'])) return $target;
+    cadValidateUpload($db,$user['lab_id'],$target['scope'][2],$path,$format,$size);
+    $db->beginTransaction();
+    try {
+        query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$user['lab_id']]);
+        $current=account($db);
+        requireValue($current['id']===$user['id']&&$current['lab_id']===$user['lab_id'],'Сменился рабочий кабинет.',403);
+        requireSubscriptionWrite($db,$current,'office-draft-upload',[]);
+        $target=officeScanTarget($db,$current,$params,$title,$format,$digest);
+        if (isset($target['id'])) {
+            $db->commit();
+            return $target;
+        }
+        cadCheckCapacity($db,$user['lab_id'],$target['scope'][2],$size);
+        $insert=$db->prepare('INSERT INTO office_draft_scans
+            (lab_id,author_id,draft_id,scan_key,clinic_id,title,format,bytes,sha256,payload)
+            VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id');
+        foreach ([...$target['scope'],$target['key'],$target['clinic'],$title,$format,$size,$digest] as $i=>$value)
+            $insert->bindValue($i+1,$value);
+        $stream=fopen($path,'rb');
+        requireValue((bool)$stream,'Не удалось прочитать скан.',503);
+        try {
+            $insert->bindValue(10,$stream,PDO::PARAM_LOB);
+            $insert->execute();
+            $id=$insert->fetchColumn();
+        } finally { if (is_resource($stream)) fclose($stream); }
+        $db->commit();
+        return ['id'=>$id,'duplicate'=>false];
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
+}
+
+function officeRegistrationScans(PDO $db,array $user,array $data): array {
+    $scope=[...officeDraftScope($db,$user),id($data['draft_id']??null)];
+    $json=query($db,'SELECT body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? FOR UPDATE',
+        [...$scope,id($data['draft_revision']??null)])->fetchColumn();
+    requireValue((bool)$json,OFFICE_CONFLICT,409);
+    $body=json_decode($json,true,12,JSON_THROW_ON_ERROR);
+    requireValue($body['clinic']===($data['clinic']??null)&&$body['source']===($data['source']??null)
+        &&($body['pickup']??'')===($data['pickup']??''),'Проверьте клинику и способ получения исходников.',409);
+    if ($body['source']!=='digital'||!isset($body['scan_keys'])||empty($body['file_count'])) {
+        requireValue(empty($data['office_scans']),'Проверьте список сканов перед регистрацией.',409);
+        return [];
+    }
+    requireValue(count($body['scan_keys'])===$body['file_count'],'Прикрепите недостающие файлы или выберите «Прикрепить позже».',409);
+    $rows=query($db,'SELECT id,scan_key,title,format,sha256,bytes,uploaded_at FROM office_draft_scans
+        WHERE lab_id=? AND author_id=? AND draft_id=? AND clinic_id=?',[...$scope,$body['clinic']])->fetchAll();
+    $byKey=array_column($rows,null,'scan_key');
+    $ordered=[];
+    foreach ($body['scan_keys'] as $key) {
+        requireValue(isset($byKey[$key]),'Дождитесь загрузки всех сканов или уберите недостающие файлы.',409);
+        $ordered[]=$byKey[$key];
+    }
+    requireValue(count($ordered)===$body['file_count']&&array_column($ordered,'id')===($data['office_scans']??[]),
+        'Список сканов изменился. Проверьте вложения перед регистрацией.',409);
+    return $ordered;
+}
+
+// Store one original at a time, never loading the entire set in PHP. Each
+// new version still needs clinical review. The outer transaction owns rollback.
+function attachOfficeScans(PDO $db,array $user,string $order,array $scans,array &$written): int {
+    $lab=$user['lab_id'];
+    $folder=cadPrivatePath().'/'.$lab;
+    requireValue(is_dir($folder)||@mkdir($folder,0700)||is_dir($folder),'Хранилище файлов временно недоступно.',503);
+    foreach ($scans as $scan) {
+        $series=query($db,'INSERT INTO cad_series(lab_id,order_id,title,format,current_version) VALUES(?,?,?,?,1) RETURNING id',
+            [$lab,$order,$scan['title'],$scan['format']])->fetchColumn();
+        $id=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,uploaded_at,author_id)
+            VALUES(?,?,1,?,?,?,?) RETURNING id',[$lab,$series,$scan['bytes'],$scan['sha256'],$scan['uploaded_at'],$user['id']])->fetchColumn();
+        $path=$folder.'/'.$id;
+        $output=@fopen($path,'xb');
+        requireValue((bool)$output,'Не удалось перенести сканы. Черновик сохранён.',503);
+        $written[]=$path;
+        try {
+            requireValue(chmod($path,0600),'Хранилище файлов временно недоступно.',503);
+            $input=query($db,'SELECT payload FROM office_draft_scans WHERE lab_id=? AND author_id=? AND id=?',
+                [$lab,$user['id'],$scan['id']])->fetchColumn();
+            requireValue(is_resource($input)&&stream_copy_to_stream($input,$output)===$scan['bytes'],
+                'Не удалось сохранить скан. Повторите регистрацию.',503);
+            fclose($input);
+        } finally { fclose($output); }
+        requireValue(hash_file('sha256',$path)===$scan['sha256'],'Файл изменился. Повторите загрузку.',409);
+        notifyOrder($db,$user,$order,'cad_uploaded','cad-upload:'.$id);
+    }
+    return count($scans);
+}

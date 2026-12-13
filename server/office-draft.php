@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/office-scans.php';
 
 const OFFICE_CONFLICT='Черновик уже изменили, удалили или оформили в другой вкладке. Ваш ввод остался в форме.';
 
@@ -30,11 +31,16 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
             WHERE d.lab_id=? AND d.author_id=? ORDER BY d.updated_at DESC,d.draft_id LIMIT 20 OFFSET $offset",$scope)->fetchAll();
         return ['page'=>$page,'count'=>$count,'rows'=>$rows];
     }
-    $row=query($db,'SELECT draft_id,revision,updated_at,body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=?',
+    $row=query($db,"SELECT d.draft_id,d.revision,d.updated_at,d.body,
+        (SELECT COALESCE(json_agg(json_build_object('key',s.scan_key,'id',s.id,'name',s.title||'.'||s.format,'size',s.bytes)),'[]')
+        FROM office_draft_scans s WHERE s.lab_id=d.lab_id AND s.author_id=d.author_id AND s.draft_id=d.draft_id
+            AND s.clinic_id=(d.body->>'clinic')::uuid) AS scans
+        FROM office_drafts d WHERE d.lab_id=? AND d.author_id=? AND d.draft_id=?",
         [...$scope,id($params['draft'])])->fetch();
     requireValue((bool)$row,'Черновик недоступен. Возможно, по нему уже создали наряд.',404);
     $body=json_decode($row['body'],false,12,JSON_THROW_ON_ERROR);
     $row['body']=$body;
+    $row['scans']=json_decode($row['scans'],true,5,JSON_THROW_ON_ERROR);
     foreach ($body->rows as $item) {
         if (!isset($item->catalog_id)) continue;
         $item->catalog=officeDraftCatalog($db,$scope[0],$body->clinic,$item->catalog_id);
@@ -58,9 +64,14 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         if (!empty($body[$field])) requireValue((bool)query($db,"SELECT 1 FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
             [...$scope,id($body[$field])])->fetchColumn(),'Связь с другой клиникой недопустима.');
     if (!empty($raw['manual'])) $body['manual']=true;
-    // Files stay in this tab until registration. Never persist file names, paths or model data here.
+    // The form contains only opaque keys. Accept file contents through the checked upload path.
     $count=$raw['file_count']??0;
-    requireValue(is_int($count)&&$count>=0,'Проверьте число сканов.');
+    requireValue(is_int($count)&&$count>=0&&$count<=20,'К наряду можно приложить до 20 сканов.');
+    if (isset($raw['scan_keys'])) {
+        $keys=array_map('id',draftList($raw['scan_keys'],20));
+        requireValue(count(array_unique($keys))===count($keys)&&count($keys)<=$count,'Проверьте список сканов.');
+        $body['scan_keys']=$keys;
+    }
     if ($count) {
         $body['file_count']=$count;
         $body['selection']=id($raw['selection']??null);
@@ -115,6 +126,11 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
     if (!isset($data['draft_id'])&&!isset($data['revision']))
         return query($db,'INSERT INTO office_drafts(body,lab_id,author_id) VALUES (?,?,?)
             RETURNING draft_id,revision,updated_at',[$body,...$scope])->fetch();
+    $prior=query($db,'SELECT body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? FOR UPDATE',
+        [...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetchColumn();
+    requireValue((bool)$prior,OFFICE_CONFLICT,409);
+    syncOfficeScans($db,[...$scope,$data['draft_id']],json_decode($prior,true,12,JSON_THROW_ON_ERROR),
+        json_decode($body,true,12,JSON_THROW_ON_ERROR));
     $row=query($db,'UPDATE office_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
         WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? RETURNING draft_id,revision,updated_at',
         [$body,...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();
