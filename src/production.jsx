@@ -260,10 +260,11 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
             const expanded=technician&&task.started_at&&task.extra_materials?.length>0
             return <Fragment key={task.id}><TableRow>
             <TableCell>{task.name}<small className="block text-muted-foreground">
-              {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')}</small>
+              {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade,task.item_quantity&&task.item_quantity+' '+task.item_unit].filter(Boolean).join(' · ')}</small>
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
               {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
+              {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>

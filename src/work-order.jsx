@@ -52,6 +52,7 @@ export function WorkOrderPaper({ snapshot, title }) {
           <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}
             {item.input_kind&&<small className="block text-muted-foreground">{inputLabels[item.input_kind]}</small>}
             {item.implant_system&&<small className="block break-words">Система импланта · {item.implant_system}</small>}
+            {item.work_content&&<small className="block break-words">{item.work_content}</small>}
             {item.technical_note&&<small className="block break-words">{item.technical_note}</small>}</TableCell>
           <TableCell>{item.teeth||'—'}</TableCell><TableCell className="whitespace-normal">{item.material||'—'}</TableCell>
           <TableCell>{item.shade||'—'}</TableCell><TableCell className="text-right">{item.quantity} {item.unit}</TableCell>

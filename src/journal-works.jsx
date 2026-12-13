@@ -1,3 +1,4 @@
+import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CatalogPicker } from './catalog'
@@ -5,7 +6,7 @@ import { Choice, Field, Problem } from './ui'
 import { inputLabels } from './samples'
 
 const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
-const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов'}
+const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов',repair:'Ремонт',kit:'Комплект'}
 
 export function ToothGrid({teeth,toggle}) {
   return <>
@@ -22,14 +23,15 @@ export function ToothGrid({teeth,toggle}) {
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
+    quantity:String(saved.quantity??1),work_content:saved.work_content||'',
     teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',
     implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{},
     ...(saved.requires_implant&&{requires_implant:true})}
 }
 
 export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
-export const quantity=w=>w.kind==='model'?1:w.teeth.length
-const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='bridge'?'Мост':'Модель']
+export { quantity }
+const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='model'?'Модель':types[w.kind]]
 
 export function toothWarning(value,id,other,allowed) {
   if (!id||!other||id===other) return 'Зуб '+value+' выбран дважды. Проверьте состав работ.'
@@ -45,7 +47,9 @@ export function checkWorks(works,rates) {
     if (!hasWork(w)) continue
     const warn=message=>{issues[w.key]??=message}
     if (!w.item) warn('Выберите работу в каталоге или уберите строку.')
-    if (w.kind!=='model') {
+    if (explicitQuantity(w.kind)) {
+      if (!/^[1-9]\d{0,2}$/.test(w.quantity)||quantity(w)>100) warn('Укажите целое количество по тарифу от 1 до 100.')
+    } else if (w.kind!=='model') {
       if (w.teeth.length<(w.kind==='bridge'?2:1)) warn(w.kind==='bridge'?'Для моста выберите минимум два зуба.':'Выберите зубы.')
       if (!w.shade.trim()) warn('Укажите оттенок.')
     }
@@ -65,11 +69,12 @@ export function checkWorks(works,rates) {
     const input_kinds=labels(w).map(label=>{
       const kind=w.input==='custom'?w.custom[label]||'digital':w.input
       const title=w.kind==='bridge'?'Мост '+w.teeth.join(', '):label
-      units.push({key:w.key+'-'+label,title:[title,w.item?.name].filter(Boolean).join(' · '),kind})
+      units.push({key:w.key+'-'+label,title:[title,w.item?.name,explicitQuantity(w.kind)&&[w.quantity,w.item?.unit].join(' '),w.work_content].filter(Boolean).join(' · '),kind})
       return kind
     })
     if (units.length>20) warn('В наряде может быть до 20 выдаваемых изделий.')
     if (w.item) rows.push({catalog_id:w.item.id,kind:w.kind,teeth:w.teeth,shade:w.shade,material:w.material,
+      ...(explicitQuantity(w.kind)&&{quantity:quantity(w),work_content:w.work_content}),
       implant_system:w.implant_system,note:w.note,input_kinds})
   }
   return {rows,issues,units}
@@ -101,7 +106,7 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
     const [first,...rest]=selected
     const replace=!item||first.item.id===item.id
     const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first
-    if (next.kind!==w.kind) {next.teeth=[];next.custom={};next.shade='';if (next.input==='custom') next.input='digital'}
+    if (next.kind!==w.kind) {next.teeth=[];next.custom={};next.quantity='1';next.work_content='';next.shade='';if (next.input==='custom') next.input='digital'}
     update([...works.map(work=>work===w?next:work),...rest])
     select(next.key)
   }
@@ -112,7 +117,8 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
         <button type="button" className="min-w-0 flex-1 cursor-pointer break-words text-left" aria-current={work===w?'true':undefined}
           onClick={()=>select(work.key)}>
           <span className="font-semibold">{index+1}. {work.item?.name||'Новая работа'}</span>
-          <span className="block text-muted-foreground">{[types[work.kind],work.teeth.join(', '),work.shade].filter(Boolean).join(' · ')}</span>
+          <span className="block text-muted-foreground">{[types[work.kind],explicitQuantity(work.kind)&&[work.quantity,work.item?.unit].join(' '),work.teeth.join(', '),work.shade].filter(Boolean).join(' · ')}</span>
+          {work.work_content&&<span className="block text-muted-foreground">{work.work_content}</span>}
           {checked.issues[work.key]&&<span className="block text-destructive">{checked.issues[work.key]}</span>}
         </button>
         <Button type="button" variant="outline" size="icon" aria-label={'Изменить работу '+(index+1)} onClick={()=>select(work.key)}><Pencil /></Button>
@@ -130,8 +136,13 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
     </div>}
     <div className="grid gap-4 sm:grid-cols-2">
       {fixed||locked?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}{locked&&' · '+teeth.join(', ')}</div>:
-        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,teeth:[],shade:'',custom:{},input:input==='custom'?'digital':input})}
+        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,quantity:'1',work_content:'',teeth:[],shade:'',custom:{},input:input==='custom'?'digital':input})}
           options={Object.entries(types)} />}
+      {explicitQuantity(kind)&&<>
+        <Field label={quantityLabel(item?.unit)} type="number" min={1} max={100} step={1} required value={w.quantity}
+          onChange={event=>patch({quantity:event.target.value})} />
+        <Field label={contentLabel(kind)} value={w.work_content} maxLength={300} onChange={event=>patch({work_content:event.target.value})} />
+      </>}
       {kind!=='model'&&<Field label="Оттенок" placeholder="Например, A2" maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
       {item?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{item.material}</div>:
         <Field label="Материал" value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />}
@@ -141,7 +152,7 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
     {!locked&&kind!=='model'&&<fieldset className="min-w-0 space-y-2">
       <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
       <ToothGrid teeth={teeth} toggle={toggle}/>
-      <p className="text-sm text-muted-foreground">{kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
+      <p className="text-sm text-muted-foreground">{explicitQuantity(kind)?groupHint:kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}
     <Choice label="Исходник" value={input} onValueChange={v=>patch({input:v})}

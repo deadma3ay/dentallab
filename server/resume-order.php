@@ -179,8 +179,8 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
         $w=$works[$i];
         requireValue(is_array($w)&&($w['key']??null)===$item['key'],'Проверьте код изделия.');
         $rate=journalRate($db,$user,$scope+['catalog_id'=>$w['catalog_id']??null]);
-        $composition[]=['catalog_id'=>$rate['catalog_id'],'version'=>$rate['version']]+
-            array_intersect_key($w,array_flip(['kind','teeth','source','shade','implant_system','note','material','no_charge_reason']));
+        $composition[]=['catalog_id'=>$rate['catalog_id'],'version'=>$rate['version'],'quantity'=>$item['quantity']]+
+            array_intersect_key($w,array_flip(['kind','teeth','source','shade','implant_system','work_content','note','material','no_charge_reason']));
     }
     [$first,$title,$lines,$units,$inputs]=journalComposition($db,$user,$scope+['works'=>$composition],$mode,$items);
     requireValue(count($lines)===count($items),'Отдельные коронки должны иметь свои коды изделий. Разделите исходные строки.');

@@ -17,7 +17,7 @@ function workOrderPreview(PDO $db,array $order): array {
         'case_code'=>$order['case_code'],'due_on'=>$order['due_on'],'source'=>$order['source'],'priority'=>$order['priority'],
         'seller'=>query($db,'SELECT name,legal_name,inn FROM labs WHERE id=?',[$scope[0]])->fetch(),
         'client'=>query($db,'SELECT name,legal_name,inn FROM clinics WHERE lab_id=? AND id=?',[$scope[0],$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note,input_kind,implant_system FROM order_items
+        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note,work_content,input_kind,implant_system FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll(),
         'operations'=>$operations,
     ];

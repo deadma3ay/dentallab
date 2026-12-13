@@ -32,7 +32,7 @@ function billableClaimPlan(PDO $db,array $user,array $claim): array {
     $photos=query($db,'SELECT id FROM warranty_photos WHERE lab_id=? AND claim_id=? ORDER BY id',
         [$lab,$claim['id']])->fetchAll(PDO::FETCH_COLUMN);
     $eligible=array_column(warrantyEligibleLines($order,orderPositionDelivery($db,$order)),null,'id');
-    $items=query($db,"SELECT i.id,i.name,i.quantity,i.teeth,i.unit,i.material,i.shade,i.implant_system,i.input_kind,
+    $items=query($db,"SELECT i.id,i.name,i.quantity,i.teeth,i.unit,i.material,i.shade,i.implant_system,i.work_content,i.input_kind,
         i.catalog_item_id,i.price_snapshot->>'kind' AS kind,c.production_revision,c.production_template
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id",[$lab,$order['id']])->fetchAll();
@@ -71,7 +71,7 @@ function billableClaimPlan(PDO $db,array $user,array $claim): array {
         $lines[]=['rate'=>$rate,'unit_price'=>$rate['price'],'quantity'=>$quantity,'price_adjustment'=>0];
         $material=$rate['material']?:$i['material'];
         $items[]=['name'=>$rate['name'],'teeth'=>$i['teeth'],'quantity'=>$quantity,'material'=>$material,
-            'shade'=>$i['shade'],'implant_system'=>$i['implant_system']]+($catalog?['catalog_id'=>$catalog]:[]);
+            'shade'=>$i['shade'],'work_content'=>$i['work_content'],'implant_system'=>$i['implant_system']]+($catalog?['catalog_id'=>$catalog]:[]);
         $rows[]=['id'=>(string)$i['id'],'unit'=>$i['unit'],'manual'=>$rate['price']===0,'needs_plan'=>!$steps,
             'source'=>$rate['source'],'price'=>$rate['price'],'input_kind'=>$i['input_kind']?:$order['source']]+$items[$n];
     }

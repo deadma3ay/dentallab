@@ -53,7 +53,7 @@ export function ClaimWork({claim,responsibility,mutation,onSave}) {
         return <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div className="min-w-0 flex-1 basis-56 space-y-1 break-words text-sm">
             <h4 className="font-semibold">{title}</h4>
-            <p className="text-muted-foreground">{[row.material,row.implant_system].filter(Boolean).join(' · ')}</p>
+            <p className="text-muted-foreground">{[row.material,row.implant_system,row.work_content].filter(Boolean).join(' · ')}</p>
             {row.manual?<Field label={'Цена за '+row.unit+', ₽'} required inputMode="decimal" value={values[row.id]||''}
               onChange={event=>edit({[row.id]:event.target.value})} />:<p>{prices[row.source]} · {rub(row.price)} за {row.unit}</p>}
             {row.adjustment!==0&&<p>{row.adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(row.adjustment))}</p>}

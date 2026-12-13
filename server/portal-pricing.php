@@ -137,6 +137,8 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
                 }
             }
             if ($kind==='model') requireValue(text($item,'teeth','Зубы FDI',100)==='','Для модели зубы не указывают.');
+            if (in_array($kind,['repair','kit'],true))
+                $item['teeth']=implode(' ',portalTeeth(text($item,'teeth','Зубы FDI',100)));
         }
         requireValue($kind!=='bridge'||$count>=2,'Укажите минимум два звена моста.');
         $size=$kind==='single'?$count:1;
@@ -160,6 +162,7 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
                 $line[5]=$rate['price'];
                 $entry['raw']=$line;
                 $entry['implant_system']=text($item,'implant_system','Система импланта',100);
+                $entry['work_content']=in_array($kind,['repair','kit'],true)?text($item,'work_content','Состав работы',300):'';
             }
             $lines[]=$entry;
         }
@@ -217,6 +220,6 @@ function checkPortalBasket(array $data,array $basket): void {
 function insertPortalItems(PDO $db,string $lab,string $order,array $lines): void {
     portalSaveAdjustments($db,[$lab,$order],$lines);
     foreach ($lines as $entry) if (!isset($entry['id'])) {
-        insertOrderLine($db,$lab,$order,$entry['raw'],$entry['rate']?['rate'=>$entry['rate']]:null,$entry['implant_system']);
+        insertOrderLine($db,$lab,$order,$entry['raw'],$entry['rate']?['rate'=>$entry['rate']]:null,$entry['implant_system'],$entry['work_content']??'');
     }
 }

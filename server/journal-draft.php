@@ -25,7 +25,7 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
         $review[$key]=$id?(query($db,"SELECT id,name,active FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
             [$lab,$clinic,$id])->fetch()?:null):null;
     }
-    $rows=query($db,"SELECT i.id::text AS id,i.name,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,
+    $rows=query($db,"SELECT i.id::text AS id,i.name,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,i.quantity,i.unit AS original_unit,i.work_content,
         i.price_snapshot->>'kind' AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active,
         c.name AS current_name,c.material AS current_material,c.implant_required,c.unit,c.sku
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
@@ -35,8 +35,9 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
         $kind=$item['kind'];
         $item['reason']=match (true) {
             !$item['active']=>'Работа в архиве или отсутствует в каталоге',
-            !in_array($kind,['single','model','bridge'],true)||!in_array($item['journal_kind'],['ask',$kind],true)
+            !in_array($kind,['single','model','bridge','repair','kit'],true)||!in_array($item['journal_kind'],['ask',$kind],true)
                 =>'Изменился вид конструкции',
+            in_array($kind,['kit','repair'],true)&&$item['original_unit']!==$item['unit']=>'Изменилась единица тарифа',
             !$item['input_kind']=>'Не указан вид исходника',
             default=>null,
         };
@@ -65,11 +66,11 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
         $matched++;
         requireValue(!$item['reason'],'Работа недоступна. Обновите состав и выберите другую позицию.',409);
         $kind=$item['kind'];
-        $values=['shade'=>'','implant_system'=>'','material'=>''];
+        $values=['shade'=>'','implant_system'=>'','material'=>'','work_content'=>''];
         $available=array_keys(array_filter($values,fn($key)=>($item[$key]??'')!==''&&
             ($key!=='material'||$item['current_material']===''),ARRAY_FILTER_USE_KEY));
         // Older clients submit only item_ids. A reviewed selection always specifies every item.
-        $fields=$explicit?draftList($data['parameters'][$item['id']]??null,3):$available;
+        $fields=$explicit?draftList($data['parameters'][$item['id']]??null,4):array_diff($available,['work_content']);
         requireValue(!array_diff($fields,$available)&&count(array_unique($fields))===count($fields),
             'Выберите доступные параметры изделия.');
         foreach ($fields as $field) $values[$field]=$item[$field];
@@ -79,6 +80,7 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
         if (!isset($works[$group])) {
             $works[$group]=['key'=>query($db,'SELECT gen_random_uuid()')->fetchColumn(),
                 'item'=>['id'=>$item['catalog_item_id']],'kind'=>$kind,'teeth'=>[],'input'=>$input,'custom'=>[]]+$values;
+            if (in_array($kind,['repair','kit'],true)) $works[$group]['quantity']=(string)$item['quantity'];
         }
         if ($works[$group]['input']!==$input) $works[$group]['input']='custom';
         if ($kind==='single') $works[$group]['custom']['Зуб '.$item['teeth']]=$input;
@@ -99,7 +101,13 @@ function draftList(mixed $value,int $limit): array {
 
 function journalDraftWork(PDO $db,string $lab,array $work): array {
     $requiresImplant=($work['requires_implant']??false)===true;
-    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom']));
+    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom','quantity','work_content']));
+    if (array_key_exists('quantity',$work)) {
+        $qty=$work['quantity'];
+        requireValue((is_int($qty)||is_string($qty))&&preg_match('/^[0-9]{0,3}$/D',(string)$qty),'Проверьте количество по тарифу.');
+        $work['quantity']=(string)$qty;
+    }
+    $work['work_content']=text($work,'work_content','Состав работы',300);
     if ($requiresImplant) $work['requires_implant']=true;
     foreach (['kind','shade','material','implant_system','note','input','key'] as $field)
         requireValue(is_string($work[$field]??''),'Проверьте поля работы.');

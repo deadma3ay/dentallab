@@ -1,3 +1,4 @@
+import { explicitQuantity, quantityLabel, contentLabel, groupHint } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -106,7 +107,7 @@ export function PortalLine({row,index,quote,update,remove}) {
   const kind=c.journal_kind
   const teeth=numbers(row)
   const counted=byTeeth(kind)&&teeth.length>0
-  const title=kind==='bridge'?'Звеньев в мосте':'Количество'
+  const title=explicitQuantity(kind)?quantityLabel(c.unit):kind==='bridge'?'Звеньев в мосте':'Количество'
   return <section className="space-y-3" aria-label={'Работа '+(index+1)}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0 break-words"><p className="font-semibold">{c.name}</p>
@@ -126,7 +127,11 @@ export function PortalLine({row,index,quote,update,remove}) {
       <Field label="Оттенок" name={'shade'+index} maxLength={40}/>
       {c.implant_required&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
     </div>
-    {byTeeth(kind)&&<details className="text-sm">
+    {explicitQuantity(kind)&&<>
+      <Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>
+      <p className="text-sm text-muted-foreground">{groupHint}</p>
+    </>}
+    {(byTeeth(kind)||explicitQuantity(kind))&&<details className="text-sm">
       <summary className="cursor-pointer font-medium text-primary">Зубная формула</summary>
       <div className="mt-2 space-y-2">
         <ToothGrid teeth={teeth} toggle={n=>update({teeth:(teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' ')})}/>
@@ -141,7 +146,7 @@ export function PortalLine({row,index,quote,update,remove}) {
 
 export function portalFields(row,index,form,quote) {
   return {catalog_id:row.catalog.id,catalog_price:quote.lines[row.key].price,quantity:amount(row),
-    teeth:row.teeth,shade:form['shade'+index],implant_system:form['implant_system'+index],material:form['material'+index]}
+    teeth:row.teeth,work_content:form['work_content'+index],shade:form['shade'+index],implant_system:form['implant_system'+index],material:form['material'+index]}
 }
 
 export function AppendWorks({order,csrf,owner,disabled,save,error,onRefresh}) {

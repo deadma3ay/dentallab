@@ -273,7 +273,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
               FROM sample_items b WHERE b.lab_id=t.lab_id AND b.order_id=t.order_id AND b.item_id=t.item_id AND b.replaced_at IS NULL) END
           )::text,'UTF8')),'hex') END AS start_version,
-        o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.implant_system,i.material AS item_material,o.case_code,
+        o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.work_content,i.implant_system,i.material AS item_material,o.case_code,
         ft.blocked AS fitting_blocked,ft.status AS fitting_status,ft.visit_date AS fitting_date,
         ft.finish_by AT TIME ZONE 'Asia/Yekaterinburg' AS finish_by,
         o.production_paused_at IS NOT NULL AS order_paused,p.paused_at AS task_paused_at,p.history AS pauses,

@@ -135,6 +135,7 @@ export function Order({ id, params, user, csrf }) {
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+              {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>

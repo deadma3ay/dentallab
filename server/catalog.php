@@ -94,7 +94,7 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     requireValue(isset(STOCK_UNITS[$unit]),'Выберите единицу учёта из списка.');
     $kind=$data['journal_kind']??null;
     $implant=$data['implant_required']??null;
-    requireValue(in_array($kind,[null,'ask','single','bridge','model'],true),'Проверьте вид конструкции.');
+    requireValue(in_array($kind,[null,'ask','single','bridge','model','repair','kit'],true),'Проверьте вид конструкции.');
     requireValue(in_array($implant,[null,true,false,'0','1'],true),'Проверьте требование системы импланта.');
     $implant=$implant===null?null:($implant?'true':'false');
     $values = [text($data,'name','Наименование',120,true),text($data,'sku','Артикул',48,true),$unit,
@@ -139,9 +139,9 @@ function orderLine(PDO $db, array $user, string $clinic, array $item,?array $cat
     ];
 }
 
-function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null,string $implant=''): string {
+function insertOrderLine(PDO $db, string $lab, string $order, array $line, ?array $accepted=null,string $implant='',string $content=''): string {
     return (string)query($db,'INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,catalog_item_id,sku,unit,pricing_source,
-        price_snapshot,technical_note,implant_system,price_adjustment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
+        price_snapshot,technical_note,implant_system,price_adjustment,work_content) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
         [$lab,$order,...$line,$accepted?json_encode($accepted['rate'],JSON_THROW_ON_ERROR):null,
-            $accepted['note']??'',$accepted['implant_system']??$implant,$accepted['rate']['adjustment']??0])->fetchColumn();
+            $accepted['note']??'',$accepted['implant_system']??$implant,$accepted['rate']['adjustment']??0,$content])->fetchColumn();
 }

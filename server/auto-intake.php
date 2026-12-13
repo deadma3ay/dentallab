@@ -73,8 +73,12 @@ function portalReviewReason(PDO $db,array $order,array $intake,array $rule,?arra
     if ($rule['accrual_revision']!==$intake['accrual_revision']||$rule['partial_handoff']!==$intake['allow_partial_handoff']
         ||$intake['accrual_basis']==='review'||!$intake['requires_handover']) return 'terms';
     if (!$basket||empty($data['basket_version'])||!$intake['priced']||$intake['extra_operations']) return 'price';
-    foreach ($basket['lines'] as $line)
-        if (!in_array($line['rate']['kind']??null,['single','bridge','model'],true)) return 'composition';
+    foreach ($basket['lines'] as $line) {
+        $kind=$line['rate']['kind']??null;
+        if (in_array($kind,['repair','kit'],true)) {
+            if (($line['work_content']??'')===''&&($line['raw'][1]??'')==='') return 'composition';
+        } elseif (!in_array($kind,['single','bridge','model'],true)) return 'composition';
+    }
     if (!empty($intake['tooth_conflict'])) return 'composition';
     if ($intake['missing']||$intake['pending']) return 'parameters';
     if ($intake['missing_plans']) return 'plan';

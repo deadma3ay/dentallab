@@ -306,13 +306,15 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             $rate['max_discount'],$rate['discount_revision']);
         $teeth=$work['teeth']??null;
         $kind=text($work,'kind','Вид работы',12,true);
-        requireValue(in_array($kind,['single','bridge','model'],true)&&is_array($teeth)&&array_is_list($teeth)
+        $counted=in_array($kind,['repair','kit'],true);
+        requireValue(($counted||in_array($kind,['single','bridge','model'],true))&&is_array($teeth)&&array_is_list($teeth)
             &&count($teeth)<=32,"Работа № $position. Выберите вид работы и зубы.");
         requireValue($rate['journal_kind']==='ask'||$rate['journal_kind']===$kind,"Работа № $position. Проверьте вид конструкции в каталоге.");
         requireValue(match ($kind) {
             'single'=>count($teeth)>0 && count($teeth)<=20,
             'bridge'=>count($teeth)>=2,
             'model'=>!$teeth,
+            'repair','kit'=>true,
         },"Работа № $position. Проверьте количество и состав изделий.");
         foreach ($teeth as $tooth) {
             requireValue(is_string($tooth)&&preg_match('/^[1-4][1-8]$/D',$tooth)===1,'Проверьте номера FDI.');
@@ -322,12 +324,16 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             requireValue(!isset($seen[$catalog]),"Работа № $position. Такая модель уже добавлена.");
             $seen[$catalog]=true;
         }
-        $base=['catalog_id'=>$catalog,'shade'=>text($work,'shade',"Оттенок работы № $position",40,$kind!=='model'),
+        // A repair or kit is handed over as one item. FDI numbers describe its
+        // scope and never determine the billable quantity or material demand.
+        $quantity=$counted?countValue($work['quantity']??null,100):max(1,count($teeth));
+        $base=['catalog_id'=>$catalog,'shade'=>text($work,'shade',"Оттенок работы № $position",40,in_array($kind,['single','bridge'],true)),
+            'work_content'=>$counted?text($work,'work_content','Состав работы',300):'',
             'material'=>text($work,'material','Материал',80)];
         $note=text($work,'note','Комментарий для техника',500);
         $implant=text($work,'implant_system',"Система импланта для работы № $position",100,$rate['implant_required']);
         $lines=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
-            [$base+['quantity'=>max(1,count($teeth)),'teeth'=>implode(' ',$teeth)]];
+            [$base+['quantity'=>$quantity,'teeth'=>implode(' ',$teeth)]];
         requireValue(count($lines)+count($items)<=20,'В наряде может быть до 20 выдаваемых изделий.');
         array_push($inputs,...journalInputKinds($work,count($lines)));
         $rate+=['kind'=>$kind,'work_number'=>$position,'handover_mode'=>$mode];
@@ -617,7 +623,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,price_adjustment,
             (price_snapshot->>'applied_bp')::integer AS applied_bp,(price_snapshot->>'clinic_bp')::integer AS clinic_bp,
             ".($owner?"price_snapshot->>'adjustment_reason' AS adjustment_reason,":"")."
-            technical_note,input_kind,implant_system,material,sku,catalog_item_id,
+            technical_note,work_content,input_kind,implant_system,material,sku,catalog_item_id,
             i.no_charge,price_snapshot->>'kind' AS kind,(price_snapshot->>'work_number')::integer AS work_number,
             (SELECT jsonb_build_object('id',p.id,'list',p.list_id,'position',p.position,'number',b.number)
                 FROM dental_pickup_places p JOIN packing_lists b ON b.lab_id=p.lab_id AND b.id=p.list_id

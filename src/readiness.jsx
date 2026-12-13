@@ -1,3 +1,4 @@
+import { quantity } from './work-kinds'
 import { useEffect, useState } from 'react'
 import { CalendarClock, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -150,10 +151,10 @@ function CalendarEditor({data,csrf,reload}) {
 export function Readiness({owner,csrf,clinic,branch,rows,plan,mode,due,setDue,available,setAvailable}) {
   const request={
     clinic,branch,handover_mode:mode,available_at:available,
-    works:rows.map(w=>({catalog_id:w.catalog_id,kind:w.kind,quantity:w.kind==='model'?1:w.teeth.length,input_kinds:w.input_kinds})),
+    works:rows.map(w=>({catalog_id:w.catalog_id,kind:w.kind,quantity:quantity(w),input_kinds:w.input_kinds})),
     sample_mode:plan.mode,visit_date:plan.visit_date,window_to:plan.window_to,
   }
-  const enabled=rows.every(w=>w.kind==='model'||w.teeth.length>=(w.kind==='bridge'?2:1))
+  const enabled=rows.every(w=>quantity(w)>=(w.kind==='bridge'?2:1)&&quantity(w)<=100)
   return enabled?<Forecast request={request} csrf={csrf} owner={owner} due={due} setDue={setDue} setAvailable={setAvailable}/>:null
 }
 

@@ -1550,9 +1550,12 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_adjustment bigint NOT NUL
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS no_charge boolean NOT NULL DEFAULT false
     CHECK (NOT no_charge OR unit_price=0);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS technical_note text NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS work_content text NOT NULL DEFAULT '' CHECK (length(work_content)<=300);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS implant_system text NOT NULL DEFAULT '' CHECK (length(implant_system)<=100);
-ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS journal_kind text NOT NULL DEFAULT 'ask'
-    CHECK (journal_kind IN ('ask','single','bridge','model'));
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS journal_kind text NOT NULL DEFAULT 'ask';
+ALTER TABLE catalog_items DROP CONSTRAINT IF EXISTS catalog_items_journal_kind_check;
+ALTER TABLE catalog_items ADD CONSTRAINT catalog_items_journal_kind_check
+    CHECK (journal_kind IN ('ask','single','bridge','model','repair','kit'));
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS implant_required boolean NOT NULL DEFAULT false;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;

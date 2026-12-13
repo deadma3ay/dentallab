@@ -267,7 +267,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck,onQuote})
   const [selected,setSelected]=useState(details.works[0].catalog_id)
   // An owner decision belongs only to the current composition and quote.
   const [waivers,setWaivers]=useState({})
-  const composition=JSON.stringify(details.works.map(w=>[w.catalog_id,w.kind,w.teeth]))
+  const composition=JSON.stringify(details.works.map(w=>[w.catalog_id,w.kind,w.teeth,w.quantity,w.work_content]))
   useEffect(()=>setWaivers({}),[composition,quote.data])
   const [direction,setDirection]=useState('default')
   const [percent,setPercent]=useState('')
@@ -320,6 +320,7 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck,onQuote})
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="font-medium">{index+1}. {rate.name}{work.teeth.length?' · '+work.teeth.join(', '):''}</p>
                 <span className="text-muted-foreground">{rate.eligible?'Общий прайс':priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.base_price)}</span>
+                {work.work_content&&<small className="block break-words text-muted-foreground">{work.work_content}</small>}
                 {work.kind==='bridge'&&<small className="block text-muted-foreground">Один мост · звеньев {work.teeth.length}</small>}
               </div>
               <strong>{free(index)?'Без оплаты':rate.reason&&!rate.base_price?'Нужна оценка':problem?'—':rub(calc.lines[index].amount)}</strong>

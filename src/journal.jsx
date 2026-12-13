@@ -1,3 +1,4 @@
+import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
 import { IntakeDecision, CollectionReview } from './auto-intake'
 import { WaitHistory } from './order-waits'
@@ -33,6 +34,7 @@ import { IntakeQuestion, LatestAnswer, elapsed } from './clarifications'
 
 const filters=[['open','В работе'],['today','Сегодня'],['attention','Нужно действие'],['debt','С долгом'],['all','Все']]
 const link=id=>'#/journal/'+id
+const workTitle=i=>[i.name,i.teeth,explicitQuantity(i.kind)&&i.quantity+' '+i.unit,i.work_content].filter(Boolean).join(' · ')
 const description=row=>[row.works||row.title,row.teeth,row.shades].filter(Boolean).join(' · ')
 const muted='block text-sm text-muted-foreground'
 
@@ -93,14 +95,14 @@ function RepeatSelection({review,mutation,refresh,selection,setSelection}) {
       </div>
       <div className="divide-y rounded-lg border bg-card px-3">{items.map(item=>{
         const chosen=selected[item.id]
-        const options=[['shade','Оттенок'],['implant_system','Система импланта'],['material','Материал']]
+        const options=[['shade','Оттенок'],['implant_system','Система импланта'],['material','Материал'],['work_content','Состав работы']]
           .filter(([key])=>item[key]&&(key!=='material'||!item.current_material))
         return <div key={item.id} className="py-2">
           <Label className="flex min-h-11 cursor-pointer gap-3 leading-5">
             <Checkbox disabled={!!item.reason||mutation.pending} checked={!!chosen}
               onCheckedChange={v=>change(item.id,v?[]:null)}/>
             <span>{[item.name,item.teeth].filter(Boolean).join(' · ')}
-              <span className={muted}>{[item.kind==='bridge'&&'Мост целиком',inputLabels[item.input_kind]].filter(Boolean).join(' · ')}</span>
+              <span className={muted}>{[item.kind==='bridge'&&'Мост целиком',explicitQuantity(item.kind)&&item.quantity+' '+item.unit,inputLabels[item.input_kind]].filter(Boolean).join(' · ')}</span>
             </span>
           </Label>
           {item.reason?<p className="ml-7 text-destructive">{item.reason}</p>:<>
@@ -383,6 +385,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {item.input_kind&&<span className={muted}>{inputLabels[item.input_kind]}</span>}
         {item.material&&<span className={muted}>{item.material}</span>}
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
+        {item.work_content&&<div className="break-words">{item.work_content}</div>}
         {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':item.no_charge?'· Без оплаты':
@@ -412,7 +415,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         const act=order.documents.find(d=>d.handoff_id===receipt.id)
         return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
-          <p>{items.map(i=>[i.name,i.teeth].filter(Boolean).join(' · ')).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
+          <p>{items.map(i=>workTitle(i)).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
           {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
@@ -475,7 +478,7 @@ function CancelRemainder({row,csrf,refresh}) {
       event.preventDefault()
       action.send('journal-cancel-remainder',{id:row.id,item_ids:remaining.map(i=>i.id),reason:fields(event.currentTarget).reason},refresh)
     }}>
-      <ul>{remaining.map(i=><li key={i.id}>{[i.name,i.teeth].filter(Boolean).join(' · ')}</li>)}</ul>
+      <ul>{remaining.map(i=><li key={i.id}>{workTitle(i)}</li>)}</ul>
       <p>Оставшийся резерв освободится. Расход и платежи сохранятся. Итог наряда составит {rub(row.items.filter(i=>i.handoff_id).reduce((s,i)=>s+workTotal(i),0))}.</p>
       {row.accrual_basis==='ready'&&<p>После отмены останутся только проверенные и выданные изделия. Их стоимость будет начислена сейчас.</p>}
       <Field name="reason" label="Причина отмены" required maxLength={350} />
@@ -563,15 +566,15 @@ function NextAction({row,csrf,refresh}) {
         'Весь наряд будет начислен после проверки последнего изделия.'}</p>}
     {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
     {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
-      [i.id,[i.name,i.teeth].filter(Boolean).join(' · ')])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
+      [i.id,workTitle(i)])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
     {inspection&&<ReviewFields items={inspecting} answers={answers} onChange={values=>{setAnswers(values);setChecked(false)}}/>}
     {row.command==='handoff'&&<>
       <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
-      {available.map(i=><Label key={i.id} className="leading-normal">
+      {available.map(i=><Label key={i.id} className="min-w-0 break-words leading-normal [overflow-wrap:anywhere]">
         {choose&&<Checkbox checked={picked.includes(i.id)} onCheckedChange={v=>{
           setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false);verify([])
         }} />}
-        {[i.name,i.teeth,i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
+        {[workTitle(i),i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
       </Label>)}
       {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>}
       <PickupChecks key={places.map(i=>i.pickup_place.id).join()} items={places} verified={verified} onChange={values=>{verify(values);setChecked(false)}}/>

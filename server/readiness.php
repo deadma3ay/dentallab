@@ -64,16 +64,17 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
         $kind=$item['kind']??null;
         $amount=$item['quantity']??0;
         if (!$amount) throw new ReadinessPending('Укажите состав работы.');
-        $qty=countValue($amount,32);
+        $counted=in_array($kind,['repair','kit'],true);
+        $qty=countValue($amount,$counted?100:32);
         requireValue(in_array($row['journal_kind'],['ask',$kind],true)&&match($kind) {
-            'single'=>$qty<=20,'bridge'=>$qty>=2,'model'=>$qty===1,default=>false,
+            'single'=>$qty<=20,'bridge'=>$qty>=2,'model'=>$qty===1,'repair','kit'=>true,default=>false,
         },'Проверьте конструкцию и количество.');
         $count=$kind==='single'?$qty:1;
         $units+=$count;
         requireValue($units<=20,'Не более 20 выдаваемых изделий.');
         $steps=json_decode($row['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
         if (!$steps) throw new ReadinessPending('Не задан маршрут работы «'.$row['name'].'».');
-        $works[]=['steps'=>$steps,'factor'=>$kind==='bridge'?$qty:1,'inputs'=>journalInputKinds($item,$count)];
+        $works[]=['steps'=>$steps,'factor'=>($kind==='bridge'||$counted)?$qty:1,'inputs'=>journalInputKinds($item,$count)];
     }
     return $works;
 }

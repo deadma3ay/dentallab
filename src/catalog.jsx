@@ -153,7 +153,7 @@ function ToothPairs({item,csrf}) {
 const tariffFields={name:'Наименование',sku:'Артикул',unit:'Единица',price:'Цена, ₽',material:'Материал',
   journal_kind:'Конструкция',implant_required:'Система импланта'}
 const tariffValues=item=>({...item,material:item.material??'',price:(item.price/100).toFixed(2),implant_required:item.implant_required?'1':'0'})
-const tariffText=(key,value)=>key==='journal_kind'?({model:'Модель',bridge:'Мост',single:'Отдельные изделия',ask:'Выбор в наряде'})[value]:
+const tariffText=(key,value)=>key==='journal_kind'?({repair:'Ремонт',kit:'Комплект',model:'Модель',bridge:'Мост',single:'Отдельные изделия',ask:'Выбор в наряде'})[value]:
   key==='implant_required'?(value==='1'?'Обязательна':'Необязательна'):value||'—'
 
 function CatalogConflict({before,latest,accept}) {
@@ -209,7 +209,7 @@ function CatalogForm({ item:initial, csrf, onSave }) {
     <Field label="Материал" name="material" defaultValue={item?.material} maxLength={80} />
     <div className="form-grid">
       <Choice label="Конструкция в наряде" name="journal_kind" defaultValue={item?.journal_kind||'ask'}
-        options={[['ask','Выбрать в наряде'],['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов']]} />
+        options={[['ask','Выбрать в наряде'],['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов'],['repair','Ремонт'],['kit','Комплект']]} />
       <Choice label="Система импланта" name="implant_required" defaultValue={item?.implant_required?'1':'0'}
         options={[['0','Необязательна'],['1','Обязательна']]} />
     </div>

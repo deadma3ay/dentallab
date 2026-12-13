@@ -159,7 +159,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,work_content,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
@@ -761,7 +761,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
             $line = orderLine($db,$user,$order['clinic_id'],$item);
             $total += $line[4]*$line[5];
-            insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100));
+            insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100),text($item,'work_content','Состав работы',300));
         }
         requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
@@ -979,7 +979,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($basket) insertPortalItems($db,$lab,$order,$basket['lines']);
     foreach ($lines as $index=>$line) {
         $accepted=$acceptance['units'][$index]??null;
-        $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100));
+        $itemId=insertOrderLine($db,$lab,$order,$line,$accepted,text($items[$index],'implant_system','Система импланта',100),
+            text($items[$index],'work_content','Состав работы',300));
         if (isset($accepted['no_charge_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
     }

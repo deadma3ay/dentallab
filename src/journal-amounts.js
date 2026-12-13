@@ -1,3 +1,4 @@
+import { quantity } from './work-kinds'
 export const workTotal = item => item.quantity*item.unit_price+Number(item.price_adjustment||0)
 export const percentText = bp => (Math.abs(bp)/100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'
 export const ruleText = bp => bp ? (bp>0?'Надбавка ':'Скидка ')+percentText(bp) : 'Без корректировки'
@@ -19,7 +20,7 @@ export function estimate(works,rates,free=()=>false,override=null) {
   works.forEach((w,index)=>{
     const rate=rates[w.catalog_id]
     const count=w.kind==='single'?w.teeth.length:1
-    const base=free(index)?0:rate.base_price*(w.kind==='bridge'?w.teeth.length:1)
+    const base=free(index)?0:rate.base_price*(w.kind==='single'?1:quantity(w))
     for (let i=0;i<count;i++) {
       const row={number:units.length+1,base,change:0,tooth:w.kind==='single'?w.teeth[i]:null}
       units.push(row)

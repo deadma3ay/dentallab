@@ -122,10 +122,10 @@ function prepareJournalWarranty(PDO $db,array $user,array $order,string $child,s
         $snapshot=['source'=>'warranty','price'=>0,'claim'=>$claim,'handover_mode'=>$mode,
             'original_order'=>$order['id'],'original_item'=>(string)$line['item_id'],'original_handoff'=>$original['handoff_id']];
         $inserted=query($db,"INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_price,
-            catalog_item_id,sku,unit,pricing_source,price_snapshot,technical_note,implant_system)
+            catalog_item_id,sku,unit,pricing_source,price_snapshot,technical_note,implant_system,work_content)
             SELECT i.lab_id,?,i.name,i.teeth,i.material,i.shade,i.quantity,0,i.catalog_item_id,i.sku,i.unit,'manual',
                 jsonb_build_object('kind',i.price_snapshot->'kind','work_number',i.price_snapshot->'work_number') || ?::jsonb,
-                i.technical_note,i.implant_system
+                i.technical_note,i.implant_system,i.work_content
             FROM order_items i JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
             WHERE i.lab_id=? AND i.order_id=? AND i.id=? AND i.canceled_at IS NULL AND jsonb_array_length(c.production_template)>0",
             [$child,json_encode($snapshot,JSON_THROW_ON_ERROR),$lab,$order['id'],$line['item_id']])->rowCount();

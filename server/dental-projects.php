@@ -34,7 +34,7 @@ function dentalProjectTeeth(mixed $raw): array {
 
 function dentalProjectItems(PDO $db,string $lab): array {
     return query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,production_revision
-        FROM catalog_items c WHERE lab_id=? AND active AND journal_kind<>'model'
+        FROM catalog_items c WHERE lab_id=? AND active AND journal_kind IN ('ask','single','bridge')
         AND jsonb_array_length(production_template)>0 AND NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements(c.production_template) step WHERE step->>'billing_included'='false')
         ORDER BY name,id",[$lab])->fetchAll();

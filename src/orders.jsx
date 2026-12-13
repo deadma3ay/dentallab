@@ -1,3 +1,4 @@
+import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
 import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
@@ -187,7 +188,7 @@ export function NewOrder({ user, csrf, params }) {
     const form = fields(event.currentTarget)
     if (quote.blocked) return
     const items = rows.map(({catalog}, index) => portal&&catalog?portalFields(rows[index],index,form,quote):({
-      ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system']
+      ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
     }))
@@ -247,10 +248,12 @@ export function NewOrder({ user, csrf, params }) {
             <Field label="Зубы FDI" name={'teeth'+index} placeholder="11, 12" maxLength={100} />
             <Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />
             <Field label="Оттенок" name={'shade'+index} maxLength={40} />
-            <Field label="Количество" name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
+            <Field label={explicitQuantity(catalog?.journal_kind)?quantityLabel(catalog.unit):'Количество'} name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
             {(isLabStaff || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
             <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
             </div>
+            {explicitQuantity(catalog?.journal_kind)&&<Field className="mt-3" label={contentLabel(catalog.journal_kind)}
+              name={'work_content'+index} maxLength={300}/>}
             {catalog?.implant_required&&<Field className="mt-3 max-w-md" label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
             {(catalog?.implant_required||['single','bridge'].includes(catalog?.journal_kind))&&
               <p className="mt-2 text-sm text-muted-foreground">Для приёмки нужны {[

@@ -1,3 +1,4 @@
+import { explicitQuantity, contentLabel } from './work-kinds'
 import { useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -7,7 +8,7 @@ import { Choice, Field, Problem, Result, date, rub } from './ui'
 
 const pair='grid gap-3 sm:grid-cols-2'
 const block='space-y-3 border-b py-4'
-const kinds=[['single','Одиночное изделие'],['bridge','Мост'],['model','Модель']]
+const kinds=[['single','Одиночное изделие'],['bridge','Мост'],['model','Модель'],['repair','Ремонт'],['kit','Комплект']]
 const sources=[['digital','Цифровой'],['physical','Физический'],['both','Оба исходника']]
 const amount=v=>(v/1000).toLocaleString('ru-RU')
 const changeAt=(rows,i,delta)=>rows.map((row,index)=>index===i?{...row,...delta}:row)
@@ -135,14 +136,15 @@ function Work({row,work,ops,options,change,due}) {
     {current&&<>
       <div className={pair}>
         <Choice label="Конструкция" required disabled={current.journal_kind!=='ask'} options={kinds}
-          value={work.kind||''} onValueChange={kind=>change({kind,teeth:'',no_charge_reason:undefined})} />
+          value={work.kind||''} onValueChange={kind=>change({kind,work_content:'',teeth:'',no_charge_reason:undefined})} />
         <Choice label="Исходник" required options={sources} {...select(work,change,'source')} />
         {work.kind!=='model'&&<>
-          <Field label="Зубы FDI" placeholder="Через пробел" required
+          <Field label="Зубы FDI" placeholder="Через пробел" required={!explicitQuantity(work.kind)}
             {...input(work,delta=>change({...delta,no_charge_reason:undefined}),'teeth')} />
-          <Field label="Оттенок" required maxLength={40} {...input(work,change,'shade')} />
+          <Field label="Оттенок" required={!explicitQuantity(work.kind)} maxLength={40} {...input(work,change,'shade')} />
         </>}
       </div>
+      {explicitQuantity(work.kind)&&<Field label={contentLabel(work.kind)} maxLength={300} {...input(work,change,'work_content')} />}
       {current.implant_required&&<Field label="Система импланта" required maxLength={100} {...input(work,change,'implant_system')} />}
       <Field label="Комментарий для техника" maxLength={500} {...input(work,change,'note')} />
       {row.price===0&&<div className="space-y-2 rounded-lg border p-3">
