@@ -21,7 +21,34 @@ const TASK_PAUSE_JOIN="LEFT JOIN LATERAL (
     LEFT JOIN users v ON v.lab_id=a.lab_id AND v.id=a.ended_by
     WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
 ) p ON true";
-const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift','production-equipment'];
+const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift','production-equipment','production-time-estimate'];
+
+// The target is expressed on the active timer, so neither kind of pause
+// consumes an estimate. Only the newest revision participates in scheduling.
+const TASK_ESTIMATE_JOIN="LEFT JOIN LATERAL (
+    SELECT v.revision,v.elapsed_seconds,v.minutes,v.recorded_at,v.reason,v.author_id
+    FROM production_time_estimates v WHERE v.lab_id=t.lab_id AND v.order_id=t.order_id AND v.task_id=t.id
+    ORDER BY v.revision DESC LIMIT 1
+) estimate ON true";
+const TASK_TARGET_SECONDS='COALESCE(estimate.elapsed_seconds+estimate.minutes*60,t.planned_minutes*60)';
+
+function updateTimeEstimate(PDO $db,array $user,array $task,array $data): array {
+    requireValue($task['can_pause_task'],'Уточнение времени недоступно.',403);
+    requireValue($task['started_at']&&$task['elapsed_seconds']!==null&&!$task['item_canceled_at'],
+        'Время можно уточнить только для начатой работы.',409);
+    $current=$task['time_estimate']['revision']??0;
+    requireValue(($data['revision']??null)===$current&&($data['last_pause_id']??null)===($task['pauses'][0]['id']??null)
+        &&($data['task_paused_at']??null)===$task['task_paused_at']&&($data['order_paused']??null)===$task['order_paused'],
+        'Изменились оценка или состояние работы. Обновите задание.',409);
+    $minutes=countValue($data['minutes']??null,480);
+    $reason=text($data,'reason','Причина уточнения',240,true);
+    $saved=query($db,'INSERT INTO production_time_estimates
+        (lab_id,order_id,task_id,revision,elapsed_seconds,minutes,reason,author_id)
+        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING revision',
+        [$user['lab_id'],$task['order_id'],$task['id'],$current+1,$task['elapsed_seconds'],$minutes,$reason,$user['id']])->fetchColumn();
+    requireValue((bool)$saved,'Оценка уже изменилась. Обновите задание.',409);
+    return ['id'=>$task['id'],'revision'=>$saved];
+}
 
 function closeTaskPauses(PDO $db,array $user,string $orderId,?string $taskId=null): int {
     return query($db,"UPDATE production_task_pauses a SET ended_at=statement_timestamp(),ended_by=?,outcome=?,

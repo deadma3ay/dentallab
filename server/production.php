@@ -207,7 +207,7 @@ function allocateProductionMaterial(PDO $db,array $user,string $material,bool $n
     return array_values($allocated);
 }
 
-function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag=''): array {
+function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag='',bool $needsEstimate=false): array {
     requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
     $where=$order?'AND o.id=?':'';
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
@@ -259,11 +259,23 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;
+    $estimateJoin=TASK_ESTIMATE_JOIN;
+    if ($needsEstimate) $where.=" AND t.started_at IS NOT NULL AND i.canceled_at IS NULL AND (SELECT journal_enabled FROM labs WHERE id=t.lab_id)
+        AND ".TASK_TARGET_SECONDS."<=floor($elapsed)";
+    $history=!$queueOnly&&$order&&$user['role']==='owner'?"(SELECT jsonb_agg(jsonb_build_object(
+        'revision',v.revision,'minutes',v.minutes,'elapsed_seconds',v.elapsed_seconds,'author',u.name,
+        'reason',v.reason,'recorded_at',v.recorded_at) ORDER BY v.revision DESC)
+        FROM production_time_estimates v JOIN users u ON u.lab_id=v.lab_id AND u.id=v.author_id
+        WHERE v.lab_id=t.lab_id AND v.order_id=t.order_id AND v.task_id=t.id) AS estimate_history,":'';
     $limit=$order?'':'LIMIT 250';
     $lead=$queueOnly?"(SELECT h.lead_name FROM dental_order_leads h JOIN labs l ON l.id=h.lab_id
         WHERE h.lab_id=t.lab_id AND h.order_id=t.order_id AND l.journal_enabled) AS lead_name,":'';
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         $lead
+        $history
+        CASE WHEN estimate.revision IS NOT NULL THEN jsonb_build_object('revision',estimate.revision,
+            'minutes',estimate.minutes,'elapsed_seconds',estimate.elapsed_seconds,'recorded_at',estimate.recorded_at,
+            'reason',estimate.reason,'author',estimator.name) END AS time_estimate,
         i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
         COALESCE(dependencies.waiting,false) AS batch_waiting,
         CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
@@ -321,6 +333,8 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         ) dependencies ON true
         LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
         $pauseJoin
+        $estimateJoin
+        LEFT JOIN users estimator ON estimator.lab_id=t.lab_id AND estimator.id=estimate.author_id
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         LEFT JOIN LATERAL (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,
             'status',r.status,'decision_note',r.decision_note,'allowance_at_request',r.allowance_at_request,
@@ -332,6 +346,8 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);
+        if ($task['time_estimate']!==null) $task['time_estimate']=json_decode($task['time_estimate'],true,4,JSON_THROW_ON_ERROR);
+        if (isset($task['estimate_history'])) $task['estimate_history']=json_decode($task['estimate_history'],true,4,JSON_THROW_ON_ERROR);
         $task['source_ready']=$task['scan_ready']&&$task['samples_ready']&&!$task['batch_waiting'];
         $task['pauses']=json_decode($task['pauses']??'[]',true,8,JSON_THROW_ON_ERROR);
         if ($task['source_snapshot']!==null) $task['source_snapshot']=json_decode($task['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
@@ -548,6 +564,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
     if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish'],true))
         requireValue(($data['equipment_version']??null)===$task['equipment']['version'],'Состояние оборудования изменилось. Обновите задание.',409);
+    if ($action==='production-time-estimate') return updateTimeEstimate($db,$user,$task,$data);
     if ($action==='production-equipment') return equipmentChange($db,$user,$order,$task,$data);
     if (in_array($action,['production-task-pause','production-task-resume'],true))
         return writeTaskPause($db,$user,$order,$task,$action,$data);

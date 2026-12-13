@@ -84,12 +84,15 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
 // start of a batch. All promised work consumes capacity, even when waiting for input.
 function readinessWorkload(PDO $db,string $lab): array {
     $elapsed=ACTIVE_TASK_SECONDS;
+    $target=TASK_TARGET_SECONDS;
+    $estimateJoin=TASK_ESTIMATE_JOIN;
     $tasks=query($db,"SELECT t.id,t.item_id,t.batch_task_id,t.technician_id,t.work_code_id,t.started_at,
         CASE WHEN t.started_at IS NOT NULL THEN CASE WHEN t.equipment_name IS NOT NULL AND
             (SELECT e.end_kind FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id
                 ORDER BY e.started_at DESC,e.id LIMIT 1)='release' THEN '' ELSE COALESCE(t.equipment_name,'') END END AS pinned,
         EXISTS(SELECT 1 FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id AND e.ended_at IS NULL) AS occupied,
-        t.planned_minutes-CASE WHEN t.started_at IS NOT NULL THEN floor(($elapsed)/60)::int ELSE 0 END AS minutes,
+        CASE WHEN t.started_at IS NOT NULL THEN ceil(($target-floor($elapsed))/60.0)::int
+            ELSE t.planned_minutes END AS minutes,
         i.quality_checked_at,t.order_id,t.agreed_due_on,t.assignment_revision,t.position,t.name,i.teeth,
         o.due_on,o.number,o.handover_mode,CASE WHEN o.result_destination IS NULL THEN o.branch_snapshot->>'id'
             ELSE o.result_destination#>>'{point,id}' END AS branch,w.dispatch,f.finish_by,f.blocked AS fitting_blocked,
@@ -100,12 +103,13 @@ function readinessWorkload(PDO $db,string $lab): array {
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
         LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
         LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id
+        $estimateJoin
         LEFT JOIN LATERAL (SELECT max(a.paused_at) FILTER(WHERE a.ended_at IS NULL) AS paused_at,
             max(a.order_pause_offset) FILTER(WHERE a.ended_at IS NULL) AS order_offset,sum(a.excluded) AS excluded
             FROM production_task_pauses a WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id) p ON true
         WHERE t.lab_id=? AND t.finished_at IS NULL AND i.canceled_at IS NULL
             AND o.status IN ('accepted','modeling','production','quality')
-        ORDER BY occupied DESC,running DESC,(o.priority='urgent') DESC,deadline,o.number,t.item_id,t.position LIMIT 1501",[$lab])->fetchAll();
+        ORDER BY occupied DESC,(t.started_at IS NOT NULL) DESC,running DESC,(o.priority='urgent') DESC,deadline,o.number,t.item_id,t.position LIMIT 1501",[$lab])->fetchAll();
     $waiting=(int)query($db,"SELECT count(*) FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
         WHERE i.lab_id=? AND i.quality_checked_at IS NULL AND i.canceled_at IS NULL
         AND o.status IN ('accepted','modeling','production','quality') AND o.planned_production
@@ -120,11 +124,39 @@ function readinessRates(PDO $db,string $lab): array {
         WHERE lab_id=? ORDER BY valid_from DESC,id DESC',[$lab])->fetchAll();
 }
 
+// Preserve the queue's priority but place each open predecessor first.
+// Shared preparation may live on a different item with a larger identifier.
+function orderedWorkload(array $tasks): array {
+    $steps=$prior=$pending=$ordered=[];
+    $byId=array_column($tasks,null,'id');
+    foreach ($tasks as $task) $steps[$task['item_id']][$task['position']]=$task['id'];
+    foreach ($steps as $row) {
+        ksort($row,SORT_NUMERIC);
+        $last=null;
+        foreach ($row as $id) {
+            $prior[$id]=$last;
+            $last=$id;
+        }
+    }
+    $place=function(string $id) use (&$place,&$ordered,&$pending,$byId,$prior): void {
+        if (isset($ordered[$id])) return;
+        if (isset($pending[$id])) throw new ReadinessPending('Проверьте последовательность операций в маршруте.');
+        $pending[$id]=true;
+        $task=$byId[$id];
+        foreach ([$prior[$id],$task['batch_task_id']] as $before)
+            if ($before!==null&&isset($byId[$before])) $place($before);
+        $ordered[$id]=$task;
+        unset($pending[$id]);
+    };
+    foreach ($tasks as $task) $place($task['id']);
+    return array_values($ordered);
+}
+
 function projectWorkload(ReadinessTimeline $line,int $now,int $qc,array $tasks,int $waiting,?string $inspect=null): array {
     for ($i=0;$i<$waiting;$i++) $line->place('qc',null,$qc,$now,true);
     $finish=$items=$placements=$options=$checks=[];
-    foreach ($tasks as $task) {
-        if ($task['minutes']<=0) throw new ReadinessPending('Активная операция превысила норматив. Уточните остаток работы.');
+    foreach (orderedWorkload($tasks) as $task) {
+        if ($task['minutes']<=0) throw new ReadinessPending('Наряд № '.$task['number'].' · '.$task['name'].'. В разделе «Производство» уточните остаток времени или передайте номер технику.');
         $item=$task['item_id'];
         $after=max($now,$items[$item]??0,$finish[$task['batch_task_id']??'']??0);
         if ($task['id']===$inspect) $options=$line->options(null,$task['work_code_id'],$task['minutes'],$after);

@@ -83,6 +83,9 @@ INSERT INTO order_items(lab_id,order_id,name,teeth,material,shade,quantity,unit_
 INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,work_code_id,finished_at)
     SELECT i.lab_id,i.order_id,i.id,0,'Modelling','Synthetic tech',r.technician_id,10,r.work_code_id,now()
     FROM order_items i JOIN piecework_rates r ON r.lab_id=i.lab_id;
+INSERT INTO production_time_estimates(lab_id,order_id,task_id,author_id,revision,elapsed_seconds,minutes,reason)
+    SELECT t.lab_id,t.order_id,t.id,t.technician_id,v,v*600,15-v,'QA estimate'
+    FROM production_tasks t CROSS JOIN generate_series(1,2) v;
 INSERT INTO piecework_sheets(lab_id,technician_id,month_start,paid_at,paid_amount,paid_by,reference)
     SELECT lab_id,technician_id,date_trunc('month',now())::date,now(),amount,author_id,'QA' FROM piecework_rates;
 INSERT INTO piecework_decisions(lab_id,order_id,task_id,author_id,accepted,reason)

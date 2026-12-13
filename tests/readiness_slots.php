@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
 require __DIR__.'/../server/production-calendar.php';
 require __DIR__.'/../server/readiness-timeline.php';
+require_once __DIR__.'/../server/readiness.php';
 function slotCheck(bool $valid): void {
     if (!$valid) throw new RuntimeException('Slot mismatch');
 }
@@ -44,3 +45,31 @@ slotCheck($pinned->place('b','trim',30,$now)[0]===$at('2027-01-04 09:45'));
 $manual->place('a','mill',45,$now,true,'');
 slotCheck($manual->place('b','mill',30,$now)[0]===$at('2027-01-04 09:00'));
 echo "OK intersections, lunch, free gaps, parallel staff, weekend, closures, eligibility by date, arrival, no continuous slot, shared station\n";
+
+// The common preparation belongs to item 20. Both items depend on it.
+// Exercise all SQL input orders, also when a later step arrives first.
+$step=static fn($id,$item,$position,$batch,$person,$minutes)=>[
+    'id'=>$id,'item_id'=>$item,'position'=>$position,'batch_task_id'=>$batch,
+    'work_code_id'=>null,'technician_id'=>$person,'minutes'=>$minutes,'number'=>7];
+$jobs=[
+    $step('prep',20,0,null,'a',20),
+    $step('finish',20,1,'prep','a',15),
+    $step('first',10,1,'prep','b',10),
+    $step('second',10,2,'prep','b',30),
+];
+$count=0;
+foreach ($jobs as $i=>$a) foreach ($jobs as $j=>$b) foreach ($jobs as $k=>$c) foreach ($jobs as $l=>$d) {
+    if (count(array_unique([$i,$j,$k,$l]))!==4) continue;
+    $plan=projectWorkload(new ReadinessTimeline($now,$calendar,['a','b'],[]),$now,5,[$a,$b,$c,$d],0);
+    $placed=$plan['placements'];
+    slotCheck(count($placed)===4&&$placed['prep'][1]===$at('2027-01-04 09:20'));
+    slotCheck($placed['finish'][0]===$placed['prep'][1]&&$placed['first'][0]===$placed['prep'][1]);
+    slotCheck($placed['second'][0]===$placed['first'][1]&&$plan['checks'][10]===$at('2027-01-04 10:05'));
+    $count++;
+}
+slotCheck($count===24);
+slotCheck(count(orderedWorkload(array_slice($jobs,1)))===3);
+$jobs[0]['batch_task_id']='first';
+try { orderedWorkload($jobs); slotCheck(false); }
+catch (ReadinessPending) {}
+echo "OK 24 input permutations, two items, shared preparation, sequence, QC, closed predecessor and cycle detection\n";

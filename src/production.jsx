@@ -16,7 +16,7 @@ import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
-import { ProductionTimer } from './production-timer'
+import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
@@ -205,8 +205,8 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
     return ()=>clearTimeout(timer)
   },[code,valid])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
-  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{})}
-  const result=useQuery('production-queue',params,technician?20000:0)
+  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
+  const result=useQuery('production-queue',params,technician||state==='estimate'?20000:0)
   function reload() {
     result.refresh()
     bump(v=>v+1)
@@ -223,7 +223,7 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
-    <Button variant="outline" aria-label="Обновить задания" onClick={reload}><RefreshCw /></Button>
+    <Button variant="outline" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
   </Heading>
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
@@ -245,13 +245,14 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
       const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
       const visible=tasks.filter(task=>lookup===code&&
         (assignee==='all'||!assignee||task.assignee===assignee)&&
-        (state==='all'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
+        (state==='all'||state==='estimate'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
         <div className="flex flex-wrap gap-3 p-4">
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
           <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
+            ['estimate','Уточнить время'],
           ]} />
         </div>
         {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
@@ -281,6 +282,9 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
               {!technician&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task)}
+              {!technician&&task.elapsed_seconds!=null&&<ProductionTimer task={task}/>}
+              <EstimateControl task={task} csrf={csrf} refresh={()=>{mutation.setError('');reload()}}
+                onConflict={message=>{mutation.setError(message);reload()}}/>
               <StationControl task={task} csrf={csrf} refresh={reload}/>
               <ShiftControl task={task} csrf={csrf} refresh={reload}/>
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
@@ -435,8 +439,7 @@ function TaskPause({task,pending,run}) {
 function TaskWork({ task,pending,run,technician=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
-  const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} planned={task.planned_minutes}
-    paused={!!(task.order_paused||task.task_paused_at)} />
+  const timer=task.elapsed_seconds!=null&&<ProductionTimer task={task}/>
   if (task.order_paused) return timer
   if (task.cad_blocked) return <div className="flex flex-wrap items-center gap-2">
     {timer}{task.started_at&&!task.task_paused_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
@@ -589,6 +592,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
+        <EstimateControl task={task} csrf={csrf} refresh={refresh}/>
         <StationControl task={task} csrf={csrf} refresh={refresh}/>
         <ShiftControl task={task} csrf={csrf} refresh={refresh}/>
         {task.finished_at&&order.usage_history&&<UsageHistory task={task} history={order.usage_history} />}

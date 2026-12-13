@@ -1207,6 +1207,20 @@ CREATE TABLE IF NOT EXISTS production_task_pauses (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_task_pause ON production_task_pauses(task_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS task_pause_history ON production_task_pauses(lab_id,order_id,task_id,paused_at DESC);
+CREATE TABLE IF NOT EXISTS production_time_estimates (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    elapsed_seconds bigint NOT NULL CHECK (elapsed_seconds>=0),
+    minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 480),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 240),
+    author_id uuid NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (lab_id,task_id,revision),
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id)
+);
 CREATE TABLE IF NOT EXISTS production_reserve_requests (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,
