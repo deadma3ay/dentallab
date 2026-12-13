@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from './api'
 import { Field, Problem, fields, rub } from './ui'
-import { ToothGrid } from './journal-works'
+import { ToothGrid, toothWarning } from './journal-works'
 import { ruleText } from './journal-amounts'
 import { CatalogPicker } from './catalog'
 
@@ -13,19 +13,26 @@ const numbers=row=>(row.teeth||'').trim().split(/[ ,]+/).filter(Boolean)
 const byTeeth=kind=>kind==='single'||kind==='bridge'
 const amount=row=>byTeeth(row.catalog.journal_kind)&&numbers(row).length||Number(row.count??(row.catalog.journal_kind==='bridge'?'':1))
 
-function check(rows,existing) {
-  const used=new Set(existing.filter(i=>byTeeth(i.construction)).flatMap(numbers))
+function check(rows,existing,together=null) {
+  const used=new Map()
+  function remember(n,id) { used.set(n,[...(used.get(n)||[]),id]) }
+  for (const row of existing) for (const n of numbers(row)) remember(n,row.catalog_item_id)
   let units=existing.length
   for (const [i,row] of rows.entries()) {
     const kind=row.catalog.journal_kind
     const count=amount(row)
     if (!Number.isInteger(count)||count<1||count>100) return kind==='bridge'?'Укажите зубы или количество звеньев моста.':'Проверьте количество.'
     if (kind==='bridge'&&count<2) return 'Для моста нужны минимум два звена.'
-    if (byTeeth(kind)) {
+    if (kind!=='model') {
       for (const n of numbers(row)) {
         if (!/^[1-4][1-8]$/.test(n)) return 'Позиция '+(i+1)+'. Проверьте номера FDI.'
-        if (used.has(n)) return 'Зуб '+n+' выбран дважды. Проверьте состав работ.'
-        used.add(n)
+        const id=row.catalog.id
+        for (const other of used.get(n)||[]) {
+          if (!together&&other&&other!==id) continue
+          const warning=toothWarning(n,id,other,together?.[id])
+          if (warning) return warning
+        }
+        remember(n,id)
       }
     }
     units+=kind==='single'?count:1
@@ -63,9 +70,9 @@ export function usePortalBasket(rows,enabled,clinic,doctor,order=null) {
   },[key])
   const latest=key&&result?.key===key?result:null
   const lines=Object.fromEntries(selected.map((r,i)=>[r.key,latest?.data?.rows[i]]))
-  const error=problem||latest?.error
-  return {active:!!selected.length,lines,data:latest?.data,before:latest?.before,error,
-    blocked:!!selected.length&&!latest?.data,manual:rows.length>selected.length,
+  const error=problem||latest?.error||(latest?.data&&check(selected,order?.items||[],latest.data.together||{}))
+  return {active:!!selected.length,lines,data:error?null:latest?.data,before:latest?.before,error,
+    blocked:!!selected.length&&(!latest?.data||!!error),manual:rows.length>selected.length,
     refresh:()=>reload(v=>v+1)}
 }
 

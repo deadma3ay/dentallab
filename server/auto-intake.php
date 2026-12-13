@@ -75,6 +75,7 @@ function portalReviewReason(PDO $db,array $order,array $intake,array $rule,?arra
     if (!$basket||empty($data['basket_version'])||!$intake['priced']||$intake['extra_operations']) return 'price';
     foreach ($basket['lines'] as $line)
         if (!in_array($line['rate']['kind']??null,['single','bridge','model'],true)) return 'composition';
+    if (!empty($intake['tooth_conflict'])) return 'composition';
     if ($intake['missing']||$intake['pending']) return 'parameters';
     if ($intake['missing_plans']) return 'plan';
     if ($order['due_on']<journalToday()||$order['priority']==='urgent') return 'deadline';

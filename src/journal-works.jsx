@@ -31,7 +31,12 @@ export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()
 export const quantity=w=>w.kind==='model'?1:w.teeth.length
 const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='bridge'?'Мост':'Модель']
 
-export function checkWorks(works) {
+export function toothWarning(value,id,other,allowed) {
+  if (!id||!other||id===other) return 'Зуб '+value+' выбран дважды. Проверьте состав работ.'
+  return allowed?.includes(other)?'':'Зуб '+value+' выбран дважды. Для этой пары нет разрешения в каталоге.'
+}
+
+export function checkWorks(works,rates) {
   const used=new Map()
   const issues={}
   const units=[]
@@ -46,12 +51,16 @@ export function checkWorks(works) {
     }
     if ((w.item?.implant_required||w.requires_implant)&&!w.implant_system.trim()) warn('Укажите систему импланта.')
     for (const value of w.kind==='model'?[w.item?.id]:w.teeth) {
-      if (used.has(value)) {
-        const problem=w.kind==='model'?'Эта модель уже добавлена.':'Зуб '+value+' выбран в двух работах.'
-        warn(problem)
-        issues[used.get(value)]=problem
+      const prior=used.get(value)||[]
+      for (const other of prior) {
+        const problem=w.kind==='model'?'Эта модель уже добавлена.':
+          toothWarning(value,w.item?.id,other.item?.id,rates?.[w.item?.id]?.together)
+        if (problem) {
+          issues[w.key]=problem
+          issues[other.key]=problem
+        }
       }
-      used.set(value,w.key)
+      used.set(value,[...prior,w])
     }
     const input_kinds=labels(w).map(label=>{
       const kind=w.input==='custom'?w.custom[label]||'digital':w.input

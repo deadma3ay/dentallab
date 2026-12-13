@@ -201,7 +201,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
-  const checked=checkWorks(works)
+  const [quoted,setQuoted]=useState(null)
+  const checked=checkWorks(works,quoted)
   const {units,rows}=checked
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
@@ -243,7 +244,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
       pickup={pickup&&site===presetBranch?pickup:null} />}
     {ids&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
       plan={plan} mode={mode} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
-    {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote}
+    {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
       details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
@@ -252,7 +253,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
+function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck,onQuote}) {
   const quote=useQuery('journal-quote',scope)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
@@ -261,7 +262,8 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
   const [proposal,setProposal]=useState(null)
   useEffect(()=>{
     if (quote.data) lastQuote.current=quote.data
-  },[lastQuote,quote.data])
+    onQuote(quote.data)
+  },[lastQuote,quote.data,onQuote])
   const [selected,setSelected]=useState(details.works[0].catalog_id)
   // An owner decision belongs only to the current composition and quote.
   const [waivers,setWaivers]=useState({})
@@ -310,6 +312,8 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck}) {
       const multiple=details.works.length>1
       return <>
       <div className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
+        {multiple&&<div className="py-2 text-right"><Button type="button" size="sm" variant="ghost"
+          onClick={quote.refresh}>Сверить работы с каталогом</Button></div>}
         {details.works.map((work,index)=>{
           const rate=rates[work.catalog_id]
           return <div key={index} className="py-3">

@@ -106,6 +106,7 @@ export function Order({ id, params, user, csrf }) {
       </TabsList>
       <TabsContent value="main">
         <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage}/>
+        {order.intake?.tooth_conflict&&<div className="mx-5 mt-4"><Problem>{order.intake.tooth_conflict}</Problem></div>}
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
           {!order.intake.priced&&<p>В разделе «Скорректировать цены» владелец назначает цену или согласует бесплатную работу.</p>}
           {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. После приёмки владелец задаёт операции во вкладке «Работы».</p>}

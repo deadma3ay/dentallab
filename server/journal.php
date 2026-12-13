@@ -37,7 +37,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     $scope=[$user['lab_id'],$order['id']];
     $items=$order['items']??query($db,'SELECT id,quantity,unit_price,price_adjustment,no_charge FROM order_items
         WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
-    $routes=query($db,"SELECT i.id,c.production_template,c.production_revision FROM order_items i LEFT JOIN catalog_items c
+    $routes=query($db,"SELECT i.id,c.production_template,c.production_revision,i.teeth,i.catalog_item_id,i.canceled_at FROM order_items i LEFT JOIN catalog_items c
         ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)
         ->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     $revision=query($db,'SELECT max(id) FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
@@ -55,6 +55,7 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
             $routes[$item['id']]['production_revision']??null];
     }
     $check=intakeCheck($db,$order,$scope);
+    $check['tooth_conflict']=toothConflict($db,$scope[0],array_values($routes));
     $collection=portalDecision($db,$scope)['collection']??null;
     return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check,$collection],JSON_THROW_ON_ERROR)),
         'requires_handover'=>$collection!==null||$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
@@ -69,6 +70,7 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         'Изменились цены, состав или план работ. Обновите заявку и проверьте изменения.',409);
     if ($accept) requireValue($intake['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
     if ($accept) {
+        requireValue(!$intake['tooth_conflict'],$intake['tooth_conflict']??'',409);
         requireValue(!$intake['pending'],'Дождитесь ответа на запрос или отзовите его.',409);
         requireValue(!$intake['missing'],'Сначала уточните обязательные параметры изделий.',409);
     }
@@ -125,6 +127,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-auto-intake'=>changeIntakeRule($db,$user,$data),
+        'journal-tooth-pair'=>changeToothPair($db,$user,$data),
         'journal-month-issue'=>issueMonthlySet($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-lead'=>assignOrderLead($db,$user,$data),
@@ -187,7 +190,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $rate=query($db,'SELECT price,valid_from,valid_to,revision FROM doctor_rates
         WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=?',$scope)->fetch();
     $active=$rate && $rate['valid_from']<=$today && (!$rate['valid_to']||$rate['valid_to']>=$today);
-    $definition=query($db,'SELECT production_template,production_revision,price,tariff_revision,
+    $definition=query($db,'SELECT production_template,production_revision,price,tariff_revision,tooth_revision,
         COALESCE((SELECT max(revision) FROM clinic_price_history v WHERE v.lab_id=c.lab_id
             AND v.clinic_id=? AND v.catalog_item_id=c.id),0) AS contract_revision
         FROM catalog_items c WHERE lab_id=? AND id=?',[$scope[1],$scope[0],$scope[3]])->fetch();
@@ -199,6 +202,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
     $quote['currency']='RUB';
     $quote['tariff_revision']=$definition['tariff_revision'];
+    $quote['tooth_revision']=$definition['tooth_revision'];
     $quote['contract_revision']=$definition['contract_revision'];
     $quote['clinic_bp']=$policy['clinic_bp'];
     $quote['pricing_revision']=$policy['pricing_revision'];
@@ -249,6 +253,7 @@ function journalQuotes(PDO $db,array $user,array $params): array {
         $params['catalog_id']=id($catalog);
         $rates[$catalog]=journalRate($db,$user,$params);
     }
+    foreach (toothPairs($db,$user['lab_id'],array_keys($rates)) as $a=>$others) $rates[$a]['together']=$others;
     return $rates;
 }
 
@@ -261,7 +266,7 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         owner($user);
         requireValue(count($archiveItems)===count($works),'Проверьте состав прежнего наряда.');
     }
-    $items=$units=$inputs=$seen=$rates=[];
+    $items=$units=$inputs=$seen=$rates=$positions=[];
     $scope=['clinic'=>$data['clinic']??null,'doctor_id'=>$data['doctor_id']??null];
     foreach ($works as $index=>$work) {
         $position=$index+1;
@@ -311,9 +316,8 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         },"Работа № $position. Проверьте количество и состав изделий.");
         foreach ($teeth as $tooth) {
             requireValue(is_string($tooth)&&preg_match('/^[1-4][1-8]$/D',$tooth)===1,'Проверьте номера FDI.');
-            requireValue(!isset($seen[$tooth]),"Зуб $tooth выбран дважды. Проверьте работу № $position.");
-            $seen[$tooth]=true;
         }
+        $positions[]=['catalog_item_id'=>$catalog,'teeth'=>implode(' ',$teeth)];
         if ($kind==='model') {
             requireValue(!isset($seen[$catalog]),"Работа № $position. Такая модель уже добавлена.");
             $seen[$catalog]=true;
@@ -332,6 +336,8 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             $units[]=['rate'=>$rate,'note'=>$note,'implant_system'=>$implant,'no_charge_reason'=>$basis];
         }
     }
+    $conflict=toothConflict($db,$user['lab_id'],$positions);
+    requireValue(!$conflict,$conflict??'');
     if ($archiveItems===null) journalAllocate($units,$items,orderAdjustmentRule($user,$data,reset($rates)));
     $first=$units[0]['rate'];
     $title=$first['name'].(count($works)>1?' и ещё '.(count($works)-1):'');

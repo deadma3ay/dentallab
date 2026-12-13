@@ -1749,6 +1749,20 @@ CREATE TABLE IF NOT EXISTS clinic_catalog_prices (
 -- The clinic entry can be removed and reintroduced at exactly the same price.
 -- Retain a revision even while the general tariff applies.
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS tariff_revision integer NOT NULL DEFAULT 0;
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS tooth_revision integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS catalog_tooth_pairs (
+    lab_id uuid NOT NULL,
+    item_a uuid NOT NULL,
+    item_b uuid NOT NULL,
+    author_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,item_a,item_b),
+    CHECK (item_a<item_b),
+    FOREIGN KEY (lab_id,item_a) REFERENCES catalog_items(lab_id,id),
+    FOREIGN KEY (lab_id,item_b) REFERENCES catalog_items(lab_id,id),
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS tooth_pair_peer ON catalog_tooth_pairs(lab_id,item_b);
 CREATE TABLE IF NOT EXISTS clinic_price_history (
     lab_id uuid NOT NULL,
     clinic_id uuid NOT NULL,

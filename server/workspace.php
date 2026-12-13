@@ -268,7 +268,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($order['intake']) $order['next']=array_values(array_diff($order['next'],['waiting']));
         $order['unpriced']=!$order['warranty']&&in_array($order['status'],['new','waiting'],true)&&
             (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
-        if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']))
+        if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']||$order['intake']['tooth_conflict']))
             $order['next']=array_values(array_diff($order['next'],['accepted']));
         return $order;
     }

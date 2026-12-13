@@ -82,8 +82,72 @@ export function CatalogEditor({ id, csrf }) {
     <Result state={state}>{item=><><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Данные позиции</CardTitle></CardHeader>
       <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash='/catalog'}} /></CardContent>
-    </Card>{id&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
+    </Card>
+    {id&&item.tooth_pairs&&<ToothPairs key={id+'-pairs'} item={item} csrf={csrf}/>}
+    {id&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
   </>
+}
+
+const definedShape=row=>['single','bridge'].includes(row.journal_kind)
+
+function ToothPairs({item,csrf}) {
+  const [settings,setSettings]=useState(item)
+  const [candidate,select]=useState(null)
+  const [notice,setNotice]=useState('')
+  const mutation=useMutation(csrf)
+  const pairs=settings.tooth_pairs
+  const available=item.active&&definedShape(item)
+  const reason=row=>row.id===item.id?'Текущая работа':pairs.some(p=>p.id===row.id)?'Уже разрешено':
+    !definedShape(row)?'Нужна заданная конструкция с зубами':''
+  function choose(peer,allow) {
+    setNotice('')
+    mutation.setError('')
+    select(peer?{peer,allow}:null)
+  }
+  function confirm() {
+    const {peer,allow}=candidate
+    mutation.send('journal-tooth-pair',{id:item.id,peer:peer.id,allow,tariff_revision:item.tariff_revision,
+      peer_revision:peer.tariff_revision,tooth_revision:settings.tooth_revision},data=>{
+        setSettings(data)
+        select(null)
+        setNotice((allow?'Разрешено сочетание с работой «':'Удалено разрешение для работы «')+peer.name+'».')
+      },async error=>{
+        if (error.status!==409) return
+        try {
+          const current=await api('catalog',{id:item.id})
+          if (current.tariff_revision===item.tariff_revision) {
+            setSettings(current)
+            select(null)
+            mutation.setError('Каталог изменился. Текущие разрешения загружены. Проверьте их и повторите выбор.')
+          }
+        } catch (failure) { mutation.setError(failure.message) }
+      })
+  }
+  return <Card className="mt-4 max-w-3xl shadow-none">
+    <CardHeader><CardTitle>Работы на одном зубе</CardTitle></CardHeader>
+    <CardContent className="space-y-3 text-sm">
+      <p className="text-muted-foreground">{available?
+        'Разрешите сочетание для каждой пары отдельно. Обе работы сохранят свои цены и задания. Повтор одной работы останется запрещён.':
+        'Доступно для активных позиций. Выберите «Отдельные изделия» или «Мост по звеньям» и сохраните позицию.'}</p>
+      {pairs.length>0&&<ul className="divide-y rounded-lg border px-3" aria-label="Разрешённые сочетания">
+        {pairs.map(peer=><li key={peer.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span className="min-w-0 break-words">{peer.name} · {peer.sku}</span>
+          <Button size="sm" variant="ghost" disabled={mutation.pending} onClick={()=>choose(peer,false)}>Запретить</Button>
+        </li>)}
+      </ul>}
+      {candidate?<div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+        <p className="break-words font-medium">{item.name} · {item.sku} + {candidate.peer.name} · {candidate.peer.sku}</p>
+        <p>Правило действует для обоих артикулов и заявок до приёмки. Принятые наряды сохранят прежний состав.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={mutation.pending} onClick={confirm}>{candidate.allow?'Разрешить сочетание':'Запретить сочетание'}</Button>
+          <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>choose(null)}>Отмена</Button>
+        </div>
+      </div>:available&&<CatalogPicker clinic="" remaining={()=>1} addLabel="Выбрать работу" blockedReason={reason}
+        onAdd={rows=>choose(rows[0],true)}/>}
+      <Problem>{mutation.error}</Problem>
+      {notice&&<p role="status">{notice}</p>}
+    </CardContent>
+  </Card>
 }
 
 const tariffFields={name:'Наименование',sku:'Артикул',unit:'Единица',price:'Цена, ₽',material:'Материал',
@@ -155,7 +219,7 @@ function CatalogForm({ item:initial, csrf, onSave }) {
   </form>}</Result>
 }
 
-export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ' }) {
+export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ', blockedReason }) {
   const [open,setOpen] = useState(false)
   const [newItem,setNewItem] = useState(false)
   const [selected,setSelected] = useState({})
@@ -175,7 +239,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />Каталог</Button></PopoverTrigger>
       <PopoverContent align="end" sideOffset={4} aria-label="Подбор позиций" className="catalog-picker">
-        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} />
+        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} blockedReason={blockedReason} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
           {owner?<Button type="button" variant="ghost" size="sm" onClick={()=>{setOpen(false);setNewItem(true)}}><Plus />Добавить в каталог</Button>:<span />}
           <Button type="button" size="sm" disabled={!count || disabled} onClick={()=>add(Object.values(selected))}>
@@ -202,7 +266,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
   </>
 }
 
-function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
+function CatalogPickerList({ selected,setSelected,limit,clinic,doctor,blockedReason }) {
   const search=useCatalogSearch(true,clinic,doctor)
   const baseId=useId()
   const count=Object.keys(selected).length
@@ -212,9 +276,10 @@ function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
       <Result state={search.state}>{data=>data.rows.length?<ul className="divide-y">
         {data.rows.map(item=>{
           const checked=Boolean(selected[item.id])
+          const reason=blockedReason?.(item)
           const id=baseId+item.id
           return <li className="flex items-center gap-3 px-3 py-2.5 hover:bg-muted" key={item.id}>
-            <Checkbox id={id} checked={checked} disabled={!checked&&count>=limit} aria-label={'Выбрать '+item.name}
+            <Checkbox id={id} checked={checked} disabled={!!reason||(!checked&&count>=limit)} aria-label={'Выбрать '+item.name}
               onCheckedChange={next=>setSelected(current=>{
                 const updated={...current}
                 if (next) updated[item.id]=item
@@ -224,7 +289,7 @@ function CatalogPickerList({ selected,setSelected,limit,clinic,doctor }) {
             <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer text-sm">
               <span className="block font-medium">{item.name}</span>
               <span className="block text-xs text-muted-foreground">{item.sku} · {item.pricing_source==='doctor'&&'Тариф врача · '}
-                {!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit}</span>
+                {reason||(!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit)}</span>
             </label>
           </li>
         })}

@@ -1,0 +1,54 @@
+"""CLI peer for the browser checks. Uses a throwaway PG cluster with no TCP listener."""
+import json
+from pathlib import Path
+import signal
+import sys
+import urllib.error
+import urllib.request
+from v3_blockers import ORIGIN, temporary_cluster
+
+
+def send(data):
+    print("BROWSER "+json.dumps(data,ensure_ascii=True),flush=True)
+
+
+def exercise():
+    from smoke import ORIGIN as application
+    from journal_shift import setup
+    from portal_pricing import configure
+    from supply_roles import sign_in
+    assert application==ORIGIN=="https://dental.invalid"
+    f=configure(setup())
+    users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","doctor")}
+    send({k:f[k] for k in ("P-ZR","P-BR","due","clinic","branch","doctors")})
+    for line in sys.stdin:
+        if line.strip()=="exit":
+            return
+        signal.alarm(150)
+        data=json.loads(line)
+        user=users[data["user"]]
+        body=data.get("body")
+        headers={k:v for k,v in data["headers"].items()
+            if k in ("x-request-id","x-csrf-token","x-dental-workspace","content-type")}
+        url=ORIGIN+"/api.php?"+data["query"]
+        req=urllib.request.Request(url,headers=headers,data=body.encode() if body is not None else None)
+        try:
+            response=user.http.open(req,timeout=20)
+        except urllib.error.HTTPError as error:
+            response=error
+        with response:
+            send(dict(status=response.status,body=response.read().decode("utf-8")))
+
+
+def timeout(*_):
+    raise TimeoutError("inactive test")
+
+
+if __name__=="__main__":
+    signal.signal(signal.SIGALRM,timeout)
+    with temporary_cluster(Path(sys.argv[1])):
+        try:
+            signal.alarm(150)
+            exercise()
+        finally:
+            signal.alarm(0)

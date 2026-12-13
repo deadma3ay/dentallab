@@ -35,6 +35,7 @@ function portalRates(PDO $db,string $lab,string $clinic,?string $doctor,array $i
             'currency'=>'RUB','source'=>$source,'revision'=>(int)($c['doctor_revision']??0),
             'pricing_revision'=>(int)$c['pricing_revision'],'price'=>$price,'clinic_bp'=>$bp,
             'tariff_revision'=>$c['tariff_revision'],'contract_revision'=>$c['contract_revision'],
+            'tooth_revision'=>$c['tooth_revision'],
             'kind'=>$c['journal_kind']]+array_intersect_key($c,array_flip(['name','sku','unit','material','implant_required']));
         $rates[$id]=['rate'=>$rate,'display'=>$amount,'item'=>$c];
     }
@@ -72,7 +73,7 @@ function portalAllocate(array &$lines): int {
 }
 
 function portalExisting(PDO $db,array $scope): array {
-    $rows=query($db,'SELECT id::text AS id,quantity,unit_price,price_adjustment,price_snapshot,teeth,no_charge
+    $rows=query($db,'SELECT id::text AS id,quantity,unit_price,price_adjustment,price_snapshot,teeth,no_charge,catalog_item_id
         FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
     foreach ($rows as &$row) {
         $row['rate']=json_decode($row['price_snapshot']??'null',true,32,JSON_THROW_ON_ERROR);
@@ -89,14 +90,11 @@ function portalSaveAdjustments(PDO $db,array $scope,array $rows): void {
     }
 }
 
-function portalTeeth(string $value,array &$seen): array {
+function portalTeeth(string $value): array {
     if ($value==='') return [];
     requireValue(preg_match('/^[1-4][1-8](?:[ ,]+[1-4][1-8])*$/D',$value)===1,'Проверьте номера FDI.');
     $numbers=preg_split('/[ ,]+/',$value);
-    foreach ($numbers as $n) {
-        requireValue(!isset($seen[$n]),"Зуб $n выбран дважды. Проверьте состав работ.");
-        $seen[$n]=true;
-    }
+    requireValue(count(array_unique($numbers))===count($numbers),'Номер зуба повторяется в одной работе.');
     return $numbers;
 }
 
@@ -112,10 +110,9 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
     $rates=portalRates($db,$lab,$clinic,$doctor,$ids);
     $lines=$order?portalExisting($db,[$lab,$order]):[];
     $old=count($lines);
-    $seen=$versions=$summary=[];
+    $versions=$summary=[];
     $prior=0;
     foreach ($lines as $line) {
-        if (!$preview&&in_array($line['rate']['kind']??null,['single','bridge'],true)) portalTeeth($line['teeth'],$seen);
         $prior+=$line['unit_price']*$line['quantity']+$line['price_adjustment'];
     }
     $existing=array_map(static fn($v)=>[$v['id'],$v['quantity'],$v['unit_price'],$v['price_adjustment'],$v['no_charge']],$lines);
@@ -133,7 +130,7 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
         $teeth=[];
         if (!$preview) {
             if (in_array($kind,['single','bridge'],true)) {
-                $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100),$seen);
+                $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
                 if ($teeth) {
                     requireValue($count===1||$count===count($teeth),'Количество не совпадает с выбранными зубами.');
                     $count=count($teeth);
@@ -168,6 +165,12 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
         }
     }
     requireValue(count($lines)<=20,'В наряде может быть до 20 выдаваемых изделий.');
+    if (!$preview) {
+        $positions=array_map(static fn($v)=>isset($v['raw'])?
+            ['teeth'=>$v['raw'][1],'catalog_item_id'=>$v['raw'][6]]:$v,$lines);
+        $conflict=toothConflict($db,$lab,$positions);
+        requireValue(!$conflict,$conflict??'');
+    }
     $total=portalAllocate($lines);
     foreach ($lines as $line) if (isset($line['position'])) {
         $summary[$line['position']]['amount']+=$line['unit_price']*$line['quantity']+$line['price_adjustment'];
@@ -176,7 +179,12 @@ function portalBasket(PDO $db,array $user,string $clinic,?string $doctor,array $
     $version=hash('sha256',json_encode([$lab,$clinic,$doctor,$order,$existing,$versions],JSON_THROW_ON_ERROR));
     $quote=['rows'=>$summary,'total'=>$total,'change'=>$total-$prior,'version'=>$version,
         'unpriced'=>(bool)array_filter($lines,fn($r)=>!$r['unit_price']&&empty($r['no_charge']))];
-    return $preview?$quote:['lines'=>$lines,'total'=>$total,'version'=>$version];
+    if ($preview) {
+        $pairs=toothPairs($db,$lab,[...$ids,...array_column($lines,'catalog_item_id')]);
+        if ($pairs) $quote['together']=$pairs;
+        return $quote;
+    }
+    return ['lines'=>$lines,'total'=>$total,'version'=>$version];
 }
 
 function portalPreview(PDO $db,array $user,string $clinic,?string $doctor,array $params): array {

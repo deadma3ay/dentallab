@@ -1,9 +1,10 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/portal-pricing.php';
+require_once __DIR__.'/tooth-pairs.php';
 
 function catalogPriceQuery(bool $owner,bool $portal=false): string {
-    $internal=$owner?',i.price AS list_price,p.price AS clinic_price,i.tariff_revision,c.pricing_revision,
+    $internal=$owner?',i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
         COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
@@ -34,6 +35,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
         requireValue((bool)$row,'Позиция каталога не найдена.',404);
         $row['production_template']=json_decode($row['production_template'],true,8,JSON_THROW_ON_ERROR);
         $row['quality_checks']=json_decode($row['quality_checks'],true,8,JSON_THROW_ON_ERROR);
+        if (journalPilot($db,$user)) $row+=toothSettings($db,$user['lab_id'],$row['id']);
         return $row+query($db,"$priced WHERE i.lab_id=? AND i.id=?",[$clinic['id']??null,$user['lab_id'],$row['id']])->fetch();
     }
     $args = [$user['lab_id']];
@@ -82,6 +84,7 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     }
     if ($action==='catalog-active') {
         $active = ($data['active'] ?? null) === true;
+        if (!$active) requireUnpaired($db,$lab,id($data['id']??null));
         $item = query($db,'UPDATE catalog_items SET active=?,tariff_revision=tariff_revision+1 WHERE lab_id=? AND id=? RETURNING id',
             [$active?'true':'false',$lab,id($data['id'] ?? null)])->fetchColumn();
         requireValue(is_string($item),'Позиция каталога не найдена.',404);
@@ -98,6 +101,8 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
         text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$lab];
     try {
         if (isset($data['id'])) {
+            if ($kind!==null&&$kind!==query($db,'SELECT journal_kind FROM catalog_items WHERE lab_id=? AND id=?',
+                [$lab,$data['id']])->fetchColumn()) requireUnpaired($db,$lab,$data['id']);
             $item = query($db,'UPDATE catalog_items SET tariff_revision=tariff_revision+1,name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
                 implant_required=COALESCE(?,implant_required) WHERE lab_id=? AND id=? RETURNING id',
                 [...$values,id($data['id'])])->fetchColumn();

@@ -505,6 +505,10 @@ function NextAction({row,csrf,refresh}) {
   const ready=!inspection||completeReview(inspecting,answers)
   const id=row.id
   if (['clarify','await-answer'].includes(row.command)) return null
+  if (row.command==='accept'&&row.intake?.tooth_conflict) return <div className="space-y-3">
+    <Problem>{row.intake.tooth_conflict} Сверьте работы с владельцем лаборатории.</Problem>
+    <Button variant="outline" onClick={refresh}>Обновить заявку</Button>
+  </div>
   if (row.command==='accept') return <div className="space-y-3">
     {row.intake?.requires_handover&&(row.intake.accrual_basis==='review'?<Problem>Владелец должен сверить договор в разделе «Клиники».</Problem>:
       <><p className="text-sm">{row.total>0?'Начисление '+(row.intake.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'):'Наряд без оплаты'}

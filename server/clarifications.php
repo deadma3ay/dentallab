@@ -121,12 +121,12 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
     requireValue(is_array($answers)&&array_is_list($answers)&&count($answers)===count($required),
         'Ответьте по каждой указанной позиции.');
     $updates=[];
-    $seen=[];
     $kinds=[];
-    foreach (query($db,"SELECT id,teeth,price_snapshot->>'kind' AS kind FROM order_items
-        WHERE lab_id=? AND order_id=? AND price_snapshot->>'portal'='true' AND canceled_at IS NULL",$scope) as $existing) {
+    $positions=[];
+    foreach (query($db,"SELECT id,teeth,catalog_item_id,price_snapshot->>'kind' AS kind FROM order_items
+        WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id",$scope) as $existing) {
         $kinds[$existing['id']]=$existing['kind'];
-        if (in_array($existing['kind'],['single','bridge'],true)) portalTeeth($existing['teeth'],$seen);
+        $positions[$existing['id']]=$existing;
     }
     foreach ($required as $i=>$line) {
         $values=$answers[$i]??null;
@@ -148,17 +148,19 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
                 requireValue(count($numbers)===count(array_unique($numbers)),
                     "Позиция $position. Номер зуба повторяется.");
                 if (in_array($kinds[$item]??null,['single','bridge'],true)) {
-                    portalTeeth($value,$seen);
                     requireValue(count($numbers)===$line['quantity'],"Позиция $position. Число зубов не совпадает с тарифным количеством.");
                 }
                 requireValue($line['kind']==='bridge'?count($numbers)>=2:count($numbers)===$line['quantity'],
                     "Позиция $position. Проверьте количество зубов.");
                 $value=implode(' ',$numbers);
+                $positions[$item]['teeth']=$value;
             }
             $row[$name]=$value;
         }
         $updates[]=$row;
     }
+    $conflict=toothConflict($db,$scope[0],array_values($positions));
+    requireValue(!$conflict,$conflict??'');
     foreach ($updates as $row) {
         query($db,"UPDATE order_items SET teeth=COALESCE(?,teeth),shade=COALESCE(?,shade),
             implant_system=COALESCE(?,implant_system) WHERE lab_id=? AND order_id=? AND id=?",
