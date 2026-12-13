@@ -12,6 +12,7 @@ import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { LinkPickup } from './samples'
 import { PickupReceipts } from './pickup-receipts'
+import { PickupReview } from './pickup-review'
 import { PrintLabels, placeTag } from './labels'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { ShipmentIncidents } from './shipment-incidents'
@@ -117,6 +118,12 @@ export function NewLogistics({ user, csrf, params }) {
   const [clinic,setClinic]=useState(user.clinic_id??'')
   const [branch,setBranch]=useState(null)
   const [kind,setKind]=useState(initialKind)
+  const [review,setReview]=useState(null)
+  function submit(request,onFailure) {
+    mutation.send('logistics-new',request,r=>{
+      window.location.hash='/logistics/'+r.id
+    },onFailure)
+  }
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
@@ -138,11 +145,14 @@ export function NewLogistics({ user, csrf, params }) {
           const values=Object.fromEntries(form.entries())
           delete values.delivery_item
           delete values.shipment_contents
-          mutation.send('logistics-new',{kind,...values,branch:point?.id,order_id:order??'',
+          const request={kind,...values,branch:point?.id,order_id:order??'',
             ...(!byItem&&{shipment_contents:form.getAll('shipment_contents')}),
-            ...(positionDelivery&&{item_ids:form.getAll('delivery_item')})},r=>{
-            window.location.hash='/logistics/'+r.id
-          })
+            ...(positionDelivery&&{item_ids:form.getAll('delivery_item')})}
+          if (kind!=='pickup') return submit(request)
+          mutation.setError('')
+          const client=user.clinic_id?clinics.workspaces?.find(w=>w.id===user.id)?.clinic_name:
+            clinics.find(c=>c.id===clinic)?.name
+          setReview({request,clinic:source.clinic||client,lab:user.lab_name,branch:point,orderNumber:source.number})
         }}>
           <div className="form-grid">
             {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} value={kind} onValueChange={setKind} />}
@@ -150,7 +160,7 @@ export function NewLogistics({ user, csrf, params }) {
               setClinic(value);setBranch(null);mutation.setError('')
             }} options={clinics.map(c=>[c.id,c.name])} />}
             {target?<p className="text-sm">Выдача · {target.name}</p>:source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
-              <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} />}
+              <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} autoSingle={kind==='pickup'} />}
           </div>
           {positionDelivery&&<fieldset className="space-y-2 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">Позиции к доставке</legend>
@@ -176,11 +186,15 @@ export function NewLogistics({ user, csrf, params }) {
           <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
             <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
           </div>
-          <Problem>{mutation.error}</Problem>
-          <Button type="submit" disabled={mutation.pending||(positionDelivery&&!positions.length)}>Создать заявку</Button>
+          {!review&&<Problem>{mutation.error}</Problem>}
+          <Button type="submit" disabled={mutation.pending||!!review||(positionDelivery&&!positions.length)}>
+            {kind==='pickup'?'Проверить заявку':'Создать заявку'}
+          </Button>
         </form></CardContent>
       </Card>}
     </Result>}}</Result>
+    {review&&<PickupReview draft={review} mutation={mutation} onSubmit={submit}
+      onBack={()=>{setReview(null);mutation.setError('')}}/>}
   </>
 }
 

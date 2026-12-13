@@ -271,11 +271,33 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         requireValue($contact!=='','Укажите контакт на точке.');
         if ($target&&!isset($target['id'])) requireValue($contact===$target['contact'],
             'Проверьте согласованный контакт получателя.',409);
+        $reviewed=array_key_exists('pickup_review',$data);
+        if ($reviewed) {
+            $review=$data['pickup_review'];
+            requireValue($kind==='pickup'&&is_array($review)&&($review['ready']??null)===true,
+                'Подтвердите готовность всех мест к началу окна.');
+            requireValue(($review['date']??null)===$visit&&($review['from']??null)===$from&&($review['to']??null)===$to&&
+                ($review['count']??null)===countValue($data['shipment_count']??null,20),
+                'Число мест или время изменилось. Проверьте заявку ещё раз.',409);
+            requireValue(pickupWindowOpen(['date'=>$visit,'to'=>$to]),'Окно забора прошло. Выберите другое время.',409);
+            requireValue(($branch['id']??null)===($review['branch']??null)&&text($data,'address','Адрес',240,true)===$address,
+                'Адрес забора изменился. Обновите страницу и проверьте заявку.',409);
+            if ($branch&&!($order['branch_snapshot']??null)) {
+                $revision=query($db,'SELECT revision FROM clinic_branches WHERE lab_id=? AND clinic_id=? AND id=? AND active',
+                    [$lab,$clinic,$branch['id']])->fetchColumn();
+                requireValue($revision!==false&&($review['revision']??null)===(int)$revision,
+                    'Филиал изменился. Обновите страницу и проверьте контакт, адрес и время.',409);
+            }
+            requireValue(text($data,'contact','Контакт',200,true)===$contact,'Проверьте контакт на точке.');
+        }
+        if ($reviewed||$pickupChannel!==null) {
+            $note='Подтверждена готовность всех мест к забору с '.$from.' '.date('d.m.Y',strtotime($visit)).'.';
+        }
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
         $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff,requested_doctor_id)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT journal_enabled FROM labs WHERE id=?),?) RETURNING id',[$lab,$clinic,$orderId,$kind,$address,$contact,$visit,$from,$to,
-                $courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab,$requester])->fetchColumn();
+                $reviewed||$courierNote!==''?$courierNote:($branch['courier_note']??''),$snapshot,$positionDelivery?'true':'false',$pickupChannel,$lab,$requester])->fetchColumn();
         if ($returns) {
             $data=['shipment_count'=>count($returns),'shipment_contents'=>array_map(
                 fn($s)=>'Возврат · '.strtoupper(substr($s['id'],0,8)),$returns)];

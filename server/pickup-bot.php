@@ -139,9 +139,11 @@ function pickupBotDatePrompt(array &$draft,array $branch): string {
 
 function pickupBotSummary(array &$draft,array $workspace): string {
     $draft['step']='confirm';
+    $draft['readiness_shown']=true;
     return "Проверьте заявку на забор\n".pickupBotWorkspaceName($workspace)."\n".$draft['address']."\n".
         $draft['date'].' · '.$draft['from'].'–'.$draft['to']."\n".$draft['contact']."\nМест: ".$draft['count'].
-        "\nДля изменения ответьте «Окно», «Контакт» или «Места».\nОтветьте «Подтвердить» или отправьте /cancel.";
+        "\nК началу окна все места должны быть готовы. Если нужно больше времени, ответьте «Окно».".
+        "\nДля других правок ответьте «Контакт» или «Места».\nЕсли всё верно, ответьте «Подтвердить». Для отмены отправьте /cancel.";
 }
 
 function pickupBotVisitDay(string $value): string {
@@ -275,6 +277,7 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
             $draft['step']='count';
             return 'Сколько мест забрать? Укажите число от 1 до 20.';
         }
+        if (empty($draft['readiness_shown'])) return pickupBotSummary($draft,$workspace);
         if ($command!=='подтвердить') return 'Ответьте «Подтвердить» или отправьте /cancel.';
         requireValue(pickupWindowOpen($draft),'Окно забора прошло. Начните заново через /pickup.',409);
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$workspace['lab_id']]);

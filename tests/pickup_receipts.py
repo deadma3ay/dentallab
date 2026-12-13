@@ -56,6 +56,9 @@ def request(channel,number,mode="normal",hold=False):
 
 def browser_fixture():
     f,owner,admin,doctor,other=prepare()
+    clinic=owner.request("clinic",dict(name="Один филиал"))["id"]
+    owner.request("clinic-branch",dict(clinic=clinic,name="Кабинет",address="Тестовая 3",contact="Стойка 3",
+        opens_at="09:00",closes_at="17:00"))
     for n,(channel,mode) in enumerate([("telegram","unknown"),("max","offline"),("max","retry")]):
         request(channel,10+n*10,mode)
     return dict(email=owner,administrator=admin,doctor=doctor,other=other)
@@ -128,6 +131,7 @@ def exercise():
     assert "завтра 2" in before[1]["reply"] and "Проверьте" in before[2]["reply"]
     assert "Мест: 2" in before[3]["reply"] and tomorrow in before[3]["reply"] and "Новая стойка" in before[3]["reply"]
     assert "10:30–11:45" in before[-1]["reply"] and "Встречает врач" in before[-1]["reply"] and "Мест: 3" in before[-1]["reply"]
+    assert "К началу окна все места должны быть готовы" in before[-1]["reply"]
     assert len(doctor.request("logistics"))==8
     confirm=max_message(421,170,"Подтвердить")
     one,replay,again=send("max",[confirm,confirm,max_message(421,171,"Подтвердить")])
@@ -135,6 +139,7 @@ def exercise():
     row=doctor.request("logistics-item",id=one["receipt"])
     assert row["contact"]=="Встречает врач" and row["visit_date"]==tomorrow
     assert row["window_from"][:5]=="10:30" and row["window_to"][:5]=="11:45" and len(row["shipments"])==3
+    assert "готовность всех мест к забору с 10:30" in row["events"][0]["note"]
     print("PASS quick tomorrow syntax, limit, window/contact/count edits, explicit confirmation, duplicate and second confirmation, three places")
     confirm=request("max",130,hold=True)
     members=lambda:owner.request("clinic-workspace-members",id=f["clinic"])["members"]
@@ -143,7 +148,48 @@ def exercise():
     assert "Нет активного" in send("max",[confirm])[0]["reply"]
     assert len(owner.request("logistics"))==9 and not other.request("logistics")
     print("PASS contact revision, disconnect before transport, pre-upgrade pending blocked, access revoked before confirmation")
+    portal_review(f,owner,admin,other)
     toggle(lab,False)
+
+
+def portal_review(f,owner,admin,doctor):
+    day="2038-01-13"
+    review={"ready":True,"date":day,"from":"10:30","to":"11:45","count":2,"branch":f["second"],"revision":2}
+    payload=dict(kind="pickup",address="Тестовая 2",branch=f["second"],visit_date=day,window_from="10:30",window_to="11:45",
+        contact="Встречает врач",shipment_contents=["Слепок","Модель"],shipment_count="2",pickup_review=review)
+    for changed in [dict(count=3),dict(to="12:00"),dict(date="2038-01-14"),dict(branch=f["branch"]),dict(revision=1)]:
+        doctor.request("logistics-new",dict(payload,pickup_review=dict(review,**changed)),expect=409)
+    doctor.request("logistics-new",dict(payload,pickup_review=dict(review,ready=False)),expect=422)
+    doctor.request("logistics-new",dict(payload,address="Другой адрес"),expect=409)
+    doctor.request("logistics-new",dict(payload,visit_date="2020-01-01",pickup_review=dict(review,date="2020-01-01")),expect=409)
+    assert not doctor.request("logistics")
+    key=str(uuid.uuid4())
+    receipt=doctor.request("logistics-new",payload,key=key)
+    owner.request("clinic-branch",dict(f["contact"],revision=2,id=f["second"],contact="После согласования"))
+    assert receipt==doctor.request("logistics-new",payload,key=key)
+    admin.request("logistics-new",dict(payload,clinic=f["clinic"]),expect=409)
+    assert len(doctor.request("logistics"))==1
+    item=admin.request("logistics-item",id=receipt["id"])
+    assert len(item["events"])==1 and item["events"][0]["note"].endswith("с 10:30 13.01.2038.")
+    assert len(item["shipments"])==2 and item["contact"]==payload["contact"]
+    client=owner.request("clinic",dict(name="Без филиалов"))["id"]
+    manual=dict(payload,clinic=client,branch=None,pickup_review=dict(review,branch=None,revision=None))
+    visit=admin.request("logistics-new",manual)["id"]
+    assert admin.request("logistics-item",id=visit)["address"]=="Тестовая 2"
+    doctor.request("logistics-item",id=visit,expect=404)
+    # An order keeps its agreed branch, even if the directory changes afterwards.
+    scope=dict(clinic=f["clinic"],doctor_id=f["doctors"][1],catalog_id=f["catalog"])
+    quote=admin.request("journal-quote",**scope)
+    due=(datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()+timedelta(days=2)).isoformat()
+    order=admin.request("journal-create",dict(scope,branch=f["second"],teeth=["11"],shade="A2",due_on=due,
+        kind="single",source="digital",handover_mode="self",version=quote["version"]))["id"]
+    owner.request("clinic-branch",dict(f["contact"],revision=3,id=f["second"],address="Новый адрес"))
+    agreed=dict(payload,order_id=order,pickup_review=dict(review,revision=None))
+    doctor.request("logistics-new",dict(agreed,address="Новый адрес"),expect=409)
+    visit=doctor.request("logistics-new",agreed)["id"]
+    result=admin.request("logistics-item",id=visit)
+    assert result["order_id"]==order and result["address"]==payload["address"]
+    print("PASS portal review, expired window, count, branch revision, address, readiness, replay after edit, no branch, other clinic and frozen order point")
 
 
 if __name__=="__main__":
