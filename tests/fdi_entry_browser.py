@@ -4,26 +4,22 @@ from playwright.sync_api import expect
 from isolated_browser_client import launch, session, add, choose, check, button
 
 
-def check_arch(page,grid):
-    # Wait until ResizeObserver has reflowed the chart, including the
-    # switch between mouse and touch targets when resizing the window.
-    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))")
+def check_rows(page,grid):
     result=grid.evaluate("""el=>{
         const area=el.getBoundingClientRect()
-        const points=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect())
-        const inside=points.every(p=>p.left>=area.left-1&&p.right<=area.right+1&&p.top>=area.top-1&&p.bottom<=area.bottom+1)
-        const apart=points.every((p,i)=>points.slice(i+1).every(q=>
-          q.left>=p.right||p.left>=q.right||q.top>=p.bottom||p.top>=q.bottom))
-        const arc=points.slice(0,16).every((p,i)=>{
-          const q=points[i+16]
-          return p.top<q.top&&p.left===q.left&&
-            (i===7||i===8||p.top>points[i<7?i+1:i-1].top&&q.top<points[i<7?i+17:i+15].top)
-        })
-        return {count:points.length,inside,apart,arc}
+        const boxes=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect())
+        const inside=boxes.every(b=>b.left>=area.left-1&&b.right<=area.right+1&&b.top>=area.top-1&&b.bottom<=area.bottom+1)
+        const columns=boxes.findIndex(b=>b.top>boxes[0].top+1)
+        const aligned=boxes.every((b,i)=>b.height===62&&b.top===boxes[i-i%columns].top&&
+          b.left===boxes[i%columns].left&&(i%columns===0||b.left>=boxes[i-1].right+4)&&
+          (i<columns||b.top>=boxes[i-columns].bottom+4))
+        const full=columns===16&&boxes[8].left-boxes[7].right===16&&boxes[16].top-boxes[0].bottom===8
+        return {count:boxes.length,inside,aligned,columns,full,width:area.width}
     }""")
-    if result!=dict(count=32,inside=True,apart=True,arc=True):
-        boxes=grid.locator("button").evaluate_all("bs=>bs.slice(0,8).map(b=>[b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight])")
-        raise AssertionError((page.viewport_size,result,grid.bounding_box(),boxes))
+    assert result["count"]==32 and result["inside"] and result["aligned"],(page.viewport_size,result)
+    assert result["columns"] in (4,8,16),result
+    if result["width"]>=776 or page.viewport_size["width"]>=1348:
+        assert result["full"],result
 
 
 def touch_targets(page,form):
@@ -31,7 +27,7 @@ def touch_targets(page,form):
         page.set_viewport_size(dict(width=w,height=h))
         grid=form.get_by_role("group",name="Зубная формула")
         expect(grid).to_be_visible()
-        check_arch(page,grid)
+        check_rows(page,grid)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),w
         assert form.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),w
         bad=form.locator('button, input, textarea, summary, [data-slot="button"]').evaluate_all("""els=>
@@ -165,7 +161,7 @@ def run(pw,peer,folder):
     p.keyboard.press("Tab")
     expect(button(p,"14")).to_be_focused()
     p.keyboard.press("ArrowDown")
-    expect(button(p,"44")).to_be_focused()
+    expect(button(p,"21")).to_be_focused()
     p.keyboard.press("ArrowUp")
     expect(button(p,"14")).to_be_focused()
     confirm.click()

@@ -1,5 +1,5 @@
 """Physical visibility and hit testing on a laptop. Use --incoming-scans."""
-from fdi_entry_browser import check_arch
+from fdi_entry_browser import check_rows
 from isolated_browser_client import button, choose, expect, launch, session, add
 
 
@@ -40,7 +40,7 @@ def run(pw,peer,folder):
         for width in (1920,1366):
             p.set_viewport_size(dict(width=width,height=768))
             p.evaluate("window.scrollTo(0,0)")
-            check_arch(p,grid)
+            check_rows(p,grid)
             expect(grid.locator('button svg')).to_have_count(32)
             assert all(grid.locator('button').evaluate_all("els=>els.map("+visible+")")),grid.bounding_box()
             assert accept.evaluate(visible),accept.bounding_box()

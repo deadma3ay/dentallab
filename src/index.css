@@ -160,43 +160,25 @@
 .field { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 
-.fdi-grid {
-  position: relative; width: 100%; max-width: 808px; margin-inline: auto;
-  font-variant-numeric: tabular-nums; isolation: isolate;
-}
-.fdi-centre {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 7px; pointer-events: none;
-  color: var(--muted-foreground); font-size: 12px; line-height: 16px;
-}
-.fdi-sides {
-  display: flex; justify-content: space-between; align-items: center;
-  width: min(60%,460px); gap: 6px; font-size: 11px; line-height: 14px; text-align: center;
-}
-.fdi-sides span { width: min(48%,108px); text-wrap: balance; }
-.fdi-sides::before { content: ''; order: 1; height: 1px; background: var(--border); flex: 1; }
-.fdi-sides span:last-child { order: 2; }
+/* Two rows of 16 on desktop. Fold only in groups of eight or four. */
+.fdi-grid { display: grid; min-width: 0; gap: 8px; --four: 156px; font-variant-numeric: tabular-nums; }
+.fdi-jaw, .fdi-quadrant { display: flex; flex-wrap: wrap; min-width: 0; }
+.fdi-jaw { gap: 8px 16px; }
+.fdi-quadrant { flex: 1 1 calc(2 * var(--four) + 4px); gap: 4px; }
+.fdi-four { display: grid; flex: 1 1 var(--four); min-width: 0; gap: 4px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .fdi-grid .fdi-tooth {
-  position: absolute; padding: 0; border: 0; background: transparent;
-  /* Resizing moves every tooth. Never animate through another target. */
-  transition-property: color, box-shadow;
-  color: var(--foreground); font-size: 13px; font-weight: 600; line-height: 1;
+  min-width: 0; height: 62px; padding: 4px 0; gap: 2px;
+  font-size: 13px; font-weight: 600; transition-property: color, background-color, border-color, box-shadow;
 }
-.fdi-grid .fdi-tooth svg {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  fill: var(--background); stroke: #8da3c6; stroke-width: 1.4px;
+.fdi-grid .fdi-tooth[aria-pressed=false] svg { color: #536e94; }
+.fdi-grid .fdi-tooth[aria-pressed=false]:hover svg { color: var(--primary); }
+@media (max-width: 1024px), (pointer: coarse) {
+  .fdi-grid { --four: 188px; }
 }
-.fdi-grid .fdi-tooth path { transform-origin: center; transform: rotate(var(--turn)) scaleY(var(--jaw)); }
-.fdi-grid .fdi-tooth span { position: relative; }
-.fdi-grid .fdi-tooth:is(:hover,:focus-visible) svg { stroke: var(--primary); fill: var(--accent); }
-.fdi-grid .fdi-tooth[aria-pressed=true] { color: var(--primary-foreground); font-weight: 700; }
-.fdi-grid .fdi-tooth[aria-pressed=true] svg { stroke: var(--primary); fill: var(--primary); }
-.fdi-grid .fdi-tooth[aria-pressed=true]:hover svg { fill: #183696; }
 .order-line-fields { display: grid; align-items: start; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); }
 .order-line-fields > .field:first-child { grid-column: span 2; }
 @media (min-width: 1280px) {
-  .order-line-fields { grid-template-columns: minmax(0,1.55fr) minmax(0,1.28fr) repeat(3,minmax(0,1fr)); }
-  .order-line-fields > .field:first-child { grid-column: auto; }
+  .order-line-fields { grid-template-columns: repeat(5, minmax(0,1fr)); }
 }
 @media (max-width: 760px) {
   .order-line-fields > .field:first-child { grid-column: 1 / -1; }
@@ -215,9 +197,6 @@
   .entry-pair > :has([aria-label="Точка выдачи"]) { grid-column: 1 / -1; }
   .entry-work > .entry-work-title:first-child { padding-top: 0; border-top: 0; }
   .entry-work > .entry-work-title strong { overflow-wrap: anywhere; min-width: 0; }
-}
-@media (min-width: 1348px) and (max-height: 810px) and (pointer: fine) {
-  .entry-work .fdi-grid { max-width: 654px; }
 }
 @media screen and (min-width: 1025px) and (min-height: 640px) {
   .entry-prices { display: contents; }

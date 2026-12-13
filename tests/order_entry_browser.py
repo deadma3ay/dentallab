@@ -1,6 +1,6 @@
 """The non-journal owner's form from Orders. Real saves only in --order-entry."""
 import re
-from fdi_entry_browser import check_arch
+from fdi_entry_browser import check_rows
 from isolated_browser_client import button, choose, expect, launch, session
 
 
@@ -13,7 +13,16 @@ def run(pw,peer,folder):
         p.set_viewport_size(dict(width=width,height=768 if width>400 else 844))
         p.evaluate("()=>document.fonts.ready")
         if name.startswith("work-"):
-            check_arch(p,grid)
+            check_rows(p,grid)
+            if width==1366:
+                name_box=field("Конструкция").bounding_box()
+                material=field("Материал").bounding_box()
+                price_box=field("Цена за ед., ₽").bounding_box()
+                assert name_box["width"]>2*material["width"]
+                assert price_box["x"]==name_box["x"] and price_box["y"]>name_box["y"]
+        else:
+            # Radix measures the anchor again after the viewport changes.
+            expect(part).to_be_in_viewport(ratio=0.99)
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(name,width)
         assert part.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),(name,width)
         part.screenshot(path=folder/("Dental-entry-"+name+".png"),animations="disabled")
@@ -38,6 +47,10 @@ def run(pw,peer,folder):
         expect(button(materials,"Керамика из прайса")).to_be_visible()
         expect(materials).not_to_contain_text("Скрытая проба")
         capture("materials",materials,1366)
+        action=button(materials,"Ввести своё")
+        expect(action).to_be_in_viewport(ratio=1)
+        assert action.evaluate("""el=>el.getBoundingClientRect().bottom<=
+            el.closest('[role="dialog"]').getBoundingClientRect().bottom""")
         button(materials,"Диоксид циркония").click()
         expect(field("Материал")).to_have_value("Диоксид циркония")
         button(p,"Выбрать оттенок").click()
@@ -47,7 +60,7 @@ def run(pw,peer,folder):
         expect(field("Оттенок")).to_have_value("A2")
         grid=row.get_by_role("group",name="Зубная формула")
         expect(grid.locator('button svg')).to_have_count(32)
-        assert grid.locator("button svg").evaluate_all("els=>els.every(el=>el.getBoundingClientRect().height>=32)")
+        assert grid.locator("button svg").evaluate_all("els=>els.every(el=>el.getBoundingClientRect().height>=16)")
         button(grid,"11").click()
         button(grid,"12").click()
         expect(field("Зубы FDI")).to_have_value("11 12")
