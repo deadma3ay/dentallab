@@ -132,6 +132,9 @@ def exercise(f):
     assert tag_jobs["count"]==1 and tag_jobs["rows"][0]["id"]==manual[1]["order_id"]
     assert manual[1]["order_id"] not in {r["id"] for r in office.request("journal",filter="all",assignment="free")["rows"]}
     assert "scan" in {r["state"] for r in tag_jobs["rows"][0]["team"]}
+    owner.request("production-source",dict(order_id=manual[1]["order_id"],reference="SCAN-MIX"))
+    info=owner.request("journal",id=manual[1]["order_id"])
+    assert not info["unassigned"] and info["command"]!="assign"
     owner.request(preview,id=manual[1]["id"],expect=404)
     owner.request(action,dict(order_id=manual[1]["order_id"],id=manual[1]["id"],technician_id=best),expect=409)
     owner.request("production-template",dict(id=f["catalog"],steps=[job]))

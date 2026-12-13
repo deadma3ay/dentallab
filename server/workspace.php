@@ -582,6 +582,14 @@ function orderTeamSql(bool $active,bool $workload=false): string {
     // Keep the normal list small. For the workload use the order and task
     // already in scope, and only inspect timer history after a task starts.
     $timing=$legacy=$fitting='';
+    if (!$active) {
+        // Only the current stop is needed by the front desk. Keep closed
+        // intervals, authors and the payroll clock out of the team projection.
+        $timing=",CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN
+            (SELECT p.reason FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.order_id=t.order_id
+                AND p.task_id=t.id AND p.ended_at IS NULL) END AS pause_reason";
+        $legacy=',NULL::text';
+    }
     if ($workload) {
         $elapsed=ACTIVE_TASK_SECONDS;
         $target=TASK_TARGET_SECONDS;
@@ -664,11 +672,20 @@ function attachOrderTeam(PDO $db,array $user,array &$rows): void {
         unset($task['order_id'],$task['number']);
         $teams[$id][]=$task;
     }
+    $paused=[];
     foreach ($rows as &$row) {
         $row['team']=array_values(array_filter($teams[$row['id']]??[],
             static fn($task)=>$row['status']!=='canceled'||$task['state']==='done'));
+        if (!empty($row['paused'])||!empty($row['production_paused_at'])) $paused[]=$row['id'];
     }
     unset($row);
+    if ($paused) {
+        $reasons=query($db,"SELECT DISTINCT ON (order_id) order_id,reason FROM order_pause_events
+            WHERE lab_id=? AND order_id=ANY(?::uuid[]) AND action='paused' ORDER BY order_id,id DESC",
+            [$lab,'{'.implode(',',$paused).'}'])->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($rows as &$row) if (isset($reasons[$row['id']])) $row['pause_reason']=$reasons[$row['id']];
+        unset($row);
+    }
 }
 
 function orderCounts(PDO $db,array $scope,string $filter): array {

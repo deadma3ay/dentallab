@@ -631,6 +631,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     if (in_array($action,['production-reserve-request','production-reserve-review'],true))
         return changeProductionReserve($db,$user,$order,$task,$action,$data);
     if ($action==='production-assign') {
+        requireValue(!$task['item_canceled_at'],'Изделие отменено. Обновите наряд.',409);
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
         if ($order['handover_mode']&&$task['work_code_id']&&journalPilot($db,$user)) {
             requireValue($task['work_dispatch']==='assign','Эту операцию техник берёт по бирке.',409);
@@ -644,8 +645,11 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
             requireValue((bool)$technician,'Техник не найден.',404);
         }
         if ($task['work_code_id']) productionRate($db,$lab,$task['work_code_id'],$technician['id']??null,pieceworkDay());
-        query($db,'UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?',
+        $free=($data['only_if_free']??false)===true?" AND technician_id IS NULL AND assignee=''":'';
+        $written=query($db,"UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?
+            AND started_at IS NULL AND finished_at IS NULL $free",
             [$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
+        requireValue($written->rowCount()===1,'Задание уже изменено. Обновите наряд.',409);
         if ($technician&&$technician['id']!==$task['technician_id'])
             notify($db,$lab,'task','task:'.$taskId,'production',$order['id'],'account',$technician['id']);
         return ['id'=>$taskId];

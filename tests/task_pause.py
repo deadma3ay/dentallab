@@ -28,6 +28,11 @@ def exercise(f):
     frozen, other = queue()
     assert frozen["task_paused_at"] and not other["task_paused_at"] and len(frozen["pauses"]) == 1
     assert frozen["pauses"][0]["reason"] == pause["reason"]
+    def office_steps():
+        return {t["task_id"]:t for t in admin.request("journal",id=order)["team"]}
+    steps = office_steps()
+    assert steps[first["id"]]["state"]=="paused" and steps[first["id"]]["pause_reason"]==pause["reason"]
+    assert steps[second["id"]]["state"]=="assigned" and not steps[second["id"]]["pause_reason"]
     tech.request("production-finish", dict(first, minutes=1), expect=409)
     tech.request("production-task-pause", pause, expect=409)
     resume = dict(first, last_pause_id=previous["pause_id"])
@@ -36,6 +41,7 @@ def exercise(f):
     time.sleep(1.05)
     assert queue()[1]["elapsed_seconds"] >= 1
     owner.request("production-pause", dict(id=order,reason="Ждём ответ клиники"))
+    assert admin.request("journal",id=order)["pause_reason"]=="Ждём ответ клиники"
     tech.request("production-task-resume", resume, expect=409)
     time.sleep(1.05)
     owner.request("production-resume", dict(id=order))
@@ -47,6 +53,7 @@ def exercise(f):
     tech.request("production-task-resume", resume, expect=409)
     time.sleep(1.05)
     assert queue()[0]["elapsed_seconds"] > frozen["elapsed_seconds"]
+    assert not office_steps()[first["id"]]["pause_reason"] and "pause_reason" not in admin.request("journal",id=order)
     next_pause = tech.request("production-task-pause", dict(resume, reason="Вторая пауза"))
     tech.request("production-task-resume", resume, expect=409)
     owner.request("production-task-resume", dict(first, last_pause_id=next_pause["pause_id"]))

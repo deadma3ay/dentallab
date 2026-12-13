@@ -2,6 +2,30 @@ import { taskBlocker } from './task-status'
 
 const states={started:'Работает',paused:'Пауза',assigned:'Назначен',free:'Без исполнителя',scan:'По бирке',done:'Выполнено'}
 
+// Neither an accepted order nor a named assignee implies a running timer.
+// Only consider operations of this item. A sibling can already be in QC.
+export function itemExecution(order,item,fallback) {
+  const steps=order.team?.filter(t=>t.item_id!=null&&String(t.item_id)===String(item.id)&&t.state!=='done')??[]
+  if (order.paused||order.production_paused_at) return ['Наряд приостановлен',order.pause_reason].filter(Boolean).join(' · ')
+  const active=steps.filter(t=>['started','paused'].includes(t.state))
+  const current=active.length?active:steps.filter(t=>!order.team_progress?.[t.task_id]?.prior_open)
+  if (!current.length) return steps.length?'Ожидает предыдущую операцию':fallback
+  return current.map(t=>{
+    const state={started:'В работе',paused:'Приостановлено',assigned:'Назначено',free:'Без исполнителя',scan:'По бирке'}[t.state]
+    return [state,t.assignee,stepLabel(order,t),t.pause_reason].filter(Boolean).join(' · ')
+  }).join('\n')
+}
+
+export function executionSummary(row) {
+  if (!['accepted','production','modeling'].includes(row.status)) return ''
+  const pending=row.team?.filter(t=>t.state!=='done')??[]
+  if (pending.some(t=>t.state==='started')) return 'В работе'
+  if (pending.some(t=>t.state==='paused')) return 'Приостановлено'
+  if (pending.some(t=>t.state==='free')) return 'Нужен исполнитель'
+  if (pending.some(t=>t.state==='assigned')) return 'Назначено'
+  return pending.length?'По бирке':''
+}
+
 function stepLabel(order,t,item) {
   const progress=order.team_progress?.[t.task_id]
   const teeth=Array.isArray(item?.teeth)?item.teeth.join(', '):item?.teeth
@@ -29,11 +53,12 @@ export function OrderTeam({order,detail=false}) {
     for (const t of visible.filter(t=>t.state===state)) {
       const key=t.worker||t.assignee
       if (!people.has(key)) people.set(key,{person:t.assignee,steps:new Set()})
-      people.get(key).steps.add(stepLabel(order,t,items?.get(t.item_id)))
+      people.get(key).steps.add([stepLabel(order,t,items?.get(t.item_id)),t.pause_reason].filter(Boolean).join(' · '))
     }
     return [...people].map(([key,{person,steps}])=>({state,key,person,steps:[...steps].join(detail?'\n':', ')}))
   })
   return <span className="grid gap-1.5 whitespace-normal text-sm leading-5 [overflow-wrap:anywhere]">
+    {paused&&<span className="font-medium">Наряд приостановлен{order.pause_reason&&' · '+order.pause_reason}</span>}
     {lines.map(({state,key,person,steps})=><span key={state+'-'+key} className="block">
       <span className="block font-medium">{person||states[state]}</span>
       <span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>

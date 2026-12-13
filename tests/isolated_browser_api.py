@@ -26,6 +26,10 @@ def exercise():
         from ordinary_inquiry import browser_fixture
         users,context=browser_fixture()
         send(context)
+    elif sys.argv[2:]==["--mixed-dispatch"]:
+        from journal_assignment_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--scan-replacement"]:
         from scan_replacement_browser import fixture
         users,context=fixture()

@@ -18,7 +18,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
-import { OrderTeam } from './order-team'
+import { OrderTeam, executionSummary, itemExecution } from './order-team'
+import { guided, TechnicianDecision } from './dispatch'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
 import { TeamLoadButton } from './team-load'
 import { IssueDocuments } from './document-preview'
@@ -324,13 +325,14 @@ function Stage({row,list=false}) {
   if (list&&row.wait) return <WaitSummary wait={row.wait}/>
   if (!list&&row.wait?.kind==='stock'&&row.command==='open'&&row.shortage&&!row.paused&&!row.missing_source&&
       !row.missing_sample&&!row.cad_blocked_count&&!row.fitting_status) return <>
-    {statusLabels[row.status]}<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>
+    {executionSummary(row)||statusLabels[row.status]}<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>
   </>
   if(row.waiting_since) return <>Ждём ответ врача<span className={muted}>{elapsed(row.waiting_since)}</span></>
   if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
   if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
   const label=row.command==='plan'?'Нужен план работ':
     row.scan_state==='replace'?'Нужна замена скана':
+    row.active&&row.cad_blocked_count>0&&row.command==='open'?'Ждём согласования скана':
     row.active&&row.cad_blocked_count>0?'Проверить CAD · '+row.cad_blocked_count:
     row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
     row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
@@ -340,7 +342,7 @@ function Stage({row,list=false}) {
     row.active&&row.awaiting_review?'Проверить слепок':row.active&&row.rejected_sample?'Нужна замена':
     row.active&&row.missing_sample?'Ждём слепок':
     row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
-    row.shortage?'Дефицит материала':statusLabels[row.status]
+    row.shortage?'Дефицит материала':row.paused?'Приостановлено':executionSummary(row)||statusLabels[row.status]
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
     <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':
       row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
@@ -405,6 +407,7 @@ function JournalList({rows,view,focus,selection,print}) {
             {!compact&&row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
+            {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
             {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row}/></span>}
             {row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>}
           </TableCell>
@@ -540,12 +543,12 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         </div>}
         {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
           {item.adjustment_reason&&<> · По прайсу — {ruleText(item.clinic_bp).toLowerCase()} · {item.adjustment_reason}</>}</span>}
-        {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
+        {order.handover_mode&&<span data-item-state={item.id} className="whitespace-pre-line break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.cad_blocked?
             (order.scan_state==='replace'?'Нужна замена скана':'Ждём согласования CAD'):item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
           order.missing_source&&!order.cad_blocked_count&&order.source==='digital'&&!['physical','none'].includes(item.input_kind)?'Ожидает проверки скана':
-          item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
+          item.needs_check?'Ожидает контроля качества':itemExecution(order,item,order.needs_plan?'Нужен план работ':'В очереди')}</span>}
         {(owner||order.receipt_revision)&&!item.no_charge&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
           'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}
         {owner&&<ReviewDetails item={item} order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
@@ -597,8 +600,8 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       <div className="flex flex-wrap gap-2">
         <OrderLabels order={order} />
         <RepeatWorks key={order.id} order={order} csrf={csrf} />
-        <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>
-        <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>
+        {!['open','plan'].includes(order.command)&&<Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>}
+        {order.command!=='files'&&<Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>}
         <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
         {owner&&<Button asChild variant="outline" size="sm"><a href={'#/finance/reconciliation?'+new URLSearchParams({
           clinic:order.clinic_id,from:order.first_charged_on||order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
@@ -696,11 +699,14 @@ function NextAction({row,csrf,refresh}) {
   if (row.command==='samples') return <Button variant="outline" onClick={refresh}>Обновить</Button>
   if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
-  if (row.command==='assign') return <Assign id={id} action={action} refresh={refresh} />
+  if (row.command==='assign') return <Assign id={id} csrf={csrf} refresh={refresh} />
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
   if (row.command==='documents') return <Button asChild><a href={'#/orders/'+id+'?tab=docs'}>Открыть документы</a></Button>
   if (row.command==='open') return <div className="flex flex-wrap gap-2">
-    {row.active&&<Button asChild><a href={'#/orders/'+id+'?tab='+(row.source==='physical'&&row.missing_source?'logistics':'work')}>{row.next_action}</a></Button>}
+    {row.active&&row.responsible==='Владелец'&&(row.cad_blocked_count>0||row.missing_source)&&
+      <p className="w-full text-sm">Ждём владельца · {row.cad_blocked_count>0?'согласовать скан':'проверить исходник'}</p>}
+    <Button asChild><a href={'#/orders/'+id+'?tab='+(row.source==='physical'&&row.missing_source?'logistics':'work')}>
+      {row.next_action==='Открыть'?'Открыть работы':row.next_action}</a></Button>
     <Button variant="outline" onClick={refresh}>Обновить</Button>
   </div>
   const submit=event=>{
@@ -749,22 +755,36 @@ function NextAction({row,csrf,refresh}) {
   </form>
 }
 
-function Assign({id,action,refresh}) {
-  const staff=useQuery('technicians')
+function Assign({id,csrf,refresh}) {
   const tasks=useQuery('production-queue',{order:id})
+  return <Result state={tasks}>{list=>{
+    const open=list.filter(t=>!t.item_canceled_at&&!t.finished_at&&!t.outsourced)
+    return <section aria-label="Назначения по операциям" className="space-y-3">
+      <h3 className="font-semibold">Исполнители по операциям</h3>
+      <ul className="divide-y rounded-lg border px-3">{open.map(t=>{
+        const teeth=Array.isArray(t.item_teeth)?t.item_teeth.join(', '):t.item_teeth
+        return <li key={t.id} className="space-y-1 py-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-medium">{[t.name,t.item_name,teeth].filter(Boolean).join(' · ')}</p>
+          {t.technician_id||t.assignee||t.started_at?
+            <p className={muted}>{t.task_paused_at||t.order_paused?'Приостановлено':t.started_at?'В работе':'Назначено'} · {t.assignee}</p>:
+            t.work_dispatch==='scan'?<p className={muted}>Техник возьмёт по бирке</p>:
+            guided(t)?<TechnicianDecision task={t} csrf={csrf} refresh={refresh}/>:
+            <ManualAssignment task={t} csrf={csrf} refresh={refresh}/>}
+        </li>
+      })}</ul>
+      <Button variant="outline" type="button" onClick={refresh}>Обновить наряд</Button>
+    </section>
+  }}</Result>
+}
+
+function ManualAssignment({task,csrf,refresh}) {
+  const staff=useQuery('technicians')
   const [person,setPerson]=useState('')
-  return <Result state={staff}>{people=><Result state={tasks}>{list=>{
-    const free=list.filter(task=>!task.technician_id&&!task.started_at)
-    if (!people.length) return <Button asChild><a href="#/technicians">Пригласить техника</a></Button>
-    return <div className="space-y-3">
-      <Choice label="Техник для свободных заданий" value={person} onValueChange={setPerson} options={people.map(p=>[p.id,p.name])} />
-      <Problem>{action.error}</Problem>
-      <Button disabled={!person||action.pending||!free.length} onClick={async()=>{
-        for (const task of free) {
-          if (!await action.send('production-assign',{id:task.id,order_id:id,technician_id:person})) {tasks.refresh();return}
-        }
-        refresh()
-      }}>Назначить техника · {free.length}</Button>
-    </div>
-  }}</Result>}</Result>
+  const action=useMutation(csrf)
+  return <Result state={staff}>{people=>people.length?<div className="flex flex-wrap items-end gap-2">
+    <Choice label="Исполнитель" value={person} onValueChange={setPerson} options={people.map(p=>[p.id,p.name])} />
+    <Button type="button" disabled={!person||action.pending} onClick={()=>action.send('production-assign',
+      {id:task.id,order_id:task.order_id,technician_id:person,only_if_free:true},refresh)}>Назначить</Button>
+    <Problem>{action.error}</Problem>
+  </div>:<Button asChild><a href="#/technicians">Пригласить техника</a></Button>}</Result>
 }

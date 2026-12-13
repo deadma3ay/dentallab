@@ -669,6 +669,9 @@ function journalRows(PDO $db,array $user,array $params): array {
     foreach ($rows as &$row) {
         if (!isset($row['wait'])) unset($row['wait']);
         if (!$finance) unset($row['balance'],$row['charged']);
+        // A tag claim is not a vacancy. Use the same live steps as the
+        // worker filter, excluding contractors, cancelled items and timers.
+        $row['unassigned']=in_array('free',array_column($row['team']??[],'state'),true);
         [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$owner);
         if ($row['active']&&!$row['paused']&&$row['cad_blocked_count']>0&&$row['handover_mode']) {
             $row['can_handoff_independent']=$row['allow_partial_handoff']&&$row['available_count']>0;

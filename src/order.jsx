@@ -3,7 +3,7 @@ import { pointLabel } from './delivery-point'
 import { workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
 import { Ask, OrderQuestions } from './clarifications'
-import { OrderTeam } from './order-team'
+import { OrderTeam, itemExecution } from './order-team'
 import { useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, Pause, Play, Plus, Timer } from 'lucide-react'
@@ -202,7 +202,9 @@ export function Order({ id, params, user, csrf }) {
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
-            {order.planned_production&&<TableCell>{item.fitting_id?'Назначена примерка':positionState[item.production_state]}</TableCell>}
+            {order.planned_production&&<TableCell className="max-w-60 whitespace-pre-line [overflow-wrap:anywhere]">{item.fitting_id?'Назначена примерка':
+              order.team&&['queued','active','blocked'].includes(item.production_state)?
+                itemExecution(order,item,positionState[item.production_state]):positionState[item.production_state]}</TableCell>}
             <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
               {!!item.price_adjustment?<small className="block text-muted-foreground">{item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
                 !item.no_charge&&priceLabels[item.price_source||item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.price_source||item.pricing_source]}</small>}
