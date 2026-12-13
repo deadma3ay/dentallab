@@ -338,6 +338,15 @@ function ControlDate({row}) {
   </span>
 }
 
+function ownerStep(row) {
+  if (!row.active||row.command!=='open'||row.responsible!=='Владелец') return ''
+  if (row.cad_blocked_count>0) return 'согласовать скан'
+  if (row.allow_partial_handoff&&row.pending_quality) return 'проверить изделие'
+  if (row.missing_source) return row.has_files?'проверить файлы':'проверить исходник'
+  if (row.status==='quality') return 'проверить качество'
+  return row.unassigned?'назначить техника':''
+}
+
 function Stage({row,list=false}) {
   if (list&&row.wait) return <WaitSummary wait={row.wait}/>
   if (!list&&row.wait?.kind==='stock'&&row.command==='open'&&row.shortage&&!row.paused&&!row.missing_source&&
@@ -364,7 +373,7 @@ function Stage({row,list=false}) {
     row.shortage?'Дефицит материала':row.paused?'Приостановлено':executionSummary(row)||statusLabels[row.status]
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
     <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':
-      row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
+      ownerStep(row)?'Ждём владельца · '+ownerStep(row):row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
     {row.next_pickup&&<span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
@@ -740,10 +749,11 @@ function NextAction({row,owner,csrf,refresh}) {
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
   if (row.command==='documents') return <Button asChild><a href={'#/orders/'+id+'?tab=docs'}>Открыть документы</a></Button>
   if (row.command==='open') return <div className="flex flex-wrap gap-2">
-    {row.active&&row.responsible==='Владелец'&&(row.cad_blocked_count>0||row.missing_source)&&
-      <p className="w-full text-sm">Ждём владельца · {row.cad_blocked_count>0?'согласовать скан':'проверить исходник'}</p>}
-    <Button asChild><a href={'#/orders/'+id+'?tab='+(row.source==='physical'&&row.missing_source?'logistics':'work')}>
-      {row.next_action==='Открыть'?'Открыть работы':row.next_action}</a></Button>
+    {ownerStep(row)&&<p className="w-full text-sm">Ждём владельца · {ownerStep(row)}</p>}
+    {row.cad_blocked_count>0&&ownerStep(row)?
+      <Button asChild><a href={'#/orders/'+id+'?tab=files'}>Открыть файлы</a></Button>:
+      <Button asChild><a href={'#/orders/'+id+'?tab='+(row.source==='physical'&&row.missing_source?'logistics':'work')}>
+        {row.next_action==='Открыть'?'Открыть работы':row.next_action}</a></Button>}
     <Button variant="outline" onClick={refresh}>Обновить</Button>
   </div>
   const submit=event=>{

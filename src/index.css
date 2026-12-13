@@ -258,6 +258,29 @@
 [data-slot="table-head"]:last-child, [data-slot="table-cell"]:last-child { padding-right: 20px; }
 [data-slot="card-title"] { font-size: 16px; line-height: 24px; font-weight: 650; }
 [data-slot="sheet-overlay"] { background: rgb(0 0 0 / 50%); }
+[data-slot="table-container"]:has(> .office-orders) { container-type: inline-size; }
+.office-orders td[data-slot] { overflow-wrap: anywhere; }
+@container (width < 880px) {
+  .office-orders, .office-orders tbody { display: block; width: 100%; }
+  .office-orders thead { display: none; }
+  .office-orders tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title actions" "clinic clinic" "state state" "worker worker" "due total";
+    align-items: start;
+    gap: 10px 12px;
+    padding: 16px;
+  }
+  .office-orders td[data-slot="table-cell"] { min-width: 0; max-width: none; padding: 0; white-space: normal; }
+  .office-orders td:nth-child(1) { grid-area: title; }
+  .office-orders td:nth-child(2) { grid-area: clinic; }
+  .office-orders td:nth-child(3) { grid-area: worker; }
+  .office-orders td:nth-child(4) { grid-area: state; }
+  .office-orders td:nth-child(5) { grid-area: due; align-self: center; }
+  .office-orders td:nth-child(5)::before { content: "Срок · "; }
+  .office-orders td:nth-child(6) { grid-area: total; }
+  .office-orders td:nth-child(7) { grid-area: actions; }
+}
 .month-orders { container-type: inline-size; }
 .month-orders td[data-slot] { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
 @container (width < 455px) {

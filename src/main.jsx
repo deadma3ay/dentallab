@@ -310,14 +310,14 @@ function Workspace({ session, route, refresh }) {
       page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (standardList) {
-    page=<Orders params={params} office/>
+    page=<Orders params={params} office owner={owner}/>
   } else if (standard&&section==='journal') {
     page=id==='new'&&[...params.keys()].every(k=>k==='fresh')?<NewOrder user={user} csrf={csrf} params={params}/>:
       <Problem>Для этой ссылки нужен журнал нарядов. <a className="underline" href="#/">Открыть наряды лаборатории</a></Problem>
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
-    else page=<Orders params={params} office={clinical} />
+      else page=<Orders params={params} office={clinical} owner={owner} />
   } else if (section==='production' && owner) {
     page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} />
   } else if (section==='technicians' && owner) {

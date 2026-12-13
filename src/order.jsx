@@ -121,6 +121,7 @@ export function Order({ id, params, user, csrf }) {
   const tab=availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main'
   function setTab(value) {
     const next=new URLSearchParams(params)
+    next.delete('sample')
     if (value==='main') next.delete('tab')
     else next.set('tab',value)
     window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
@@ -172,7 +173,7 @@ export function Order({ id, params, user, csrf }) {
         price={()=>setShowPricing(true)} accept={()=>save('status',{status:'accepted',inquiry_version:order.inquiry.version})}/>}
       {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
       {canManage&&tab==='main'&&order.office_samples&&<div className="mb-4">
-        <OrderSamples key={order.office_samples.version} order={order.office_samples} csrf={csrf} refresh={result.refresh}/>
+        <OrderSamples key={order.office_samples.version} order={order.office_samples} target={params.get('sample')} csrf={csrf} refresh={result.refresh}/>
       </div>}
       {canManage&&!order.office_samples?.samples.length&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
         (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">

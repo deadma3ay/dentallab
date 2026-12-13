@@ -6,7 +6,7 @@ import uuid
 def fixture():
     from journal_shift import setup,toggle
     from supply_roles import sign_in
-    from smoke import ORIGIN
+    from smoke import Client,ORIGIN
     assert ORIGIN=="https://dental.invalid"
     f=setup()
     toggle(f["lab"],False)
@@ -39,6 +39,15 @@ def fixture():
     request=dict(form,office_samples=dict(collect,pickup_review=review))
     order=admin.request("new-order",request,key=key)["id"]
     assert admin.request("new-order",request,key=key)["id"]==order
+    def filtered(state):
+        return [r["id"] for r in admin.request("orders",sample_state=state)["rows"]]
+    assert filtered("pickup")==[order] and not filtered("review")
+    admin.request("orders",sample_state="mistake",expect=422)
+    doctor=Client()
+    doctor.register("Смирнова",owner.request("invite",dict(id=clinic,clinic_doctor_id=f["doctors"][0]))["token"],f["password"])
+    doctor.request("orders",sample_state="receive",expect=403)
+    private,=doctor.request("orders")["rows"]
+    assert "sample_states" not in private and "team" not in private
     card=lambda:admin.request("order",id=order)["office_samples"]
     a,b=card()["samples"]
     rid=a["request_id"]
@@ -57,9 +66,11 @@ def fixture():
         owner.request("logistics-status",dict(id=rid,status=state,courier="Тестовый курьер",
             shipment_ids=[a["id"],b["id"]]))
     admin.request("order-sample-accept",box)
+    assert filtered("receive")==filtered("review")==[order] and not filtered("pickup")
     assert not any(t["source_ready"] for t in tasks())
     tech.request("order-sample-review",dict(box,decision="approved",checked=True),expect=403)
     admin.request("order-sample-review",dict(box,decision="approved",checked=True))
+    assert filtered("receive")==[order] and not filtered("checked") and not filtered("review")
     admin.request("order-sample-review",dict(box,decision="approved",checked=True),expect=409)
     ready,=[t for t in tasks() if t["source_ready"]]
     blocked,=[t for t in tasks() if not t["source_ready"]]
@@ -69,6 +80,7 @@ def fixture():
     print("PASS two physical units, pickup replay, stale branch, rollback, permissions, per-unit start and inspection",flush=True)
 
     pending=admin.request("new-order",form)["id"]
+    assert filtered("link")==[pending]
     later=admin.request("order",id=pending)["office_samples"]
     link=dict(id=pending,version=later["version"],samples=here)
     admin.request("order-sample-link",dict(link,version="old"),expect=409)
@@ -77,7 +89,9 @@ def fixture():
     sample,=admin.request("order",id=pending)["office_samples"]["samples"]
     rejected=dict(id=pending,shipment_id=sample["id"])
     admin.request("order-sample-review",dict(rejected,decision="rejected",reason="Скол",checked=True))
+    assert filtered("replace")==[pending]
     admin.request("order-sample-replace",dict(rejected,samples=here))
+    assert not filtered("replace") and filtered("review")==[pending]
     assert not any(t["source_ready"] for t in tech.request("production-queue",order=pending))
     owner.request("status",dict(id=pending,status="canceled"))
     assert len(owner.request("order",id=pending)["return_draft"]["sample_ids"])==2
@@ -94,6 +108,19 @@ def fixture():
     unit,=admin.request("order-sample-options",clinic=clinic,branch=branch)
     assert unit["request_id"]==pickup
     print("PASS deferred receipt, replacement, cancellation, return, append, spare pickup",flush=True)
+    chain=owner.request("catalog-item",dict(name="Смена исполнителя",sku="ROUTE",unit="шт.",price="4500",
+        journal_kind="single",material="Керамика"))["id"]
+    owner.request("production-template",dict(id=chain,steps=[
+        dict(name="Моделирование",technician_id=tech.session()["id"],minutes=8),
+        dict(name="Полировка",assignee="Второй техник",minutes=10)]))
+    product,=admin.request("catalog",clinic=clinic,active="1",q="ROUTE")["rows"]
+    running=admin.request("new-order",dict(form,source="digital",title=product["name"],expected_total=450000,
+        items=[dict(catalog_id=chain,quantity=1,unit_mode="single",teeth="21",shade="A2",
+            entry_revision=product["entry_revision"],catalog_price=product["price"])]))["id"]
+    owner.request("production-source",dict(order_id=running,reference="SCAN-ROUTE"))
+    step=next(t for t in tech.request("production-queue",order=running) if t["name"]=="Моделирование")
+    tech.request("production-start",dict(order_id=running,id=step["id"]))
+    print("PASS office package filters, clinic privacy, split assignments",flush=True)
     return users,dict(assignment=order,pickup=pickup)
 
 
@@ -140,10 +167,31 @@ def run(pw,peer,folder):
         check(p,region(p),folder,"existing","office-samples")
         button(p,"Принять наряд").click()
         expect(p.locator('a[href="#/logistics/'+f["pickup"]+'"]')).to_be_visible()
-        p=visit("administrator","orders/"+f["assignment"])
+        p=visit("administrator","orders")
+        table=p.get_by_role("table",name="Заказы",exact=True)
+        current=table.locator("tbody tr").filter(has_text="Смена исполнителя")
+        expect(current).to_contain_text("В работе · Моделирование")
+        expect(current).to_contain_text("Дальше · Полировка · Второй техник")
+        check(p,current,folder,"current","office-flow")
+        button(p,"Фильтры").click()
+        field=p.get_by_role("combobox",name="Слепок или модель",exact=True)
+        field.click()
+        field.press_sequentially("курьер")
+        p.get_by_role("option",name="У курьера",exact=True).click()
+        button(p,"Применить").click()
+        expect(table.locator("tbody tr")).to_have_count(1)
+        check(p,table.locator(".."),folder,"receive","office-flow")
+        p.set_viewport_size(dict(width=390,height=844))
+        p.get_by_role("link",name="Принять у курьера").click()
+        expect(p.locator('[data-sample-step="receive"]')).to_be_focused()
         button(p,"Принять место 2").click()
+        expect(button(p,approved)).to_be_visible()
+        p=visit("administrator","orders?sample_state=review")
+        p.get_by_role("link",name="Проверить слепок").click()
+        expect(p.locator('[data-sample-step="review"]')).to_be_focused()
         button(p,approved).click()
         expect(p.get_by_text(re.compile("Пригодно · "))).to_have_count(2)
+        print("PASS current vs later, searchable filter, direct receipt and review on desktop and phone",flush=True)
         p=form()
         button(p,"Уже в лаборатории").click()
         p.get_by_label("Кто передал").fill("Старое значение")
@@ -152,7 +200,10 @@ def run(pw,peer,folder):
         choose(p,"Что передаёт клиника","Слепок или модель")
         expect(button(p,"Укажу позже")).to_have_attribute("aria-pressed","true")
         button(p,"Принять наряд").click()
-        p.get_by_text("Указать, где слепок или модель",exact=True).click()
+        expect(p.get_by_text("Указать, где слепок или модель",exact=True)).to_be_visible()
+        p=visit("administrator","orders?sample_state=link")
+        p.get_by_role("link",name="Указать, где слепок").click()
+        expect(p.get_by_text("Указать, где слепок или модель",exact=True)).to_be_focused()
         button(p,"Уже в лаборатории").click()
         p.get_by_label("Кто передал").fill("Курьер клиники")
         button(p,"Отметить получение").click()

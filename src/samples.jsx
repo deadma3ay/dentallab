@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -184,7 +184,10 @@ function SampleRow({order,sample:s,csrf,refresh}) {
     s.incident?'Передача остановлена · последний держатель '+s.holder_name:
     s.state==='courier'?'У курьера · '+s.holder_name:s.state==='received'?'В лаборатории':
       s.status==='failed'?'Забор не состоялся':s.courier?'Курьер · '+s.courier:'Ожидает забора'
-  return <div className="space-y-2 break-words p-3 text-sm">
+  const step=s.withdrawn_at||s.replaced||s.incident?undefined:
+    s.state==='courier'?'receive':s.decision==='rejected'||missed?'replace':
+    s.state==='received'&&!s.decision?(order.active?'review':'received'):undefined
+  return <div className="space-y-2 break-words p-3 text-sm" data-sample-step={step} tabIndex={-1}>
     <p className="font-medium">{stamp(s)} · {s.contents}</p>
     <p>{state}{items.length>0&&' · '+items.map(i=>i.teeth||i.name).join(', ')}</p>
     <a className="table-link block" href={'#/logistics/'+s.request_id}>{time(s)} · {short(s.request_id)}</a>
@@ -223,14 +226,29 @@ function SampleRow({order,sample:s,csrf,refresh}) {
   </div>
 }
 
-export function OrderSamples({order,csrf,refresh}) {
-  if (order.office&&order.unassigned_samples) return <details className="rounded-xl border bg-card p-4">
+export function OrderSamples({order,csrf,refresh,target}) {
+  const panel=useRef(null)
+  useEffect(()=>{
+    if (!target||!panel.current) return
+    const frame=requestAnimationFrame(()=>{
+      const root=panel.current
+      if (!root) return
+      const row=Array.from(root.querySelectorAll('[data-sample-step]')).find(el=>el.dataset.sampleStep===target)
+      const details=target==='link'&&root.tagName==='DETAILS'?root:target==='replace'?row?.querySelector('details'):null
+      if (details) details.open=true
+      const destination=details?.querySelector('summary')||row||root
+      destination.focus({preventScroll:true})
+      destination.scrollIntoView({block:'center'})
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[target])
+  if (order.office&&order.unassigned_samples) return <details ref={panel} className="rounded-xl border bg-card p-4">
     <summary className="cursor-pointer font-medium text-primary">Указать, где слепок или модель</summary>
     <div className="mt-3"><BindSamples order={order} csrf={csrf} refresh={refresh}/></div>
   </details>
   if (order.active&&order.unassigned_samples) return <BindSamples order={order} csrf={csrf} refresh={refresh} />
   if (!order.samples?.length) return null
-  return <section className="space-y-2">
+  return <section ref={panel} tabIndex={-1} className="space-y-2">
     <h3 className="font-semibold">Слепки и модели</h3>
     <div className="panel divide-y">{order.samples.map(s=>
       <SampleRow key={s.id} order={order} sample={s} csrf={csrf} refresh={refresh} />)}</div>

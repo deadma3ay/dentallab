@@ -194,6 +194,9 @@ try {
         $byTeam(['assignment'=>'assigned','worker'=>$manualWorker[0]])['count']===1,'worker and status must match the same operation');
     checked($byTeam(['assignment'=>'free'])['count']===1&&$byTeam(['assignment'=>'scan'])['count']===0,'unclaimed steps');
     checked($detail($chain)['team_progress'][$tasks[1]['id']]['prior_open'],'previous operation pending');
+    $current=$byTeam(['assignment'=>'started','worker'=>$worker])['rows'][0]['team'];
+    checked(array_column($current,'prior_open')===[false,true,true]&&
+        $current[0]['task_id']===$tasks[0]['id']&&$current[1]['step']==='Полировка','current step before future assignments');
     $idle=$user('technician');
     $other=query($db,"INSERT INTO labs(name) VALUES ('Вне группы') RETURNING id")->fetchColumn();
     query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)

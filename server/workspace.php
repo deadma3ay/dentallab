@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
+require_once __DIR__.'/order-sample-status.php';
 require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/pilot-observations.php';
@@ -477,6 +478,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     $worker=orderAssignmentFilter($user,$params,$scope,$filter);
     scanFilter($user,$params,$scope,$filter);
+    officeSampleFilter($user,$params,$scope,$filter);
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
         $doctorId=id($params['doctor_id']);
@@ -527,7 +529,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         manageClinic($user);
         $filter.=" AND ($missingPlan)";
     }
-    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,o.handover_mode,o.warranty,":'';
+    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,o.handover_mode,o.warranty,".OFFICE_SAMPLE_STATES." AS sample_states,":'';
     if ($clinic) $planField="EXISTS(SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id
         AND q.recipient_id=? AND q.state='waiting') AS reply_requested,";
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
@@ -544,7 +546,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $where ORDER BY $sort LIMIT 20 OFFSET $offset",$clinic?[$user['id'],...$scope]:$scope)->fetchAll();
     if (canManageClinic($user)) {
         attachIntakeFlags($db,$user['lab_id'],$rows);
-        foreach ($rows as &$row) unset($row['handover_mode'],$row['warranty']);
+        foreach ($rows as &$row) {
+            if (isset($row['sample_states'])) $row['sample_states']=json_decode($row['sample_states'],true,4,JSON_THROW_ON_ERROR);
+            else unset($row['sample_states']);
+            unset($row['handover_mode'],$row['warranty']);
+        }
         unset($row);
     }
     attachOrderTeam($db,$user,$rows);
@@ -598,8 +604,13 @@ function orderTeamSql(bool $active,bool $workload=false): string {
         // intervals, authors and the payroll clock out of the team projection.
         $timing=",CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN
             (SELECT p.reason FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.order_id=t.order_id
-                AND p.task_id=t.id AND p.ended_at IS NULL) END AS pause_reason";
-        $legacy=',NULL::text';
+                AND p.task_id=t.id AND p.ended_at IS NULL) END AS pause_reason,
+            t.position AS step_number,
+            t.started_at IS NULL AND t.finished_at IS NULL AND EXISTS(
+                SELECT 1 FROM production_tasks prev WHERE prev.lab_id=t.lab_id AND prev.order_id=t.order_id
+                    AND prev.finished_at IS NULL AND ((prev.item_id=t.item_id AND prev.position<t.position)
+                        OR prev.id=t.batch_task_id)) AS prior_open";
+        $legacy=',NULL::text,NULL::int,false';
     }
     if ($workload) {
         $elapsed=ACTIVE_TASK_SECONDS;
@@ -676,7 +687,7 @@ function attachOrderTeam(PDO $db,array $user,array &$rows): void {
     if (!$rows||!canManageClinic($user)) return;
     $lab=$user['lab_id'];
     $scope=[$lab,'{'.implode(',',array_column($rows,'id')).'}'];
-    $tasks=query($db,orderTeamSql(false).' ORDER BY order_id,assignee,item_id,step',[...$scope,...$scope]);
+    $tasks=query($db,orderTeamSql(false).' ORDER BY order_id,prior_open,step_number,item_id,assignee,step',[...$scope,...$scope]);
     $teams=[];
     foreach ($tasks as $task) {
         $id=$task['order_id'];
