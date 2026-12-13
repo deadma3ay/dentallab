@@ -664,7 +664,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='purchase-reply-review') return resolvePurchaseReply($db,$user,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
-        'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
+        'purchase-short-close','purchase-return-close'],true)) return procurementWrite($db,$user,$action,$data);
     if (in_array($action,['clinic-workspace-invite','clinic-workspace-invite-revoke','clinic-workspace-revoke','clinic-workspace-restore','clinic-workspace-profile'],true))
         return writeClinicMembership($db,$user,$action,$data);
     if ($action === 'clinic') {

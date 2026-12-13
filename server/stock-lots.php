@@ -72,9 +72,9 @@ function stockLotLinks(PDO $db,array $scope,int $movement,string $kind,int $quan
             'unit_cost'=>$details['unit_cost'],'quantity'=>$quantity,
             'cost'=>$details['unit_cost']===null?null:stockLotValue($quantity,$details['unit_cost'])]];
         foreach ($parts as $part) {
-            $lot=query($db,'INSERT INTO stock_lots(lab_id,material_id,batch_id,label,expires_on,unit_cost,quantity,remaining,remaining_cost)
-                VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$details['batch_id'],$part['lot'],$part['expires_on'],
-                    $part['unit_cost'],$part['quantity'],$part['quantity'],$split?$part['cost']:null])->fetchColumn();
+            $lot=query($db,'INSERT INTO stock_lots(lab_id,material_id,batch_id,label,expires_on,unit_cost,quantity,remaining,remaining_cost,waybill_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$details['batch_id'],$part['lot'],$part['expires_on'],
+                    $part['unit_cost'],$part['quantity'],$part['quantity'],$split?$part['cost']:null,$details['waybill_id']??null])->fetchColumn();
             query($db,'INSERT INTO stock_movement_lots(lab_id,material_id,movement_id,lot_id,quantity,cost)
                 VALUES (?,?,?,?,?,?)',[...$scope,$movement,$lot,$part['quantity'],$part['cost']]);
         }

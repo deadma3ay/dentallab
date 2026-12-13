@@ -783,6 +783,40 @@ CREATE UNIQUE INDEX IF NOT EXISTS waybill_supplier_folded ON purchase_waybills(l
     WHERE supplier_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS waybill_purchase_folded ON purchase_waybills(lab_id,purchase_id,issued_on,dental_fold(ltrim(number,'№')))
     WHERE purchase_id IS NOT NULL;
+-- Preserve the actual delivery for each split lot. A repeated supplier label
+-- is not proof of which document a historical lot came from.
+CREATE UNIQUE INDEX IF NOT EXISTS waybill_batch_identity ON purchase_waybills(lab_id,batch_id,id);
+ALTER TABLE stock_lots ADD COLUMN IF NOT EXISTS waybill_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='stock_lots'::regclass AND conname='stock_lot_waybill') THEN
+        ALTER TABLE stock_lots ADD CONSTRAINT stock_lot_waybill FOREIGN KEY (lab_id,batch_id,waybill_id)
+            REFERENCES purchase_waybills(lab_id,batch_id,id);
+    END IF;
+END $$;
+ALTER TABLE stock_lot_audits ADD COLUMN IF NOT EXISTS return_number text CHECK (
+    return_number IS NULL OR (kind='supplier_return' AND length(return_number) BETWEEN 1 AND 80));
+CREATE INDEX IF NOT EXISTS stock_supplier_returns ON stock_lot_audits(lab_id,lot_id,id) WHERE kind='supplier_return';
+CREATE UNIQUE INDEX IF NOT EXISTS stock_lot_purchase_identity ON stock_lots(lab_id,batch_id,material_id,id);
+CREATE TABLE IF NOT EXISTS purchase_return_settlements (
+    lab_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lot_id bigint NOT NULL,
+    audit_id bigint NOT NULL,
+    author_id uuid NOT NULL,
+    method text NOT NULL CHECK (method IN ('refund','credit','no_compensation')),
+    amount bigint NOT NULL CHECK (amount BETWEEN 0 AND 10000000000),
+    settled_on date NOT NULL,
+    reference text NOT NULL CHECK (length(reference) BETWEEN 1 AND 150),
+    note text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,audit_id),
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY (lab_id,batch_id,material_id,lot_id) REFERENCES stock_lots(lab_id,batch_id,material_id,id),
+    FOREIGN KEY (lab_id,material_id,lot_id,audit_id) REFERENCES stock_lot_audits(lab_id,material_id,lot_id,id),
+    CHECK ((method='no_compensation')=(amount=0))
+);
+CREATE INDEX IF NOT EXISTS purchase_return_batch ON purchase_return_settlements(lab_id,batch_id);
 ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS waybill_id uuid;
 ALTER TABLE purchase_receipts ADD COLUMN IF NOT EXISTS cost_review text NOT NULL DEFAULT '';
 DO $$ BEGIN

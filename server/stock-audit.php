@@ -8,14 +8,16 @@ function stockAuditNumber(mixed $value,int $minimum): int {
 }
 
 function stockAuditHistory(PDO $db,array $scope): array {
-    return query($db,"SELECT a.*,l.label,l.opening_balance,u.name AS author,s.name AS supplier,x.cost,
-        a.kind<>'reverse' AND a.movement_id IS NOT NULL AND a.id=(
+    return query($db,"SELECT a.*,l.label,l.opening_balance,l.batch_id,b.number AS batch_number,u.name AS author,s.name AS supplier,x.cost,
+        a.kind<>'reverse' AND a.movement_id IS NOT NULL AND sr.audit_id IS NULL AND a.id=(
             SELECT max(id) FROM stock_lot_audits WHERE lab_id=a.lab_id AND material_id=a.material_id AND lot_id=a.lot_id)
         AND a.movement_id=(SELECT max(movement_id) FROM stock_movement_lots
             WHERE lab_id=a.lab_id AND material_id=a.material_id AND lot_id=a.lot_id) AS reversible
         FROM stock_lot_audits a JOIN stock_lots l ON l.lab_id=a.lab_id AND l.material_id=a.material_id AND l.id=a.lot_id
         JOIN users u ON u.lab_id=a.lab_id AND u.id=a.author_id
         LEFT JOIN suppliers s ON s.lab_id=a.lab_id AND s.id=a.supplier_id
+        LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
+        LEFT JOIN purchase_return_settlements sr ON sr.lab_id=a.lab_id AND sr.audit_id=a.id
         LEFT JOIN stock_movement_lots x ON x.lab_id=a.lab_id AND x.material_id=a.material_id
             AND x.lot_id=a.lot_id AND x.movement_id=a.movement_id
         WHERE a.lab_id=? AND a.material_id=? ORDER BY a.id DESC LIMIT 100",$scope)->fetchAll();
@@ -78,6 +80,7 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
     $kind=text($data,'kind','Операция',20,true);
     $reason=text($data,'reason','Основание',240,true);
     $supplier=null;
+    $returnNumber=null;
     $reverses=null;
     $changeToTotal=0;
     $cost=null;
@@ -93,8 +96,28 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
             requireValue($lot['supplier_id']!==null||(bool)query($db,'SELECT 1 FROM supplier_materials
                 WHERE lab_id=? AND material_id=? AND supplier_id=?',[$lab,$material,$supplier])->fetchColumn(),
                 'Поставщик не связан с материалом.',404);
-            // Return reduces stock. Settlement with the supplier is recorded separately.
             $after=$before-milliQuantity($data['quantity']??null);
+            if ($lot['batch_id']!==null) {
+                $raw=text($data,'return_number','Номер возвратной накладной',80,true);
+                $returnNumber=preg_replace('/^№+/u','',preg_replace('/\s+/u','',$raw));
+                requireValue($returnNumber!==''&&!preg_match('/\p{C}/u',$raw),'Проверьте номер возвратной накладной.');
+                $latest=query($db,'SELECT max(movement_id) FROM stock_movement_lots
+                    WHERE lab_id=? AND material_id=? AND lot_id=?',$scope)->fetchColumn();
+                requireValue(($data['expected_movement']??null)===(int)$latest,
+                    'После открытия формы были движения по партии. Обновите данные и проверьте возврат.',409);
+                // Workspace writes serialize on the lab. Only an explicit reversal releases this lot/document pair.
+                $prior=query($db,"SELECT bool_or(dental_fold(a.return_number)=dental_fold(?)) AS duplicate,
+                    coalesce(sum(a.before_quantity-a.after_quantity),0) AS quantity
+                    FROM stock_lot_audits a WHERE a.lab_id=? AND a.material_id=? AND a.lot_id=? AND a.kind='supplier_return'
+                    AND NOT EXISTS (SELECT 1 FROM stock_lot_audits r WHERE r.lab_id=a.lab_id AND r.reverses_id=a.id)",
+                    [$returnNumber,...$scope])->fetch();
+                requireValue(!$prior['duplicate'],'Возврат по этой накладной и партии уже зарегистрирован.',409);
+                $delivered=query($db,"SELECT x.quantity FROM stock_movement_lots x JOIN stock_movements m
+                    ON m.lab_id=x.lab_id AND m.material_id=x.material_id AND m.id=x.movement_id
+                    WHERE x.lab_id=? AND x.material_id=? AND x.lot_id=? AND m.kind='purchase'",$scope)->fetchColumn();
+                requireValue($before-$after+(int)$prior['quantity']<=(int)$delivered,
+                    'Нельзя вернуть поставщику больше, чем принято по этой партии.',409);
+            }
             $movementKind='supplier_return';
             break;
         case 'waste':
@@ -112,6 +135,8 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
                     WHERE lab_id=a.lab_id AND material_id=a.material_id AND lot_id=a.lot_id)",[...$scope,$reverses])->fetch();
             requireValue((bool)$original&&$before===(int)$original['after_quantity'],
                 'После этой записи партия изменилась. Зафиксируйте фактический остаток инвентаризацией.',409);
+            requireValue(!query($db,'SELECT 1 FROM purchase_return_settlements WHERE lab_id=? AND audit_id=?',
+                [$lab,$reverses])->fetchColumn(),'Возврат уже согласован с поставщиком. Исправление остатка требует отдельной сверки.',409);
             $after=(int)$original['before_quantity'];
             $movementKind=$after>$before?'reversal_in':'reversal_out';
             $changeToTotal=$after<$before?$after-$before:0;
@@ -148,7 +173,11 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
         else refreshPurchaseDraft($db,$lab,$material);
     }
     $audit=query($db,'INSERT INTO stock_lot_audits(lab_id,material_id,lot_id,movement_id,author_id,supplier_id,kind,
-        before_quantity,after_quantity,reason,reverses_id) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
-        [...$scope,$movement,$user['id'],$supplier,$kind,$before,$after,$reason,$reverses])->fetchColumn();
+        before_quantity,after_quantity,reason,reverses_id,return_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
+        [...$scope,$movement,$user['id'],$supplier,$kind,$before,$after,$reason,$reverses,$returnNumber])->fetchColumn();
+    if ($returnNumber!==null) {
+        foreach (['owners','purchasers'] as $audience)
+            notify($db,$lab,'purchase_return','purchase-return:'.$audit,'purchase',$lot['batch_id'],$audience);
+    }
     return ['id'=>$audit,'movement_id'=>$movement];
 }

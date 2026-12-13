@@ -49,6 +49,11 @@ function notificationsFilter(array $user): array {
     $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
         WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];
+    $where.=" AND (type<>'purchase_return' OR EXISTS (
+        SELECT 1 FROM stock_lot_audits a WHERE a.lab_id=notifications.lab_id
+        AND a.kind='supplier_return' AND notifications.event_key='purchase-return:'||a.id
+        AND NOT EXISTS (SELECT 1 FROM stock_lot_audits r WHERE r.lab_id=a.lab_id AND r.reverses_id=a.id)
+        AND NOT EXISTS (SELECT 1 FROM purchase_return_settlements z WHERE z.lab_id=a.lab_id AND z.audit_id=a.id)))";
     if ($user['role']==='technician') {
         $states=LEAD_OPEN_STATES;
         $where.=" AND (type<>'shift_offer' OR EXISTS(SELECT 1 FROM production_shift_requests s

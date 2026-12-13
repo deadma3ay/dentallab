@@ -36,6 +36,7 @@ const descriptions={
   purchase_mail_unknown:'Проверьте, отправлен ли запрос счёта',
   purchase_reply_review:'Нужно разобрать ответ поставщика',
   purchase_short_closed:'Недопоставка согласована и закрыта',
+  purchase_return:'Возврат поставщику ждёт сверки',purchase_return_closed:'Возврат поставщику согласован',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
   branch_check:'Изменился филиал. Сверьте визит',branch_hold:'До выезда уточните адрес у лаборатории',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',

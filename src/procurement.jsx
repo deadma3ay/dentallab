@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
+import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
@@ -175,11 +176,26 @@ function ReviewReply({row,csrf,refresh,focus}) {
 
 export function ProcurementOverview({ role='owner',csrf }) {
   const [page,setPage]=useState(1)
+  const [returnsPage,setReturnsPage]=useState(1)
   const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
   const focus=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(review||'')?review:''
-  const overview=useQuery('purchase-workspace',{reply_page:page,review:focus})
+  const overview=useQuery('purchase-workspace',{reply_page:page,review:focus,return_page:returnsPage})
   const receiving=role==='storekeeper'
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
+    {!receiving&&data.open_returns?.count>0&&<section className="panel" aria-label="Возвраты на сверке">
+      <h2 className="px-5 py-3 font-[650]">Закупки с возвратами на сверке · {data.open_returns.count}</h2>
+      <ul>{data.open_returns.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
+        <div className="min-w-0 [overflow-wrap:anywhere]"><a className="table-link font-medium" href={'#/purchases/'+row.id}>
+          Закупка № {row.number} · {row.supplier_name}</a>
+          <p className="mt-1 text-muted-foreground">На сверке · {row.pending} · с {date(row.oldest)}</p></div>
+        <Button size="sm" variant="outline" asChild><a href={'#/purchases/'+row.id}>К возвратам</a></Button>
+      </li>)}</ul>
+      {data.open_returns.count>10&&<div className="flex items-center justify-between border-t px-5 py-3 text-sm">
+        <Button type="button" size="sm" variant="outline" disabled={data.open_returns.page===1} onClick={()=>setReturnsPage(data.open_returns.page-1)}>Назад</Button>
+        {data.open_returns.page} из {Math.ceil(data.open_returns.count/10)}
+        <Button type="button" size="sm" variant="outline" disabled={data.open_returns.page*10>=data.open_returns.count} onClick={()=>setReturnsPage(data.open_returns.page+1)}>Далее</Button>
+      </div>}
+    </section>}
     {!receiving&&data.replies?.count>0&&<section className="panel" aria-label="Ответы поставщиков">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
         <h2 className="font-[650]">Ответы на разборе · {data.replies.count}</h2>
@@ -350,6 +366,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
   const [copied,setCopied]=useState('')
   const [reading,setReading]=useState(false)
   const [inboxId,setInboxId]=useState('upload')
+  const [returnLine,setReturnLine]=useState(null)
   const receiving=role==='storekeeper'
   function submit(action,event,extra={}) {
     event.preventDefault()
@@ -407,17 +424,53 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>
             <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
           <TableBody>{batch.items.map(row=><TableRow key={row.id}>
-            <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
+            <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a>
+              {role!=='purchaser'&&row.return_lots?.length>0&&<div className="mt-1">
+                <Button type="button" size="sm" variant="outline" onClick={()=>setReturnLine(row)}>Оформить возврат</Button>
+              </div>}
+            </TableCell>
             <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}
               {row.item.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.item.pack_quantity} уп. по {qty(row.item.pack_quantity)} {row.item.unit}</small>}
             </TableCell>
-            <TableCell>{qty(row.received)} {row.item.unit}</TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
+            <TableCell>{qty(row.received)} {row.item.unit}
+              {row.returned>0&&<><small className="block text-muted-foreground">Вернули {qty(row.returned)} {row.item.unit}</small>
+                <small className="block">За вычетом возвратов {qty(row.received-row.returned)} {row.item.unit}</small></>}
+            </TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
             <TableCell>{rub(row.item.unit_price)}
               {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
       </section>
+      {returnLine&&<PurchaseReturnDialog material={{...returnLine.item,id:returnLine.material_id}} lots={returnLine.return_lots}
+        csrf={csrf} refresh={result.refresh} close={()=>setReturnLine(null)} supplier={batch.supplier_name} number={batch.number}/>}
+      {batch.returns?.length>0&&<section className="panel" aria-label="Возвраты поставщику">
+        <h2 className="px-5 py-3 font-[650]">Возвраты поставщику</h2>
+        {batch.returns.map(row=><article key={row.id} className="space-y-2 border-t px-5 py-4 text-sm [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>{row.name} · {qty(row.quantity)} {row.unit}</strong>
+            <Badge variant="outline">{{pending:'На сверке',settled:'Согласован',reversed:'Исправлен'}[row.status]}</Badge>
+          </div>
+          <p>{row.return_number?'Возвратная накладная № '+row.return_number:'Возврат № '+row.id} · {date(row.created_at,true)} · {row.author}</p>
+          <p className="text-muted-foreground">Партия {row.label} · {lotTag(row.lot_id)}
+            {row.waybill_number&&<> · Приход № {row.waybill_number} от {date(row.waybill_date)}</>}
+            {row.cost!=null&&<> · По учёту {rub(row.cost)}</>}</p>
+          <p>{row.reason}</p>
+          {row.status==='reversed'&&<p className="text-muted-foreground">Обратное движение · {date(row.reversed_at,true)} · {row.reversed_by} · {row.reversal_reason}</p>}
+          {row.settlement&&<div className="space-y-1">
+            <p className="font-medium">{settlementMethods[row.settlement.method]}{row.settlement.amount>0?' · '+rub(row.settlement.amount):''}</p>
+            <p>{date(row.settlement.settled_on)} · {row.settlement.reference} · {row.settlement.settled_by}</p>
+            {row.settlement.note&&<p className="text-muted-foreground">{row.settlement.note}</p>}
+          </div>}
+          {row.letter&&<details className="space-y-2">
+            <summary className="cursor-pointer font-medium text-primary">Письмо поставщику</summary>
+            <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans">{row.letter.subject}{'\n\n'}{row.letter.body}</pre>
+            <Button size="sm" variant="outline" type="button" onClick={()=>copy(row.letter,'return-'+row.id)}><ClipboardCopy />
+              {copied==='return-'+row.id?'Скопировано':'Скопировать письмо'}</Button>
+          </details>}
+          {role==='owner'&&row.status==='pending'&&<SupplierSettlement batch={batch} csrf={csrf} refresh={result.refresh} returned={row}/>}
+        </article>)}
+      </section>}
       {batch.waiting_orders.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>Заказы, ожидающие материалы</CardTitle></CardHeader>
         <CardContent><ul className="space-y-2 text-sm">{batch.waiting_orders.map(row=><li key={row.number+'-'+row.material_id}>
           {row.id?<a className="table-link" href={'#/orders/'+row.id+'?tab=work'}>Заказ № {row.number} · {row.title}</a>:
@@ -545,7 +598,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             {copied==='discrepancy'?'Скопировано':'Скопировать письмо'}</Button>
         </CardContent>
       </Card>}
-      {role==='owner'&&batch.status==='partial'&&<CloseShortage batch={batch} csrf={csrf} refresh={result.refresh} />}
+      {role==='owner'&&batch.status==='partial'&&<SupplierSettlement batch={batch} csrf={csrf} refresh={result.refresh} />}
       {batch.settlement&&<Card className="shadow-none">
         <CardHeader><CardTitle>Итог сверки</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm">
@@ -589,7 +642,43 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
   </>}</Result>
 }
 
-function CloseShortage({ batch,csrf,refresh }) {
+export function PurchaseReturnDialog({ material,lots,supplier,number,csrf,close,refresh }) {
+  const mutation=useMutation(csrf)
+  const [selected,select]=useState(lots.length===1?String(lots[0].id):'')
+  const lot=lots.find(row=>String(row.id)===selected)
+  return <Dialog open onOpenChange={v=>{if(!v&&!mutation.pending)close()}}>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <DialogHeader><DialogTitle>Возврат поставщику</DialogTitle>
+        <DialogDescription>{material.name} · Закупка № {number} · {supplier}</DialogDescription>
+      </DialogHeader>
+      {lots.length>1&&<Choice className="grid-cols-1 [&_button]:h-auto! [&_button]:min-w-0" label="Партия и приход"
+        value={selected} disabled={mutation.pending} onValueChange={v=>{select(v);mutation.setError('')}}
+        options={lots.map(row=>[String(row.id),<span key={row.id} className="max-w-[min(24rem,70vw)] text-left whitespace-normal [overflow-wrap:anywhere]">
+          {[lotTag(row.id),row.label,row.waybill_number&&'№ '+row.waybill_number,qty(row.remaining)+' '+material.unit].filter(Boolean).join(' · ')}</span>])} />}
+      {lot&&<form key={lot.id} className="space-y-4" onSubmit={event=>{
+        event.preventDefault()
+        mutation.send('stock-lot-audit',{
+          ...fields(event.currentTarget),kind:'supplier_return',material:material.id,lot_id:lot.id,
+          expected_remaining:lot.remaining,expected_movement:lot.last_movement,
+        },()=>{close();refresh()})
+      }}>
+        <div className="text-sm">
+          <p>{[lot.label,lotTag(lot.id),'Остаток '+qty(lot.remaining)+' '+material.unit].filter(Boolean).join(' · ')}</p>
+          {lot.waybill_number&&<p className="text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</p>}
+        </div>
+        <Field label="Номер возвратной накладной" name="return_number" maxLength={80} required />
+        <Field label={'Количество, '+material.unit} name="quantity" required inputMode="decimal"/>
+        <Field label="Основание" name="reason" maxLength={240} required />
+        <p className="text-sm text-muted-foreground">Подтвердите после передачи поставщику. Остаток партии уменьшится, а в закупке появится возврат для сверки.</p>
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter><DialogClose asChild><Button type="button" variant="outline" disabled={mutation.pending}>Отмена</Button></DialogClose>
+          <Button type="submit" disabled={mutation.pending}>Подтвердить возврат</Button></DialogFooter>
+      </form>}
+    </DialogContent>
+  </Dialog>
+}
+
+function SupplierSettlement({ batch,csrf,refresh,returned }) {
   const [open,setOpen]=useState(false)
   const [method,setMethod]=useState('')
   const mutation=useMutation(csrf)
@@ -601,23 +690,30 @@ function CloseShortage({ batch,csrf,refresh }) {
       mutation.setError('')
     }
   }}>
-    <DialogTrigger asChild><Button variant="outline">Закрыть недопоставку</Button></DialogTrigger>
-    <DialogContent>
+    <DialogTrigger asChild><Button variant="outline">{returned?'Сверить возврат':'Закрыть недопоставку'}</Button></DialogTrigger>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>Закрытие недопоставки</DialogTitle>
-        <DialogDescription>Укажите согласованный с поставщиком результат. Dental перестанет ждать остаток по этому листу.</DialogDescription>
+        <DialogTitle>{returned?'Сверка возврата':'Закрытие недопоставки'}</DialogTitle>
+        <DialogDescription className="[overflow-wrap:anywhere]">{returned?
+          <>{returned.name} · {qty(returned.quantity)} {returned.unit} · № {returned.return_number||returned.id}. Запишите подтверждённый результат. Остатки уже обновлены при возврате.</>:
+          'Укажите согласованный с поставщиком результат. Dental перестанет ждать остаток по этому листу.'}</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
-        mutation.send('purchase-short-close',{id:batch.id,...fields(event.currentTarget)},()=>{
+        const info=returned?{audit_id:returned.id,expected_limit:batch.compensation_limit}:{}
+        mutation.send(returned?'purchase-return-close':'purchase-short-close',{id:batch.id,...info,...fields(event.currentTarget)},()=>{
           setOpen(false)
           refresh()
         })
       }}>
         <Choice label="Результат сверки" name="method" options={Object.entries(settlementMethods)}
           value={method} onValueChange={setMethod} required />
-        {method&&method!=='no_compensation'&&<Field label="Сумма, ₽" name="amount" inputMode="decimal" required />}
-        <Field label="Дата сверки" name="settled_on" type="date" defaultValue={today} min={batch.paid_on} max={today} required />
+        {method&&method!=='no_compensation'&&<>
+          <Field label="Сумма, ₽" name="amount" inputMode="decimal" required />
+          {batch.compensation_limit!=null&&<p className="text-sm text-muted-foreground">Остаток оплаты за вычетом компенсаций · {rub(batch.compensation_limit)}</p>}
+        </>}
+        <Field label="Дата сверки" name="settled_on" type="date" defaultValue={today} min={returned?
+          new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date(returned.created_at)):batch.paid_on} max={today} required />
         <Field label="Основание" name="reference" placeholder="Например, номер письма или подтверждения возврата" maxLength={150} required />
         <Field label="Комментарий" name="note" maxLength={500} />
         <Problem>{mutation.error}</Problem>

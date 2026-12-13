@@ -67,6 +67,7 @@ CASES = {
     "journal_warranty.py": "PR19",
     "claim_work.py": "06 (billable work after a claim)",
     "purchase_receipts.py": "ST16 ST18",
+    "purchase_returns.py": "06 (purchase lot returns and financial settlement)",
     "purchase_mail_review.php": "06 (purchase request limits and mail reconciliation)",
     "purchase_replies.py": "06 (supplier reply triage and manual routing)",
     "receipt_allocation.php": "FN01",

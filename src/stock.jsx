@@ -7,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
-import { MaterialVendors, ProcurementOverview } from './procurement'
+import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
 
@@ -122,7 +122,8 @@ export function Material({ id, csrf,role='owner' }) {
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
           <TableCell>{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
-            {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупочный лист</a>}</TableCell>
+            {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
+            {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
           <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
           <TableCell>{quantity(lot.remaining)} {row.unit}</TableCell>
           <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
@@ -144,11 +145,14 @@ export function Material({ id, csrf,role='owner' }) {
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
           <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
           <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume','usage_return'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
+            {item.return_supplier&&<small className="block max-w-52 whitespace-normal break-words">{item.return_supplier}</small>}
+            {item.return_batch&&<a href={'#/purchases/'+item.return_batch} className="table-link block text-xs">Закупка № {item.return_batch_number}</a>}
             {item.item_name&&<div className="max-w-52 whitespace-normal text-sm">{[item.item_name,item.item_teeth,item.task_name].filter(Boolean).join(' · ')}</div>}</TableCell>
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
           <TableCell className="whitespace-normal">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
+            {item.return_number&&<small className="block break-words">Возвратная накладная № {item.return_number}</small>}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
             </small>)}
@@ -208,6 +212,8 @@ function LotAuditHistory({ material,openReverse }) {
           <TableCell>{auditHistoryNames[audit.kind]}
             <small className="block text-muted-foreground">{lotName({...audit,id:audit.lot_id})}</small>
             {audit.supplier&&<small className="block text-muted-foreground">{audit.supplier}</small>}
+            {audit.return_number&&<small className="block">Возврат № {audit.return_number}</small>}
+            {audit.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+audit.batch_id}>Закупка № {audit.batch_number}</a>}
           </TableCell>
           <TableCell>{quantity(audit.before_quantity)} → {quantity(audit.after_quantity)} {material.unit}</TableCell>
           <TableCell className="whitespace-normal">{audit.reason}</TableCell>
@@ -222,8 +228,10 @@ function LotAuditHistory({ material,openReverse }) {
 function LotAuditDialog({ material,operation,csrf,close,refresh }) {
   const mutation=useMutation(csrf)
   const {kind,lot,audit}=operation
+  if (kind==='supplier_return'&&lot.batch_id) return <PurchaseReturnDialog csrf={csrf} close={close} refresh={refresh}
+    material={material} lots={[lot]} supplier={lot.supplier} number={lot.batch_number}/>
   return <Dialog open onOpenChange={open=>{if(!open)close()}}>
-    <DialogContent>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>{auditNames[kind]}</DialogTitle>
         <DialogDescription>{lotName(lot)} · Остаток {quantity(lot.remaining)} {material.unit}</DialogDescription>
       </DialogHeader>

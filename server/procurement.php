@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/purchase-mail.php';
 require_once __DIR__.'/purchase-replies.php';
+require_once __DIR__.'/purchase-returns.php';
 
 const SUPPLIER_INVOICE_MAX_BYTES = 4194304;
 const SUPPLIER_INVOICE_REQUEST_BYTES = 5630000;
@@ -101,6 +102,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         return [
             'alerts'=>$receiving?[]:purchaseAlerts($db,$lab),
             'replies'=>$receiving?null:purchaseReplyPage($db,$lab,$params),
+            'open_returns'=>$receiving?null:openPurchaseReturns($db,$lab,$params),
             'batches'=>$batches,
             'mail_issues'=>$receiving?[]:query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at,pm.attempt,pm.last_error
                 FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
@@ -146,7 +148,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             unset($batch['waiting_orders'][$index]['id'],$batch['waiting_orders'][$index]['title']);
         }
     }
-    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice','expected_on']));
+    addPurchaseReturns($db,$batch,$receiving,$receiving||$user['role']==='owner');
+    if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice','expected_on','returns']));
     $batch['arrival_history']=query($db,'SELECT h.revision,h.expected_on,h.note,u.name AS author,h.created_at
         FROM purchase_arrival_history h JOIN users u ON u.lab_id=h.lab_id AND u.id=h.author_id
         WHERE h.lab_id=? AND h.batch_id=? ORDER BY h.revision DESC LIMIT 50',[$lab,$batch['id']])->fetchAll();
@@ -388,7 +391,7 @@ function registerArrivalDate(PDO $db,array $user,array $batch,?string $date,stri
 
 function procurementWrite(PDO $db,array $user,string $action,array $data): array {
     $roles=match($action) {
-        'purchase-paid','supplier-auto','purchase-short-close'=>[],
+        'purchase-paid','supplier-auto','purchase-short-close','purchase-return-close'=>[],
         'purchase-check'=>['storekeeper'],
         default=>['purchaser'],
     };
@@ -436,6 +439,7 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
     }
     $batch=procurementBatch($db,$lab,id($data['id']??null));
     $id=$batch['id'];
+    if ($action==='purchase-return-close') return closePurchaseReturn($db,$user,$batch,$data);
     if ($action==='purchase-arrival') {
         requireValue(in_array($batch['status'],['sent','invoiced','paid','partial'],true),'Срок можно подтвердить по открытой отправленной закупке.',409);
         $date=optionalDate($data,'expected_on','Дата поставки');
@@ -523,8 +527,8 @@ function closePurchaseShortage(PDO $db,array $user,array $batch,array $data): ar
     $method=text($data,'method','Результат сверки',20,true);
     requireValue(in_array($method,['refund','credit','no_compensation'],true),'Выберите результат сверки.');
     $amount=money($data['amount']??'0');
-    requireValue(($method==='no_compensation'?$amount===0:$amount>0)&&$amount<=(int)$batch['invoice_amount'],
-        'Укажите сумму компенсации в пределах оплаченного счёта.');
+    requireValue(($method==='no_compensation'?$amount===0:$amount>0)&&$amount<=purchaseCompensationLimit($db,$batch),
+        'С учётом уже подтверждённых возвратов сумма компенсации не может превышать оплаченный счёт.');
     $settled=optionalDate($data,'settled_on','Дата сверки');
     $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
     requireValue($settled!==null&&$batch['paid_on']!==null&&$settled>=$batch['paid_on']&&$settled<=$today,
@@ -632,6 +636,7 @@ function checkPurchaseReceipt(PDO $db,array $user,array $batch,array $data): arr
         }
         $agreed=(int)($line['invoice_unit_cost']??$line['item']['unit_price']);
         $lot=purchaseLotDetails($details,$actual,$agreed,$batch['id'],$waybill!==null);
+        $lot['waybill_id']=$waybill;
         foreach ($lot['parts']??[$lot] as $part) {
             if ($waybill!==null&&$part['unit_cost']!==$agreed) $needReview=true;
         }

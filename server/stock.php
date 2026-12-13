@@ -164,11 +164,16 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         WHERE sm.lab_id=? AND sm.material_id=? ORDER BY sm.preferred DESC,s.name',[$lab,$material['id']])->fetchAll();
     if ($user['role']==='purchaser') return $material;
     $material['movements'] = query($db,'SELECT s.id,s.kind,s.quantity,s.note,s.created_at,s.order_id,s.production_task_id,
-        uc.revision AS correction_revision,
+        uc.revision AS correction_revision,sa.return_number,rb.id AS return_batch,rb.number AS return_batch_number,
+        rs.name AS return_supplier,
         t.item_id::text AS item_id,i.name AS item_name,i.teeth AS item_teeth,t.name AS task_name,
         o.number AS order_number,o.title AS order_title,c.name AS clinic,u.name AS author,
         COALESCE(a.lots,\'[]\'::jsonb) AS lots
         FROM stock_movements s LEFT JOIN orders o ON s.lab_id=o.lab_id AND s.order_id=o.id
+        LEFT JOIN stock_lot_audits sa ON sa.lab_id=s.lab_id AND sa.material_id=s.material_id AND sa.movement_id=s.id AND sa.kind=\'supplier_return\'
+        LEFT JOIN stock_lots sl ON sl.lab_id=sa.lab_id AND sl.material_id=sa.material_id AND sl.id=sa.lot_id
+        LEFT JOIN purchase_batches rb ON rb.lab_id=sl.lab_id AND rb.id=sl.batch_id
+        LEFT JOIN suppliers rs ON rs.lab_id=sa.lab_id AND rs.id=sa.supplier_id
         LEFT JOIN production_usage_corrections uc ON uc.lab_id=s.lab_id AND uc.order_id=s.order_id AND uc.task_id=s.production_task_id
             AND s.id IN (uc.returned,uc.consumed)
         LEFT JOIN production_tasks t ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.production_task_id
@@ -186,9 +191,12 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     }
     unset($movement);
     $material['lots']=query($db,"SELECT l.id,l.batch_id,l.label,l.expires_on,l.unit_cost,l.quantity,l.remaining,l.received_at,l.opening_balance,
-        l.quarantined,l.review_revision,r.reason AS review_reason,
+        l.quarantined,l.review_revision,r.reason AS review_reason,b.number AS batch_number,w.number AS waybill_number,w.issued_on AS waybill_date,
+        (SELECT max(x.movement_id) FROM stock_movement_lots x
+            WHERE x.lab_id=l.lab_id AND x.material_id=l.material_id AND x.lot_id=l.id) AS last_movement,
         l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired,b.supplier_id,s.name AS supplier
         FROM stock_lots l LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
+        LEFT JOIN purchase_waybills w ON w.lab_id=l.lab_id AND w.id=l.waybill_id
         LEFT JOIN stock_lot_reviews r ON r.lab_id=l.lab_id AND r.material_id=l.material_id AND r.lot_id=l.id AND r.revision=l.review_revision
         LEFT JOIN suppliers s ON s.lab_id=b.lab_id AND s.id=b.supplier_id
         WHERE l.lab_id=? AND l.material_id=? ORDER BY (l.remaining>0) DESC,l.received_at DESC,l.id DESC LIMIT 100",
