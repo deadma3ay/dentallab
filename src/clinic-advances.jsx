@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { clinicPath } from './clinic-sections'
-import { paymentMethods, ReceiptDialog } from './receipt-allocation'
+import { paymentMethods, ReceiptDialog, ReceiptPurpose } from './receipt-allocation'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const route='#/finance/advances'
@@ -14,6 +14,7 @@ const names={allocate:'Зачёт аванса',release:'Снятие зачёт
 export function ClinicAdvances({ params, csrf, financeOnly=false }) {
   const clinics=useQuery('finance-clinics')
   const clinic=params.get('clinic')??''
+  const [selection,choose]=useState(clinic)
   const page=Math.max(1,Number(params.get('page'))||1)
   return <>
     <Heading title="Платежи и авансы" description="Распределение поступлений между нарядами, зачёт и возврат остатка"
@@ -23,14 +24,14 @@ export function ClinicAdvances({ params, csrf, financeOnly=false }) {
         event.preventDefault()
         window.location.hash=route+'?'+new URLSearchParams(fields(event.currentTarget))
       }}>
-        <Choice label="Клиника" name="clinic" defaultValue={clinic||undefined} required options={rows.map(row=>[row.id,row.name])} />
+        <Choice label="Клиника" name="clinic" value={selection||undefined} onValueChange={choose} required options={rows.map(row=>[row.id,row.name])} />
         <Button type="submit" variant="outline">Показать платежи</Button>
       </form>:<Empty title="Добавьте клинику для учёта авансов" />}</Result>
-    {clinic&&<AdvanceRegister clinic={clinic} page={page} csrf={csrf} owner={!financeOnly} />}
+    {clinic&&clinic===selection&&<AdvanceRegister clinic={clinic} clinicName={clinics.data?.find(c=>c.id===clinic)?.name} page={page} csrf={csrf} owner={!financeOnly} />}
   </>
 }
 
-function AdvanceRegister({ clinic,page,csrf,owner }) {
+function AdvanceRegister({ clinic,clinicName,page,csrf,owner }) {
   const result=useQuery('clinic-advances',{clinic,page})
   const [dialog,setDialog]=useState(null)
   const pageLink=value=>route+'?'+new URLSearchParams({clinic,page:value})
@@ -70,7 +71,7 @@ function AdvanceRegister({ clinic,page,csrf,owner }) {
       </nav>}
     </>}</Result>
     <Dialog open={dialog!==null} onOpenChange={open=>{if (!open) setDialog(null)}}>
-      {['receive','allocate'].includes(dialog?.kind)&&<ReceiptDialog csrf={csrf} clinic={clinic} credit={dialog.row} onSave={saved} />}
+      {['receive','allocate'].includes(dialog?.kind)&&<ReceiptDialog csrf={csrf} clinic={clinic} clinicName={clinicName} credit={dialog.row} onSave={saved} />}
       {dialog?.kind==='refund'&&<AdvanceForm csrf={csrf} action="advance-refund" title="Возврат аванса"
         description={'Платёж '+dialog.row.reference+' · доступно '+rub(dialog.row.available)}
         args={{clinic,advance:dialog.row.id}} reference reason onSave={saved} />}
@@ -107,6 +108,7 @@ function AdvanceHistory({ clinic,row,owner,setDialog }) {
       <DialogDescription>{date(row.received_on||row.created_at)} · {row.opening?'Начальный остаток':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'} · {rub(row.amount)} · доступно {rub(row.available)}</DialogDescription></DialogHeader>
     {row.origin_invoice&&<a className="table-link text-sm" href={'#/documents/'+row.origin_invoice}>Открыть отменённый счёт</a>}
     {row.note&&<p className="text-sm">{row.note}</p>}
+    <ReceiptPurpose value={row.payment_purpose} history/>
     {row.voided_at&&<p className="text-sm">Сторнировано {date(row.voided_at)} · {row.void_reason}</p>}
     <Result state={result}>{moves=>moves.length?<ul className="divide-y text-sm">
       {moves.map(move=><li key={move.id} className="flex justify-between gap-3 py-2">

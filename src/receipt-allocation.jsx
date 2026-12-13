@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Problem, Result, SearchBox, date, fields, rub } from './ui'
+import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
@@ -12,11 +13,32 @@ const amountText=cents=>(Number(cents)/100).toFixed(2)
 const workTitle=r=>[r.number&&'№ '+r.number,r.clinic_reference,r.name,r.teeth,
   Number(r.adjustment)!==0&&'с учётом корректировки наряда'].filter(Boolean).join(' · ')
 
-export function ReceiptDialog({ clinic,credit,csrf,onSave }) {
+export function ReceiptPurpose({value,history=false}) {
+  if (!value) return null
+  const remaining=value.matches.reduce((total,row)=>total+row.balance-row.applied,0)
+  const prior=value.matches.filter(m=>m.kind==='opening').length
+  const count=value.count-prior
+  const word=count%10===1&&count%100!==11?'наряд':count%10>=2&&count%10<=4&&(count%100<12||count%100>14)?'наряда':'нарядов'
+  return <section aria-label="Назначение платежа" className="min-w-0 space-y-2 rounded-lg border bg-muted/40 p-3 text-sm">
+    <h3 className="font-semibold">{history?'При регистрации':'По назначению'}{count>0&&' · '+count+' '+word}{prior>0&&' · начальных долгов '+prior}</h3>
+    <p className="text-muted-foreground [overflow-wrap:anywhere]">{value.text}</p>
+    <ul className="max-h-44 divide-y overflow-y-auto">
+      {value.matches.map(m=><li key={m.kind+m.number} className="flex flex-wrap justify-between gap-x-3 py-1.5">
+        <span className="min-w-0">{m.label}{m.date?' от '+m.date:''}
+          {m.kind==='invoice'&&<small className="block text-muted-foreground">Наряды · {m.orders.join(', ')}</small>}
+        </span>
+        <span className={m.applied<m.balance?'text-amber-900':''}>{rub(m.applied)} из {rub(m.balance)}</span>
+      </li>)}
+    </ul>
+    {remaining>0&&!history&&<p className="text-amber-900">По указанным позициям останется {rub(remaining)}. Сумма распределена в порядке перечисления.</p>}
+  </section>
+}
+
+export function ReceiptDialog({ clinic,clinicName,credit,csrf,onSave }) {
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
     <DialogHeader>
       <DialogTitle>{credit?'Распределить остаток':'Поступление от клиники'}</DialogTitle>
-      <DialogDescription>{credit?credit.reference+' · доступно '+rub(credit.available):
+      <DialogDescription>{clinicName&&<strong className="mb-1 block text-foreground">{clinicName}</strong>}{credit?credit.reference+' · доступно '+rub(credit.available):
         'Укажите назначение или оставьте сумму на балансе клиники. Перед записью проверьте разбивку.'}</DialogDescription>
     </DialogHeader>
     <ReceiptForm clinic={clinic} credit={credit} csrf={csrf} onSave={onSave} />
@@ -57,6 +79,17 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   const [lines,setLines]=useState({})
   const [auto,setAuto]=useState(Boolean(order))
   const [showPicker,setShowPicker]=useState(!order&&!charge)
+  const [method,setMethod]=useState('bank')
+  const [mode,setMode]=useState('manual')
+  const [purpose,setPurpose]=useState('')
+  const purposeId=useId()
+  const canMatch=!credit&&!order&&!charge&&method==='bank'
+  const matching=canMatch&&mode==='purpose'
+  function chooseMode(value) {
+    setMode(value)
+    setAuto(false)
+    mutation.setError('')
+  }
   const [amount,setAmount]=useState(charge?amountText(charge.outstanding):order?amountText(order.balance):'')
   const changeLine=(row,value)=>{
     const next={...lines}
@@ -76,15 +109,20 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
     event.preventDefault()
     const body={clinic,...(credit?{advance:credit.id}:fields(event.currentTarget)),auto,
       ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),
-      ...(order?{order:order.id}:{}),lines:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
+      ...(order?{order:order.id}:{}),lines:matching?[]:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
+    if (matching&&!purpose.trim()) return mutation.setError('Введите назначение платежа или выберите работы вручную.')
     if(charge) {
       body.order=charge.order_id
       body.lines=[{item_id:charge.item_id,amount:Number(amount.replace(',','.'))>charge.outstanding/100?
         amountText(charge.outstanding):amount}]
     }
-    mutation.send('receipt-plan',body,plan=>setPreview({body,plan}))
+    mutation.send('receipt-plan',body,plan=>{
+      if (matching&&!plan.purpose) return mutation.setError('Не удалось проверить назначение. Обновите страницу.')
+      setPreview({body,plan})
+    })
   }
   const plan=preview?.plan
+  const [expanded,showRows]=useState(false)
   return <>
     <form hidden={Boolean(plan)} onSubmit={review}>
       <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
@@ -96,7 +134,8 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />
             <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today()} max={today()} required />
-            <Choice label="Способ оплаты" name="method" defaultValue="bank" options={Object.entries(paymentMethods)} />
+            <Choice label="Способ оплаты" name="method" value={method} options={Object.entries(paymentMethods)}
+              onValueChange={value=>{setMethod(value);if (matching) chooseMode('manual')}} />
             <Field label="Номер или основание" name="reference" maxLength={100} required />
           </div>
           <Field label="Комментарий" name="note" maxLength={400} />
@@ -106,8 +145,16 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           setShowPicker(!showPicker)
         }}>{showPicker?'Оплатить весь наряд':'Выбрать работы'}</Button>}
         {showPicker&&<>
-          <WorkPicker clinic={clinic} order={order} lines={lines} choose={choose} />
-          {Object.values(lines).map(({row,value})=><div key={row.item_id} className="flex items-end gap-2">
+          {canMatch&&<FilterGroup label="Распределение" value={mode} onChange={chooseMode}
+            values={[['manual','Выбрать работы'],['purpose','По назначению']]}/>}
+          {matching?<div className="field">
+            <Label htmlFor={purposeId}>Назначение платежа</Label>
+            <Textarea id={purposeId} name="purpose" rows={2} maxLength={600} required value={purpose}
+              onChange={e=>setPurpose(e.target.value)} placeholder="Счёт № 12, наряды № 31 и 32"/>
+            <p className="text-sm text-muted-foreground">Укажите номера в порядке оплаты. Для начального долга введите «Долг № 0017». Если нужны конкретные суммы, выберите работы вручную.</p>
+            {Object.keys(lines).length>0&&<p className="text-sm text-amber-900">В этом режиме ручной выбор не применяется.</p>}
+          </div>:<WorkPicker clinic={clinic} order={order} lines={lines} choose={choose} />}
+          {!matching&&Object.values(lines).map(({row,value})=><div key={row.item_id} className="flex items-end gap-2">
             <Field label={workTitle(row)+' · ₽'} className="min-w-0 flex-1" required inputMode="decimal" value={value}
               onChange={e=>changeLine(row,e.target.value)} />
             <Button type="button" variant="outline" onClick={()=>changeLine(row,null)}>Убрать</Button>
@@ -118,7 +165,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           </Label>
           {!auto&&!order&&<p className="text-sm text-muted-foreground">Неназначенная сумма останется на балансе клиники.</p>}
         </>}
-        <Button type="submit" disabled={mutation.pending}>Проверить распределение</Button>
+        <div className="sticky bottom-0 bg-background py-1"><Button type="submit" disabled={mutation.pending}>Проверить распределение</Button></div>
       </fieldset>
     </form>
     {plan&&<div className="space-y-4 text-sm">
@@ -126,18 +173,25 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
         <span>{plan.reference}</span><span>{rub(plan.amount)}</span>
       </div>
       {!credit&&<p className="text-muted-foreground">{date(preview.body.received_on)} · {paymentMethods[preview.body.method]}{preview.body.note&&' · '+preview.body.note}</p>}
-      <div className="max-h-[38svh] divide-y overflow-y-auto border-y">
+      <ReceiptPurpose value={plan.purpose}/>
+      {plan.purpose&&<>
+        {plan.amount-plan.free>plan.purpose.assigned&&<p>По другим работам в порядке срока оплаты · <strong>{rub(plan.amount-plan.free-plan.purpose.assigned)}</strong></p>}
+        <Button type="button" size="sm" variant="outline" aria-expanded={expanded} onClick={()=>showRows(!expanded)}>
+          {expanded?'Скрыть разбивку':'Показать по работам'} · {plan.rows.length}
+        </Button>
+      </>}
+      <div hidden={!!plan.purpose&&!expanded} className="max-h-[38svh] divide-y overflow-y-auto border-y">
         {plan.rows.map(r=><div key={r.item_id} className="flex items-start justify-between gap-3 py-3">
           <div>{workTitle(r)}
-            <p className="text-xs text-muted-foreground">{r.explicit?'По назначению':'По сроку'} · останется к оплате {rub(r.outstanding-r.amount)}</p>
+            <p className="text-xs text-muted-foreground">{r.purpose_label||(r.explicit?'По назначению':'По сроку')} · останется к оплате {rub(r.outstanding-r.amount)}</p>
           </div>
           <strong className="whitespace-nowrap">{rub(r.amount)}</strong>
         </div>)}
       </div>
       <p>Зачтено по работам <strong>{rub(plan.amount-plan.free)}</strong></p>
       {plan.free>0&&<p className="rounded-lg bg-muted p-3">На балансе клиники останется <strong>{rub(plan.free)}</strong>. Возврат оформляется отдельно.</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{setPreview(null);mutation.setError('')}}>Изменить</Button>
+      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-background py-1">
+        <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{setPreview(null);showRows(false);mutation.setError('')}}>Изменить</Button>
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send('receipt-confirm',
           {...preview.body,version:plan.version},onSave)}>{credit?'Подтвердить зачёт':'Записать оплату'}</Button>
       </div>

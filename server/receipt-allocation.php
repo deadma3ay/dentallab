@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/receipt-purpose.php';
 
 // All credit writers run under the same lab lock in writeWorkspace.
 function requireUnusedReference(PDO $db,array $scope,string $reference): void {
@@ -176,6 +177,13 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     }
     $order=isset($data['order'])?id($data['order']):null;
     $input=['clinic'=>$scope[1],'advance'=>$advance,'auto'=>$auto,'items'=>$explicit,'order'=>$order];
+    $purpose=text($data,'purpose','Назначение платежа',600);
+    if ($purpose!=='') {
+        financeAccess($user);
+        requireValue(!$advance&&!$order&&!$explicit&&($data['method']??null)==='bank',
+            'Назначение доступно для нового банковского поступления по клинике без ручного выбора работ.');
+        $input['purpose']=$purpose;
+    }
     if ($delegated) $input+=['receiver'=>$user['id'],'receipt_revision'=>$delegated];
     if ($advance!==null) {
         $base=clinicAdvanceScope('AND a.id=? AND v.advance_id IS NULL');
@@ -207,9 +215,17 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     requireValue($free>=0,'Назначено больше, чем доступно.',409);
     $chosen=[];
     $suggested=[];
-    $targets=$explicit||$auto?unpaidReceiptItems($db,$scope,$order):[];
+    $targets=$explicit||$auto||$purpose!==''?unpaidReceiptItems($db,$scope,$order):[];
+    $matched=[];
+    $detail=[];
+    if ($purpose!=='') {
+        [$chosen,$free,$matched,$snapshot]=receiptPurposePlan($db,$scope,$purpose,$targets,$amount);
+        $detail=['purpose'=>$snapshot];
+        $input['matches']=$snapshot;
+    }
     foreach ($targets as $row) {
         $key=$row['item_id'];
+        if (isset($matched[$key])) continue;
         $due=(int)$row['outstanding'];
         if (isset($explicit[$key])) {
             requireValue($explicit[$key]<=$due,'Назначение превышает остаток по работе в наряде № '.$row['number'].'.',409);
@@ -231,11 +247,12 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     }
     requireValue($advance===null||$rows,'Выберите работы для зачёта остатка.');
     $version=documentVersion([$input,$rows],$amount);
-    if (!$confirm) return ['version'=>$version,'amount'=>$amount,'reference'=>$reference,'rows'=>$rows,'free'=>$free];
+    if (!$confirm) return ['version'=>$version,'amount'=>$amount,'reference'=>$reference,'rows'=>$rows,'free'=>$free]+$detail;
     requireValue($version===($data['version']??null),'Остатки изменились. Проверьте распределение ещё раз.',409);
     if ($advance===null) {
-        $advance=query($db,'INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id,received_on,method,note,request_hash)
-            VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$amount,$reference,$user['id'],$date,$method,$note,$fingerprint])->fetchColumn();
+        $advance=query($db,'INSERT INTO clinic_advances(lab_id,clinic_id,amount,reference,author_id,received_on,method,note,request_hash,payment_purpose)
+            VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$amount,$reference,$user['id'],$date,$method,$note,$fingerprint,
+                $detail?json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE):null])->fetchColumn();
     }
     foreach ($rows as $row) {
         if (!empty($row['opening'])) {

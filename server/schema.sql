@@ -2415,6 +2415,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS clinic_messages_lab_scope ON clinic_messages(l
 ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS received_on date;
 ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS method text;
 ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS note text;
+ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS payment_purpose jsonb;
 ALTER TABLE clinic_advances ADD COLUMN IF NOT EXISTS request_hash text;
 CREATE UNIQUE INDEX IF NOT EXISTS receipt_order_payer ON orders(lab_id,clinic_id,id);
 CREATE TABLE IF NOT EXISTS order_payment_allocations (

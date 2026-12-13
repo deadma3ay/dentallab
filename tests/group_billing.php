@@ -71,6 +71,12 @@ try {
     $issue=issuePeriodDocuments($db,$u,$cmd);
     $id=$issue['id'];
     $doc=$paper($id);
+    $purposeCmd=['clinic'=>$clinic,'reference'=>'QA group reference','amount'=>'400','method'=>'bank',
+        'received_on'=>$day,'purpose'=>'Оплата по счёту № '.$doc['number']];
+    $purposePlan=planReceipt($db,$u,$purposeCmd,false);
+    checkGroup($purposePlan['purpose']['count']===5&&$purposePlan['purpose']['assigned']===36500&&$purposePlan['free']===3500,
+        'one reference covers five partially paid orders with previous advances counted only once');
+    rejectGroup(fn()=>planReceipt($db,$u,['purpose'=>$purposeCmd['purpose'].', наряд № 5']+$purposeCmd,false));
     $sealed=query($db,'SELECT sha256 FROM document_pdf_files WHERE lab_id=? AND document_id=? AND revision=1',[$lab,$id])->fetchColumn();
     checkGroup($sealed&&$sealed===hash('sha256',issuedPdfBytes($db,$doc)[1]),'PDF sealed at issue before first download');
     checkGroup(array_keys($issue['documents'])===['invoice']&&count($doc['snapshot']['items'])===10&&

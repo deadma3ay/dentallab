@@ -26,10 +26,14 @@ function clinicAdvances(PDO $db,array $user,array $params): array {
     $base=clinicAdvanceScope();
     $totals=query($db,"SELECT count(*) AS count,COALESCE(sum(a.amount-moves.used),0) AS available $base",$scope)->fetch();
     $offset=($page-1)*25;
-    $rows=query($db,"SELECT a.id,a.amount,a.reference,a.created_at,a.received_on,a.method,a.note,a.origin_invoice,
+    $rows=query($db,"SELECT a.id,a.amount,a.reference,a.created_at,a.received_on,a.method,a.note,a.origin_invoice,a.payment_purpose,
         EXISTS(SELECT 1 FROM clinic_opening_lines l WHERE l.lab_id=a.lab_id AND l.clinic_id=a.clinic_id AND l.advance_id=a.id) AS opening,
         v.created_at AS voided_at,v.reason AS void_reason,a.amount-moves.used AS available
         $base ORDER BY a.created_at DESC,a.id LIMIT 25 OFFSET $offset",$scope)->fetchAll();
+    foreach ($rows as &$row) {
+        if ($row['payment_purpose']!==null) $row['payment_purpose']=json_decode($row['payment_purpose'],true,8,JSON_THROW_ON_ERROR);
+        else unset($row['payment_purpose']);
+    }
     return $totals+['rows'=>$rows];
 }
 
