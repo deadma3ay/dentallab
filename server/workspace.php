@@ -638,7 +638,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
-            if (!str_starts_with($action,'notification-')&&$action!=='journal-batch-review') syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;

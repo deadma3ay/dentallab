@@ -53,6 +53,23 @@ try {
     rejectReceipt(fn()=>$preview(['amount'=>'9']+$cmd));
     rejectReceipt(fn()=>$preview(['lines'=>[['amount'=>'51']+$line]]+$cmd));
     rejectReceipt(fn()=>$preview(['lines'=>[$line,$line]]+$cmd),422);
+    // A payment for a second item must invalidate a first-item partial plan,
+    // even if its own outstanding amount and allocation are unchanged.
+    $db->exec('SAVEPOINT one_order');
+    $one=['order'=>$last['id'],'expected_balance'=>10000,'reference'=>'QA-inline','amount'=>'10.12','lines'=>[]]+$cmd;
+    $small=$preview($one);
+    checkReceipt(count($small['rows'])===1&&$small['free']===0&&$small['amount']===1012,'partial order preview');
+    $otherWork=['reference'=>'QA-other','lines'=>[['item_id'=>$before[5]['item_id'],'amount'=>'10.12']]]+$one;
+    $otherPost=['version'=>$preview($otherWork)['version']]+$otherWork;
+    $otherSave=$save($otherPost);
+    checkReceipt($save($otherPost)===$otherSave,'same reference replay after balance changed');
+    rejectReceipt(fn()=>$preview($one));
+    rejectReceipt(fn()=>$save(['version'=>$small['version']]+$one));
+    $updated=$preview(['expected_balance'=>8988]+$one);
+    rejectReceipt(fn()=>$save(['expected_balance'=>8988,'version'=>$small['version']]+$one));
+    checkReceipt($updated['rows']===$small['rows']&&(int)$report()['paid']===1012,'unchanged first item, lower order balance');
+    $db->exec('ROLLBACK TO SAVEPOINT one_order');
+    echo "PASS another item paid, stale order rejected on preview and confirm, identical retry credited once.\n";
     $plan=$preview($cmd);
     checkReceipt($plan['rows'][0]['explicit']&&$plan['rows'][0]['number']===1&&$plan['free']===0,'explicit first');
     checkReceipt(count(array_unique(array_column($plan['rows'],'number')))===5&&$credit()===0&&(int)$report()['paid']===0,'preview only');

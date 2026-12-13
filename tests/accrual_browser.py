@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="charge-check-",ignore_cleanup_errors=Tr
     expect(amount).to_have_value("9000.00")
     amount.fill("3000")
     card.get_by_label("Номер или основание",exact=True).fill("QA-"+tag)
-    button(card,"Проверить распределение").click()
+    expect(card.get_by_role("region",name="Распределение оплаты")).to_contain_text(re.compile(r"Останется по наряду 6\s*000,00"))
     button(card,"Записать оплату").click()
     expect(card).to_contain_text(re.compile("Долг 6.000,00"))
     card.evaluate("node=>node.scrollTop=0")

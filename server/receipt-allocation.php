@@ -216,6 +216,14 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
     $chosen=[];
     $suggested=[];
     $targets=$explicit||$auto||$purpose!==''?unpaidReceiptItems($db,$scope,$order):[];
+    // A second handoff or a receipt on another item can change the order
+    // balance without touching any row in a partial payment plan.
+    if (array_key_exists('expected_balance',$data)) {
+        requireValue($order!==null&&is_int($data['expected_balance']),'Проверьте остаток по наряду.');
+        $input['expected_balance']=$data['expected_balance'];
+        requireValue($data['expected_balance']===array_sum(array_column($targets,'outstanding')),
+            'Долг по наряду изменился. Обновите наряд и проверьте сумму оплаты.',409);
+    }
     $matched=[];
     $detail=[];
     if ($purpose!=='') {

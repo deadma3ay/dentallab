@@ -650,8 +650,8 @@ function NextAction({row,csrf,refresh}) {
       {row.command==='price'?'Открыть позиции':'Открыть работы'}</a></Button>
   </div>
   if (row.command==='fitting') return null
-  if (row.command==='payment') return <div className="panel p-4">
-    <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} />
+  if (row.command==='payment') return <div className="order-receipt panel p-4">
+    <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} refresh={refresh} />
   </div>
   if (row.command==='samples') return <Button variant="outline" onClick={refresh}>Обновить</Button>
   if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>

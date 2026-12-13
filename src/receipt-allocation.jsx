@@ -1,11 +1,11 @@
 import { labDay } from './lab-time'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { useMutation, useQuery } from './api'
+import { api, useMutation, useQuery } from './api'
 import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
@@ -81,13 +81,89 @@ function WorkPicker({ clinic,order,lines,choose }) {
   </div>
 }
 
-export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
+function AllocationRows({plan,hidden=false}) {
+  return <div hidden={hidden} className="max-h-[38svh] divide-y overflow-y-auto border-y">
+    {plan.rows.map(r=><div key={r.item_id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+      <div className="min-w-0 [overflow-wrap:anywhere]">{workTitle(r)}
+        <p className="text-xs text-muted-foreground">{r.purpose_label||(r.explicit?'По назначению':'По сроку')} · останется к оплате {rub(r.outstanding-r.amount)}</p>
+      </div>
+      <strong className="whitespace-nowrap">{rub(r.amount)}</strong>
+    </div>)}
+  </div>
+}
+
+// The form stays editable while the server calculates a non-posting plan.
+// A change unmounts the previous result, including any pending request.
+function OrderReceiptPlan({body,csrf,mutation,onSave,refresh,retry,setRetry}) {
+  const serialized=JSON.stringify(body)
+  const [result,setResult]=useState(null)
+  const [attempt,setAttempt]=useState(0)
+  useEffect(()=>{
+    const controller=new AbortController()
+    const {signal}=controller
+    const timer=setTimeout(async()=>{
+      try {
+        const plan=await api('receipt-plan',{},{data:JSON.parse(serialized),csrf,signal})
+        if (!signal.aborted) setResult({plan})
+      } catch (error) {
+        if (!signal.aborted) setResult({error})
+      }
+    },350)
+    return ()=>{clearTimeout(timer);controller.abort()}
+  },[serialized,csrf,attempt])
+
+  if (!result) return <p role="status" className="text-sm text-muted-foreground">Проверяем распределение…</p>
+  if (result.error) {
+    const stale=[401,403,409].includes(result.error.status)
+    return <div className="space-y-2">
+      <Problem>{result.error.message}</Problem>
+      <Button type="button" variant="outline" onClick={stale?refresh:()=>{setResult(null);setAttempt(n=>n+1)}}>
+        {stale?'Обновить наряд':'Проверить ещё раз'}
+      </Button>
+    </div>
+  }
+  const {plan}=result
+  function confirm() {
+    mutation.send('receipt-confirm',{...body,version:plan.version},onSave,error=>{
+      // An interrupted response may mean the receipt is already registered.
+      // Keep exactly this payload and request ID until the server answers.
+      if (!error.status||error.status>=500) {
+        setRetry(true)
+        mutation.setError('Нет подтверждения записи. Повторите запрос с тем же основанием или проверьте платёж в сверке.')
+      } else {
+        setRetry(false)
+        mutation.setError('')
+        setResult({error})
+      }
+    })
+  }
+  return <section aria-label="Распределение оплаты" className="min-w-0 space-y-3 text-sm">
+    <div className="flex flex-wrap justify-between gap-2 font-semibold">
+      <h4>По работам</h4><span>{rub(plan.amount)}</span>
+    </div>
+    <AllocationRows plan={plan}/>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <span>Останется по наряду <strong>{rub(body.expected_balance-plan.amount)}</strong></span>
+      <Button type="button" className="max-sm:w-full" disabled={mutation.pending} onClick={confirm}>
+        {retry?'Повторить запрос':'Записать оплату'}
+      </Button>
+    </div>
+  </section>
+}
+
+export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) {
   const mutation=useMutation(csrf)
   const [preview,setPreview]=useState(null)
   const [lines,setLines]=useState({})
   const [auto,setAuto]=useState(Boolean(order))
   const [showPicker,setShowPicker]=useState(!order&&!charge)
   const [method,setMethod]=useState('bank')
+  const [retry,setRetry]=useState(false)
+  const [details,setDetails]=useState(()=>({received_on:today(),reference:'',note:''}))
+  const bind=name=>({name,value:details[name],onChange:e=>{
+    setDetails({...details,[name]:e.target.value})
+    mutation.setError('')
+  }})
   const [mode,setMode]=useState('manual')
   const [purpose,setPurpose]=useState('')
   const purposeId=useId()
@@ -108,6 +184,20 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   const amount=entered??(picking?(allocated&&!parts.includes(0)?amountText(allocated):''):
     order?amountText(order.balance):charge?amountText(charge.outstanding):'')
   const paid=paymentCents(amount)
+  // Receipts with a free balance, named works or a clinic-wide allocation
+  // keep their separate review step.
+  const direct=Boolean(order&&!picking&&(paid<=order.balance||order.receipt_revision))
+  const scope=order?{order:order.id,expected_balance:Number(order.balance),
+    ...(order.receipt_revision?{receipt_revision:order.receipt_revision}:{})}:{}
+  const draft=direct?{clinic,...scope,...details,method,amount,auto:true,lines:[]}:null
+  function directProblem() {
+    if (!paid) return 'Укажите от 0,01 до 10 000 000 ₽ с точностью до копейки.'
+    if (paid>order.balance) return 'Сумма превышает долг по наряду. Аванс оформляет бухгалтер.'
+    if (!details.received_on||details.received_on>today()) return 'Укажите фактическую дату оплаты.'
+    if (!details.reference.trim()) return 'Введите номер или основание, чтобы увидеть распределение по работам.'
+    return ''
+  }
+  const hint=direct&&directProblem()
   const remainder=paid-allocated
   const otherDue=picking?order.balance-selected.reduce((sum,{row})=>sum+Number(row.outstanding),0):0
   function selectionProblem() {
@@ -137,10 +227,9 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   }
   const review=event=>{
     event.preventDefault()
-    if (problem) return
+    if (direct||problem) return
     const body={clinic,...(credit?{advance:credit.id}:fields(event.currentTarget)),auto,
-      ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),
-      ...(order?{order:order.id}:{}),lines:matching?[]:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
+      ...scope,lines:matching?[]:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
     if (matching&&!purpose.trim()) return mutation.setError('Введите назначение платежа или выберите работы вручную.')
     if(charge) {
       body.order=charge.order_id
@@ -155,8 +244,8 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
   const plan=preview?.plan
   const [expanded,showRows]=useState(false)
   return <>
-    <form hidden={Boolean(plan)} onSubmit={review}>
-      <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
+    <form hidden={Boolean(plan)} onSubmit={review} className="space-y-4">
+      <fieldset disabled={mutation.pending||retry} className="min-w-0 space-y-4">
         {!credit&&<>
           {order?.receipt_revision&&<p className="text-sm text-muted-foreground">
             Можно принять до {rub(order.balance)} по наряду № {order.number}. Авансы и переплату оформляет бухгалтер.
@@ -165,12 +254,12 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount}
               onChange={e=>{setEntered(e.target.value);mutation.setError('')}} />
-            <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today()} max={today()} required />
+            <Field label="Дата оплаты" type="date" {...bind('received_on')} max={today()} required />
             <Choice label="Способ оплаты" name="method" value={method} options={Object.entries(paymentMethods)}
-              onValueChange={value=>{setMethod(value);if (matching) chooseMode('manual')}} />
-            <Field label="Номер или основание" name="reference" maxLength={100} required />
+              onValueChange={value=>{setMethod(value);mutation.setError('');if (matching) chooseMode('manual')}} />
+            <Field label="Номер или основание" {...bind('reference')} maxLength={100} required />
           </div>
-          <Field label="Комментарий" name="note" maxLength={400} />
+          <Field label="Комментарий" {...bind('note')} maxLength={400} />
         </>}
         {order&&<Button type="button" variant="outline" onClick={()=>{
           if (showPicker) { setLines({});setEntered(null) }
@@ -205,14 +294,17 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           </Label>}
           {!auto&&!order&&<p className="text-sm text-muted-foreground">Неназначенная сумма останется на балансе клиники.</p>}
         </>}
-        <div className="sticky bottom-0 bg-background py-2">
+        {!direct&&<div className="sticky bottom-0 bg-background py-2">
           {picking&&<div role="status" className="mb-2 text-sm">
             {problem?<span className="text-amber-900">{problem}</span>:<>Сумма оплаты · <strong>{rub(paid)}</strong>
               {remainder>0&&' · распределить автоматически '+rub(remainder)}</>}
           </div>}
           <Button type="submit" disabled={mutation.pending||Boolean(problem)}>Проверить распределение</Button>
-        </div>
+        </div>}
       </fieldset>
+      {direct&&(hint?<p role="status" className="text-sm text-muted-foreground">{hint}</p>:
+        <OrderReceiptPlan key={JSON.stringify(draft)} body={draft} csrf={csrf} onSave={onSave} refresh={refresh}
+          mutation={mutation} retry={retry} setRetry={setRetry}/>)}
     </form>
     {plan&&<div className="space-y-4 text-sm">
       <div className="flex flex-wrap justify-between gap-2 text-base font-semibold">
@@ -226,14 +318,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           {expanded?'Скрыть разбивку':'Показать по работам'} · {plan.rows.length}
         </Button>
       </>}
-      <div hidden={!!plan.purpose&&!expanded} className="max-h-[38svh] divide-y overflow-y-auto border-y">
-        {plan.rows.map(r=><div key={r.item_id} className="flex items-start justify-between gap-3 py-3">
-          <div>{workTitle(r)}
-            <p className="text-xs text-muted-foreground">{r.purpose_label||(r.explicit?'По назначению':'По сроку')} · останется к оплате {rub(r.outstanding-r.amount)}</p>
-          </div>
-          <strong className="whitespace-nowrap">{rub(r.amount)}</strong>
-        </div>)}
-      </div>
+      <AllocationRows plan={plan} hidden={!!plan.purpose&&!expanded}/>
       <p>Зачтено по работам <strong>{rub(plan.amount-plan.free)}</strong></p>
       {plan.free>0&&<p className="rounded-lg bg-muted p-3">На балансе клиники останется <strong>{rub(plan.free)}</strong>. Возврат оформляется отдельно.</p>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-background py-1">

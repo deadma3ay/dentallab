@@ -147,7 +147,8 @@ def run(pw,peer,folder):
         expect(amount).to_have_value("4500.00")
         p.get_by_label("Номер или основание").fill("Тест строки")
         amount.fill("3000")
-        button(payment,"Проверить распределение").click()
+        expect(button(payment,"Проверить распределение")).to_have_count(0)
+        expect(payment.get_by_role("region",name="Распределение оплаты")).to_contain_text(re.compile(r"Останется по наряду 1\s*500,00"))
         post=button(payment,"Записать оплату")
         expect(post).to_be_enabled()
         assert state()==before

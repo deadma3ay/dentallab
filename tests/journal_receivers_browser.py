@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="receivers-",ignore_cleanup_errors=True)
         assert float(amount.input_value().replace(",","."))==9000
         amount.fill("3000")
         sheet.get_by_label("Номер или основание").fill("Тест 123")
-        button(sheet,"Проверить распределение").click()
+        expect(sheet.get_by_role("region",name="Распределение оплаты")).to_contain_text("Останется по наряду")
         expect(button(sheet,"Записать оплату")).to_be_visible()
     review()
     delegate(False)

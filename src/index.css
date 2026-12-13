@@ -223,6 +223,7 @@
 }
 @media (max-width: 1024px), (pointer: coarse) {
   .order-entry :is([data-slot="button"],[data-slot="select-trigger"],[data-slot="input"],button:not([role="checkbox"]),summary),
+  .order-receipt :is(button:not([role="checkbox"]),input,label:has([data-slot="checkbox"])),
   .order-entry label:has([data-slot="checkbox"]), .fdi-grid button { min-width: 44px; min-height: 44px; }
   .order-entry summary { align-content: center; }
 }
