@@ -134,6 +134,8 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     $scope=clinicScope($db,$user,$body['clinic']);
     $raw=$body;
     $body=array_intersect_key($body,array_flip(['clinic','doctor','branch','due','mode','plan','pickup','reference','lead_id']));
+    if (($body['mode']??null)==='delivery'&&isset($raw['delivery_to']))
+        $body['delivery_to']=draftDestination($db,$scope,$raw['delivery_to']);
     if (isset($raw['project_id'])) {
         $body['project_id']=id($raw['project_id']);
         requireValue((bool)query($db,"SELECT 1 FROM dental_projects WHERE lab_id=? AND clinic_id=? AND id=? AND state='approved'",

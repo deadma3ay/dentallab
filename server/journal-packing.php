@@ -53,10 +53,14 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
             default=>null,
         };
         if ($mode==='delivery') {
+            $point=resultPoint($o);
+            $branch=$point??$branch;
+            $row['branch']=$branch['name']??'';
+            $row['custom_point']=$point&&!isset($point['id']);
             $row['address']=$branch['address']??'';
             $row['contact']=branchContact($branch);
             $row['branch_id']=$branch['id']??null;
-            if (!$orderBlock) {
+            if (!$orderBlock&&!$row['custom_point']) {
                 try {
                     $current=selectClinicBranch($db,$user['lab_id'],$o['clinic_id'],$branch['id']??null);
                     if (!$current||documentVersion($current,0)!==documentVersion($branch,0))
@@ -123,7 +127,9 @@ function preparePacking(PDO $db,array $user,array $data,bool $save): array {
             requireValue(is_array($window),'Укажите время доставки.');
             [$day,$from,$to]=visitWindow($window);
             requireValue($day>=$source['today'],'Дата доставки уже прошла.');
-            $row['contact']=text($window,'contact','Контакт',200,true);
+            $contact=text($window,'contact','Контакт',200,true);
+            requireValue(!$row['custom_point']||$contact===$row['contact'],'Сверьте контакт с согласованной точкой выдачи.',409);
+            $row['contact']=$contact;
             $row['window']=['visit_date'=>$day,'window_from'=>$from,'window_to'=>$to];
             unset($windows[$id]);
         }
@@ -176,7 +182,8 @@ function readPacking(PDO $db,array $user,array $params): array {
         JOIN users u ON u.id=b.author_id WHERE b.lab_id=? AND b.id=?',$scope)->fetch();
     requireValue((bool)$list,'Лист сборки не найден.',404);
     $rows=query($db,"SELECT p.id,p.position,p.order_id,p.item_id::text AS item_id,p.request_id,o.number,c.name AS clinic,
-        o.branch_snapshot->>'name' AS branch,i.name,i.teeth,i.shade,r.visit_date,r.window_from,r.window_to,
+        COALESCE(r.branch_snapshot->>'name',o.result_destination#>>'{point,name}',o.branch_snapshot->>'name') AS branch,
+        r.address,i.name,i.teeth,i.shade,r.visit_date,r.window_from,r.window_to,
         CASE WHEN h.handoff_id IS NOT NULL AND (p.request_id IS NULL OR d.released_at IS NULL)
                  AND p.removed_at IS NULL AND p.checked_at=i.quality_checked_at THEN 'handed'
             WHEN p.removed_at IS NOT NULL THEN 'removed'

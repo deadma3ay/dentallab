@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/delivery-point.php';
 require_once __DIR__.'/journal-adjustment.php';
 require_once __DIR__.'/dental-projects.php';
 require_once __DIR__.'/readiness.php';
@@ -74,12 +75,15 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         requireValue(!$intake['pending'],'Дождитесь ответа на запрос или отзовите его.',409);
         requireValue(!$intake['missing'],'Сначала уточните обязательные параметры изделий.',409);
     }
+    requireValue(!isset($data['delivery_to'])||($accept&&$intake['requires_handover']),
+        'Согласовать отдельную точку можно при приёмке с выбором выдачи.',409);
     if ($accept && $intake['requires_handover']) {
         requireValue($intake['accrual_basis']!=='review','Владелец должен сверить договор и выбрать основание начисления.',409);
         requireValue(!$intake['extra_operations'],'Для согласованного договора нужны операции, включённые в цену изделий.',409);
         $mode=$data['handover_mode']??null;
         requireValue(in_array($mode,['self','delivery'],true),'Укажите способ выдачи в журнале.');
-        requireValue($mode!=='delivery'||!empty($order['branch_snapshot']),'Для доставки нужен филиал клиники.');
+        $origin=json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
+        $destination=agreedDestination($db,$user,$order['clinic_id'],$origin['id']??null,$mode,$data);
         $code=trim($order['case_code']);
         if ($code==='') $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
         requireValue(!query($db,'SELECT 1 FROM orders WHERE lab_id=? AND handover_mode IS NOT NULL AND case_code=?',
@@ -87,6 +91,7 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=?,case_code=?
             WHERE lab_id=? AND id=?',[$mode,(int)$intake['allow_partial_handoff'],$intake['accrual_basis'],
             $intake['accrual_revision'],$code,$user['lab_id'],$order['id']]);
+        saveDeliveryPoint($db,$user['lab_id'],$order['id'],$destination);
         if ($intake['collection']) acceptPortalCollection($db,$user,$order,$intake['collection'],$data);
     }
     return true;
@@ -399,11 +404,12 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $source=journalOrderSource($inputs);
     if (!array_intersect($inputs,['both','physical']))
         requireValue(empty($data['samples']),'Для этих работ не требуется получение образцов. Проверьте забор.');
-    if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
+    $destination=agreedDestination($db,$user,$first['clinic'],empty($data['branch'])?null:id($data['branch']),$mode,$data);
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
         'title'=>$title,'source'=>$source,'priority'=>'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
         ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']]);
+    saveDeliveryPoint($db,$user['lab_id'],$order['id'],$destination);
     if ($ref['reference']!=='') query($db,'UPDATE orders SET clinic_reference=?,reference_duplicate_of=?
         WHERE lab_id=? AND clinic_id=? AND id=?',[$ref['reference'],$ref['matches'][0]['id']??null,
             $user['lab_id'],$first['clinic'],$order['id']]);
@@ -648,6 +654,10 @@ function journalRows(PDO $db,array $user,array $params): array {
             CROSS JOIN LATERAL (SELECT ?::text='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both')
                 AND c.handoff_id IS NULL AND i.canceled_at IS NULL AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS blocked OFFSET 0) gate
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$rows[0]['source'],...$scope])->fetchAll();
+        $target=query($db,"SELECT COALESCE(result_destination->'point',branch_snapshot) AS point,
+            result_destination IS NOT NULL AS alternate FROM orders WHERE lab_id=? AND id=?",$scope)->fetch();
+        $rows[0]['delivery_point']=json_decode($target['point']??'null',true,8,JSON_THROW_ON_ERROR);
+        $rows[0]['alternate_delivery']=$target['alternate'];
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
         $rows[0]['intake_decision']=portalDecision($db,$scope);
         $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);

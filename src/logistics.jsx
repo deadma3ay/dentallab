@@ -119,7 +119,8 @@ export function NewLogistics({ user, csrf, params }) {
   return <>
     <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
     <Result state={sourceOrder}>{source=>{
-      const point=source.branch??branch
+      const target=kind==='delivery'&&source.result_point
+      const point=target||source.branch||branch
       const prefilled=kind==='return'?source.return_draft:kind==='delivery'?source.delivery_draft:null
       const positionDelivery=kind==='delivery'&&source.planned_production
       const byItem=positionDelivery&&source.handover_mode==='delivery'
@@ -146,7 +147,7 @@ export function NewLogistics({ user, csrf, params }) {
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
               setClinic(value);setBranch(null);mutation.setError('')
             }} options={clinics.map(c=>[c.id,c.name])} />}
-            {source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
+            {target?<p className="text-sm">Выдача · {target.name}</p>:source.branch?<p className="text-sm">Филиал · {source.branch.name}</p>:
               <BranchChoice key={source.clinic_id??clinic} clinic={source.clinic_id??clinic} value={branch} onChange={setBranch} />}
           </div>
           {positionDelivery&&<fieldset className="space-y-2 rounded-lg border p-3">
@@ -160,7 +161,7 @@ export function NewLogistics({ user, csrf, params }) {
           <div className="space-y-4" key={[source.clinic_id??clinic,order,kind,point?.id??'manual'].join(':')}>
           <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
             defaultValue={point?.address??prefilled?.address} />
-          <Field label="Контакт на точке" name="contact" required maxLength={200}
+          <Field label="Контакт на точке" name="contact" required readOnly={!!target&&!target.id} maxLength={200}
             defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · ')||prefilled?.contact:prefilled?.contact} />
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Дата визита" name="visit_date" type="date" required />

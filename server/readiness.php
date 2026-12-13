@@ -91,7 +91,8 @@ function readinessWorkload(PDO $db,string $lab): array {
         EXISTS(SELECT 1 FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id AND e.ended_at IS NULL) AS occupied,
         t.planned_minutes-CASE WHEN t.started_at IS NOT NULL THEN floor(($elapsed)/60)::int ELSE 0 END AS minutes,
         i.quality_checked_at,t.order_id,t.agreed_due_on,t.assignment_revision,t.position,t.name,i.teeth,
-        o.due_on,o.number,o.handover_mode,o.branch_snapshot->>'id' AS branch,w.dispatch,f.finish_by,f.blocked AS fitting_blocked,
+        o.due_on,o.number,o.handover_mode,CASE WHEN o.result_destination IS NULL THEN o.branch_snapshot->>'id'
+            ELSE o.result_destination#>>'{point,id}' END AS branch,w.dispatch,f.finish_by,f.blocked AS fitting_blocked,
         bool_or(t.started_at IS NOT NULL) OVER (PARTITION BY t.order_id) AS running,
         min(least(o.due_on+time '23:59',t.agreed_due_on+time '23:59',f.finish_by))
             OVER (PARTITION BY t.order_id) AS deadline
@@ -232,6 +233,19 @@ function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $
     $result=$load+['stages'=>$stages,'minutes'=>$minutes+$unit*$qc,'ready_at'=>readinessLocal($ready),
         'inputs_at'=>readinessLocal($sample),'assume_scan'=>$assumeScan];
     if ($delivery==='delivery') {
+        if (isset($data['delivery_to'])) {
+            $to=$data['delivery_to'];
+            if (!is_array($to)||($to['kind']??null)!=='branch')
+                return $result+['reason'=>'Для разового адреса согласуйте время в пути и вручения отдельно.'];
+            if (empty($to['id'])) return $result+['reason'=>'Выберите филиал доставки.'];
+            $branch=query($db,'SELECT id,opens_at,closes_at,revision FROM clinic_branches
+                WHERE lab_id=? AND clinic_id=? AND id=? AND active',[...$scope,id($to['id'])])->fetch();
+            if (!$branch||$branch['revision']!==($to['revision']??null))
+                return $result+['reason'=>'Сверьте филиал доставки.'];
+            $road=null;
+            foreach ($calendar['roads'] as $candidate)
+                if ($candidate['branch']===$branch['id']&&$candidate['revision']===$branch['revision']) $road=$candidate;
+        }
         if (!$branch||!$branch['opens_at']) return $result+['reason'=>'Укажите филиал с часами приёма для доставки.'];
         if (!$road) return $result+['reason'=>'Проверьте время в пути до филиала.'];
         $arrival=$timeline->delivery($ready,$branch,$road['outbound']);

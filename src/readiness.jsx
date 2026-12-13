@@ -148,9 +148,10 @@ function CalendarEditor({data,csrf,reload}) {
   </fieldset>
 }
 
-export function Readiness({owner,csrf,clinic,branch,rows,plan,mode,due,setDue,available,setAvailable}) {
+export function Readiness({owner,csrf,clinic,branch,rows,plan,mode,to,due,setDue,available,setAvailable}) {
   const request={
-    clinic,branch,handover_mode:mode,available_at:rows.some(w=>w.input_kinds.some(k=>k!=='none'))?available:null,
+    clinic,branch,handover_mode:mode,...(to&&{delivery_to:{kind:to.kind,id:to.id,revision:to.revision}}),
+    available_at:rows.some(w=>w.input_kinds.some(k=>k!=='none'))?available:null,
     works:rows.map(w=>({catalog_id:w.catalog_id,kind:w.kind,quantity:quantity(w),input_kinds:w.input_kinds,no_input_reason:w.no_input_reason})),
     sample_mode:plan.mode,visit_date:plan.visit_date,window_to:plan.window_to,
   }

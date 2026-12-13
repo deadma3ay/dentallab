@@ -439,8 +439,8 @@ function prepareDeliveryDraft(PDO $db,array $order): void {
         [$order['lab_id'],$order['clinic_id']])->fetch();
     $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
         'contact'=>implode(' · ',array_filter([$clinic['contact'],$clinic['phone']]))];
-    if ($order['branch_snapshot']) {
-        $branch=json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR);
+    $branch=resultPoint($order)??json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
+    if ($branch) {
         $draft=['address'=>$branch['address'],'contact'=>branchContact($branch),'branch'=>$branch['name']];
     }
     query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',

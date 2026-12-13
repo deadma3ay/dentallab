@@ -5,6 +5,12 @@ function clinicBranches(PDO $db,array $user,array $params): array {
     $clinic=$user['clinic_id']??id($params['clinic']??null);
     $all=canManageClinic($user)&&($params['all']??'')==='1';
     $checks=$all?',(SELECT count(*) FROM dental_branch_visit_checks v WHERE v.lab_id=b.lab_id AND v.branch_id=b.id) AS visits_to_check':'';
+    if (canManageClinic($user)&&($params['suggest_handover']??'')==='1') {
+        $checks.=", (SELECT o.handover_mode FROM orders o WHERE o.lab_id=b.lab_id AND o.clinic_id=b.clinic_id
+            AND o.branch_snapshot->>'id'=b.id::text AND o.status IN ('closed','delivered')
+            AND o.handover_mode IS NOT NULL AND o.result_destination IS NULL AND NOT o.warranty
+            ORDER BY o.number DESC LIMIT 1) AS previous_mode";
+    }
     return query($db,'SELECT id,name,address,contact,phone,opens_at,closes_at,courier_note,active,latitude,longitude,revision'.$checks.' FROM clinic_branches b
         WHERE lab_id=? AND clinic_id=?' . ($all?'':' AND active') . ' ORDER BY active DESC,name,id',
         [$user['lab_id'],$clinic])->fetchAll();

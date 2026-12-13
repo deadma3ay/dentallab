@@ -1,3 +1,4 @@
+import { DeliveryChoice, useDelivery } from './delivery-point'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -163,7 +164,7 @@ function ReferenceField({check}) {
 }
 
 function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
-  const branches=useQuery('clinic-branches',{clinic})
+  const branches=useQuery('clinic-branches',{clinic,suggest_handover:1})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
   const [doctor,setDoctor]=useState(saved.doctor||(pickup&&presetDoctor)||'')
@@ -183,7 +184,8 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const [lead,setLead]=useState(saved.lead_id||null)
   const check=useClinicReference(clinic,saved.reference)
   const {reference}=check
-  const [mode,setMode]=useState(saved.mode||'self')
+  const delivery=useDelivery(saved,'self')
+  const {mode,to}=delivery
   const [plan,setPlan]=useState(()=>{
     if (!saved.plan) return pickup?{mode:'existing'}:{}
     if (saved.works||!saved.plan.mapping) return saved.plan
@@ -195,9 +197,9 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
+    draft.update({clinic,doctor,branch,works,due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
       ...(project&&{project_id:project})})
-  },[draft,clinic,doctor,branch,works,due,mode,plan,pickup,reference,lead,available,project])
+  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -207,7 +209,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
   const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
-  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&
+  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||plan.mode)&&
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
@@ -219,17 +221,15 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
         }} options={choices(rows)} />:
         <a className="table-link" href={'#/clinics/'+clinic+'?mode=doctors'}>Добавить врача</a>}</Result>
       <Result state={branches}>{rows=>rows.length?
-        <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({})}} options={choices(rows)} />:
+        <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({});if (to) delivery.setTo({...to,confirmed:false})}} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
       {archived&&<div className="sm:col-span-2"><Problem>Врач из черновика недоступен. Выберите действующего врача для расчёта.</Problem></div>}
       {unavailable&&<div className="space-y-2 sm:col-span-2">
         <Problem>Сохранённый филиал недоступен. Проверьте адрес и условия получения образцов.</Problem>
-        {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');setMode('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
+        {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');delivery.change('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
       </div>}
-      <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
-        options={[['self','Самовывоз'],['delivery','Доставка в филиал']]} />
+      <DeliveryChoice state={delivery} clinic={clinic} origin={branches.data?.find(b=>b.id===site)} rows={branches.data||[]} />
       <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
-      {mode==='delivery'&&!site&&<p className="self-end text-sm text-muted-foreground">Для доставки нужен филиал с адресом.</p>}
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
     </div>
@@ -243,11 +243,11 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
     {ids&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
-      plan={plan} mode={mode} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
+      plan={plan} mode={mode} to={to} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{branch:site,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
+      details={{branch:site,...delivery.payload,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>

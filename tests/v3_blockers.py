@@ -32,6 +32,7 @@ CASES = {
     "tariff_items.py": "04 (tariff quantities and composition for repairs and kits)",
     "input_rules.py": "04 (catalog permission and per-item source checks)",
     "work_fields.py": "04 (work parameters, incomplete submissions and repeat)",
+    "delivery_point.py": "04 05 (independent pickup and final delivery)",
     "journal_repeat.py": "04 (repeat and reprice)",
     "readiness_slots.php": "04 (shift capacity and skill validity)",
     "readiness.py": "04 (readiness and handover)",

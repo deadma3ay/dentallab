@@ -158,7 +158,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             FROM order_pause_events e JOIN users u ON u.id=e.author_id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
-        unset($order['branch_snapshot']);
+        $order['result_point']=resultPoint($order);
+        unset($order['branch_snapshot'],$order['result_destination']);
         $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
@@ -948,6 +949,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     $total = 0;
     $lines = [];
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
+    requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
     if (!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id')) {
         $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
         checkPortalBasket($data,$basket);

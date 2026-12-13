@@ -1489,6 +1489,10 @@ CREATE TABLE IF NOT EXISTS journal_drafts (
 );
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS viewer_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode text CHECK (handover_mode='self');
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS result_destination jsonb CHECK (result_destination IS NULL OR
+    (handover_mode IS NOT DISTINCT FROM 'delivery' AND jsonb_typeof(result_destination)='object'
+     AND result_destination ?& ARRAY['point','confirmed_by','confirmed_at']
+     AND jsonb_typeof(result_destination->'point')='object' AND length(coalesce(result_destination#>>'{point,address}',''))>0));
 DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='orders'::regclass AND conname='journal_handover_modes') THEN
         ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_handover_mode_check;

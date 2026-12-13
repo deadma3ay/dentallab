@@ -1,3 +1,4 @@
+import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
 import { workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
@@ -357,7 +358,10 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
-        {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+        {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>
+      {order.handover_mode==='delivery'&&order.delivery_point&&<p className="text-sm [overflow-wrap:anywhere]">
+        <strong>{order.alternate_delivery?'Выдача':'Доставка в филиал'}</strong> · {pointLabel(order.delivery_point)}
+      </p>}
       <IntakeDecision order={order}/>
       <WaitHistory order={order} owner={owner}/>
       {owner&&order.active&&order.shortage&&!order.paused&&
@@ -497,7 +501,8 @@ function NextAction({row,csrf,refresh}) {
   const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id&&!i.canceled_at&&!i.cad_blocked)
   const choose=row.allow_partial_handoff&&available.length>1
   const [picked,setPicked]=useState([])
-  const [mode,setMode]=useState('')
+  const delivery=useDelivery()
+  const {mode}=delivery
   const [defer,setDefer]=useState(false)
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [verified,verify]=useState([])
@@ -517,14 +522,13 @@ function NextAction({row,csrf,refresh}) {
     {row.intake?.requires_handover&&(row.intake.accrual_basis==='review'?<Problem>Владелец должен сверить договор в разделе «Клиники».</Problem>:
       <><p className="text-sm">{row.total>0?'Начисление '+(row.intake.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'):'Наряд без оплаты'}
         {row.intake.accrual_revision>0&&' · версия '+row.intake.accrual_revision}</p>
-        <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
-          options={[[ 'self','Самовывоз' ],...(row.branch?[[ 'delivery','Доставка в филиал' ]]:[])]}/></>)}
+        <DeliveryChoice state={delivery} origin={row.delivery_point} clinic={row.clinic_id}/></>)}
     {row.intake?.missing_plans>0&&<p className="text-sm">Без шаблона · {row.intake.missing_plans}. После приёмки владелец задаёт операции вручную.</p>}
     <CollectionReview collection={row.intake?.collection} defer={defer} onChange={setDefer}/>
     <Problem>{action.error}</Problem>
     {action.error?<Button variant="outline" onClick={refresh}>Обновить заявку</Button>:
-      <Button disabled={action.pending||!row.intake?.priced||row.intake.requires_handover&&!mode}
-        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version,handover_mode:mode,
+      <Button disabled={action.pending||!row.intake?.priced||row.intake.requires_handover&&!delivery.ready(row.branch_id)}
+        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version,handover_mode:mode,...delivery.payload,
           ...(defer?{defer_collection:true}:{})},refresh)}>Принять заказ</Button>}
   </div>
   if (row.command==='price'||row.command==='plan') return <div className="space-y-3 text-sm">

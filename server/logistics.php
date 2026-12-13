@@ -223,15 +223,23 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         $order = $orderId ? visibleOrder($db,$user,$orderId) : null;
         $clinic = $user['clinic_id'] ?? ($order['clinic_id'] ?? id($data['clinic'] ?? null));
         requireValue((bool)query($db,'SELECT 1 FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetchColumn(),'Клиника не найдена.',404);
+        $kind = text($data,'kind','Тип заявки',20,true);
+        $target=$kind==='delivery'&&$order?resultPoint($order):null;
         $snapshot=$order['branch_snapshot']??null;
-        if ($snapshot) {
+        if ($target) {
+            $branch=$target;
+            $snapshot=isset($target['id'])?json_encode($target,JSON_THROW_ON_ERROR):null;
+            requireValue(empty($data['branch'])||$data['branch']===($target['id']??null),
+                'Для выдачи согласована другая точка. Сверьте адрес в наряде.',409);
+            requireValue(!isset($data['address'])||text($data,'address','Адрес',240)===$target['address'],
+                'Адрес не совпадает с согласованной точкой выдачи.',409);
+        } elseif ($snapshot) {
             $branch=json_decode($snapshot,true,8,JSON_THROW_ON_ERROR);
             requireValue(($data['branch']??'')===''||$data['branch']===$branch['id'],'У заказа уже указан филиал.',409);
         } else {
             $branch=selectClinicBranch($db,$lab,$clinic,$data['branch']??null);
             $snapshot=$branch?json_encode($branch,JSON_THROW_ON_ERROR):null;
         }
-        $kind = text($data,'kind','Тип заявки',20,true);
         requireValue(in_array($kind,['pickup','delivery','return'],true),'Выберите тип заявки.');
         if ($user['clinic_id']) requireValue($kind==='pickup','В кабинете клиники можно запросить забор.',403);
         requireValue(($order['status']??null)!=='canceled'||$kind==='return','По отменённому заказу можно оформить возврат.',409);
@@ -261,6 +269,8 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         $contact=text($data,'contact','Контакт',200);
         if ($contact==='') $contact=$branch?branchContact($branch):'';
         requireValue($contact!=='','Укажите контакт на точке.');
+        if ($target&&!isset($target['id'])) requireValue($contact===$target['contact'],
+            'Проверьте согласованный контакт получателя.',409);
         $courierNote=text($data,'comment','Комментарий для курьера',500);
         $status = 'new';
         $request = query($db,'INSERT INTO logistics_requests(lab_id,clinic_id,order_id,kind,address,contact,visit_date,window_from,window_to,comment,branch_snapshot,position_delivery,pickup_channel,strict_handoff,requested_doctor_id)
@@ -280,13 +290,13 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         createLogisticsShipments($db,$lab,$request,$kind,$data);
         foreach ($returns as $index=>$sample) query($db,'UPDATE logistics_shipments SET return_sample_id=?
             WHERE lab_id=? AND request_id=? AND number=?',[$sample['id'],$lab,$request,$index+1]);
-        if ($orderId&&$snapshot&&!$order['branch_snapshot'])
+        if (!$target&&$orderId&&$snapshot&&!$order['branch_snapshot'])
             query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',[$snapshot,$lab,$orderId]);
         if ($positionDelivery) {
             $packages=$mapped?logisticsShipments($db,$lab,$request):[];
             foreach($items as $index=>$item) query($db,'INSERT INTO delivery_items(lab_id,request_id,order_id,item_id,shipment_id)
                 VALUES (?,?,?,?,?)',[$lab,$request,$orderId,$item,$mapped?$packages[$index]['id']:null]);
-            $order['branch_snapshot']=$snapshot;
+            if (!$target) $order['branch_snapshot']=$snapshot;
             syncPositionDeliveryDraft($db,$order);
         } elseif ($orderId&&$kind==='delivery'&&$order['warranty']) {
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);

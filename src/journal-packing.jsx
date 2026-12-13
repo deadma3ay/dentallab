@@ -169,7 +169,7 @@ function PackingSelection({source,save,reload}) {
           <Field label="Дата доставки" type="date" className="col-span-2" required min={source.today} value={visit.visit_date} onChange={update('visit_date')}/>
           <Field label="С" type="time" required value={visit.window_from} onChange={update('window_from')}/>
           <Field label="До" type="time" required value={visit.window_to} onChange={update('window_to')}/>
-          <Field label="Контакт в филиале" className="col-span-full" required maxLength={200} value={visit.contact} onChange={update('contact')}/>
+          <Field label={row.custom_point?'Контакт получателя':'Контакт в филиале'} className="col-span-full" readOnly={row.custom_point} required maxLength={200} value={visit.contact} onChange={update('contact')}/>
         </div>}
       </section>
     })}</div>
@@ -259,6 +259,7 @@ export function PackingPage({list,csrf}) {
           <div className="min-w-0 space-y-1">
             <strong>Место {r.position} · <a className="table-link" href={'#/journal/'+r.order_id}>{title(r)}</a></strong>
             <p>{destination(r)} · {product(r)}</p>
+            {r.address&&<p className="text-muted-foreground">{r.address}</p>}
             <p className="break-all font-mono text-xs text-muted-foreground">{placeTag(r.id)}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
