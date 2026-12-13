@@ -130,7 +130,7 @@ function officeRoute(array $user,string $method,string $action): void {
         ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf','supplier-invoice-pdf','supplier-invoice-inbox-pdf'],
         ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
-            'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-cancel'],
+            'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-cancel','purchase-reply-review'],
         ['administrator','GET']=>['dashboard','orders','order','clinics','clinic-info','clinic-overview','clinic-branches','clinic-doctors','clinic-doctor-review',
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','order-chat','order-notes','chat-photo','notifications','logistics','logistics-item',
             'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',

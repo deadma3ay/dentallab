@@ -68,6 +68,14 @@ function notificationsFilter(array $user): array {
             AND h.technician_id=notifications.user_id AND l.journal_enabled AND o.status IN ($states)
             AND notifications.event_key='order-lead:'||o.id||':'||h.revision))";
     }
+    $where.=" AND (type<>'purchase_reply_review' OR EXISTS(
+        SELECT 1 FROM purchase_reply_reviews i WHERE i.lab_id=notifications.lab_id
+          AND i.id=notifications.reference_id AND i.resolved_at IS NULL))";
+    $where.=" AND (type NOT IN ('purchase_mail_unknown','purchase_mail_failed') OR EXISTS(
+        SELECT 1 FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
+        WHERE pm.lab_id=notifications.lab_id AND pm.batch_id=notifications.reference_id AND b.status='prepared'
+          AND notifications.event_key=notifications.type||':'||pm.batch_id||':'||pm.attempt
+          AND pm.state=CASE WHEN notifications.type='purchase_mail_unknown' THEN 'sending' ELSE 'failed' END))";
     if ($doctor=$user['clinic_doctor_id']??null) {
         $where.=" AND (
             target='support'

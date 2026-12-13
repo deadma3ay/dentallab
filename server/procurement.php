@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/purchase-mail.php';
+require_once __DIR__.'/purchase-replies.php';
 
 const SUPPLIER_INVOICE_MAX_BYTES = 4194304;
 const SUPPLIER_INVOICE_REQUEST_BYTES = 5630000;
@@ -98,8 +100,9 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
             'alerts'=>$receiving?[]:purchaseAlerts($db,$lab),
+            'replies'=>$receiving?null:purchaseReplyPage($db,$lab,$params),
             'batches'=>$batches,
-            'mail_issues'=>$receiving?[]:query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at
+            'mail_issues'=>$receiving?[]:query($db,"SELECT b.id,b.number,b.supplier_name,pm.state,pm.handled_at,pm.attempt,pm.last_error
                 FROM purchase_mail pm JOIN purchase_batches b ON b.lab_id=pm.lab_id AND b.id=pm.batch_id
                 WHERE pm.lab_id=? AND b.status='prepared' AND (pm.state='failed'
                     OR (pm.state='sending' AND pm.handled_at<now()-interval '15 minutes'))
@@ -157,6 +160,11 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             WHERE s.lab_id=? AND s.batch_id=?',[$lab,$batch['id']])->fetch();
     }
     [$batch['subject'],$batch['message']]=purchaseLetter($batch,$batch['items']);
+    $batch['mail_history']=query($db,'SELECT e.attempt,e.kind,e.reason,e.created_at,u.name AS actor
+        FROM purchase_mail_events e LEFT JOIN users u ON u.lab_id=e.lab_id AND u.id=e.actor_id
+        WHERE e.lab_id=? AND e.batch_id=? ORDER BY e.id DESC',[$lab,$batch['id']])->fetchAll();
+    if ($batch['status']==='prepared'&&$batch['mail_state']!=='sending')
+        $batch['mail_problem']=purchaseMailProblem($db,$batch,$batch['items']);
     $batch['discrepancy']=purchaseDiscrepancy($batch,$batch['items']);
     $batch['mail_ready']=purchaseMailSender()!==null;
     return $batch;
@@ -208,6 +216,7 @@ function procurementSupplier(PDO $db,string $lab,string $id): array {
 
 function procurementBatch(PDO $db,string $lab,string $id): array {
     $batch=query($db,"SELECT b.*,pm.state AS mail_state,
+        coalesce(pm.attempt,0) AS mail_attempt,pm.last_error AS mail_error,pm.handled_at AS mail_handled_at,
         COALESCE(pm.state='sending' AND pm.handled_at<now()-interval '15 minutes',false) AS mail_reconcile_ready
         FROM purchase_batches b
         LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id WHERE b.lab_id=? AND b.id=?",[$lab,$id])->fetch();
@@ -258,6 +267,9 @@ function purchaseLetter(array $batch,array $lines): array {
         $item=$line['item'];
         $body.='• ' . $item['name'] . ' (' . $item['supplier_sku'] . ') — ' . purchaseDescription($line) . "\n";
     }
+    $parties=json_decode($batch['party_snapshot']??'{}',true,8,JSON_THROW_ON_ERROR);
+    $buyer=purchaseBuyerText($parties['buyer']??[]);
+    if ($buyer!=='') $body.="\n".$buyer."\n";
     return [$subject,$body . "\nПриложите счёт в PDF к ответу на это письмо."];
 }
 
@@ -292,21 +304,31 @@ function purchaseMailSender(): ?string {
     return filter_var($config['from'],FILTER_VALIDATE_EMAIL)!==false ? $config['from'] : null;
 }
 
-function queuePurchaseMail(PDO $db,array $batch): void {
+function queuePurchaseMail(PDO $db,array $batch,?string $actor=null): void {
     requireValue($batch['status']==='prepared','Закупочный лист уже обработан.',409);
     requireValue(filter_var($batch['recipient'],FILTER_VALIDATE_EMAIL)!==false,'Заполните почту поставщика.');
     requireValue(purchaseMailSender()!==null,'Для отправки подключите почту закупок.',409);
-    [$subject,$body]=purchaseLetter($batch,purchaseLines($db,$batch['lab_id'],$batch['id']));
-    query($db,'INSERT INTO purchase_mail(lab_id,batch_id,recipient,subject,body) VALUES (?,?,?,?,?)
-        ON CONFLICT(lab_id,batch_id) DO UPDATE SET state=\'queued\',handled_at=NULL,created_at=now()
-        WHERE purchase_mail.state=\'failed\'',[$batch['lab_id'],$batch['id'],$batch['recipient'],$subject,$body]);
+    $lines=purchaseLines($db,$batch['lab_id'],$batch['id']);
+    $problem=purchaseMailProblem($db,$batch,$lines);
+    requireValue($problem==='',$problem,409);
+    [$subject,$body]=purchaseLetter($batch,$lines);
+    $attempt=query($db,"INSERT INTO purchase_mail(lab_id,batch_id,recipient,subject,body) VALUES (?,?,?,?,?)
+        ON CONFLICT(lab_id,batch_id) DO UPDATE SET state='queued',handled_at=NULL,created_at=now(),
+            last_error='',attempt=purchase_mail.attempt+1,subject=excluded.subject,body=excluded.body,recipient=excluded.recipient
+        WHERE purchase_mail.state='failed' RETURNING attempt",
+        [$batch['lab_id'],$batch['id'],$batch['recipient'],$subject,$body])->fetchColumn();
+    requireValue($attempt!==false,'Запрос уже в очереди или передан почте.',409);
+    purchaseMailEvent($db,$batch['lab_id'],$batch['id'],$attempt,'queued',$actor);
 }
 
 function finishPurchaseMail(PDO $db,array $message,bool $accepted): bool {
     query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$message['lab_id']]);
-    $changed=query($db,"UPDATE purchase_mail SET state=?,handled_at=now()
-        WHERE lab_id=? AND id=? AND state='sending' AND handled_at=? RETURNING id",
-        [$accepted?'submitted':'failed',$message['lab_id'],$message['id'],$message['handled_at']])->fetchColumn();
+    $error=$accepted?'':'Почтовый сервис не принял письмо.';
+    $changed=query($db,"UPDATE purchase_mail SET state=?,handled_at=clock_timestamp(),last_error=?
+        WHERE lab_id=? AND id=? AND state='sending' AND handled_at=? AND attempt=? RETURNING id",
+        [$accepted?'submitted':'failed',$error,$message['lab_id'],$message['id'],$message['handled_at'],$message['attempt']])->fetchColumn();
+    if ($changed) purchaseMailEvent($db,$message['lab_id'],$message['batch_id'],$message['attempt'],
+        $accepted?'submitted':'failed',null,$error);
     if ($accepted&&$changed) query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=? AND status='prepared'",
         [$message['lab_id'],$message['batch_id']]);
     return (bool)$changed;
@@ -322,10 +344,7 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
     if (!$lines) return null;
     $eligible=[];
     $total=0;
-    $committed=$automatic?(int)query($db,"SELECT COALESCE(sum(amount),0) FROM purchase_batches
-        WHERE lab_id=? AND supplier_id=? AND automatic AND status<>'canceled'
-          AND (created_at AT TIME ZONE 'Asia/Yekaterinburg')::date=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date",
-        [$lab,$supplierId])->fetchColumn():0;
+    $committed=$automatic?purchaseDailyCommitted($db,$lab,$supplierId):0;
     $max=(int)$supplier['auto_budget']-$committed;
     foreach($lines as $line) {
         requireValue(!$line['pack_quantity']||$line['quantity']%$line['pack_quantity']===0,
@@ -340,8 +359,7 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
     if (!$eligible) return null;
     requireValue($total<=1000000000,'Закупочный лист превышает допустимую сумму.');
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM purchase_batches WHERE lab_id=?',[$lab])->fetchColumn();
-    $partyFields='name,legal_name,inn,kpp,address,delivery_address,email';
-    $buyer=query($db,"SELECT $partyFields FROM labs WHERE id=?",[$lab])->fetch();
+    $buyer=purchaseBuyer($db,$lab);
     $parties=['buyer'=>$buyer,'supplier'=>array_intersect_key($supplier,$buyer)];
     $batch=query($db,'INSERT INTO purchase_batches(lab_id,supplier_id,number,supplier_name,recipient,amount,automatic,party_snapshot)
         VALUES (?,?,?,?,?,?,?,?) RETURNING *',[$lab,$supplierId,$number,$supplier['name'],$supplier['email'],$total,
@@ -428,20 +446,27 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         requireValue($date!==$batch['expected_on'],'Укажите новый срок или снимите подтверждение.');
         registerArrivalDate($db,$user,$batch,$date,$note);
     } elseif ($action==='purchase-mail-queue') {
+        checkPurchaseAttempt($batch,$data);
         requireValue($batch['mail_state']!=='sending','Проверьте результат предыдущей отправки перед повтором.',409);
-        queuePurchaseMail($db,$batch);
+        queuePurchaseMail($db,$batch,$user['id']);
     } elseif ($action==='purchase-mail-reconcile') {
+        checkPurchaseAttempt($batch,$data);
         requireValue($batch['status']==='prepared'&&$batch['mail_state']==='sending','Письмо не требует сверки.',409);
         $sent=$data['sent']??null;
         requireValue(is_bool($sent),'Укажите результат сверки.');
-        $changed=query($db,"UPDATE purchase_mail SET state=?,handled_at=now() WHERE lab_id=? AND batch_id=? AND state='sending'
-            AND handled_at<now()-interval '15 minutes' RETURNING id",[$sent?'submitted':'failed',$lab,$id])->fetchColumn();
+        $reason=$sent?'':'Сотрудник подтвердил, что письмо не отправлено.';
+        $changed=query($db,"UPDATE purchase_mail SET state=?,last_error=?,handled_at=clock_timestamp()
+            WHERE lab_id=? AND batch_id=? AND state='sending' AND attempt=?
+            AND handled_at<now()-interval '15 minutes' RETURNING id",[$sent?'submitted':'failed',$reason,$lab,$id,$batch['mail_attempt']])->fetchColumn();
         requireValue((bool)$changed,'Обработка письма ещё может выполняться. Сверка доступна через 15 минут.',409);
+        purchaseMailEvent($db,$lab,$id,$batch['mail_attempt'],$sent?'confirmed':'not_sent',$user['id']);
         if ($sent) query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=?",[$lab,$id]);
     } elseif ($action==='purchase-sent') {
+        checkPurchaseAttempt($batch,$data);
         requireValue($batch['status']==='prepared' && !in_array($batch['mail_state'],['queued','sending'],true),
             'Лист уже обработан или находится в очереди почты.',409);
         query($db,"UPDATE purchase_batches SET status='sent' WHERE lab_id=? AND id=?",[$lab,$id]);
+        purchaseMailEvent($db,$lab,$id,$batch['mail_attempt'],'manual',$user['id']);
     } elseif ($action==='supplier-invoice') {
         requireValue($batch['status']==='sent','Сначала отметьте отправку закупочного листа.',409);
         $date=optionalDate($data,'invoice_date','Дата счёта');
@@ -474,10 +499,16 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
     } elseif ($action==='purchase-short-close') {
         return closePurchaseShortage($db,$user,$batch,$data);
     } elseif ($action==='purchase-cancel') {
+        if (($data['return_to_drafts']??false)===true) {
+            checkPurchaseAttempt($batch,$data);
+            requireValue($batch['status']==='prepared'&&($data['mail_state']??null)===$batch['mail_state'],
+                'Отправка уже обработана. Обновите лист.',409);
+        }
         requireValue(in_array($batch['status'],['prepared','sent','invoiced'],true)&&$batch['mail_state']!=='sending',
             'После оплаты остаток закупки закрывается через приёмку и сверку.',409);
         query($db,"UPDATE purchase_mail SET state='failed',handled_at=now() WHERE lab_id=? AND batch_id=? AND state='queued'",[$lab,$id]);
         query($db,"UPDATE purchase_batches SET status='canceled' WHERE lab_id=? AND id=?",[$lab,$id]);
+        purchaseMailEvent($db,$lab,$id,$batch['mail_attempt'],'canceled',$user['id']);
         foreach(purchaseLines($db,$lab,$id) as $line) {
             query($db,"UPDATE purchase_orders SET status='canceled' WHERE lab_id=? AND id=?",[$lab,$line['id']]);
             refreshPurchaseDraft($db,$lab,$line['material_id']);

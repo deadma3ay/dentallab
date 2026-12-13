@@ -2,6 +2,7 @@ import argparse
 import base64
 import email.policy
 import fcntl
+import hashlib
 import imaplib
 import json
 import os
@@ -36,8 +37,8 @@ def parse_invoice(raw):
             return None
         batches = sorted({match.lower() for match in MARKER.findall(str(message.get("Subject", "")))})
         replies = sorted({match.lower() for match in REPLY.findall(str(message.get("In-Reply-To", "")))})
-        if not (batches or replies) or len(batches) > 4 or len(replies) > 4:
-            return None
+        if len(batches) > 4 or len(replies) > 4:
+            batches, replies = [], []
         files = []
         for part in pdf_parts(message):
             name = part.get_filename() or "invoice.pdf"
@@ -48,7 +49,8 @@ def parse_invoice(raw):
             files.append({"name": name[:160], "base64": base64.b64encode(pdf).decode("ascii")})
             if len(files) == 4:
                 break
-        return {"sender": sender, "batches": batches, "replies": replies, "files": files} if files else None
+        return {"sender": sender, "batches": batches, "replies": replies, "files": files,
+                "message_hash": hashlib.sha256(raw).hexdigest()}
     except (AttributeError, MessageError, ValueError, RecursionError):
         return None
 
@@ -64,9 +66,13 @@ def pdf_parts(message):
         yield message
 
 
-def import_message(raw):
+def import_message(raw, lab_id=None):
     data = parse_invoice(raw) if len(raw) <= MAX_MESSAGE else None
     if data is None:
+        return 0
+    if lab_id:
+        data["mailbox_lab"] = lab_id
+    elif not data["batches"] and not data["replies"]:
         return 0
     result = subprocess.run(["php8.5", str(ROOT / "server" / "import-purchase-invoice.php")],
                             input=json.dumps(data).encode(), stdout=subprocess.PIPE, check=True, timeout=30)
@@ -111,7 +117,7 @@ def poll(config):
                     payloads = [part[1] for part in response if isinstance(part, tuple)]
                     if len(payloads) != 1 or len(payloads[0]) != int(size[1]):
                         raise RuntimeError("IMAP message data is incomplete")
-                    added += import_message(payloads[0])
+                    added += import_message(payloads[0], config.get("lab_id"))
                 staged = CURSOR.with_suffix(".next")
                 staged.write_text(json.dumps({"source": source, "uid": uid}))
                 staged.replace(CURSOR)
@@ -136,6 +142,8 @@ def main():
             return
         raise RuntimeError("Supplier invoice mailbox is not configured")
     config = json.loads(CONFIG.read_text())
+    if "lab_id" in config and not re.fullmatch(UUID, str(config["lab_id"])):
+        raise RuntimeError("Invalid lab for the dedicated inbox")
     if CONFIG.stat().st_mode & 0o077 or not all(isinstance(config.get(key), str) and config[key]
                                                 for key in ("host", "username", "password")):
         raise RuntimeError("Mailbox configuration is invalid or accessible to other users")

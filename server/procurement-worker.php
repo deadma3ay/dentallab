@@ -43,10 +43,7 @@ $pending=query($db,"SELECT id,lab_id FROM purchase_mail WHERE state='queued' AND
 foreach($pending as $candidate) {
     $db->beginTransaction();
     try {
-        query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$candidate['lab_id']]);
-        $message=query($db,"UPDATE purchase_mail SET state='sending',handled_at=now() WHERE lab_id=? AND id=? AND state='queued'
-            AND dental_subscription_state(lab_id)<>'expired'
-            RETURNING id,lab_id,batch_id,recipient,subject,body,handled_at",[$candidate['lab_id'],$candidate['id']])->fetch();
+        $message=claimPurchaseMail($db,$candidate);
         $db->commit();
     } catch (Throwable $failure) {
         $db->rollBack();

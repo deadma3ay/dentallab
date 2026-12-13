@@ -56,13 +56,24 @@ function additionalPurchase(int $available,int $minimum,int $target,int $request
     return roundSupplyQuantity(($pack===null?$target:$minimum)-$available-$requested,$pack);
 }
 
-function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
+function purchasePosition(PDO $db,string $lab,string $material,?string $excludeBatch=null): array {
     $row = stockMaterial($db,$lab,$material);
     $available = usableStock($row)-(int)$row['reserved'];
     $available-=(int)query($db,"SELECT COALESCE(sum(t.required_quantity-t.reserved_quantity),0) FROM dental_production_demands t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL
             AND o.status IN ('accepted','modeling','production','quality')",[$lab,$material])->fetchColumn();
+    $pending = query($db,"SELECT COALESCE(sum(quantity-received),0) AS requested,
+        (SELECT pack_quantity FROM supplier_materials WHERE lab_id=? AND material_id=? AND preferred) AS pack
+        FROM purchase_orders WHERE lab_id=? AND material_id=? AND status='ordered'
+            AND (?::uuid IS NULL OR batch_id IS DISTINCT FROM ?::uuid)",
+        [$lab,$material,$lab,$material,$excludeBatch,$excludeBatch])->fetch();
+    $need=additionalPurchase($available,(int)$row['minimum'],(int)$row['target'],(int)$pending['requested'],$pending['pack']);
+    return [$row,$available,$need];
+}
+
+function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
+    [$row,$available,$need]=purchasePosition($db,$lab,$material);
     if ($available < (int)$row['minimum']) {
         $alert=query($db,'INSERT INTO stock_alerts(lab_id,material_id) VALUES (?,?)
             ON CONFLICT(lab_id,material_id) WHERE resolved_at IS NULL DO NOTHING RETURNING id',[$lab,$material])->fetchColumn();
@@ -73,10 +84,6 @@ function refreshPurchaseDraft(PDO $db, string $lab, string $material): void {
     } else {
         query($db,'UPDATE stock_alerts SET resolved_at=now() WHERE lab_id=? AND material_id=? AND resolved_at IS NULL',[$lab,$material]);
     }
-    $pending = query($db,"SELECT COALESCE(sum(quantity-received),0) AS requested,
-        (SELECT pack_quantity FROM supplier_materials WHERE lab_id=? AND material_id=? AND preferred) AS pack
-        FROM purchase_orders WHERE lab_id=? AND material_id=? AND status='ordered'",[$lab,$material,$lab,$material])->fetch();
-    $need=additionalPurchase($available,(int)$row['minimum'],(int)$row['target'],(int)$pending['requested'],$pending['pack']);
     if ($need>0) {
         query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity) VALUES (?,?,?)
             ON CONFLICT(lab_id,material_id) WHERE status='draft' DO UPDATE SET quantity=excluded.quantity",[$lab,$material,$need]);

@@ -32,6 +32,9 @@ const descriptions={
   stock:'Материал ниже минимального остатка',
   purchase:'Подготовлен закупочный лист',purchase_short:'Недопоставка при приёмке',purchase_paid:'Закупка передана на приёмку',
   purchase_invoice_received:'Пришёл счёт поставщика на проверку',
+  purchase_mail_failed:'Запрос счёта не отправлен',
+  purchase_mail_unknown:'Проверьте, отправлен ли запрос счёта',
+  purchase_reply_review:'Нужно разобрать ответ поставщика',
   purchase_short_closed:'Недопоставка согласована и закрыта',
   logistics_new:'Новая логистическая заявка',logistics_scheduled:'Назначен визит',
   branch_check:'Изменился филиал. Сверьте визит',branch_hold:'До выезда уточните адрес у лаборатории',
@@ -64,6 +67,7 @@ function target(row) {
   }
   if (row.target==='production') return '#/production?order='+ref
   if (row.target==='material') return '#/stock/'+ref
+  if (row.type==='purchase_reply_review') return '#/purchases?review='+ref
   if (row.target==='purchase') return '#/purchases/'+ref
   if (row.target==='logistics') return '#/logistics/'+ref
   if (row.target==='route') return '#/logistics?date='+row.route_date

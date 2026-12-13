@@ -67,6 +67,8 @@ CASES = {
     "journal_warranty.py": "PR19",
     "claim_work.py": "06 (billable work after a claim)",
     "purchase_receipts.py": "ST16 ST18",
+    "purchase_mail_review.php": "06 (purchase request limits and mail reconciliation)",
+    "purchase_replies.py": "06 (supplier reply triage and manual routing)",
     "receipt_allocation.php": "FN01",
     "finance_reversal.php": "FN02",
     "billing_lookup.php": "FN11",
@@ -168,6 +170,9 @@ def temporary_cluster(pg):
             Path(directory).mkdir(parents=True, exist_ok=True)
         for source in [*(ROOT / "server").glob("*.php"), ROOT / "server/schema.sql", *(ROOT / "tests").glob("*.php")]:
             shutil.copyfile(source, source.relative_to(ROOT))
+        if (ROOT / "scripts/receive-supplier-mail.py").is_file():
+            Path("scripts").mkdir()
+            shutil.copyfile(ROOT / "scripts/receive-supplier-mail.py", "scripts/receive-supplier-mail.py")
         Path("vendor").symlink_to(ROOT / "vendor", target_is_directory=True)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, LANG="C.UTF-8",
                    DENTAL_TEST_ORIGIN=ORIGIN, PGHOST=str(work / "socket"), PGPORT="5432",

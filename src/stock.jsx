@@ -294,7 +294,7 @@ export function Purchases({ csrf,role='owner' }) {
   const receiving=role==='storekeeper'
   return <>
     <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Пополнение по минимальному остатку и приёмка поставок'} />
-    <ProcurementOverview role={role} />
+    <ProcurementOverview role={role} csrf={csrf} />
     <section className="panel" aria-label="Закупочные заявки">
       <h2 className="px-5 py-3 font-[650]">{receiving?'Поставки по отдельным материалам':'Черновики по материалам'}</h2>
       <Result state={result}>{rows=>rows.length?<Table className="min-w-[630px]">

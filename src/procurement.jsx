@@ -15,7 +15,10 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
 const settlementMethods={refund:'Возврат денег',credit:'Зачёт поставщиком',no_compensation:'Без компенсации'}
-const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Ошибка отправки'}
+const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Запрос не отправлен'}
+const mailEvents={queued:'Поставлено в очередь',sending:'Передаётся почте',blocked:'Остановлено до отправки',
+  submitted:'Почта приняла письмо',failed:'Почта отклонила письмо',confirmed:'Отправка подтверждена при сверке',
+  not_sent:'При сверке подтверждено отсутствие отправки',manual:'Отправлено вручную',canceled:'Закупка отменена'}
 const mailIssue=state=>state==='sending'?'Результат отправки неизвестен':mailStates[state]
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
@@ -110,10 +113,86 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
   </Card>
 }
 
-export function ProcurementOverview({ role='owner' }) {
-  const overview=useQuery('purchase-workspace')
+const replyReason={missing_ref:'В ответе нет номера закупки',ambiguous:'В ответе несколько листов',
+  missing_pdf:'Нет подходящего PDF',address:'Адрес не совпадает с поставщиком',
+  pending:'Лист ещё не ждёт счёт или уже обработан',capacity:'У листа уже десять вложений'}
+
+function ReviewReply({row,csrf,refresh,focus}) {
+  const [open,show]=useState(focus)
+  const [selected,select]=useState('')
+  const [confirmed,confirm]=useState(false)
+  const action=useMutation(csrf)
+  const attach=row.candidates.length>0&&selected!=='dismiss'
+  function resolve(event) {
+    event.preventDefault()
+    if (attach&&(!selected||!confirmed)) return
+    action.send('purchase-reply-review',{id:row.id,decision:attach?'attach':'dismiss',
+      ...(attach?{batch_id:selected,confirmed}:{note:fields(event.currentTarget).note})},saved=>{
+      show(false)
+      if (saved.batch_id) window.location.hash='/purchases/'+saved.batch_id
+      else refresh()
+    })
+  }
+  return <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+    <div className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
+      <p className="font-semibold">{replyReason[row.reason]}</p>
+      <p>{row.sender}</p>
+      <p className="text-muted-foreground">{date(row.received_at,true)}{row.original_name&&' · '+row.original_name}</p>
+    </div>
+    <Dialog open={open} onOpenChange={value=>{show(value);if (!value) {select('');confirm(false)}}}>
+      <DialogTrigger asChild><Button type="button" size="sm" variant="outline">Разобрать</Button></DialogTrigger>
+      <DialogContent className="max-h-[92dvh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere]">
+        <DialogHeader><DialogTitle>Ответ поставщика</DialogTitle>
+          <DialogDescription>{replyReason[row.reason]} · {date(row.received_at,true)}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 text-sm"><p>{row.sender}</p>
+          {row.original_name?<><p>{row.original_name}</p>
+            <Button asChild size="sm" variant="outline"><a href={'/api.php?action=supplier-invoice-inbox-pdf&review='+row.id}>
+              <Download/>Скачать PDF для проверки</a></Button></>:<p>Проверьте исходное письмо в почтовом ящике лаборатории. При необходимости запросите счёт в PDF.</p>}
+        </div>
+        <form className="space-y-4" onSubmit={resolve}>
+          {!!row.candidates.length&&<Choice className="grid-cols-1 [&_button]:h-auto! [&_button]:min-w-0" label="Закупочный лист" value={selected}
+            onValueChange={v=>{select(v);confirm(false)}} options={[...row.candidates.map(item=>[item.id,
+              <span key={item.id} className="max-w-[min(24rem,70vw)] text-left whitespace-normal [overflow-wrap:anywhere]">№ {item.number} · {item.supplier} · {rub(item.amount)}</span>]),
+              ['dismiss','Закрыть без привязки']]} />}
+          {attach?<><p className="text-sm text-muted-foreground">Здесь только листы с этим адресом поставщика, ожидающие счёт. PDF попадёт в выбранный лист на проверку. Зарегистрировать счёт и оплату можно отдельно.</p>
+            <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={confirmed} disabled={!selected} onCheckedChange={v=>confirm(v===true)}/>
+              Сверил отправителя, состав и номер закупки</Label></>:<>
+            {!row.candidates.length&&row.original_name&&<p className="text-sm">Подходящих листов сейчас нет. Проверьте отправку запроса и обновите список. Можно оставить ответ на разборе.</p>}
+            <Field label="Как решён вопрос" name="note" maxLength={240} required />
+            <p className="text-sm text-muted-foreground">После закрытия вложение из этой очереди удалится. Оригинал останется в почтовом ящике.</p>
+          </>}
+          <Problem>{action.error}</Problem>
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline">Оставить на разборе</Button></DialogClose>
+            <Button type="submit" disabled={action.pending||attach&&(!selected||!confirmed)}>{attach?'Передать на проверку':'Закрыть вопрос'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </li>
+}
+
+export function ProcurementOverview({ role='owner',csrf }) {
+  const [page,setPage]=useState(1)
+  const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
+  const focus=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(review||'')?review:''
+  const overview=useQuery('purchase-workspace',{reply_page:page,review:focus})
   const receiving=role==='storekeeper'
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
+    {!receiving&&data.replies?.count>0&&<section className="panel" aria-label="Ответы поставщиков">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+        <h2 className="font-[650]">Ответы на разборе · {data.replies.count}</h2>
+        <Button type="button" variant="outline" size="sm" onClick={overview.refresh}>Обновить</Button>
+      </div>
+      <ul className="divide-y">{data.replies.rows.map(row=><ReviewReply key={row.id} row={row}
+        csrf={csrf} refresh={overview.refresh} focus={focus===row.id}/>)}</ul>
+      {data.replies.count>10&&<div className="flex items-center justify-between border-t px-5 py-3 text-sm">
+        <Button type="button" size="sm" variant="outline" disabled={data.replies.page===1} onClick={()=>setPage(data.replies.page-1)}>Назад</Button>
+        {data.replies.page} из {Math.ceil(data.replies.count/10)}
+        <Button type="button" size="sm" variant="outline" disabled={data.replies.page*10>=data.replies.count} onClick={()=>setPage(data.replies.page+1)}>Далее</Button>
+      </div>}
+    </section>}
     {data.mail_issues?.length>0&&<section className="panel" aria-label="Проблемы с отправкой поставщикам">
       <h2 className="px-5 py-3 font-[650]">Проблемы с отправкой поставщикам</h2>
       <Table>
@@ -121,7 +200,9 @@ export function ProcurementOverview({ role='owner' }) {
           <TableHead>Состояние</TableHead><TableHead>Последняя попытка</TableHead></TableRow></TableHeader>
         <TableBody>{data.mail_issues.map(issue=><TableRow key={issue.id}>
           <TableCell><a className="table-link" href={'#/purchases/'+issue.id}>Закупка № {issue.number}</a></TableCell>
-          <TableCell>{issue.supplier_name}</TableCell><TableCell>{mailIssue(issue.state)}</TableCell>
+          <TableCell>{issue.supplier_name}</TableCell><TableCell>{mailIssue(issue.state)}
+            {issue.last_error&&<small className="block max-w-80 text-muted-foreground whitespace-normal">{issue.last_error}</small>}
+          </TableCell>
           <TableCell>{date(issue.handled_at,true)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
@@ -156,7 +237,9 @@ export function ProcurementOverview({ role='owner' }) {
           <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
           <TableCell>{batch.supplier_name}</TableCell>{!receiving&&<TableCell className="fin-value">{rub(batch.amount)}</TableCell>}
           <TableCell><Badge variant="outline">{stages[batch.status]}</Badge>
-            {['sending','failed'].includes(batch.mail_state)&&<span className="mt-1 block text-xs text-muted-foreground">{mailStates[batch.mail_state]}</span>}
+            {batch.status==='prepared'&&batch.mail_state&&<span className="mt-1 block text-xs text-muted-foreground">
+              {data.mail_issues?.some(row=>row.id===batch.id)?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
+            </span>}
             {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
           </TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
@@ -223,6 +306,42 @@ function ReceiptForm({batch,mutation,role,refresh}) {
     <Problem>{mutation.error}</Problem>
     <Button type="submit" disabled={mutation.pending||invalid||!checked||(review&&!reviewed)}>Подтвердить приёмку</Button>
   </form>
+}
+
+function PurchaseMailHistory({batch}) {
+  if (!batch.mail_history?.length) return null
+  return <details className="panel p-4 text-sm">
+    <summary className="cursor-pointer font-medium text-primary">История отправки · {batch.mail_history.length}</summary>
+    <ol className="mt-2 max-h-80 divide-y overflow-y-auto">{batch.mail_history.map((event,i)=>
+      <li className="space-y-1 py-2" key={i}>
+        <p className="font-medium">{mailEvents[event.kind]}</p>
+        {event.reason&&<p>{event.reason}</p>}
+        <p className="text-muted-foreground">{date(event.created_at,true)} · {event.actor||'Dental'}
+          {event.attempt>0&&' · попытка '+event.attempt}</p>
+      </li>)}
+    </ol>
+  </details>
+}
+
+function CancelPrepared({batch,csrf,refresh}) {
+  const [open,show]=useState(false)
+  const cancel=useMutation(csrf)
+  return <Dialog open={open} onOpenChange={show}>
+    <DialogTrigger asChild><Button type="button" variant="outline">Вернуть в черновики</Button></DialogTrigger>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Пересчитать закупку № {batch.number}?</DialogTitle>
+        <DialogDescription>Лист будет отменён. Если письмо стоит в очереди, оно будет снято. В черновиках останутся только необходимые объёмы с учётом приходов и открытых поставок.</DialogDescription>
+      </DialogHeader>
+      <p className="text-sm">Разрешения на автоматическую отправку сохранятся. При действующем разрешении система сможет подготовить новый запрос.</p>
+      <Problem>{cancel.error}</Problem>
+      <DialogFooter>
+        <DialogClose asChild><Button variant="outline" type="button">Оставить лист</Button></DialogClose>
+        <Button type="button" disabled={cancel.pending} onClick={()=>cancel.send('purchase-cancel',
+          {id:batch.id,return_to_drafts:true,mail_attempt:batch.mail_attempt,mail_state:batch.mail_state},
+          ()=>{show(false);refresh()})}>Отменить и пересчитать</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 }
 
 export function PurchaseBatch({ id,csrf,role='owner' }) {
@@ -325,34 +444,42 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         </CardContent>
       </Card>}
       {(role==='purchaser'||!['paid','partial'].includes(batch.status))&&<Problem>{mutation.error}</Problem>}
-      {batch.status==='prepared'&&<Card className="shadow-none">
+      {batch.status==='prepared'&&<Card className="min-w-0 shadow-none" aria-label="Запрос счёта">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm">Поставщику · {batch.recipient||'Почта в карточке не указана'}</p>
-          <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm">{batch.subject}{'\n\n'}{batch.message}</pre>
+          <p className="text-sm break-all">Поставщику · {batch.recipient||'Почта в карточке не указана'}</p>
+          <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm [overflow-wrap:anywhere]">{batch.subject}{'\n\n'}{batch.message}</pre>
           {batch.mail_state&&<p className="text-sm text-muted-foreground">
             {batch.mail_reconcile_ready?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
+            {batch.mail_attempt>0&&' · попытка '+batch.mail_attempt}
+            {batch.mail_handled_at&&' · '+date(batch.mail_handled_at,true)}
           </p>}
-          {batch.mail_state==='sending'&&!batch.mail_reconcile_ready&&
-            <Button variant="outline" onClick={result.refresh}>Обновить статус</Button>}
+          <Problem>{batch.mail_problem||batch.mail_error}</Problem>
+          {batch.mail_state==='sending'&&<p className="text-sm">Проверьте папку «Отправленные» и уточните у поставщика, получил ли он запрос. Повтор заблокирован до сверки.
+            {!batch.mail_reconcile_ready&&' Сверка откроется через 15 минут после начала отправки.'}</p>}
+          {(batch.mail_state||batch.mail_problem)&&<Button variant="outline" onClick={result.refresh}>Обновить статус</Button>}
           {!batch.mail_ready&&<p className="text-sm text-muted-foreground">Для отправки из Dental нужен подключённый почтовый отправитель.</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
-              {copied==='purchase'?'Скопировано':'Скопировать письмо'}</Button>
-            {batch.mail_ready&&(!batch.mail_state||batch.mail_state==='failed')&&<Button disabled={mutation.pending||!batch.recipient}
-              onClick={()=>mutation.send('purchase-mail-queue',{id},result.refresh)}>{batch.mail_state==='failed'?'Повторить отправку':'Поставить в очередь'}</Button>}
-            {!['queued','sending'].includes(batch.mail_state)&&<Button disabled={mutation.pending}
-              onClick={()=>mutation.send('purchase-sent',{id},result.refresh)}>Отметить отправку</Button>}
+            {!['queued','sending'].includes(batch.mail_state)&&!batch.mail_problem&&<>
+              <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
+                {copied==='purchase'?'Скопировано':'Скопировать письмо'}</Button>
+              {batch.mail_ready&&<Button disabled={mutation.pending||!batch.recipient}
+                onClick={()=>mutation.send('purchase-mail-queue',{id,mail_attempt:batch.mail_attempt},result.refresh)}>{batch.mail_state==='failed'?'Повторить отправку':'Поставить в очередь'}</Button>}
+              <Button disabled={mutation.pending}
+                onClick={()=>mutation.send('purchase-sent',{id,mail_attempt:batch.mail_attempt},result.refresh)}>Отметить отправку</Button>
+            </>}
+            {batch.mail_state!=='sending'&&<CancelPrepared batch={batch} csrf={csrf} refresh={result.refresh}/>}
           </div>
           {batch.mail_reconcile_ready&&<form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
             const value=fields(event.currentTarget).result
-            submit('purchase-mail-reconcile',event,{sent:value==='sent'})
+            submit('purchase-mail-reconcile',event,{sent:value==='sent',mail_attempt:batch.mail_attempt})
           }}>
             <Choice label="Результат сверки с почтой" name="result" required options={[[ 'sent','Письмо отправлено' ],[ 'failed','Письмо точно не отправлено' ]]} />
             <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить результат</Button>
           </form>}
         </CardContent>
       </Card>}
+      {!receiving&&<PurchaseMailHistory batch={batch}/>}
       {batch.invoice_number&&<Card className="shadow-none"><CardHeader><CardTitle>Входящий счёт и оплата</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm"><p>Счёт № {batch.invoice_number} от {date(batch.invoice_date)} · {rub(batch.invoice_amount)}</p>
           {Number(batch.invoice_extra)>0&&<p>Дополнительные расходы · {rub(batch.invoice_extra)}</p>}

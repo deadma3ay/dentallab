@@ -661,6 +661,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
+    if ($action==='purchase-reply-review') return resolvePurchaseReply($db,$user,$data);
     if (in_array($action,['supplier','supplier-auto','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
         'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-paid','purchase-check','purchase-cancel',
         'purchase-short-close'],true)) return procurementWrite($db,$user,$action,$data);
