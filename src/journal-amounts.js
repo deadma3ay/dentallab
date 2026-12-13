@@ -8,6 +8,22 @@ export function percentValue(value) {
   return match?Number(match[1])*100+Number((match[2]||'').padEnd(2,'0')):null
 }
 
+export function oneTimeCents(value) {
+  const match=String(value).trim().match(/^(\d{1,8})(?:[,.](\d{1,2}))?$/)
+  if (!match) return null
+  const cents=Number(match[1])*100+Number((match[2]||'').padEnd(2,'0'))
+  return cents<=1000000000?cents:null
+}
+
+// Never apply a saved decision to another tooth, bridge, doctor or tariff.
+export function priceTargets(work) {
+  if (work.kind==='single') return work.teeth.map(t=>['single:'+t,'Зуб '+t])
+  const qty=quantity(work)
+  if (!qty||work.kind==='bridge'&&qty<2) return []
+  return [[work.kind+':'+work.teeth.join(',')+':'+qty,
+    {bridge:'Мост',kit:'Комплект',repair:'Ремонт',model:'Модель'}[work.kind]]]
+}
+
 // Mirror journalAllocate. The server independently checks the rule, permissions,
 // version, and every kopeck before creating production work or reserving stock.
 export function estimate(works,rates,free=()=>false,override=null) {
@@ -19,14 +35,22 @@ export function estimate(works,rates,free=()=>false,override=null) {
   const units=[]
   works.forEach((w,index)=>{
     const rate=rates[w.catalog_id]
-    const count=w.kind==='single'?w.teeth.length:1
-    const base=free(index)?0:rate.base_price*(w.kind==='single'?1:quantity(w))
-    for (let i=0;i<count;i++) {
-      const row={number:units.length+1,base,change:0,tooth:w.kind==='single'?w.teeth[i]:null}
+    const qty=w.kind==='single'?1:quantity(w)
+    const targets=priceTargets(w)
+    const prices=new Map((w.one_time||[]).map(entry=>[entry.target,entry]))
+    if (prices.size&&(free(index)||!rate.can_override||[...prices.values()].some(entry=>
+      entry.version!==rate.version||!targets.some(([key])=>key===entry.target)||!oneTimeCents(entry.price)))) {
+      invalid='Проверьте разовые цены. Изменились условия или состав работы.'
+    }
+    for (const [i,[key]] of targets.entries()) {
+      const entry=prices.get(key)
+      const custom=entry?.version===rate.version&&rate.can_override?oneTimeCents(entry.price):null
+      const base=free(index)?0:(custom||rate.base_price)*qty
+      const row={number:units.length+1,base,custom,change:0,tooth:w.kind==='single'?w.teeth[i]:null}
       units.push(row)
       subtotal+=base
       lines[index].units.push(row)
-      if (!rate.eligible||!base) continue
+      if (custom||!rate.eligible||!base) continue
       eligible+=base
       if (rate.base_price*(10000+bp)>10000000000000) {
         invalid='После надбавки цена превышает 10 000 000 ₽ за единицу.'

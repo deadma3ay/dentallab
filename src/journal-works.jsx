@@ -25,7 +25,7 @@ export function catalogWork({id,name,sku,unit,material,journal_kind,implant_requ
 
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
-  return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
+  return {key:saved.key||crypto.randomUUID(),item,...(saved.one_time?.length&&{one_time:saved.one_time}),kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
     no_input_reason:saved.no_input_reason||'',quantity:String(saved.quantity??1),work_content:saved.work_content||'',
     fdi_entry:readFdi(saved.fdi_entry,saved.kind).error?saved.fdi_entry:undefined,
     teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',

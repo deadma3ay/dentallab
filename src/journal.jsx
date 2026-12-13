@@ -456,6 +456,11 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
           order.unpriced&&!item.no_charge&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)}
             {!!item.price_adjustment&&<> {item.price_adjustment<0?'−':'+'} {rub(Math.abs(item.price_adjustment))}</>}
             {' = '}{rub(workTotal(item))} · {order.transfer&&item.price_source==='legacy'?'Цена до переноса':priceSources[item.price_source]||'Цена наряда'}</>}</span>
+        {owner&&item.price_decision&&<div className="my-2 space-y-1 rounded-md bg-muted/50 p-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-medium">Разовая цена · {rub(item.price_decision.previous_price)} → {rub(item.price_decision.new_price)}</p>
+          <p>{item.price_decision.reason}</p>
+          <p className="text-xs text-muted-foreground">{item.price_decision.author} · {date(item.price_decision.created_at,true)}</p>
+        </div>}
         {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
           {item.adjustment_reason&&<> · По прайсу — {ruleText(item.clinic_bp).toLowerCase()} · {item.adjustment_reason}</>}</span>}
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':

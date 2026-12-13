@@ -1038,6 +1038,8 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
             text($items[$index],'work_content','Состав работы',300));
         if (isset($accepted['no_charge_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
+        elseif (isset($accepted['price_reason']))
+            priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],$accepted['rate']['price'],false,$accepted['price_reason']);
     }
     if ($acceptance&&$acceptance['handover_mode']!==null) {
         $rule=clinicAccrualRule($db,$lab,$clinic);

@@ -211,7 +211,10 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
             $key=id($work['key']??null);
             requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
             $keys[$key]=true;
-            $body['works'][]=journalDraftWork($db,$scope[0],$work);
+            $clean=journalDraftWork($db,$scope[0],$work);
+            $prices=journalOneTimePrices($user,$work);
+            if ($prices) $clean['one_time']=array_values($prices);
+            $body['works'][]=$clean;
         }
     } else {
         $body+=journalDraftWork($db,$scope[0],$raw);
@@ -305,7 +308,7 @@ function saveJournalDraft(PDO $db,array $user,array $data): array {
 }
 
 function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=false,?string $incoming=null,
-        mixed $draftId=null,mixed $clinic=null): array {
+        mixed $draftId=null,mixed $clinic=null,mixed $submitted=null): array {
     $deleted=query($db,'DELETE FROM journal_drafts WHERE lab_id=? AND author_id=? AND revision=?
         AND draft_id=COALESCE(?::uuid,draft_id) RETURNING body',
         [$user['lab_id'],$user['id'],id($revision),$draftId===null?null:id($draftId)])->fetchColumn();
@@ -322,8 +325,17 @@ function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=f
             requireValue($current&&($draft['incoming_revision']??null)===$current,
                 'Черновик составлен по прежней версии задания врача. Обновите страницу для сверки.',409);
         }
-        foreach ($draft['works']??[$draft] as $work)
+        $index=0;
+        foreach ($draft['works']??[$draft] as $work) {
             requireValue(!isset($work['fdi_entry']),'Сначала исправьте номера FDI в черновике.',409);
+            if (isset($work['one_time'])) {
+                $saved=journalOneTimePrices($user,$work);
+                $line=is_array($submitted)?($submitted[$index]??null):null;
+                requireValue(is_array($line)&&($line['catalog_id']??null)===($work['item']['id']??null)&&
+                    journalOneTimePrices($user,$line)===$saved,'Черновик содержит другие разовые цены. Обновите страницу.',409);
+            }
+            if (isset($work['item'])) ++$index;
+        }
     }
     return ['cleared'=>true];
 }

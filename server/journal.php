@@ -230,7 +230,7 @@ function journalRate(PDO $db,array $user,array $data): array {
         default=>null,
     };
     $quote['version']=hash('sha256',json_encode([$quote,$item,$template,$definition['production_revision']],JSON_THROW_ON_ERROR));
-    return $quote+$policy+['can_waive'=>$user['role']==='owner'&&!$reason,
+    return $quote+$policy+['can_waive'=>$user['role']==='owner'&&!$reason,'can_override'=>$user['role']==='owner'&&!$reason,
         'reason'=>$reason??($quote['base_price']<=0?'Нужна оценка. Владелец указывает цену или согласует бесплатную работу.':null),
         'rate'=>$user['role']==='owner'&&$rate?$rate:null];
 }
@@ -289,6 +289,12 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         $rate=$rates[$catalog]??=journalRate($db,$user,$scope+['catalog_id'=>$catalog]);
         requireValue(hash_equals($rate['version'],text($work,'version','Версия цены',64,true)),
             "Работа № $position. Изменились врач, тариф, условия клиники или шаблон. Обновите расчёт.",409);
+        $prices=journalOneTimePrices($user,$work);
+        if ($prices) {
+            requireValue($archiveItems===null,'Для архивной работы сохраните прежнюю цену.');
+            requireValue(!array_key_exists('no_charge_reason',$work),'Нельзя одновременно указать разовую цену и бесплатную работу.');
+            requireValue($rate['can_override'],"Работа № $position. ".($rate['reason']??''),409);
+        }
         // Only resumeWork can supply records from the saved copy. Never trust a browser-supplied price.
         if ($archiveItems!==null) {
             $archived=$archiveItems[$index];
@@ -311,12 +317,12 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             $rate['quoted_source']=$rate['source'];
             if ($archiveItems===null) $rate['source']='override';
             $rate['price']=0;
-        } else requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
+        } elseif (!$prices) requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
         if ($archiveItems===null&&$basis===null&&$rate['eligible']) {
             $rate['price']=$rate['base_price'];
             $rate['source']='catalog';
         }
-        unset($rate['rate'],$rate['reason'],$rate['can_waive'],$rate['eligible'],$rate['base_price'],
+        unset($rate['rate'],$rate['reason'],$rate['can_override'],$rate['can_waive'],$rate['eligible'],$rate['base_price'],
             $rate['max_discount'],$rate['discount_revision']);
         $teeth=$work['teeth']??null;
         $kind=text($work,'kind','Вид работы',12,true);
@@ -355,9 +361,25 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         unset($rate['no_input_reason']);
         $rate+=['kind'=>$kind,'work_number'=>$position,'handover_mode'=>$mode];
         foreach ($lines as $line) {
+            $target=$kind==='single'?'single:'.$line['teeth']:$kind.':'.implode(',',$teeth).':'.$line['quantity'];
+            $unitRate=$rate;
+            $decision=$prices[$target]??null;
+            if ($decision) {
+                requireValue(hash_equals($rate['version'],$decision['version']),
+                    "Работа № $position. Проверьте разовую цену по новому тарифу.",409);
+                $unitRate['quoted_price']=$rate['price'];
+                $unitRate['quoted_source']=$rate['source'];
+                $unitRate['price']=money($decision['price']);
+                $unitRate['source']='override';
+                $unitRate['one_time']=true;
+                unset($prices[$target]);
+            }
+            requireValue($unitRate['price']>0||$basis!==null,"Работа № $position. Нужна оценка каждого изделия.",409);
             $items[]=$line;
-            $units[]=['rate'=>$rate,'note'=>$note,'implant_system'=>$implant,'no_charge_reason'=>$basis];
+            $units[]=['rate'=>$unitRate,'note'=>$note,'implant_system'=>$implant,'no_charge_reason'=>$basis,
+                'price_reason'=>$decision['reason']??null];
         }
+        requireValue(!$prices,"Работа № $position. Изменился состав. Проверьте разовые цены.",409);
     }
     $conflict=toothConflict($db,$user['lab_id'],$positions);
     requireValue(!$conflict,$conflict??'');
@@ -401,13 +423,16 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     if ($incoming) requireValue(isset($data['draft_revision'])&&!$project,'Откройте черновик из входящих.',409);
     if (isset($data['draft_id'])) requireValue(isset($data['draft_revision']),DRAFT_CONFLICT,409);
     if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true,$incoming,
-        $data['draft_id']??null,$data['clinic']??null);
+        $data['draft_id']??null,$data['clinic']??null,$data['works']??[$data]);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
     if (array_key_exists('expected_changes',$data))
         requireValue($data['expected_changes']===array_map(static fn($u)=>$u['rate']['adjustment']??0,$units),
             'Распределение суммы изменилось. Обновите расчёт.',409);
+    if (array_key_exists('expected_totals',$data))
+        requireValue($data['expected_totals']===array_map(static fn($u,$i)=>$u['rate']['price']*$i['quantity']+
+            ($u['rate']['adjustment']??0),$units,$items),'Суммы изделий изменились. Обновите расчёт.',409);
     // writeWorkspace holds the lab row lock. Recheck even if the form reported no matches.
     $ref=journalReference($db,$user,$data);
     requireNewClinicWork($db,[$user['lab_id'],$first['clinic']],$ref['reference']);
@@ -669,6 +694,16 @@ function journalRows(PDO $db,array $user,array $params): array {
             CROSS JOIN LATERAL (SELECT ?::text='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both')
                 AND c.handoff_id IS NULL AND i.canceled_at IS NULL AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS blocked OFFSET 0) gate
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$rows[0]['source'],...$scope])->fetchAll();
+        if ($owner) {
+            $events=query($db,"SELECT p.item_id,p.previous_price,p.new_price,p.reason,p.created_at,u.name AS author
+                FROM order_price_events p JOIN order_items i ON i.id=p.item_id AND i.lab_id=p.lab_id AND i.order_id=p.order_id
+                JOIN users u ON u.id=p.author_id AND u.lab_id=p.lab_id
+                WHERE p.lab_id=? AND p.order_id=? AND i.price_snapshot->>'one_time'='true' ORDER BY p.id",$scope)
+                ->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+            foreach ($rows[0]['items'] as &$item)
+                if (isset($events[$item['id']])) $item['price_decision']=$events[$item['id']];
+            unset($item);
+        }
         $target=query($db,"SELECT COALESCE(result_destination->'point',branch_snapshot) AS point,
             result_destination IS NOT NULL AS alternate FROM orders WHERE lab_id=? AND id=?",$scope)->fetch();
         $rows[0]['delivery_point']=json_decode($target['point']??'null',true,8,JSON_THROW_ON_ERROR);

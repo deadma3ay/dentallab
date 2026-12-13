@@ -88,6 +88,66 @@ try {
     $view=journalRows($db,$admin,['id'=>$one]);
     checked($card($one)['total']===17008&&$card($one)['items'][0]['adjustment_reason']===$cut['reason']
         &&!isset($view['items'][0]['adjustment_reason']),'15% instead of 10%, reason restricted');
+    // The clinic has a 10% discount, the administrator can only adjust its percentage.
+    $db->exec('SAVEPOINT one_time');
+    $entry=['target'=>'single:12','price'=>'77,12','version'=>$pair['version'],'reason'=>'Согласовано для образца'];
+    $local=fn($changes=[])=>['one_time'=>[$changes+$entry]]+$pair;
+    $once=fn($changes=[])=>$create([$local($changes)]);
+    checked($quote()['can_override']&&!journalRate($db,$admin,$scope)['can_override'],'owner only');
+    blocked(fn()=>$create([$local()],[],$admin),403);
+    blocked(fn()=>$once(['reason'=>' 123 ']),422);
+    blocked(fn()=>$once(['price'=>'0,00']),422);
+    blocked(fn()=>$once(['price'=>'-1']),422);
+    blocked(fn()=>$once(['price'=>'12.345']),422);
+    blocked(fn()=>$once(['price'=>'10000000.01']),422);
+    blocked(fn()=>$once(['target'=>'single:21']),409);
+    blocked(fn()=>$once(['version'=>str_repeat('f',64)]),409);
+    blocked(fn()=>$create([['one_time'=>[$entry,$entry]]+$pair]),422);
+    blocked(fn()=>$create([['no_charge_reason'=>'Гарантия']+$local()]),422);
+    blocked(fn()=>$create([$local()],['expected_totals'=>[9004,7713]]),409);
+    blocked(fn()=>journalComposition($db,$owner,['works'=>[$local()]]+$scope,'self',[[]]),422);
+    $body=['clinic'=>$clinic,'doctor'=>$doctor,'works'=>[['key'=>query($db,'SELECT gen_random_uuid()')->fetchColumn(),
+        'item'=>['id'=>$item]]+$local()]];
+    $draft=saveJournalDraft($db,$owner,['body'=>$body]);
+    $lock=['draft_id'=>$draft['draft_id'],'draft_revision'=>$draft['revision']];
+    blocked(fn()=>$create([$pair],$lock),409);
+    blocked(fn()=>$create([$local(['price'=>'1'])],$lock),409);
+    checked(readJournalDraft($db,$owner)['body']->works[0]->one_time[0]->price==='77.12','draft preserved');
+    $fixed=$create([$local()],$lock+['expected_totals'=>[9004,7712],'expected_changes'=>[-1001,0]]);
+    $detail=$card($fixed);
+    $changed=$detail['items'][1];
+    $event=$changed['price_decision'];
+    checked($detail['total']===16716&&$changed['teeth']==='12'&&$changed['price_source']==='override'
+        &&$changed['unit_price']===7712&&$changed['price_adjustment']===0&&!$changed['no_charge']
+        &&!isset($detail['items'][0]['price_decision']),'one item and remainder');
+    checked($event['author']==='QA'&&$event['created_at']&&$event['reason']===$entry['reason']
+        &&$event['previous_price']===10005&&$event['new_price']===7712,'event records tariff and replacement');
+    checked(!str_contains(json_encode(journalRows($db,$admin,['id'=>$fixed]),JSON_UNESCAPED_UNICODE),$entry['reason']),
+        'admin privacy');
+    $snap=json_decode(query($db,'SELECT price_snapshot FROM order_items WHERE id=?',[$changed['id']])->fetchColumn(),true);
+    checked($snap['one_time']&&$snap['quoted_source']==='catalog'&&$snap['version']===$pair['version']&&$snap['currency']==='RUB'
+        &&$snap['quoted_price']===10005&&$snap['price']===7712&&!in_array($entry['reason'],$snap,true),'snapshot without private note');
+    checked($card($create([$local()],['adjustment'=>$cut]))['total']===16216,'order discount excludes replacement');
+    $span=['one_time'=>[['target'=>'bridge:14,15,16:3']+$entry]]+$bridge;
+    $spanCard=$card($create([$span]));
+    checked($spanCard['total']===23136&&count($spanCard['items'])===1,'3 links, one item');
+    checked($card($create([$pair]))['total']===18009,'next order price unchanged');
+    $finishAll($fixed);
+    checked($deliver($fixed,[$changed['id']])['charged']===7712,'charge selected crown first');
+    checked($deliver($fixed,[$detail['items'][0]['id']])['charged']===9004,'charge other crown');
+    $before=readWorkspace($db,$owner,'document-preview',['id'=>$fixed,'kind'=>'invoice']);
+    $invoice=issueDocument($db,$read($fixed),['kind'=>'invoice','with_detail'=>true,'preview_hash'=>$before['preview_hash']]);
+    $issued=query($db,'SELECT * FROM documents WHERE lab_id=? AND id=?',[$lab,$invoice['id']])->fetch();
+    $issued['snapshot']=json_decode($issued['snapshot'],true,16,JSON_THROW_ON_ERROR);
+    [$print]=documentPdfSource($issued);
+    checked($issued['total']===16716&&str_contains($print,'167,16')&&!str_contains($print,$entry['reason']),'invoice and privacy');
+    $price(0);
+    $empty=$work(['11','12']);
+    $fill=['version'=>$empty['version']]+$entry;
+    blocked(fn()=>$create([['one_time'=>[$fill]]+$empty]),409);
+    checked($card($create([['one_time'=>[$fill,['target'=>'single:11']+$fill]]+$empty]))['total']===15424,'all unpriced items priced');
+    $db->exec('ROLLBACK TO SAVEPOINT one_time');
+    echo "PASS one-time prices, permissions, stale versions, private drafts, 2 crowns, bridge, invoice and partial handover.\n";
     $two=$create([$pair]);
     $three=$create([$bridge]);
     checked(array_column($card($two)['items'],'price_adjustment')===[-1001,-1000]&&$card($two)['total']===18009,'tie break');
@@ -140,6 +200,10 @@ try {
     clinicPricing($db,$owner,'clinic-catalog-price',['clinic'=>$clinic,'item'=>$item,'price'=>'80']);
     checked($card($create([$work(['11'])]))['total']===8000,'clinic contract');
     saveDoctorRate($db,$owner,$scope+['price'=>'70','revision'=>0,'valid_from'=>$day]);
+    $special=$work(['11','12']);
+    $exception=['version'=>$special['version']]+$entry;
+    $byDoctor=$card($create([['one_time'=>[$exception]]+$special]));
+    checked($byDoctor['total']===14712&&$byDoctor['items'][1]['price_decision']['previous_price']===7000,'doctor price once');
     checked($card($create([$work(['11'])]))['total']===7000,'doctor contract');
     blocked(fn()=>$create([$work(['11'])],['adjustment'=>$cut]),422);
     officeAccessWrite($db,$owner,'staff-access',['id'=>$admin['id'],'enabled'=>false]);

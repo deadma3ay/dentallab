@@ -50,6 +50,7 @@ CASES = {
     "production_equipment.py": "06 (station use and cost)",
     "material_options.py": "06 (approved material substitutions, stock and rework)",
     "cad_updates.py": "06 (CAD scanner updates and availability)",
+    "journal_adjustments.php": "04 (one-time prices and adjustments)",
     "free_price.php": "OR12 OR13",
     "resume_scope.php": "OR12 (archive)",
     "portal_intake.py": "OR12 OR13 PR01",

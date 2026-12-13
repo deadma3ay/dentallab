@@ -14,9 +14,10 @@ import { Readiness } from './readiness'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { SamplePlan, samplePayload, mappedSamples } from './samples'
+import { OneTimePrice } from './one-time-price'
 import { estimate, percentText, percentValue, ruleText } from './journal-amounts'
 
-export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
+export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Общий прайс',manual:'Вручную',override:'Особая цена'}
 const choices=rows=>rows.map(row=>[row.id,rows.some(other=>other.id!==row.id&&other.name===row.name)
   ?[row.name,row.specialty||row.address||row.inn,row.id.slice(0,6)].filter(Boolean).join(' · '):row.name])
 
@@ -138,7 +139,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, описание работ, комментарии, исходники, оттенок и срок будут очищены. Можно оставить только работы, количество и номера зубов. Тариф пересчитается для новой клиники.</DialogDescription>
+            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, описание работ, комментарии, исходники, оттенок и срок будут очищены. Можно оставить только работы, количество и номера зубов. Разовые цены сбросятся. Тариф пересчитается для новой клиники.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
@@ -255,6 +256,11 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
   const [quoted,setQuoted]=useState(null)
   const checked=checkWorks(works,quoted)
   const {units,rows}=checked
+  const selectedWorks=works.filter(w=>w.item)
+  function changePrice(index,prices) {
+    setWorks(works.map(w=>w===selectedWorks[index]?{...w,one_time:prices.length?prices:undefined}:w))
+  }
+  const pricedRows=rows.map((row,i)=>selectedWorks[i].one_time?{...row,one_time:selectedWorks[i].one_time}:row)
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
   const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
@@ -312,16 +318,16 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
     {ids&&!checked.invalidFdi&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
       plan={plan} mode={mode} to={to} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} invalidFdi={checked.invalidFdi} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
-      recheck={check.retry}
+      recheck={check.retry} changePrice={changePrice}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
       details={{...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
-        branch:site,...delivery.payload,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
+        branch:site,...delivery.payload,works:pricedRows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote}) {
+function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice}) {
   const quote=useQuery('journal-quote',scope)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
@@ -347,10 +353,10 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
   },[composition,quote.data])
   const total=rates=>estimate(details.works,rates).amount
   const oldRates=previous&&details.works.every(w=>previous[w.catalog_id]&&previous[w.catalog_id].doctor_id!==scope.doctor_id)?previous:null
-  function compare(failure,rates,values=null) {
+  function compare(failure,rates,values=null,amount=null) {
     if (values) setProposal(values)
     if (failure.status!==409) return
-    setOutdated({rates,rate:!!values})
+    setOutdated({rates,rate:!!values,amount})
     quote.refresh()
   }
   function resolve(keep) {
@@ -380,7 +386,9 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
         manual&&bp===q.clinic_bp?'Процент совпадает с правилом клиники. Выберите «По прайсу».':
         manual&&!owner&&(value>q.max_discount||bp>=q.clinic_bp)?'Укажите скидку больше действующей в пределах лимита.':
         calc.invalid
-      const blocked=!!problem||manual&&!/\p{L}/u.test(reason)||details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):rates[w.catalog_id].reason)
+      const needsPrice=(w,i)=>rates[w.catalog_id].reason&&(!rates[w.catalog_id].can_override||
+        !calc.lines[i].units.length||calc.lines[i].units.some(row=>!row.custom))
+      const blocked=!!problem||manual&&!/\p{L}/u.test(reason)||details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):needsPrice(w,i))
       const before=oldRates?total(oldRates):null
       const amount=calc.amount
       const multiple=details.works.length>1
@@ -393,15 +401,19 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
           return <div key={index} className="py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="font-medium">{index+1}. {rate.name}{work.teeth.length?' · '+work.teeth.join(', '):''}</p>
-                <span className="text-muted-foreground">{rate.eligible?'Общий прайс':priceSources[rate.source]} · {quantity(work)} {rate.unit} × {rub(rate.base_price)}</span>
+                <span className="text-muted-foreground">{rate.eligible?'Общий прайс':priceSources[rate.source]} · {work.one_time?.length?'тариф '+rub(rate.base_price):quantity(work)+' '+rate.unit+' × '+rub(rate.base_price)}</span>
                 {work.work_content&&<small className="block break-words text-muted-foreground">{work.work_content}</small>}
                 {work.kind==='bridge'&&<small className="block text-muted-foreground">Один мост · звеньев {work.teeth.length}</small>}
               </div>
-              <strong>{free(index)?'Без оплаты':rate.reason&&!rate.base_price?'Нужна оценка':problem?'—':rub(calc.lines[index].amount)}</strong>
+              <strong>{free(index)?'Без оплаты':needsPrice(work,index)&&!rate.base_price?'Нужна оценка':problem?'—':rub(calc.lines[index].amount)}</strong>
             </div>
-            {!problem&&!!calc.bp&&rate.eligible&&!free(index)&&work.kind==='single'&&work.teeth.length>1&&
-              <p className="mt-1 text-xs text-muted-foreground">{calc.lines[index].units.map(row=>row.tooth+' · '+rub(row.base+row.change)).join('  /  ')}</p>}
-            {owner&&rate.can_waive&&<div className="mt-2 space-y-2">
+            {!problem&&(!!work.one_time?.length||!!calc.bp&&rate.eligible)&&!free(index)&&work.kind==='single'&&work.teeth.length>1&&
+              <p className="mt-1 text-xs text-muted-foreground">{calc.lines[index].units.map(row=>row.tooth+' · '+rub(row.base+row.change)+(row.custom?' разово':'')).join('  /  ')}</p>}
+            {owner&&!free(index)&&(rate.can_override||work.one_time?.length>0)&&<div className="mt-2 space-y-2">
+              <OneTimePrice work={work} rate={rate} disabled={save.pending||change.pending||!!outdated||!!proposal}
+                onChange={prices=>changePrice(index,prices)}/>
+            </div>}
+            {owner&&rate.can_waive&&!work.one_time?.length&&<div className="mt-2 space-y-2">
               <Label className="flex items-center gap-2 font-normal">
                 <Checkbox checked={free(index)} disabled={save.pending||!!outdated} onCheckedChange={v=>
                   setWaivers(prev=>({...prev,[index]:v===true?'':undefined}))} />
@@ -413,7 +425,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
                 <p className="text-xs text-muted-foreground">Причину увидит только владелец в истории цен. Тариф останется прежним.</p>
               </>}
             </div>}
-            {!free(index)&&<Problem>{rate.reason}</Problem>}
+            {!free(index)&&needsPrice(work,index)&&<Problem>{rate.reason}</Problem>}
           </div>
         })}
       </div>
@@ -454,6 +466,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
               ...(free(i)?{no_charge_reason:waivers[i]}:{})}))
             save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_id:draft.id,draft_revision:draft.revision,
               expected_changes:calc.units.map(unit=>unit.change),
+              expected_totals:calc.units.map(unit=>unit.base+unit.change),
               ...(manual?{adjustment:{direction,percent,reason,revision:q.discount_revision}}:{})},created=>{
               window.location.hash='#/journal/'+created.id
             },failure=>{
@@ -464,13 +477,13 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
               } else if (failure.status===409&&failure.message.startsWith('Номер клиники')) {
                 recheck()
               } else if (failure.status===403) quote.refresh()
-              else compare(failure,rates)
+              else compare(failure,rates,null,amount)
             })
           }}>Принять наряд</Button>
       </div>
       {outdated&&<section className="space-y-3 rounded-lg border p-4 text-sm" role="status">
         <h3 className="font-semibold">Сравнение расчётов</h3>
-        <p>Прежний расчёт · {rub(total(outdated.rates))}</p>
+        <p>Прежний расчёт · {rub(outdated.amount??total(outdated.rates))}</p>
         <p>Сейчас · {rub(amount)}</p>
         {Object.values(rates).map(rate=>{
           const old=outdated.rates[rate.catalog_id]
@@ -485,7 +498,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
           <p>Моя правка · {proposal.price} ₽ с {proposal.valid_from}{proposal.valid_to?' по '+proposal.valid_to:''}</p>
         </>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={()=>resolve(false)}>Принять текущий расчёт</Button>
+          <Button type="button" onClick={()=>resolve(false)}>{details.works.some(w=>w.one_time?.some(entry=>entry.version!==rates[w.catalog_id].version))?'Сверить разовые цены':'Принять текущий расчёт'}</Button>
           {outdated.rate&&<Button type="button" variant="outline" onClick={()=>resolve(true)}>Вернуть мою правку в форму</Button>}
         </div>
       </section>}

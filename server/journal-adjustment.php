@@ -35,6 +35,33 @@ function orderAdjustmentRule(array $user,array $data,array $rate): array {
         'grant_revision'=>$user['role']==='owner'?null:$rate['discount_revision']];
 }
 
+// A price belongs to one deliverable item. Keep the selected FDI number
+// instead of the array offset, and bind indivisible items to their composition.
+function journalOneTimePrices(array $user,array $work): array {
+    if (!array_key_exists('one_time',$work)) return [];
+    owner($user);
+    $entries=$work['one_time'];
+    requireValue(is_array($entries)&&array_is_list($entries)&&count($entries)>0&&count($entries)<=20,
+        'Проверьте список разовых цен.');
+    $prices=[];
+    foreach ($entries as $entry) {
+        requireValue(is_array($entry),'Проверьте разовую цену.');
+        $target=text($entry,'target','Изделие',128,true);
+        requireValue(!isset($prices[$target])&&preg_match('/^[a-z]+:[0-9,:]*$/D',$target),
+            'Укажите разовую цену один раз для каждого изделия.');
+        $version=text($entry,'version','Версия тарифа',64,true);
+        requireValue(preg_match('/^[a-f0-9]{64}$/D',$version)===1,'Обновите тариф работы.',409);
+        $price=$entry['price']??null;
+        $amount=money($price);
+        requireValue($amount>0,'Для нулевой цены укажите основание бесплатной работы.');
+        $price=intdiv($amount,100).'.'.str_pad((string)($amount%100),2,'0',STR_PAD_LEFT);
+        $reason=text($entry,'reason','Причина разовой цены',300,true);
+        requireValue((bool)preg_match('/\p{L}/u',$reason),'Укажите причину разовой цены словами.');
+        $prices[$target]=compact('target','version','price','reason');
+    }
+    return $prices;
+}
+
 // Allocate the rounded change once per order. A bridge contributes all links
 // to one remainder. Ties follow the original order of deliverable units.
 function journalAllocate(array &$units,array $items,array $rule): void {
