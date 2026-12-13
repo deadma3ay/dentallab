@@ -106,6 +106,21 @@
   .journal-grid :is(th,td)[data-slot]:first-child { padding-left: 16px; }
   .journal-grid :is(th,td)[data-slot]:last-child { padding-right: 16px; }
 }
+.journal-commands { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.journal-commands > a { min-width: 0; overflow-wrap: anywhere; }
+.journal-grid .journal-commands .journal-icon[data-slot] { width: 32px; height: 32px; padding: 0; }
+.journal-grid .journal-compact .journal-commands .journal-icon[data-slot] { width: 28px; height: 28px; }
+@container (940px <= width <= 970px) {
+  .journal-grid td:last-child .journal-commands:has([aria-haspopup=menu]) > a { padding-inline: 5px; }
+}
+@container (width < 940px) {
+  .journal-grid td:last-child .journal-commands { flex-wrap: wrap; }
+  .journal-grid td:last-child .journal-commands:has([aria-haspopup=menu]) > a { flex-basis: 100%; }
+}
+@media (max-width: 1023px) {
+  .journal-commands { margin-left: auto; gap: 6px; flex-wrap: wrap; }
+  .journal-commands :is(a,button) { min-height: 44px; min-width: 44px; white-space: normal; }
+}
 .journal-list tr:focus-within { background: var(--accent); }
 .journal-list [data-journal-id]:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; border-radius: 3px; }
 .journal-compact { table-layout: fixed; font-size: 13px; }
@@ -345,6 +360,8 @@
   .tag-sheet svg { width: 27mm; height: 27mm; flex: none; }
   body:has(> .batch-paper) > :not(.batch-paper) { display: none !important; }
   body:has(> .batch-paper) { overflow: visible !important; margin: 0 !important; padding: 0 !important; }
+  @page technical-slip { size: A5 portrait; margin: 6mm; }
+  .single-paper { page: technical-slip; }
   .batch-paper { display: block; color: black; }
   .batch-paper > article + article { break-before: page; }
   .batch-paper .print-document { display: block; padding: 5mm; color: black; }

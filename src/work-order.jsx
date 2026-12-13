@@ -1,6 +1,7 @@
 import { labDay } from './lab-time'
-import { useId, useState } from 'react'
-import { Eye } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Eye, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -8,16 +9,16 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
-import { Field, Heading, Problem, Result, date, sourceName } from './ui'
+import { Field, Heading, Problem, Result, date } from './ui'
 import { LabelCode } from './labels'
 import { inputLabels } from './samples'
 
 export function WorkOrderPaper({ snapshot, title }) {
   const { seller,client,items,operations }=snapshot
   const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
-    ['Филиал',snapshot.branch],['Врач',snapshot.doctor],['Код случая',snapshot.case_code],
+    ['Филиал',snapshot.branch],['Врач',snapshot.doctor],[snapshot.tag?'Код наряда':'Номер работы в клинике',snapshot.case_code],
     ['Главный техник',snapshot.lead_name],
-    ['Срок',date(snapshot.due_on)],['Источник',snapshot.source==='mixed'?'Скан и слепок':sourceName(snapshot.source)],
+    ['Срок',date(snapshot.due_on)],['От клиники',({digital:'Скан или файл',physical:'Слепок или модель',mixed:'Скан и слепок',none:'Без исходника'})[snapshot.source]],
     ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
   return <Card className="print-document w-full shadow-none">
     <CardHeader className="border-b"><CardTitle className="flex items-center justify-between gap-2 text-xl">{title}
@@ -71,6 +72,62 @@ export function WorkOrderPaper({ snapshot, title }) {
       </Table>}
     </CardContent>
   </Card>
+}
+
+export function canPrint(row) {
+  return ['accepted','modeling','production','quality','ready','transferred','delivered','closed'].includes(row.status)
+}
+
+export function PrintButton({row,print,office=false}) {
+  if (!canPrint(row)) return null
+  return <Button size="icon-sm" type="button" className="journal-icon" variant="outline"
+    aria-label={'Напечатать наряд № '+row.number} title="Технический наряд без цен"
+    onClick={event=>print({id:row.id,number:row.number,trigger:event.currentTarget,office})}><Printer/></Button>
+}
+
+// A working copy uses the same read-only snapshot as batch printing.
+// Never issue a numbered document or auto-print on navigation or reload.
+export function SinglePrint({request,close}) {
+  const result=useQuery(request.office?'document-preview':'journal-batch',request.office
+    ?{id:request.id,kind:'work_order',copy:1}
+    :{orders:request.id,papers:1})
+  const row=request.office?result.data:result.data?.orders.find(r=>r.id===request.id)
+  const started=useRef(false)
+  useEffect(()=>{
+    if (!row?.paper) return
+    let disposed=false
+    const frame=requestAnimationFrame(async()=>{
+      await document.fonts.ready
+      if (disposed||started.current||document.hidden) return
+      started.current=true
+      window.print()
+    })
+    window.addEventListener('afterprint',close)
+    return ()=>{
+      disposed=true
+      cancelAnimationFrame(frame)
+      window.removeEventListener('afterprint',close)
+    }
+  },[row,close])
+  const sheet=row?.paper&&<WorkOrderPaper title={'Технический наряд № '+request.number} snapshot={row.paper}/>
+  return <Dialog open onOpenChange={open=>{if(!open)close()}}>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl"
+      onCloseAutoFocus={event=>{
+        if (!request.trigger.isConnected) return
+        event.preventDefault()
+        request.trigger.focus({preventScroll:true})
+      }}>
+      <DialogHeader>
+        <DialogTitle>Печать наряда № {request.number}</DialogTitle>
+        <DialogDescription>Рабочий экземпляр без цен. Номер и версия документа сохраняются.</DialogDescription>
+      </DialogHeader>
+      <Result state={result}>{()=>sheet?<>
+        <div className="min-w-0 overflow-auto">{sheet}</div>
+        {createPortal(<div aria-hidden="true" className="batch-paper single-paper"><article>{sheet}</article></div>,document.body)}
+        <Button onClick={()=>window.print()}><Printer/>Распечатать</Button>
+      </>:<p role="status">{row?.status==='canceled'?'Наряд отменён.':'Печать доступна после приёмки наряда.'}</p>}</Result>
+    </DialogContent>
+  </Dialog>
 }
 
 function WorkOrderNote({ value,onChange }) {

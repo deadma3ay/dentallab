@@ -6,8 +6,9 @@ import { IntakeDecision, CollectionReview } from './auto-intake'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ChartNoAxesColumn, Download, Plus } from 'lucide-react'
+import { ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, Plus, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -16,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
-import { IssueWorkOrder } from './work-order'
+import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -142,6 +143,8 @@ function RepeatSelection({review,mutation,refresh,selection,setSelection}) {
 function Registry({id,route,user,csrf,storage}) {
   const owner=user.role==='owner'
   const selection=useAssembly()
+  const [paper,print]=useState(null)
+  useEffect(()=>{if(id)print(null)},[id])
   useEffect(()=>{
     if (!id&&['print','pack'].includes(route.get('select'))) {
       selection.set(ids=>ids||[])
@@ -240,7 +243,7 @@ function Registry({id,route,user,csrf,storage}) {
         {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
           query={query} matches={data.archive} total={data.archive_count} size={data.archive_size}
           csrf={csrf} onUpdate={reg.refresh}/>}
-        {data.rows.length?<JournalList rows={data.rows} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {data.rows.length?<JournalList print={print} rows={data.rows} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
           {data.count>30&&<div className="flex items-center gap-3">
@@ -251,6 +254,7 @@ function Registry({id,route,user,csrf,storage}) {
         </div>}
       </>}</Result>
     </section>
+    {paper&&!id&&<SinglePrint request={paper} close={()=>print(null)}/>}
     {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash='#/'}}>
       <SheetContent key={id} onCloseAutoFocus={event=>event.preventDefault()} className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
         <CardBody key={id} id={id} target={route.get('focus')} cursor={cursor} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
@@ -307,7 +311,39 @@ function Stage({row,list=false}) {
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
 
-function JournalList({rows,view,focus,selection}) {
+function canPay(row) {
+  // The list omits the balance without a grant. The sheet fetches the
+  // current order and the server checks the grant again before posting.
+  return Boolean(row.handover_mode&&!row.warranty&&row.balance>0)
+}
+
+function RowCommands({row,focus,print}) {
+  const acts=row.handed_count>0&&!row.warranty
+  const payment=canPay(row)&&row.command!=='payment'
+  const jump=target=>({
+    href:link(row.id)+'?focus='+target,
+    onClick:event=>focus.remember(event,row),
+  })
+  return <div className="journal-commands">
+    <Button size="sm" variant="outline" asChild>
+      <a {...jump('action')}>{row.next_action}</a>
+    </Button>
+    <PrintButton row={row} print={print}/>
+    {(acts||payment)&&<DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="icon-sm" className="journal-icon" variant="outline"
+          aria-label={'Ещё для наряда № '+row.number}><EllipsisVertical/></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {acts&&<DropdownMenuItem asChild><a {...jump('acts')}><FileCheck2/>Акты сдачи</a></DropdownMenuItem>}
+        {payment&&<DropdownMenuItem asChild><a {...jump('payment')}><Wallet/>Учесть оплату</a></DropdownMenuItem>}
+        <DropdownMenuItem asChild><a {...jump('documents')}><Files/>Документы наряда</a></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>}
+  </div>
+}
+
+function JournalList({rows,view,focus,selection,print}) {
   const {compact,columns}=view
   const bind=row=>({
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
@@ -317,7 +353,7 @@ function JournalList({rows,view,focus,selection}) {
       <Table aria-label="Наряды" className={compact?'journal-compact':'journal-normal'}
         style={columns.length?{minWidth:1000+columns.length*158}:undefined}>
         <TableHeader><TableRow>{['Наряд и врач','Работа','Срок','Состояние','Сумма'].map((title,i)=>
-          <TableHead key={title} style={{width:columns.length?[234,177,104,161,142][i]:[23.5,20,11,15,13,17.5][i]+'%'}}>{title}</TableHead>)}
+          <TableHead key={title} style={{width:columns.length?[234,177,104,161,142][i]:[22,19,11,15,13,20][i]+'%'}}>{title}</TableHead>)}
           {columns.map(col=><TableHead key={col.key} style={{width:158}}>{col.title}</TableHead>)}
           <TableHead className="text-right">Следующий шаг</TableHead>
         </TableRow></TableHeader>
@@ -343,7 +379,7 @@ function JournalList({rows,view,focus,selection}) {
             </a>
           </TableCell>
           {columns.map(col=><TableCell key={col.key}><span title={col.format(row)}>{col.format(row)}</span></TableCell>)}
-          <TableCell><Button asChild variant="outline" size="sm"><a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=action'}>{row.next_action}</a></Button></TableCell>
+          <TableCell><RowCommands row={row} focus={focus} print={print}/></TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </div>
@@ -360,7 +396,7 @@ function JournalList({rows,view,focus,selection}) {
         </a>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row}/></a>
-          <Button size="sm" variant="outline" asChild><a href={link(row.id)+'?focus=action'} onClick={event=>focus.remember(event,row)}>{row.next_action}</a></Button>
+          <RowCommands row={row} focus={focus} print={print}/>
         </div>
       </div>
     </li>)}</ul>
@@ -372,16 +408,18 @@ function useCardTarget(target,row) {
   const panel=useRef(null)
   const visited=useRef('')
   useEffect(()=>{
-    if (!row||!panel.current||!['amount','action'].includes(target)) return
+    if (!row||!panel.current||!['amount','action','acts','payment','documents'].includes(target)) return
     const key=row.id+':'+target
     if (visited.current===key) return
     const destinations={clarify:'question','await-answer':'question',documents:'documents',
       samples:'samples','sample-return':'samples',fitting:'fitting',open:'status'}
-    const name=target==='amount'?'amount':destinations[row.command]||'action'
+    const name=target==='action'?(destinations[row.command]||'action'):
+      target==='payment'&&row.command==='payment'?'action':target
     const frame=requestAnimationFrame(()=>{
       if (!panel.current) return
-      const node=panel.current.querySelector('[data-part="'+name+'"]')
+      const node=panel.current.querySelector('[data-part="'+name+'"]')||panel.current.querySelector('[data-part="status"]')
       if (!node) return
+      if (node.tagName==='DETAILS') node.open=true
       const sheet=panel.current.closest('[role="dialog"]')
       if (sheet) {
         sheet.scrollTop+=node.getBoundingClientRect().top-sheet.getBoundingClientRect().top-16
@@ -479,9 +517,11 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
           <NextAction row={{...order,command:order.has_files?'files':'source',next_action:order.has_files?'Проверить файлы':'Проверить исходник'}}
             csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
+      {order.handoffs.length>0&&<div data-part="acts" tabIndex={-1} className="space-y-3">
+      {!order.warranty&&<h3 className="font-semibold">Акты сдачи</h3>}
       {order.handoffs.map(receipt=>{
         const items=order.items.filter(i=>i.handoff_id===receipt.id)
-        const act=order.documents.find(d=>d.handoff_id===receipt.id)
+        const act=order.documents.find(d=>d.kind==='act'&&d.handoff_id===receipt.id)
         return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
           <p>{items.map(i=>workTitle(i)).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
@@ -489,6 +529,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
       })}
+      </div>}
       {order.handover_mode&&order.planned_production&&<div data-part="fitting" tabIndex={-1}><Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/></div>}
       {order.intake&&<div data-part="question" tabIndex={-1} className="empty:hidden"><IntakeQuestion key={order.intake.version} order={order} csrf={csrf}
         onAnswer={answer=>{setPreview(answer);card.refresh();onUpdate()}}
@@ -509,7 +550,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
           <NextAction row={{...order,command:'check-item',next_action:'Проверить изделие'}} csrf={csrf}
             refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
-      {(owner||order.receipt_revision)&&order.command!=='payment'&&order.handover_mode&&order.balance>0&&<details>
+      {(owner||order.receipt_revision)&&order.command!=='payment'&&canPay(order)&&<details data-part="payment" tabIndex={-1}>
         <summary className="mb-2 cursor-pointer font-semibold text-primary">{order.accrual_basis==='ready'?'Учесть оплату за наряд':'Учесть оплату за выданные изделия'}</summary>
         <NextAction key={[order.balance,order.receipt_revision].join('-')} row={{...order,command:'payment'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </details>}
@@ -528,7 +569,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
           <a className="table-link" href={'#/documents/'+doc.id}>{docLabels[doc.kind]} № {doc.number}</a>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />PDF</a></Button>
         </div>)}
-        {!['new','waiting','canceled'].includes(order.status)&&!order.documents.some(d=>d.kind==='work_order')&&
+        {canPrint(order)&&!order.documents.some(d=>d.kind==='work_order')&&
           <IssueWorkOrder orderId={id} csrf={csrf} from={link(id)} />}
         {!order.warranty&&order.first_charged_on&&(!order.active||order.accrual_basis==='ready'&&['ready','transferred'].includes(order.status))&&!order.documents.some(d=>d.kind==='invoice')&&
           <IssueDocuments orderId={id} csrf={csrf} from={link(id)} separateAct={order.active||order.handoffs.length!==1} />}

@@ -20,12 +20,17 @@ def exercise():
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
+    row_actions=sys.argv[2:]==["--row-actions"]
     if sys.argv[2:]==["--incoming-scans"]:
         from incoming_scans import fixture
         users,context=fixture()
         send({"ready":True})
     elif sys.argv[2:]==["--journal-multi-draft"]:
         from journal_multi_draft_browser import fixture
+        users,context=fixture()
+        send(context)
+    elif row_actions:
+        from journal_row_actions_browser import fixture
         users,context=fixture()
         send(context)
     elif sys.argv[2:]==["--receipt-selection"]:
@@ -40,7 +45,7 @@ def exercise():
         from manufacturing import fixture
         users,context=fixture()
         send(context)
-    elif sys.argv[2:] in (["--standard-office"],["--order-entry"]):
+    elif sys.argv[2:] in (["--standard-office"],["--order-entry"],["--office-print"]):
         from journal_shift import toggle
         f=setup()
         toggle(f["lab"],False)
@@ -51,9 +56,21 @@ def exercise():
             users[role].request("journal",expect=403)
         for index,title in enumerate(["Коронки для теста","Заказ другой клиники"]):
             clinic=owner.request("clinic",dict(name=["Клиника «Орион»","Клиника «Север»"][index]))["id"]
-            owner.request("new-order",dict(title=title,clinic=clinic,source="digital",priority="normal",
+            created=owner.request("new-order",dict(title=title,clinic=clinic,source="digital",priority="normal",
                 due_on="2030-01-01",case_code="SYN-00"+str(index+1),doctor="Тестовый врач",
                 items=[dict(name="Коронка",teeth="11, 12",material="Цирконий",shade="A2",quantity="2",price="1500.50")]))
+            if sys.argv[2:]==["--office-print"]:
+                params=dict(id=created["id"],kind="work_order")
+                owner.request("document-preview",**params,copy="1",expect=409)
+                if index==0:
+                    owner.request("status",dict(id=created["id"],status="accepted"))
+                    users["technician"].request("document-preview",**params,copy="1",expect=403)
+                    preview=owner.request("document-preview",**params)
+                    owner.request("issue",dict(params,preview_hash=preview["preview_hash"],instructions="Проверить контактные точки"))
+                    paper=owner.request("document-preview",**params,copy="1")
+                    selected=[t["tooth"] for arch in paper["paper"]["arches"] for t in arch if t["selected"]]
+                    assert sorted(selected)==[11,12] and paper["issued"]["revision"]==1
+                    assert preview==owner.request("document-preview",**params)
         if sys.argv[2:]==["--order-entry"]:
             owner.request("catalog-item",dict(name="Коронка прессованная",sku="TEST-CER",unit="шт.",price="3000",
                 journal_kind="single",material="Керамика из прайса"))
@@ -163,6 +180,10 @@ def exercise():
             return
         signal.alarm(150)
         data=json.loads(line)
+        if row_actions and data.get("simulation") in ("read","finish","issue","revoke"):
+            from journal_row_actions_browser import simulate as row_state
+            send(row_state(users["email"],context,data["simulation"]))
+            continue
         if waits and data.get("simulation")=="receive":
             resolve_stock(users["email"],context)
             send({"ready":True})

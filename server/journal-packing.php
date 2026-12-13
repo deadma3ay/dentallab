@@ -17,18 +17,7 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
             'case_code'=>$o['case_code'],'due_on'=>$o['due_on'],'status'=>$o['status'],'mode'=>$mode,
             'partial'=>$o['allow_partial_handoff']];
         if ($papers) {
-            $row['paper']=null;
-            if (in_array($o['status'],WORK_ORDER_STATUSES,true)) {
-                $issued=query($db,"SELECT number,revision,snapshot FROM dental_current_documents
-                    WHERE lab_id=? AND order_id=? AND kind='work_order'",$scope)->fetch();
-                $snapshot=workOrderPreview($db,$o)['snapshot'];
-                if ($issued) {
-                    $saved=json_decode($issued['snapshot'],true,32,JSON_THROW_ON_ERROR);
-                    $snapshot['instructions']=$saved['instructions']??'';
-                }
-                $row['paper']=$snapshot;
-                $row['issued']=$issued?['number'=>$issued['number'],'revision'=>$issued['revision']]:null;
-            }
+            $row+=in_array($o['status'],WORK_ORDER_STATUSES,true)?workOrderWorkingCopy($db,$o):['paper'=>null];
             $rows[]=$row;
             continue;
         }

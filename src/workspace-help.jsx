@@ -35,7 +35,7 @@ export function WorkspaceTitle({session,onWorkspace,section}) {
         <Button size="sm" variant="ghost" className="-ml-2 min-w-0 max-w-[57%] gap-1 !px-2 text-[13px] font-normal max-sm:max-w-none max-sm:flex-1"
           aria-label={'Рабочее место · '+organization+' · '+role}>
           <span className="truncate">{organization}</span>
-          <span className="shrink-0">· {role}</span><ChevronDown/>
+          <span className="shrink-0 max-sm:hidden">· {role}</span><ChevronDown/>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="workspace-choices max-w-[min(22rem,90vw)]">

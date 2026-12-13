@@ -1,10 +1,11 @@
+import { PrintButton, SinglePrint } from './work-order'
 import { PresetField } from './dental-presets'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, Files, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -56,15 +57,16 @@ export function Dashboard({office=false,owner=false,journal=false}) {
   </>
 }
 
-function OrdersTable({ rows, from, sort, onSort }) {
+function OrdersTable({ rows, from, sort, onSort, office=false }) {
+  const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
-  return <Table aria-label="Заказы" className="min-w-[670px]">
+  return <><Table aria-label="Заказы" className="min-w-[670px]">
     <TableHeader><TableRow>
       <TableHead>Заказ</TableHead><TableHead>Клиника</TableHead><TableHead>Статус</TableHead>
       <TableHead aria-sort={sort === 'due' ? 'ascending' : undefined}>
         {onSort ? <Button variant="ghost" size="sm" className="-ml-2 text-xs" onClick={onSort}>Срок<ArrowDownUp /></Button> : 'Срок'}
       </TableHead>
-      <TableHead className="text-right">Сумма</TableHead><TableHead className="w-16 text-right"><span className="sr-only">Действия</span></TableHead>
+      <TableHead className="text-right">Сумма</TableHead><TableHead className={office?'w-28':'w-16'}><span className="sr-only">Действия</span></TableHead>
     </TableRow></TableHeader>
     <TableBody>{rows.map(row => <TableRow key={row.id}>
       <TableCell>
@@ -75,9 +77,17 @@ function OrdersTable({ rows, from, sort, onSort }) {
       <TableCell><Status value={row.status} />{row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}</TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
       <TableCell className="fin-value text-right">{row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)}</TableCell>
-      <TableCell className="text-right"><Actions label={'Действия заказа № ' + row.number} items={[{ text: 'Открыть заказ', icon: Eye, href: route(row.id, from) }]} /></TableCell>
+      <TableCell><div className="flex items-center justify-end gap-1">
+        {office&&<PrintButton row={row} print={print} office/>}
+        <Actions label={'Действия заказа № ' + row.number} items={[
+          {text:'Открыть заказ',icon:Eye,href:route(row.id,from)},
+          ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
+        ]}/>
+      </div></TableCell>
     </TableRow>)}</TableBody>
   </Table>
+    {paper&&<SinglePrint request={paper} close={()=>print(null)}/>}
+  </>
 }
 
 const filters = [['all','Все'],['new','Новые'],['work','В работе'],['ready','Готовые'],['closed','Завершённые']]
@@ -145,7 +155,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
         {data.doctor&&<div className="flex items-center gap-3 border-b px-5 py-2 text-sm">
           <span>{data.doctor}</span><Button variant="ghost" size="sm" onClick={()=>change({doctor_id:'',page:1})}>Сбросить фильтр по врачу</Button>
         </div>}
-        <OrdersTable rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
+        <OrdersTable office={office} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">

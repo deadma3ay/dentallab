@@ -47,12 +47,31 @@ function workOrderPreview(PDO $db,array $order): array {
             $snapshot['source']=count($required)>1||in_array('both',$required,true)?'mixed':($required?reset($required):'none');
         }
         $snapshot['tag']=$order['case_code'];
-        $teeth=array_unique(preg_split('/[^0-9]+/',implode(' ',array_column($snapshot['items'],'teeth')),-1,PREG_SPLIT_NO_EMPTY));
-        if ($teeth) $snapshot['arches']=array_map(static fn(array $arch): array=>array_map(
-            static fn(int $tooth): array=>['tooth'=>$tooth,'selected'=>in_array((string)$tooth,$teeth,true)],$arch),
-            [[...range(18,11),...range(21,28)],[...range(48,41),...range(31,38)]]);
+        $snapshot=workOrderWithArches($snapshot);
     }
     return ['snapshot'=>$snapshot,'total'=>0,'preview_hash'=>documentVersion($snapshot,0)];
+}
+
+function workOrderWithArches(array $snapshot): array {
+    $teeth=array_unique(preg_split('/[^0-9]+/',implode(' ',array_column($snapshot['items'],'teeth')),-1,PREG_SPLIT_NO_EMPTY));
+    if ($teeth) $snapshot['arches']=array_map(static fn(array $arch): array=>array_map(
+        static fn(int $tooth): array=>['tooth'=>$tooth,'selected'=>in_array((string)$tooth,$teeth,true)],$arch),
+        [[...range(18,11),...range(21,28)],[...range(48,41),...range(31,38)]]);
+    return $snapshot;
+}
+
+// Working copies use the current items and the last issued note. Reprinting
+// must not issue a revision or change the hash of a document preview.
+function workOrderWorkingCopy(PDO $db,array $order): array {
+    $snapshot=workOrderPreview($db,$order)['snapshot'];
+    if (!isset($snapshot['arches'])) $snapshot=workOrderWithArches($snapshot);
+    $issued=query($db,"SELECT number,revision,snapshot FROM dental_current_documents
+        WHERE lab_id=? AND order_id=? AND kind='work_order'",[$order['lab_id'],$order['id']])->fetch();
+    if ($issued) {
+        $saved=json_decode($issued['snapshot'],true,32,JSON_THROW_ON_ERROR);
+        $snapshot['instructions']=$saved['instructions']??'';
+    }
+    return ['paper'=>$snapshot,'issued'=>$issued?['number'=>$issued['number'],'revision'=>$issued['revision']]:null];
 }
 
 function confirmedWorkOrder(PDO $db,array $order,array $data): array {

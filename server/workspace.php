@@ -360,7 +360,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='document-preview') {
         $grant=invoiceReadAccess($db,$user,($params['kind']??'invoice')==='invoice'&&($params['with_act']??'')!=='1'&&!isset($params['handoff_id']));
         $order = visibleOrder($db,$user,$params['id'] ?? null);
-        if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
+        if (($params['kind']??'')==='work_order') {
+            return ($params['copy']??'')==='1'?workOrderWorkingCopy($db,$order):workOrderPreview($db,$order);
+        }
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         if ($order['handover_mode']&&($params['kind']??'')==='act') return handoffDraft($db,$order,$params);
         requireValue(!$order['handover_mode']||$order['total']>0,'Бесплатный наряд можно закрыть актом выдачи без счёта.',409);
