@@ -19,8 +19,8 @@ function normalizeQualityChecks(mixed $values,int $limit=24): array {
 function qualitySources(PDO $db,array $scope): array {
     $sources=[];
     $rows=query($db,"SELECT i.id,COALESCE(i.input_kind,o.source) AS input_kind,o.digital_source_ref,i.quality_checks,
-        i.name,i.teeth,i.material,i.shade,i.implant_system,i.technical_note,i.work_content,i.quantity,i.unit,
-        CASE WHEN COALESCE(i.input_kind,o.source)<>'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
+        i.name,i.teeth,i.material,i.shade,i.implant_system,i.technical_note,i.no_input_reason,i.work_content,i.quantity,i.unit,
+        CASE WHEN COALESCE(i.input_kind,o.source) IN ('digital','both') THEN (SELECT jsonb_agg(v ORDER BY v.id)
             FROM dental_item_cad_versions(i.lab_id,i.order_id,i.id) v) END AS versions,
         CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
             FROM sample_items b WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) END AS samples
@@ -28,9 +28,10 @@ function qualitySources(PDO $db,array $scope): array {
         WHERE i.lab_id=? AND i.order_id=?",$scope);
     foreach ($rows as $row) {
         $versions=json_decode($row['versions']??'[]',true,8,JSON_THROW_ON_ERROR);
+        if ($row['no_input_reason']==='') unset($row['no_input_reason']);
         if ($row['work_content']==='') unset($row['work_content']); // Keep existing review versions stable.
-        $sources[$row['id']]=['versions'=>$versions,'reference'=>!$versions&&$row['input_kind']!=='physical'?$row['digital_source_ref']:null,
-            'product'=>array_intersect_key($row,array_flip(['name','teeth','material','shade','implant_system','technical_note','work_content','quantity','unit'])),
+        $sources[$row['id']]=['versions'=>$versions,'reference'=>!$versions&&in_array($row['input_kind'],['digital','both'],true)?$row['digital_source_ref']:null,
+            'product'=>array_intersect_key($row,array_flip(['name','teeth','material','shade','implant_system','technical_note','no_input_reason','work_content','quantity','unit'])),
             'checks'=>json_decode($row['quality_checks'],true,4,JSON_THROW_ON_ERROR),
             'samples'=>json_decode($row['samples']??'[]',true,8,JSON_THROW_ON_ERROR)];
     }

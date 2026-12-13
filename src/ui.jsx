@@ -18,6 +18,7 @@ export const statusLabels = {
   ready: 'Готов', transferred: 'Передан', delivered: 'Доставлен', closed: 'Завершён', canceled: 'Отменён',
 }
 export const sourceLabels = { digital: 'Цифровой', physical: 'Физический' }
+export const sourceName=value=>value==='none'?'Без исходника':sourceLabels[value]
 export const billingDocLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
 export const docLabels = { ...billingDocLabels, work_order: 'Заказ-наряд' }
 export const managesClinics = role => ['owner','administrator'].includes(role)

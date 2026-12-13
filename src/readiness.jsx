@@ -150,8 +150,8 @@ function CalendarEditor({data,csrf,reload}) {
 
 export function Readiness({owner,csrf,clinic,branch,rows,plan,mode,due,setDue,available,setAvailable}) {
   const request={
-    clinic,branch,handover_mode:mode,available_at:available,
-    works:rows.map(w=>({catalog_id:w.catalog_id,kind:w.kind,quantity:quantity(w),input_kinds:w.input_kinds})),
+    clinic,branch,handover_mode:mode,available_at:rows.some(w=>w.input_kinds.some(k=>k!=='none'))?available:null,
+    works:rows.map(w=>({catalog_id:w.catalog_id,kind:w.kind,quantity:quantity(w),input_kinds:w.input_kinds,no_input_reason:w.no_input_reason})),
     sample_mode:plan.mode,visit_date:plan.visit_date,window_to:plan.window_to,
   }
   const enabled=rows.every(w=>quantity(w)>=(w.kind==='bridge'?2:1)&&quantity(w)<=100)
@@ -173,7 +173,7 @@ function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
       {owner&&<a href="#/settings/calendar" className="table-link max-lg:inline-flex max-lg:min-h-11 max-lg:items-center">Календарь производства</a>}
     </div>
     {result?.enabled===false&&<p className={muted}>Владелец может включить прогноз в настройках календаря. Согласуйте срок вручную.</p>}
-    {(result?.enabled??active)&&<Field type="datetime-local" label="Исходники будут готовы в лаборатории" className="min-w-0 sm:max-w-sm [&_input]:min-w-0"
+    {request.available_at!==null&&(result?.enabled??active)&&<Field type="datetime-local" label="Исходники будут готовы в лаборатории" className="min-w-0 sm:max-w-sm [&_input]:min-w-0"
       value={request.available_at} onChange={event=>setAvailable(event.target.value)} />}
     {!result&&!state.error&&<p className={muted}>Проверяем смены и очередь…</p>}
     {state.error&&<div className="space-y-2"><Problem>{state.error}</Problem>
@@ -190,7 +190,7 @@ function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
             onClick={()=>setDue(proposed)}>Выбрать срок {time(latest).slice(0,10)}</Button>}
         </div>
         {due&&proposed&&due<proposed&&<p role="status" className="font-medium">Согласованный срок раньше расчётной даты. Проверьте очередь и условия передачи.</p>}
-        <p className={muted}>При доступности всех исходников к {time(result.inputs_at)}. {result.assume_scan&&'Для скана принят расчёт от текущего времени. '}
+        <p className={muted}>{request.available_at===null?'Исходники не требуются. ':'При доступности всех исходников к '+time(result.inputs_at)+'. '}{result.assume_scan&&'Для скана принят расчёт от текущего времени. '}
           {result.delivery_at&&'Прямой рейс при свободном курьере, в пути '+result.road_minutes+' мин. '}
           Время Екатеринбурга. Бронирования нет.</p>
         <details>

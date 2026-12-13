@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 function orderPositionDelivery(PDO $db,array $order): array {
     return query($db,"SELECT i.id::text AS id,i.name,i.quantity,i.unit,i.teeth,i.quality_checked_at,
-        i.input_kind IS DISTINCT FROM 'physical' AND o.source='digital' AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS cad_blocked,
+        COALESCE(i.input_kind,'digital') IN ('digital','both') AND o.source='digital' AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS cad_blocked,
         r.id AS delivery_request_id,c.handoff_id,CASE WHEN c.handoff_id IS NOT NULL THEN 'completed' ELSE r.status END AS delivery_status
         FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
         LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id

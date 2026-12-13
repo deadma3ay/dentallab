@@ -159,7 +159,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['has_cad_files']=hasCadFiles($db,$order);
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         unset($order['branch_snapshot']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,work_content,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
@@ -937,7 +937,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     requireValue(empty($pickup['requested_doctor_id'])||$pickup['requested_doctor_id']===$doctorId,
         'Заявка на забор относится к другому врачу.',409);
     $priority = text($data,'priority','Приоритет',20,true);
-    requireValue(in_array($source,['digital','physical'],true) && in_array($priority,['normal','urgent'],true),
+    requireValue((in_array($source,['digital','physical'],true)||($source==='none'&&!empty($acceptance['handover_mode']))) && in_array($priority,['normal','urgent'],true),
         'Выберите источник и приоритет.');
     $due = text($data,'due_on','Срок',10,true);
     $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$due);

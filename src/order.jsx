@@ -27,7 +27,7 @@ import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
 import { OrderChat } from './order-chat'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
 const transitionLabels = {
   waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
@@ -117,7 +117,7 @@ export function Order({ id, params, user, csrf }) {
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
           {[['Клиника',order.clinic],...(order.branch?[['Филиал',order.branch.name+' · '+order.branch.address]]:[]),
             ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],['Код случая',order.case_code || '—'],
-            ['Исходные данные',sourceLabels[order.source]],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
+            ['Исходные данные',sourceName(order.source)],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
             <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd></div>)}
         </dl>
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
@@ -135,6 +135,7 @@ export function Order({ id, params, user, csrf }) {
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+              {item.no_input_reason&&<div className="whitespace-normal break-words text-xs text-muted-foreground">Без исходника · {item.no_input_reason}</div>}
               {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>

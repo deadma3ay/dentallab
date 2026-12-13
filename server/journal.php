@@ -190,7 +190,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $rate=query($db,'SELECT price,valid_from,valid_to,revision FROM doctor_rates
         WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=?',$scope)->fetch();
     $active=$rate && $rate['valid_from']<=$today && (!$rate['valid_to']||$rate['valid_to']>=$today);
-    $definition=query($db,'SELECT production_template,production_revision,price,tariff_revision,tooth_revision,
+    $definition=query($db,'SELECT production_template,production_revision,price,tariff_revision,tooth_revision,no_input_reason,
         COALESCE((SELECT max(revision) FROM clinic_price_history v WHERE v.lab_id=c.lab_id
             AND v.clinic_id=? AND v.catalog_item_id=c.id),0) AS contract_revision
         FROM catalog_items c WHERE lab_id=? AND id=?',[$scope[1],$scope[0],$scope[3]])->fetch();
@@ -200,6 +200,7 @@ function journalRate(PDO $db,array $user,array $data): array {
     $quote=['source'=>$active?'doctor':$item['pricing_source'],'price'=>$price,'as_of'=>$today,
         'revision'=>(int)($rate['revision']??0),'catalog_id'=>$scope[3],'doctor_id'=>$scope[2],'clinic'=>$scope[1]];
     $quote+=array_intersect_key($item,array_flip(['name','sku','unit','material','journal_kind','implant_required']));
+    if ($definition['no_input_reason']!=='') $quote['no_input_reason']=$definition['no_input_reason'];
     $quote['currency']='RUB';
     $quote['tariff_revision']=$definition['tariff_revision'];
     $quote['tooth_revision']=$definition['tooth_revision'];
@@ -335,7 +336,9 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         $lines=$kind==='single'?array_map(fn($t)=>$base+['quantity'=>1,'teeth'=>$t],$teeth):
             [$base+['quantity'=>$quantity,'teeth'=>implode(' ',$teeth)]];
         requireValue(count($lines)+count($items)<=20,'В наряде может быть до 20 выдаваемых изделий.');
-        array_push($inputs,...journalInputKinds($work,count($lines)));
+        // The catalog permission is never inferred from an empty file or missing pickup.
+        array_push($inputs,...journalInputKinds($work,count($lines),$rate['no_input_reason']??''));
+        unset($rate['no_input_reason']);
         $rate+=['kind'=>$kind,'work_number'=>$position,'handover_mode'=>$mode];
         foreach ($lines as $line) {
             $items[]=$line;
@@ -392,7 +395,9 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     requireNewClinicWork($db,[$user['lab_id'],$first['clinic']],$ref['reference']);
     if ($ref['matches']) requireValue(($data['reference_confirmation']??null)===$ref['confirmation'],
         'Номер клиники уже есть в журнале. Проверьте совпадения и подтвердите отдельный случай.',409);
-    $source=array_diff($inputs,['physical'])?'digital':'physical';
+    $source=journalOrderSource($inputs);
+    if (!array_intersect($inputs,['both','physical']))
+        requireValue(empty($data['samples']),'Для этих работ не требуется получение образцов. Проверьте забор.');
     if ($mode==='delivery') requireValue(!empty($data['branch']),'Выберите филиал для доставки.');
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
@@ -623,7 +628,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,price_adjustment,
             (price_snapshot->>'applied_bp')::integer AS applied_bp,(price_snapshot->>'clinic_bp')::integer AS clinic_bp,
             ".($owner?"price_snapshot->>'adjustment_reason' AS adjustment_reason,":"")."
-            technical_note,work_content,input_kind,implant_system,material,sku,catalog_item_id,
+            technical_note,work_content,input_kind,no_input_reason,implant_system,material,sku,catalog_item_id,
             i.no_charge,price_snapshot->>'kind' AS kind,(price_snapshot->>'work_number')::integer AS work_number,
             (SELECT jsonb_build_object('id',p.id,'list',p.list_id,'position',p.position,'number',b.number)
                 FROM dental_pickup_places p JOIN packing_lists b ON b.lab_id=p.lab_id AND b.id=p.list_id
@@ -639,7 +644,7 @@ function journalRows(PDO $db,array $user,array $params): array {
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
-            CROSS JOIN LATERAL (SELECT ?::text='digital' AND i.input_kind IS DISTINCT FROM 'physical'
+            CROSS JOIN LATERAL (SELECT ?::text='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both')
                 AND c.handoff_id IS NULL AND i.canceled_at IS NULL AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS blocked OFFSET 0) gate
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$rows[0]['source'],...$scope])->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);

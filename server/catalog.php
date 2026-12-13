@@ -4,7 +4,7 @@ require_once __DIR__.'/portal-pricing.php';
 require_once __DIR__.'/tooth-pairs.php';
 
 function catalogPriceQuery(bool $owner,bool $portal=false): string {
-    $internal=$owner?',i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
+    $internal=$owner?',i.no_input_reason,i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
         COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
@@ -97,19 +97,21 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     requireValue(in_array($kind,[null,'ask','single','bridge','model','repair','kit'],true),'Проверьте вид конструкции.');
     requireValue(in_array($implant,[null,true,false,'0','1'],true),'Проверьте требование системы импланта.');
     $implant=$implant===null?null:($implant?'true':'false');
+    $reason=array_key_exists('no_input_reason',$data)?text($data,'no_input_reason','Основание работы без исходника',240):null;
+    requireValue($reason===null||$reason===''||preg_match('/\p{L}/u',$reason),'Опишите, почему для этой работы можно не получать исходник.');
     $values = [text($data,'name','Наименование',120,true),text($data,'sku','Артикул',48,true),$unit,
-        text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$lab];
+        text($data,'material','Материал',80),money($data['price'] ?? null),$kind,$implant,$reason,$lab];
     try {
         if (isset($data['id'])) {
             if ($kind!==null&&$kind!==query($db,'SELECT journal_kind FROM catalog_items WHERE lab_id=? AND id=?',
                 [$lab,$data['id']])->fetchColumn()) requireUnpaired($db,$lab,$data['id']);
             $item = query($db,'UPDATE catalog_items SET tariff_revision=tariff_revision+1,name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
-                implant_required=COALESCE(?,implant_required) WHERE lab_id=? AND id=? RETURNING id',
+                implant_required=COALESCE(?,implant_required),no_input_reason=COALESCE(?,no_input_reason) WHERE lab_id=? AND id=? RETURNING id',
                 [...$values,id($data['id'])])->fetchColumn();
             requireValue(is_string($item),'Позиция каталога не найдена.',404);
         } else {
-            $item = query($db,"INSERT INTO catalog_items(name,sku,unit,material,price,journal_kind,implant_required,lab_id)
-                VALUES (?,?,?,?,?,COALESCE(?,'ask'),COALESCE(?,false),?) RETURNING id",$values)->fetchColumn();
+            $item = query($db,"INSERT INTO catalog_items(name,sku,unit,material,price,journal_kind,implant_required,no_input_reason,lab_id)
+                VALUES (?,?,?,?,?,COALESCE(?,'ask'),COALESCE(?,false),COALESCE(?,''),?) RETURNING id",$values)->fetchColumn();
         }
     } catch (PDOException $error) {
         if ($error->getCode()==='23505') throw new RequestError('Такой артикул уже есть в каталоге.',409);

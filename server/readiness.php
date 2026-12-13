@@ -25,13 +25,14 @@ function previewReadiness(PDO $db,array $user,array $data): array {
 function readinessInputs(array $data,array $works,int $now,?array $road): array {
     $physical=$scan=false;
     foreach ($works as $work) foreach ($work['inputs'] as $kind) {
+        if ($kind==='none') continue;
         if ($kind!=='digital') $physical=true;
         if ($kind!=='physical') $scan=true;
     }
     $zone=new DateTimeZone(PRODUCTION_ZONE);
     $input=text($data,'available_at','Готовность исходников',16);
     $ready=$now;
-    if ($input!=='') {
+    if (($physical||$scan)&&$input!=='') {
         $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,$zone);
         requireValue($at&&$at->format('Y-m-d\TH:i')===$input,'Проверьте время готовности исходников.');
         $ready=max($ready,$at->getTimestamp());
@@ -58,7 +59,7 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
     $units=0;
     foreach ($items as $item) {
         $catalog=id($item['catalog_id']??null);
-        $row=$templates[$catalog]??=query($db,'SELECT name,journal_kind,production_template FROM catalog_items
+        $row=$templates[$catalog]??=query($db,'SELECT name,journal_kind,production_template,no_input_reason FROM catalog_items
             WHERE lab_id=? AND id=? AND active',[$lab,$catalog])->fetch();
         requireValue((bool)$row,'Работа недоступна.',404);
         $kind=$item['kind']??null;
@@ -74,7 +75,7 @@ function readinessWorks(PDO $db,string $lab,array $data): array {
         requireValue($units<=20,'Не более 20 выдаваемых изделий.');
         $steps=json_decode($row['production_template']??'[]',true,8,JSON_THROW_ON_ERROR);
         if (!$steps) throw new ReadinessPending('Не задан маршрут работы «'.$row['name'].'».');
-        $works[]=['steps'=>$steps,'factor'=>($kind==='bridge'||$counted)?$qty:1,'inputs'=>journalInputKinds($item,$count)];
+        $works[]=['steps'=>$steps,'factor'=>($kind==='bridge'||$counted)?$qty:1,'inputs'=>journalInputKinds($item,$count,$row['no_input_reason'])];
     }
     return $works;
 }
@@ -192,7 +193,7 @@ function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $
     $unit=0;
     foreach ($works as $work) foreach ($work['inputs'] as $kind) {
         $unit++;
-        $after=$kind==='digital'?$inputs:$sample;
+        $after=match($kind) {'none'=>$now,'digital'=>$inputs,default=>$sample};
         foreach ($work['steps'] as $step) {
             $code=$step['work_code_id']??null;
             $shared=($step['work_basis']??null)==='order';

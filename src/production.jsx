@@ -37,6 +37,7 @@ function taskBlocker(task) {
   if (missing.length) return 'Дефицит '+missing.map(s=>(task.extra_materials?.length?s.material+' · ':'')+qty(deficit(s))+' '+s.unit).join(', ')
   if (task.expired_short&&!task.started_at) return 'Недостаточно доступных партий'
   if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
+  if (task.batch_waiting) return 'Общая подготовка ждёт исходники других изделий'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
   if (task.no_admission) return 'Требуется допуск к операции'
@@ -264,6 +265,7 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
               {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
+              {task.work_basis!=='order'&&task.no_input_reason&&<small className="block max-w-64 whitespace-normal break-words">Без исходника · {task.no_input_reason}</small>}
               {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>

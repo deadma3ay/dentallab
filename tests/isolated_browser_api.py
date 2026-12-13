@@ -19,7 +19,12 @@ def exercise():
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
-    if sys.argv[2:]==["--tariff-items"]:
+    if sys.argv[2:]==["--input-rules"]:
+        from input_rules import browser_fixture
+        f=browser_fixture()
+        users={k:sign_in(f[k],f["password"]) for k in ("email","administrator")}
+        send({k:f[k] for k in ("kit","due")})
+    elif sys.argv[2:]==["--tariff-items"]:
         from tariff_items import setup_tariff
         f=setup_tariff()
         users={k:sign_in(f[k],f["password"]) for k in ("administrator","doctor")}

@@ -101,13 +101,14 @@ function draftList(mixed $value,int $limit): array {
 
 function journalDraftWork(PDO $db,string $lab,array $work): array {
     $requiresImplant=($work['requires_implant']??false)===true;
-    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom','quantity','work_content']));
+    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom','quantity','work_content','no_input_reason']));
     if (array_key_exists('quantity',$work)) {
         $qty=$work['quantity'];
         requireValue((is_int($qty)||is_string($qty))&&preg_match('/^[0-9]{0,3}$/D',(string)$qty),'Проверьте количество по тарифу.');
         $work['quantity']=(string)$qty;
     }
     $work['work_content']=text($work,'work_content','Состав работы',300);
+    if (isset($work['no_input_reason'])) $work['no_input_reason']=text($work,'no_input_reason','Основание работы без исходника',240);
     if ($requiresImplant) $work['requires_implant']=true;
     foreach (['kind','shade','material','implant_system','note','input','key'] as $field)
         requireValue(is_string($work[$field]??''),'Проверьте поля работы.');
@@ -122,7 +123,7 @@ function journalDraftWork(PDO $db,string $lab,array $work): array {
         requireValue((bool)preg_match('/^[1-4][1-8]$/D',$tooth),'Проверьте номера зубов.');
     $custom=$work['custom']??[];
     requireValue(is_array($custom),'Проверьте исходники.');
-    foreach ($custom as $value) requireValue(in_array($value,['physical','digital','both'],true),'Проверьте исходники.');
+    foreach ($custom as $value) requireValue(in_array($value,['physical','digital','both','none'],true),'Проверьте исходники.');
     $work['custom']=(object)$custom;
     return $work;
 }

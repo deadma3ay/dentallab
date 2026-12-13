@@ -89,7 +89,7 @@ function orderLeadBoard(PDO $db,array $user,array $params): array {
                     'sample',CASE WHEN i.input_kind IN ('physical','both') THEN NOT dental_samples_ready(o.lab_id,o.id,i.id)
                         WHEN i.input_kind IS NULL AND o.source='physical' THEN NOT EXISTS(SELECT 1 FROM logistics_requests l
                             WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='pickup' AND l.status='completed') ELSE false END,
-                    'scan',CASE WHEN o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical' AND t.source_snapshot IS NULL
+                    'scan',CASE WHEN o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both') AND t.source_snapshot IS NULL
                         THEN NOT dental_item_source_ready(o.lab_id,o.id,i.id,o.digital_source_ref) ELSE false END
                 ) ORDER BY t.position) FROM production_tasks t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.item_id=i.id)
             ) ORDER BY i.id) FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL

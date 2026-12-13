@@ -49,6 +49,7 @@ export function ReviewFields({items,answers,onChange}) {
       <legend className="max-w-full break-words px-1 font-semibold">{name(product)}</legend>
       <div className="space-y-1 break-words">
         <p>{[product.material,product.implant_system,product.quantity&&[product.quantity,product.unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
+        {product.no_input_reason&&<p>Без исходника · {product.no_input_reason}</p>}
         {product.work_content&&<p>{product.work_content}</p>}
         {product.technical_note&&<p>{product.technical_note}</p>}
         <ReviewSources source={source}/>

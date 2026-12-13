@@ -38,7 +38,7 @@ function requireReviewedCadForItems(PDO $db,array $order,mixed $ids): void {
     if ($order['source']!=='digital') return;
     if (is_array($ids)&&$ids&&count($ids)<=20) {
         $allowed=query($db,"SELECT id::text FROM order_items WHERE lab_id=? AND order_id=?
-            AND (input_kind='physical' OR NOT dental_cad_blocked(lab_id,order_id,id))",
+            AND (input_kind IN ('physical','none') OR NOT dental_cad_blocked(lab_id,order_id,id))",
             [$order['lab_id'],$order['id']])->fetchAll(PDO::FETCH_COLUMN);
         if (!array_filter($ids,fn($item)=>!(is_int($item)||is_string($item))||!in_array((string)$item,$allowed,true))) return;
     }
@@ -62,12 +62,12 @@ function technicianCadIds(PDO $db,array $user,array $order): array {
                 WHERE t.source_snapshot IS NULL AND dental_item_source_ready(t.lab_id,t.order_id,t.item_id,?)
         ) source WHERE t.lab_id=? AND t.order_id=? AND t.technician_id=? AND t.finished_at IS NULL
             AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=t.lab_id AND i.order_id=t.order_id
-                AND i.id=t.item_id AND i.input_kind='physical')",
+                AND i.id=t.item_id AND i.input_kind IN ('physical','none'))",
         [$order['digital_source_ref'],$order['lab_id'],$order['id'],$user['id']])->fetchAll(PDO::FETCH_COLUMN);
 }
 
 function pinTaskDigitalSource(PDO $db,array $order,array $task): void {
-    if ($order['source']!=='digital'||($task['input_kind']??null)==='physical'||$task['source_snapshot']!==null) return;
+    if ($order['source']!=='digital'||in_array($task['input_kind']??null,['physical','none'],true)||$task['source_snapshot']!==null) return;
     $versions=query($db,'SELECT * FROM dental_item_cad_versions(?,?,?)',
         [$order['lab_id'],$order['id'],$task['item_id']])->fetchAll();
     $snapshot=['versions'=>$versions,'reference'=>$versions===[]?$order['digital_source_ref']:null];
@@ -81,7 +81,7 @@ function cadReviewPositions(PDO $db,array $order): array {
             AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id
             AND f.order_id=i.order_id AND f.item_id=i.id AND f.status<>\'planned\') OR EXISTS(SELECT 1 FROM order_handoff_items c
             WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) AS assigned_delivery
-        FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.input_kind IS DISTINCT FROM \'physical\' AND i.canceled_at IS NULL
+        FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND COALESCE(i.input_kind,\'digital\') IN (\'digital\',\'both\') AND i.canceled_at IS NULL
         ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
 }
 

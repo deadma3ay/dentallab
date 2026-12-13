@@ -6,7 +6,8 @@ import { Label } from '@/components/ui/label'
 import { Choice, Field, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
 
-export const inputLabels={digital:'Скан',physical:'Слепок',both:'Скан и слепок'}
+export const inputLabels={digital:'Скан',physical:'Слепок',both:'Скан и слепок',none:'Без исходника'}
+const needsSample=kind=>kind==='physical'||kind==='both'
 const short=id=>id.slice(0,8).toUpperCase()
 const stamp=s=>'Место '+s.number+' · '+short(s.id)
 const time=s=>s.local_intake?'Принято без курьера':date(s.visit_date)+' · '+s.window_from.slice(0,5)+'–'+s.window_to.slice(0,5)
@@ -18,7 +19,7 @@ const assigned=(plan,unit)=>plan.mapping?.[unit]??places(plan)
 export function samplePayload(plan,units,kinds) {
   if (plan.mode==='pending') return {mode:'pending'}
   const keys=places(plan)
-  const positions=units.map((unit,i)=>kinds[i]==='digital'?[]:kinds.filter(k=>k!=='digital').length===1?keys.map((_,n)=>n):
+  const positions=units.map((unit,i)=>!needsSample(kinds[i])?[]:kinds.filter(needsSample).length===1?keys.map((_,n)=>n):
     keys.flatMap((id,n)=>assigned(plan,unit).includes(id)?[n]:[]))
   if (plan.mode==='existing') return {mode:plan.mode,shipment_ids:keys,positions}
   return {mode:plan.mode,positions,shipment_count:keys.length,shipment_contents:contents(plan),
@@ -74,9 +75,9 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
             const next=contents(plan);next[i]=e.target.value;update({shipment_contents:next})
           }} />)}
       </>}
-      {mode&&ids.length>1&&kinds.filter(k=>k!=='digital').length>1&&<div className="space-y-3 border-t pt-3">
+      {mode&&ids.length>1&&kinds.filter(needsSample).length>1&&<div className="space-y-3 border-t pt-3">
         <p>Отметьте все места, необходимые для каждого изделия.</p>
-        {units.map((unit,i)=>kinds[i]!=='digital'&&<fieldset key={unitKeys[i]} className="space-y-2">
+        {units.map((unit,i)=>needsSample(kinds[i])&&<fieldset key={unitKeys[i]} className="space-y-2">
           <legend className="font-semibold">{unit}</legend>
           {ids.map((id,n)=><Label key={id} className="leading-normal">
             <Checkbox checked={assigned(plan,unitKeys[i]).includes(id)}

@@ -76,6 +76,7 @@ function ReviewUnit({id,csrf,onBack}) {
           <p className="text-sm text-muted-foreground">Наряд № {item.number} · {deadline(item)}</p>
           <h1 className="mt-1 text-xl font-semibold">{product(item)}</h1>
           <p>{[item.material,item.quantity+' '+item.unit].filter(Boolean).join(' · ')}</p>
+          {item.review_source.product.no_input_reason&&<p>Без исходника · {item.review_source.product.no_input_reason}</p>}
           {item.review_source.product.work_content&&<p>{item.review_source.product.work_content}</p>}
           {item.review_source.product.technical_note&&<p>{item.review_source.product.technical_note}</p>}
         </div>

@@ -30,6 +30,7 @@ CASES = {
     "journal_draft.py": "UX17 (draft and pickup)",
     "journal_works.py": "04 (multiple works and sources)",
     "tariff_items.py": "04 (tariff quantities and composition for repairs and kits)",
+    "input_rules.py": "04 (catalog permission and per-item source checks)",
     "journal_repeat.py": "04 (repeat and reprice)",
     "readiness_slots.php": "04 (shift capacity and skill validity)",
     "readiness.py": "04 (readiness and handover)",

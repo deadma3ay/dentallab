@@ -1559,7 +1559,20 @@ ALTER TABLE catalog_items ADD CONSTRAINT catalog_items_journal_kind_check
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS implant_required boolean NOT NULL DEFAULT false;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;
-ALTER TABLE order_items ADD COLUMN IF NOT EXISTS input_kind text CHECK (input_kind IN ('physical','digital','both'));
+ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS no_input_reason text NOT NULL DEFAULT '' CHECK (length(no_input_reason)<=240);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS input_kind text;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS no_input_reason text NOT NULL DEFAULT '';
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='order_items'::regclass AND conname='order_items_input_policy_check') THEN
+        ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_source_check;
+        ALTER TABLE orders ADD CONSTRAINT orders_source_check CHECK (source IN ('digital','physical','none'));
+        ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_input_kind_check;
+        ALTER TABLE order_items ADD CONSTRAINT order_items_input_policy_check CHECK (
+            CASE WHEN input_kind='none' THEN length(btrim(no_input_reason)) BETWEEN 1 AND 240
+                 ELSE (input_kind IS NULL OR input_kind IN ('physical','digital','both')) AND no_input_reason='' END);
+    END IF;
+END $$;
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS local_intake boolean NOT NULL DEFAULT false;
 DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='logistics_requests'::regclass AND conname='pickup_requesting_doctor') THEN

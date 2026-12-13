@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, useMutation, useQuery } from './api'
@@ -151,8 +153,8 @@ function ToothPairs({item,csrf}) {
 }
 
 const tariffFields={name:'Наименование',sku:'Артикул',unit:'Единица',price:'Цена, ₽',material:'Материал',
-  journal_kind:'Конструкция',implant_required:'Система импланта'}
-const tariffValues=item=>({...item,material:item.material??'',price:(item.price/100).toFixed(2),implant_required:item.implant_required?'1':'0'})
+  journal_kind:'Конструкция',implant_required:'Система импланта',no_input_reason:'Работа без исходника'}
+const tariffValues=item=>({...item,no_input_reason:item.no_input_reason??'',material:item.material??'',price:(item.price/100).toFixed(2),implant_required:item.implant_required?'1':'0'})
 const tariffText=(key,value)=>key==='journal_kind'?({repair:'Ремонт',kit:'Комплект',model:'Модель',bridge:'Мост',single:'Отдельные изделия',ask:'Выбор в наряде'})[value]:
   key==='implant_required'?(value==='1'?'Обязательна':'Необязательна'):value||'—'
 
@@ -170,6 +172,7 @@ function CatalogConflict({before,latest,accept}) {
 }
 
 function CatalogForm({ item:initial, csrf, onSave }) {
+  const reasonId=useId()
   const units=useQuery('stock-units')
   const mutation=useMutation(csrf)
   const [basis,setBasis]=useState(initial)
@@ -213,6 +216,15 @@ function CatalogForm({ item:initial, csrf, onSave }) {
       <Choice label="Система импланта" name="implant_required" defaultValue={item?.implant_required?'1':'0'}
         options={[['0','Необязательна'],['1','Обязательна']]} />
     </div>
+    <details className="space-y-3 rounded-lg border p-3 text-sm" open={!!item?.no_input_reason}>
+      <summary className="cursor-pointer font-medium">Работа без исходника</summary>
+      <p className="text-muted-foreground">Заполните основание, чтобы разрешить выбор «Без исходника» в наряде. Техник увидит его в задании и при печати. Для отмены разрешения очистите поле.</p>
+      <div className="field">
+        <Label htmlFor={reasonId}>Основание по шаблону</Label>
+        <Textarea id={reasonId} name="no_input_reason" defaultValue={item?.no_input_reason}
+          maxLength={240} placeholder="Например, стандартный комплект по артикулу" />
+      </div>
+    </details>
     <Problem>{mutation.error}</Problem>
     {conflict&&<CatalogConflict before={basis} latest={conflict} accept={e=>reconcile(e.currentTarget.form)}/>}
     <div className="flex justify-end"><Button type="submit" disabled={mutation.pending||!!conflict}>Сохранить</Button></div>

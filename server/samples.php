@@ -48,10 +48,20 @@ function linkPendingSamples(PDO $db,array $user,array $data): array {
     return ['id'=>$order['id']];
 }
 
-function journalInputKinds(array $data,int $count): array {
+function journalOrderSource(array $inputs): string {
+    if (array_intersect($inputs,['digital','both'])) return 'digital';
+    return in_array('physical',$inputs,true)?'physical':'none';
+}
+
+function journalInputKinds(array $data,int $count,string $reason=''): array {
     $kinds=$data['input_kinds']??array_fill(0,$count,$data['source']??null);
     requireValue(is_array($kinds)&&array_is_list($kinds)&&count($kinds)===$count,'Укажите источник для каждого изделия.');
-    foreach ($kinds as $kind) requireValue(in_array($kind,['physical','digital','both'],true),'Проверьте вид исходника.');
+    foreach ($kinds as $kind) {
+        if ($kind==='none') {
+            requireValue($reason!=='','Шаблон не разрешает работу без исходника.');
+            requireValue(($data['no_input_reason']??null)===$reason,'Проверьте основание работы без исходника в текущем шаблоне.',409);
+        } else requireValue(in_array($kind,['physical','digital','both'],true),'Проверьте вид исходника.');
+    }
     return $kinds;
 }
 
@@ -123,6 +133,18 @@ function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds
     $used=[];
     foreach ($items as $index=>$item) {
         $kind=$kinds[$index];
+        if ($kind==='none') {
+            // Delayed assignment on a mixed order preserves the original authorization.
+            $saved=query($db,"UPDATE order_items i SET input_kind='none',
+                no_input_reason=CASE WHEN i.input_kind='none' THEN i.no_input_reason ELSE c.no_input_reason END
+                FROM catalog_items c WHERE i.lab_id=? AND i.order_id=? AND i.id=?
+                AND c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+                AND (i.input_kind='none' OR (i.input_kind IS NULL AND c.active AND c.no_input_reason<>'')) RETURNING i.id",
+                [...$scope,$item])->fetchColumn();
+            requireValue((bool)$saved,'Шаблон больше не разрешает работу без исходника.',409);
+            requireValue(!isset($map[$index])||$map[$index]===[],'К работе без исходника нельзя привязать образцы.');
+            continue;
+        }
         query($db,'UPDATE order_items SET input_kind=? WHERE lab_id=? AND order_id=? AND id=?',[$kind,...$scope,$item]);
         if ($kind==='digital'||$pending) continue;
         $indices=$map===null?array_keys($places):$map[$index];

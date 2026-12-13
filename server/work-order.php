@@ -17,10 +17,12 @@ function workOrderPreview(PDO $db,array $order): array {
         'case_code'=>$order['case_code'],'due_on'=>$order['due_on'],'source'=>$order['source'],'priority'=>$order['priority'],
         'seller'=>query($db,'SELECT name,legal_name,inn FROM labs WHERE id=?',[$scope[0]])->fetch(),
         'client'=>query($db,'SELECT name,legal_name,inn FROM clinics WHERE lab_id=? AND id=?',[$scope[0],$order['clinic_id']])->fetch(),
-        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note,work_content,input_kind,implant_system FROM order_items
+        'items'=>query($db,'SELECT name,sku,quantity,unit,teeth,material,shade,technical_note,work_content,no_input_reason,input_kind,implant_system FROM order_items
             WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll(),
         'operations'=>$operations,
     ];
+    foreach ($snapshot['items'] as $index=>$line)
+        if ($line['no_input_reason']==='') unset($snapshot['items'][$index]['no_input_reason']);
     $lead=query($db,'SELECT lead_name,revision FROM dental_order_leads WHERE lab_id=? AND order_id=?',$scope)->fetch();
     if ($lead) {
         $snapshot['lead_revision']=$lead['revision'];
@@ -39,7 +41,10 @@ function workOrderPreview(PDO $db,array $order): array {
             GROUP BY f.id ORDER BY f.visit_date,f.window_from,f.id",$scope)->fetchAll();
         if ($schedule) $snapshot['fittings']=$schedule;
         $kinds=array_unique(array_filter(array_column($snapshot['items'],'input_kind')));
-        if ($kinds) $snapshot['source']=count($kinds)>1||in_array('both',$kinds,true)?'mixed':reset($kinds);
+        if ($kinds) {
+            $required=array_diff($kinds,['none']);
+            $snapshot['source']=count($required)>1||in_array('both',$required,true)?'mixed':($required?reset($required):'none');
+        }
         $snapshot['tag']=$order['case_code'];
         $teeth=array_unique(preg_split('/[^0-9]+/',implode(' ',array_column($snapshot['items'],'teeth')),-1,PREG_SPLIT_NO_EMPTY));
         if ($teeth) $snapshot['arches']=array_map(static fn(array $arch): array=>array_map(

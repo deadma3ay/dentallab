@@ -74,7 +74,7 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
                 $i['fitting']=>'Открыта примерка',
                 $i['pending']=>'Операции не завершены',
                 !$i['quality_checked_at']=>'Ожидает ОТК',
-                $o['source']==='digital'&&$i['cad_blocked']&&$i['input_kind']!=='physical'=>'Проверьте версию скана',
+                $o['source']==='digital'&&$i['cad_blocked']&&!in_array($i['input_kind'],['physical','none'],true)=>'Проверьте версию скана',
                 default=>null,
             };
         }

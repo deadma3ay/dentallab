@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
-import { Field, Heading, Problem, Result, date, sourceLabels } from './ui'
+import { Field, Heading, Problem, Result, date, sourceName } from './ui'
 import { LabelCode } from './labels'
 import { inputLabels } from './samples'
 
@@ -16,7 +16,7 @@ export function WorkOrderPaper({ snapshot, title }) {
   const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
     ['Филиал',snapshot.branch],['Врач',snapshot.doctor],['Код случая',snapshot.case_code],
     ['Главный техник',snapshot.lead_name],
-    ['Срок',date(snapshot.due_on)],['Источник',snapshot.source==='mixed'?'Скан и слепок':sourceLabels[snapshot.source]],
+    ['Срок',date(snapshot.due_on)],['Источник',snapshot.source==='mixed'?'Скан и слепок':sourceName(snapshot.source)],
     ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
   return <Card className="print-document w-full shadow-none">
     <CardHeader className="border-b"><CardTitle className="flex items-center justify-between gap-2 text-xl">{title}
@@ -50,7 +50,7 @@ export function WorkOrderPaper({ snapshot, title }) {
         </TableRow></TableHeader>
         <TableBody>{items.map((item,index)=><TableRow key={index}>
           <TableCell className="whitespace-normal">{item.name}{item.sku&&<small className="block text-muted-foreground">{item.sku}</small>}
-            {item.input_kind&&<small className="block text-muted-foreground">{inputLabels[item.input_kind]}</small>}
+            {item.input_kind&&<small className="block text-muted-foreground">{[inputLabels[item.input_kind],item.no_input_reason].filter(Boolean).join(' · ')}</small>}
             {item.implant_system&&<small className="block break-words">Система импланта · {item.implant_system}</small>}
             {item.work_content&&<small className="block break-words">{item.work_content}</small>}
             {item.technical_note&&<small className="block break-words">{item.technical_note}</small>}</TableCell>

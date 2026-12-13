@@ -14,7 +14,7 @@ import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
-import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceLabels, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, sourceLabels, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
@@ -63,7 +63,7 @@ function OrdersTable({ rows, from, sort, onSort }) {
     <TableBody>{rows.map(row => <TableRow key={row.id}>
       <TableCell>
         <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
-        <div className="mt-1 text-xs text-muted-foreground">{sourceLabels[row.source]}{row.priority === 'urgent' && ' · Срочный'}</div>
+        <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
       <TableCell>{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
       <TableCell><Status value={row.status} />{row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}</TableCell>

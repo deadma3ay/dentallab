@@ -65,7 +65,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
       setPickup(null)
       window.history.replaceState(window.history.state,'','#/journal/new')
     }
-    const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth})=>makeWork({item,kind,teeth}))
+    const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth,quantity})=>makeWork({item,kind,teeth,quantity}))
     draft.current=keep&&works.length?{clinic:value,works}:{clinic:value}
     setNext('')
     setClinic(value)
@@ -92,11 +92,11 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, комментарии, оттенок и срок будут очищены. Тариф пересчитается для новой клиники.</DialogDescription>
+            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, описание работ, комментарии, исходники, оттенок и срок будут очищены. Можно оставить только работы, количество и номера зубов. Тариф пересчитается для новой клиники.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
-            {!draft.current.project_id&&draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить работу и зубы</Button>}
+            {!draft.current.project_id&&draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить состав без описаний</Button>}
             <Button onClick={()=>changeClinic(next)}>Очистить форму</Button>
           </DialogFooter>
         </DialogContent>
@@ -206,7 +206,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const {units,rows}=checked
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
-  const physical=kinds.some(k=>k!=='digital')||works.some(w=>['physical','both'].includes(w.input))
+  const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
   const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&(mode==='self'||site)&&(!physical||plan.mode)&&
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
@@ -235,7 +235,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     </div>
     {!pickup&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
       onAttach={applyProject} onRemove={()=>applyProject(null)}/>}
-    <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked} locked={!!project}
+    <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked} rates={quoted} locked={!!project}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
     {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
       Выберите филиал, чтобы указать, как получить слепки и модели.</p>}

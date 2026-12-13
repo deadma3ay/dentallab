@@ -177,7 +177,7 @@ function workOrderPdfSource(array $document): array {
         'Филиал'=>$snapshot['branch'],'Врач'=>$snapshot['doctor'],'Код случая'=>$snapshot['case_code'],
         'Главный техник'=>$snapshot['lead_name']??'',
         'Срок'=>(new DateTimeImmutable($snapshot['due_on']))->format('d.m.Y'),
-        'Источник'=>match($snapshot['source']) {'mixed'=>'Скан и слепок','digital'=>'Цифровой',default=>'Физический'},
+        'Источник'=>match($snapshot['source']) {'mixed'=>'Скан и слепок','none'=>'Без исходника','digital'=>'Цифровой',default=>'Физический'},
         'Приоритет'=>$snapshot['priority']==='urgent'?'Срочный':'Обычный',
     ];
     $details='';
@@ -191,7 +191,7 @@ function workOrderPdfSource(array $document): array {
     foreach($snapshot['items'] as $item) {
         $name=$item['name'].($item['sku']?' · '.$item['sku']:'');
         if (!empty($item['input_kind'])) $name.=' · '.match($item['input_kind']) {
-            'physical'=>'Слепок','both'=>'Скан и слепок',default=>'Скан'};
+            'physical'=>'Слепок','none'=>'Без исходника · '.$item['no_input_reason'],'both'=>'Скан и слепок',default=>'Скан'};
         if (!empty($item['implant_system'])) $name.=' · Система импланта '.$item['implant_system'];
         if (!empty($item['work_content'])) $name.=' · Состав работы · '.$item['work_content'];
         if (!empty($item['technical_note'])) $name.=' · '.$item['technical_note'];

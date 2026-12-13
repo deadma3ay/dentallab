@@ -23,7 +23,7 @@ export function ToothGrid({teeth,toggle}) {
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
-    quantity:String(saved.quantity??1),work_content:saved.work_content||'',
+    no_input_reason:saved.no_input_reason||'',quantity:String(saved.quantity??1),work_content:saved.work_content||'',
     teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',
     implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{},
     ...(saved.requires_implant&&{requires_implant:true})}
@@ -32,6 +32,7 @@ export function makeWork(saved={},pickup=false) {
 export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
 export { quantity }
 const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='model'?'Модель':types[w.kind]]
+const withoutInput=w=>w.input==='none'||(w.input==='custom'&&labels(w).some(u=>w.custom[u]==='none'))
 
 export function toothWarning(value,id,other,allowed) {
   if (!id||!other||id===other) return 'Зуб '+value+' выбран дважды. Проверьте состав работ.'
@@ -72,15 +73,18 @@ export function checkWorks(works,rates) {
       units.push({key:w.key+'-'+label,title:[title,w.item?.name,explicitQuantity(w.kind)&&[w.quantity,w.item?.unit].join(' '),w.work_content].filter(Boolean).join(' · '),kind})
       return kind
     })
+    if (input_kinds.includes('none')&&(!w.no_input_reason||w.no_input_reason!==rates?.[w.item?.id]?.no_input_reason))
+      warn('Проверьте основание работы без исходника или выберите другой вариант.')
     if (units.length>20) warn('В наряде может быть до 20 выдаваемых изделий.')
     if (w.item) rows.push({catalog_id:w.item.id,kind:w.kind,teeth:w.teeth,shade:w.shade,material:w.material,
       ...(explicitQuantity(w.kind)&&{quantity:quantity(w),work_content:w.work_content}),
+      ...(input_kinds.includes('none')&&{no_input_reason:w.no_input_reason}),
       implant_system:w.implant_system,note:w.note,input_kinds})
   }
   return {rows,issues,units}
 }
 
-export function WorkFields({works,update,current,select,checked,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
+export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
   const w=works.find(work=>work.key===current)||works[0]
   const {kind,teeth,shade,input,custom,note,item}=w
   const incomplete=checked.issues[w.key]
@@ -111,6 +115,14 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
     select(next.key)
   }
   const units=labels(w)
+  const reason=!locked&&rates?.[item?.id]?.no_input_reason
+  const exempt=withoutInput(w)
+  const sources=Object.entries(inputLabels).filter(([k])=>k==='none'?!!reason:!locked||k!=='physical')
+  const selectInput=(v,unit)=>{
+    const changes=unit?{custom:{...custom,[unit]:v}}:{input:v}
+    if (v==='none') changes.no_input_reason=reason
+    patch(changes)
+  }
   return <>
     {works.length>1&&<div className="divide-y rounded-lg border" aria-label="Состав наряда">
       {works.map((work,index)=><div key={work.key} className={'flex flex-wrap items-center gap-2 p-3 text-sm '+(w===work?'bg-muted':'')}>
@@ -119,6 +131,8 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
           <span className="font-semibold">{index+1}. {work.item?.name||'Новая работа'}</span>
           <span className="block text-muted-foreground">{[types[work.kind],explicitQuantity(work.kind)&&[work.quantity,work.item?.unit].join(' '),work.teeth.join(', '),work.shade].filter(Boolean).join(' · ')}</span>
           {work.work_content&&<span className="block text-muted-foreground">{work.work_content}</span>}
+          {withoutInput(work)&&
+            <span className="block text-muted-foreground">{work.input==='none'?'Без исходника':'Часть изделий без исходника'}</span>}
           {checked.issues[work.key]&&<span className="block text-destructive">{checked.issues[work.key]}</span>}
         </button>
         <Button type="button" variant="outline" size="icon" aria-label={'Изменить работу '+(index+1)} onClick={()=>select(work.key)}><Pencil /></Button>
@@ -155,12 +169,16 @@ export function WorkFields({works,update,current,select,checked,owner,clinic,doc
       <p className="text-sm text-muted-foreground">{explicitQuantity(kind)?groupHint:kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}
-    <Choice label="Исходник" value={input} onValueChange={v=>patch({input:v})}
-      options={locked?Object.entries(inputLabels).filter(([k])=>k!=='physical'):
-        [...Object.entries(inputLabels),...(kind==='single'?[['custom','Указать по изделиям']]:[])]} />
+    <Choice label="Исходник" value={input} onValueChange={v=>selectInput(v)}
+      options={[...sources,...(!locked&&kind==='single'?[['custom','Указать по изделиям']]:[])]} />
     {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
-      <Choice key={u} label={u} options={Object.entries(inputLabels)} value={custom[u]||'digital'}
-        onValueChange={v=>patch({custom:{...custom,[u]:v}})} />)}</div>}
+      <Choice key={u} label={u} options={sources} value={custom[u]||'digital'}
+        onValueChange={v=>selectInput(v,u)} />)}</div>}
+    {exempt&&<div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm [overflow-wrap:anywhere]">
+      {reason?<><p className="font-medium">Без исходника по шаблону</p><p>{reason}</p>
+        {reason!==w.no_input_reason&&<Button type="button" variant="outline" onClick={()=>patch({no_input_reason:reason})}>
+          Подтвердить основание</Button>}</>:<p>Проверьте врача и шаблон. Разрешение на работу без исходника не подтверждено.</p>}
+    </div>}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>patch({note:event.target.value})} />
     {works.length===1&&<Problem>{incomplete}</Problem>}
     {!locked&&<div className="flex flex-wrap gap-2">

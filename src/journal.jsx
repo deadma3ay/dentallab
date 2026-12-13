@@ -382,7 +382,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
-        {item.input_kind&&<span className={muted}>{inputLabels[item.input_kind]}</span>}
+        {item.input_kind&&<span className={muted}>{[inputLabels[item.input_kind],item.no_input_reason].filter(Boolean).join(' · ')}</span>}
         {item.material&&<span className={muted}>{item.material}</span>}
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.work_content&&<div className="break-words">{item.work_content}</div>}
@@ -397,7 +397,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
           order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.cad_blocked?'Ждём согласования CAD':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
-          order.missing_source&&!order.cad_blocked_count&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
+          order.missing_source&&!order.cad_blocked_count&&order.source==='digital'&&!['physical','none'].includes(item.input_kind)?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
         {(owner||order.receipt_revision)&&!item.no_charge&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
           'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}

@@ -26,7 +26,8 @@ export function ClaimWork({claim,responsibility,mutation,onSave}) {
   }
   return <Result state={result}>{quote=>{
     const manual=quote.rows.filter(row=>row.manual)
-    const ready=manual.every(row=>cents(values[row.id])>0)
+    const ready=manual.every(row=>cents(values[row.id])>0)&&
+      (!quote.journal||quote.rows.every(row=>row.input_kind!=='none'||values['source-'+row.id]))
     const total=quote.subtotal+manual.reduce((sum,row)=>sum+row.quantity*cents(values[row.id]),0)
     const agreed=approved===quote.version+responsibility
     const branch=quote.branches.some(b=>b.id===values.branch)?values.branch:quote.branch||''
@@ -60,7 +61,7 @@ export function ClaimWork({claim,responsibility,mutation,onSave}) {
             {row.needs_plan&&<p className="text-amber-800">После приёмки нужно задать план работ.</p>}
           </div>
           {quote.journal&&<Choice className="w-full sm:w-48" label={'Исходник'+(row.teeth?' · '+row.teeth:'')}
-            value={values[key]||row.input_kind} options={inputs} onValueChange={v=>edit({[key]:v})}/>}
+            value={values[key]||(row.input_kind==='none'?'':row.input_kind)} required options={inputs} onValueChange={v=>edit({[key]:v})}/>}
           <div className="text-sm sm:text-right"><p>{row.quantity} {row.unit}</p>
             <strong>{row.manual&&!cents(values[row.id])?'Нужна цена':rub(row.manual?cents(values[row.id])*row.quantity:row.amount)}</strong>
           </div>

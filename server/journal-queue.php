@@ -45,7 +45,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))";
     }
     $missingSource="CASE WHEN o.status IN ('accepted','production','modeling','quality') THEN
-        CASE WHEN o.source='physical' AND EXISTS (SELECT 1 FROM order_items m WHERE m.lab_id=o.lab_id
+        CASE WHEN o.source='none' THEN false
+            WHEN o.source='physical' AND EXISTS (SELECT 1 FROM order_items m WHERE m.lab_id=o.lab_id
                 AND m.order_id=o.id AND m.input_kind IN ('physical','both')) THEN false
             WHEN o.source='digital' THEN CASE WHEN EXISTS (SELECT 1 FROM cad_series s WHERE s.lab_id=o.lab_id AND s.order_id=o.id)
                 THEN NOT COALESCE(dental_source_ready(o.lab_id,o.id,o.digital_source_ref),false)
@@ -166,7 +167,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=oi.lab_id AND d.order_id=oi.order_id
                     AND d.item_id=oi.id AND d.released_at IS NULL)) AS available_count
             FROM order_items oi CROSS JOIN LATERAL (
-                SELECT o.source='digital' AND oi.input_kind IS DISTINCT FROM 'physical' AND oi.canceled_at IS NULL
+                SELECT o.source='digital' AND COALESCE(oi.input_kind,'digital') IN ('digital','both') AND oi.canceled_at IS NULL
                     AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)
                     AND dental_cad_blocked(oi.lab_id,oi.order_id,oi.id) AS blocked OFFSET 0
             ) gate WHERE lab_id=o.lab_id AND order_id=o.id) i ON true

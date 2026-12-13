@@ -265,10 +265,11 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         $lead
         i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
+        COALESCE(dependencies.waiting,false) AS batch_waiting,
         CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
-          encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.assignment_revision,t.material_revision,
-            CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN o.digital_source_ref END,
-            CASE WHEN i.input_kind IS DISTINCT FROM 'physical' THEN (SELECT jsonb_agg(v ORDER BY v.id)
+          encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.assignment_revision,t.material_revision,dependencies.inputs,
+            CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN o.digital_source_ref END,
+            CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN (SELECT jsonb_agg(v ORDER BY v.id)
               FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v) END,
             CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
               FROM sample_items b WHERE b.lab_id=t.lab_id AND b.order_id=t.order_id AND b.item_id=t.item_id AND b.replaced_at IS NULL) END
@@ -282,12 +283,12 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
         COALESCE(m.stock-".STOCK_UNAVAILABLE_QUANTITY."<t.required_quantity,false) AS expired_short,
-        i.input_kind,CASE WHEN i.input_kind IN ('physical','both') THEN dental_samples_ready(o.lab_id,o.id,t.item_id)
+        i.input_kind,i.no_input_reason,CASE WHEN i.input_kind IN ('physical','both') THEN dental_samples_ready(o.lab_id,o.id,t.item_id)
             WHEN i.input_kind IS NULL AND o.source='physical' THEN EXISTS(SELECT 1 FROM logistics_requests l
                 WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='pickup' AND l.status='completed')
             ELSE true END AS samples_ready,
-        o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical' AND dental_cad_blocked(o.lab_id,o.id,t.item_id) AS cad_blocked,
-        CASE WHEN o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical'
+        o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both') AND dental_cad_blocked(o.lab_id,o.id,t.item_id) AS cad_blocked,
+        CASE WHEN o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both')
             THEN CASE WHEN t.source_snapshot IS NOT NULL THEN NOT dental_cad_blocked(o.lab_id,o.id,t.item_id)
                 ELSE dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref) END
             ELSE true END AS scan_ready,
@@ -296,6 +297,28 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
         JOIN order_items i ON i.id=t.item_id
+        -- A shared step is stored on the first item, but every dependent item
+        -- must be ready. Only a digest of their input versions leaves this query.
+        LEFT JOIN LATERAL (
+            SELECT bool_or(
+                (j.input_kind IN ('physical','both') AND NOT dental_samples_ready(j.lab_id,j.order_id,j.id))
+                OR (COALESCE(j.input_kind,o.source) IN ('digital','both') AND
+                    NOT dental_item_source_ready(j.lab_id,j.order_id,j.id,o.digital_source_ref))
+            ) AS waiting,
+            jsonb_agg(jsonb_build_array(j.id,j.input_kind,
+                CASE WHEN COALESCE(j.input_kind,o.source) IN ('digital','both') THEN o.digital_source_ref END,
+                CASE WHEN COALESCE(j.input_kind,o.source) IN ('digital','both') THEN
+                    (SELECT jsonb_agg(v ORDER BY v.id) FROM dental_item_cad_versions(j.lab_id,j.order_id,j.id) v) END,
+                CASE WHEN j.input_kind IN ('physical','both') THEN
+                    (SELECT jsonb_agg(s.shipment_id ORDER BY s.shipment_id) FROM sample_items s
+                        WHERE s.lab_id=j.lab_id AND s.order_id=j.order_id AND s.item_id=j.id AND s.replaced_at IS NULL) END
+            ) ORDER BY j.id) AS inputs
+            FROM order_items j
+            WHERE w.basis='order' AND t.finished_at IS NULL AND j.lab_id=t.lab_id AND j.order_id=t.order_id
+                AND j.canceled_at IS NULL AND j.id<>i.id AND EXISTS (
+                    SELECT 1 FROM production_tasks child WHERE child.lab_id=j.lab_id AND child.order_id=j.order_id
+                    AND child.batch_task_id=t.id AND child.item_id=j.id)
+        ) dependencies ON true
         LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
         $pauseJoin
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
@@ -309,7 +332,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         $scope)->fetchAll();
     foreach($tasks as &$task) {
         unset($task['order_pause_offset']);
-        $task['source_ready']=$task['scan_ready']&&$task['samples_ready'];
+        $task['source_ready']=$task['scan_ready']&&$task['samples_ready']&&!$task['batch_waiting'];
         $task['pauses']=json_decode($task['pauses']??'[]',true,8,JSON_THROW_ON_ERROR);
         if ($task['source_snapshot']!==null) $task['source_snapshot']=json_decode($task['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
         if ($task['reserve_request']!==null) $task['reserve_request']=json_decode($task['reserve_request'],true,16,JSON_THROW_ON_ERROR);
@@ -491,12 +514,13 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     if ($action==='production-source') {
         requireValue(($order['planned_production']||$order['warranty'])&&in_array($order['status'],['accepted','modeling','production','quality'],true),
             'Подтверждение доступно для принятого заказа до готовности.',409);
+        requireValue($order['source']!=='none','Для этого наряда исходник не требуется.',409);
         requireValue($order['source']==='digital','Физический заказ открывается после передачи слепка в лабораторию.',409);
         requireValue(!hasCadFiles($db,$order),'Согласуйте текущие версии на вкладке «Файлы».',409);
         $reference=text($data,'reference','Ссылка или номер проверенного исходного файла',240,true);
         if ($order['digital_source_ref']!==$reference) {
             requireValue(!query($db,"SELECT 1 FROM order_items WHERE lab_id=? AND order_id=?
-                AND input_kind IS DISTINCT FROM 'physical' AND canceled_at IS NULL AND quality_checked_at IS NOT NULL LIMIT 1",
+                AND COALESCE(input_kind,'digital') IN ('digital','both') AND canceled_at IS NULL AND quality_checked_at IS NOT NULL LIMIT 1",
                 $scope)->fetchColumn(),'Общий исходник уже подтверждён при контроле изделия. Для замены укажите новую версию в разделе «Файлы».',409);
             query($db,'UPDATE orders SET digital_source_ref=? WHERE lab_id=? AND id=?',[$reference,...$scope]);
         }
@@ -556,6 +580,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue(($data['material_revision']??0)===(int)$task['material_revision'],
         'План материала изменился. Обновите задание перед работой.',409);
     requireValue($task['samples_ready'],'Примите и проверьте все образцы для этого изделия.',409);
+    requireValue(!$task['batch_waiting'],'Для общей подготовки дождитесь исходников всех связанных изделий.',409);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
     if (!$task['started_at']) foreach ($task['extra_materials'] as $s)
