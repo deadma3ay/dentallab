@@ -134,9 +134,9 @@ function PriceTable({clinic,office,owner,csrf}) {
   </>
 }
 
-export function CatalogEditor({ id, csrf, request }) {
+export function CatalogEditor({ id, csrf, request, order }) {
   const state=useQuery(id ? 'catalog' : 'session',id ? {id} : {})
-  const back=id&&/^[a-f0-9-]{36}$/i.test(request)?'#/journal/'+request:null
+  const back=id&&/^[a-f0-9-]{36}$/i.test(request||order)?(request?'#/journal/'+request:'#/orders/'+order):null
   return <>
     <Heading title={id?'Позиция каталога':'Новая позиция'} back={back||'#/catalog'}>
       {back&&<Button asChild variant="outline"><a href={back}>Вернуться к заявке</a></Button>}

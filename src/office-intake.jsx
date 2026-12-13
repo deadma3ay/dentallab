@@ -1,0 +1,116 @@
+import { useId, useState } from 'react'
+import { Paperclip, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { readFdi } from './fdi'
+import { fieldNames, workFields } from './work-fields'
+import { explicitQuantity } from './work-kinds'
+import { Problem, rub } from './ui'
+
+// Use the very same count for the editable row, the total and the submit action.
+export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
+  const kind=catalog?(catalog.journal_kind||'ask'):basis
+  const {values:teeth=[],error}=readFdi(text,kind)
+  const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
+  const quantity=byTeeth?teeth.length:Number(count)
+  const unitPrice=catalog?catalog.price:/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
+  const valid=Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
+  return {kind,teeth,error,byTeeth,quantity,unitPrice,valid}
+}
+
+export function officeReview(rows) {
+  let total=0,units=0,priced=true,problem=''
+  const reasons=[]
+  const selected=new Set()
+  for (const [i,row] of rows.entries()) {
+    const c=row.catalog
+    const {kind,teeth,error,quantity,unitPrice,valid}=entryLine(row)
+    const prefix=rows.length>1?'Работа '+(i+1)+'. ':''
+    if (error||!valid||unitPrice===null) {
+      problem ||= prefix+(error||(!valid?'Проверьте количество.':'Проверьте цену.'))
+      continue
+    }
+    units+=kind==='single'?quantity:1
+    total+=unitPrice*quantity
+    const missing=[]
+    if (!unitPrice) {priced=false;missing.push('цену')}
+    if (!c||!c.template_steps) missing.push('план работ')
+    if (c?.extra_billing) missing.push('доплату за операции')
+    if (c) {
+      if (['single','bridge'].includes(kind)) {
+        if (!teeth.length) missing.push('номера зубов')
+        for (const n of teeth) {
+          const key=c.id+'/'+n
+          if (selected.has(key)) problem ||= prefix+'Зуб '+n+' уже выбран для этой работы.'
+          selected.add(key)
+        }
+      }
+      for (const [key,mode] of Object.entries(workFields(c))) {
+        if (mode==='required'&&!(key==='material'&&c.material)&&!row[key]?.trim())
+          missing.push(key==='implant_system'?'систему импланта':fieldNames[key].toLowerCase())
+      }
+      if (explicitQuantity(kind)&&!teeth.length&&!row.work_content?.trim()) missing.push('состав работы')
+    }
+    if (missing.length) reasons.push(prefix+'Уточните '+missing.join(', ')+'.')
+  }
+  if (units>20) problem='В наряде может быть до 20 выдаваемых изделий.'
+  if (total>10000000000) problem='Сумма заказа превышает допустимый предел.'
+  return {total,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
+}
+
+export function OfficeSubmit({review,empty,back,busy,source,hasFiles}) {
+  const {ready,problem,units,priced,total,reasons}=review
+  return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
+    {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
+      {problem?<Problem>{problem}</Problem>:<>
+        <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
+        {reasons.map(reason=><p key={reason}>{reason}</p>)}
+        <p className="text-muted-foreground">{ready?
+          source==='physical'?'Задания появятся сразу. Начать можно после получения слепка.':
+            hasFiles?'Сканы загрузятся в наряд. Начать работу можно после проверки.':
+              'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
+          'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>
+      </>}
+    </div>}
+    <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:w-full">
+      <Button variant="ghost" asChild><a href={back}>Отмена</a></Button>
+      <Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||empty||!!problem}>
+        {busy&&!ready?'Сохраняю…':'Сохранить заявку'}</Button>
+      {ready&&<Button type="submit" value="accept" disabled={busy}>{busy?'Сохраняю…':'Принять наряд'}</Button>}
+    </div>
+  </section>
+}
+
+export function EntryScans({files,change,busy}) {
+  const id=useId()
+  const [message,setMessage]=useState('')
+  function add(list) {
+    if (busy) return
+    const next=[...files,...list]
+    const invalid=next.find(file=>!/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>20*1024*1024)
+    if (invalid) return setMessage('Проверьте файл «'+invalid.name+'». Нужен непустой STL, PLY или OBJ до 20 МБ.')
+    if (next.reduce((sum,file)=>sum+file.size,0)>200*1024*1024)
+      return setMessage('Общий размер сканов для одного наряда не должен превышать 200 МБ.')
+    if (new Set(next.map(file=>file.name.trim().toLowerCase())).size!==next.length)
+      return setMessage('В списке уже есть файл с таким именем. Для разных сканов укажите разные имена.')
+    setMessage('')
+    change(next)
+  }
+  return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]"
+    onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}>
+    <div className="flex flex-wrap items-center gap-3">
+      <Button asChild size="sm" variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
+        <span><Paperclip/>Прикрепить сканы
+          <input type="file" multiple accept=".stl,.ply,.obj" aria-label="Прикрепить сканы" aria-describedby={id} disabled={busy}
+            className="absolute inset-0 size-full cursor-pointer opacity-0" onChange={e=>{add(e.target.files);e.target.value=''}}/>
+        </span>
+      </Button>
+      <span className="text-muted-foreground" id={id}>Перетащите сюда STL, PLY или OBJ до 20 МБ каждый. Можно добавить позже.</span>
+    </div>
+    {!!files.length&&<ul>{files.map(file=><li key={file.name} className="flex items-center gap-2">
+      <span>{file.name}</span>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label={'Убрать '+file.name} disabled={busy}
+        onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}><X/></Button>
+    </li>)}</ul>}
+    <Problem>{message}</Problem>
+  </div>
+}

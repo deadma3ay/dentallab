@@ -82,6 +82,36 @@ function ScanAction({order,owner,office,open}) {
   </section>
 }
 
+function OfficeRequest({order,owner,busy,accept,price,refresh}) {
+  if (!order.inquiry) return null
+  const items=order.items.filter(item=>!item.canceled_at)
+  const unpriced=items.some(item=>!item.unit_price&&!item.no_charge)
+  const missing=items.filter(item=>!item.template_steps)
+  const templates=new Map(missing.filter(item=>item.catalog_item_id).map(item=>[item.catalog_item_id,item.name]))
+  const canAccept=order.next.includes('accepted')
+  if (!canAccept&&!templates.size&&!unpriced) return null
+  return <section aria-label="Приёмка наряда" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+    <div className="min-w-0 flex-1 basis-64">
+      <h2 className="font-semibold">{unpriced?'Нужно согласовать цену':missing.length?'Нужен план работ':'Заявка готова к приёмке'}</h2>
+      <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{unpriced?
+        'Владелец назначает цену или подтверждает бесплатную работу.':templates.size?
+        'Владелец может добавить план в прайсе. Он будет действовать и для следующих нарядов.':missing.length?
+        'После приёмки владелец назначит операции вручную. Без плана — '+[...new Set(missing.map(item=>item.name))].join(', ')+'.':
+        'После приёмки появятся задания и резерв материалов.'}</p>
+    </div>
+    {unpriced?owner&&<Button size="sm" disabled={busy} onClick={price}>Указать цену</Button>:
+      canAccept&&<Button size="sm" variant={templates.size?'outline':'default'} disabled={busy} onClick={accept}>
+        {missing.length?'Принять с ручным планированием':'Принять наряд'}</Button>}
+    {!!templates.size&&<div className="w-full space-y-2 border-t pt-3">
+      {[...templates].map(([id,name])=><div key={id} className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{name} · Нет плана работ</span>
+        {owner&&<Button asChild size="sm"><a href={'#/catalog/'+id+'?order='+order.id}>Открыть в прайсе</a></Button>}
+      </div>)}
+      {!owner&&<Button size="sm" variant="outline" disabled={busy} onClick={refresh}>Проверить ещё раз</Button>}
+    </div>}
+  </section>
+}
+
 export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
@@ -132,6 +162,8 @@ export function Order({ id, params, user, csrf }) {
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
       <IntakeDecision order={order}/>
+      {canManage&&tab==='main'&&<OfficeRequest order={order} owner={isOwner} busy={update.pending} refresh={result.refresh}
+        price={()=>setShowPricing(true)} accept={()=>save('status',{status:'accepted',inquiry_version:order.inquiry.version})}/>}
       {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
       {canManage&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
         (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">

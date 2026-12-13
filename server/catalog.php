@@ -7,7 +7,9 @@ function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false):
     $internal=$owner?',i.no_input_reason,i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
         COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
-    if ($showPlan) $internal.=',jsonb_array_length(i.production_template) AS template_steps';
+    if ($showPlan) $internal.=",jsonb_array_length(i.production_template) AS template_steps,
+        concat(i.tariff_revision,'.',i.production_revision) AS entry_revision,
+        jsonb_path_exists(i.production_template,'$[*] ? (@.billing_included == false)') AS extra_billing";
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
         d.price AS doctor_price,d.revision AS doctor_revision';
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,i.implant_hidden,i.shade_rule,i.material_rule,
@@ -89,8 +91,8 @@ function catalogRead(PDO $db, array $user, array $params): array {
     ];
 }
 
-function findCatalogItem(PDO $db, string $lab, string $clinic, mixed $item): array {
-    $row = query($db,catalogPriceQuery(false).' WHERE i.lab_id=? AND i.id=? AND i.active',
+function findCatalogItem(PDO $db, string $lab, string $clinic, mixed $item,bool $showPlan=false): array {
+    $row = query($db,catalogPriceQuery(false,false,$showPlan).' WHERE i.lab_id=? AND i.id=? AND i.active',
         [$clinic,$lab,id($item)])->fetch();
     requireValue((bool)$row,'Позиция каталога недоступна.',404);
     return $row;
@@ -164,23 +166,45 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
 
 // The journal and the portal already split catalogue positions. The ordinary
 // form sends one row per construction, including works outside the price list.
-function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal): array {
+function entryUnits(PDO $db,string $lab,string $clinic,array $items,bool $portal,bool $accept=false): array {
     $out=[];
-    foreach ($items as $item) {
+    $seen=[];
+    foreach ($items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
         if (isset($item['catalog_id'])) {
             if ($portal) {
                 $out[]=$item;
                 continue;
             }
-            $kind=findCatalogItem($db,$lab,$clinic,$item['catalog_id'])['journal_kind']??'ask';
+            $catalog=findCatalogItem($db,$lab,$clinic,$item['catalog_id'],$accept);
+            $kind=$catalog['journal_kind']??'ask';
             requireValue(($item['unit_mode']??null)===$kind,'Вид работы в прайсе изменился. Выберите позицию заново.',409);
+            if ($accept) {
+                requireValue(($item['entry_revision']??null)===$catalog['entry_revision']&&
+                    ($item['catalog_price']??null)===$catalog['price'],
+                    'Цена или план работ изменились. Выберите работу в прайсе заново.',409);
+                requireValue($catalog['price']>0&&$catalog['template_steps']>0&&!$catalog['extra_billing'],
+                    'Проверьте цену и план работ. Пока можно сохранить заявку.',409);
+                workFieldValues($catalog,$kind,$item,true,$index+1);
+            }
         } else {
+            requireValue(!$accept,'Для работы вне прайса сохраните заявку и согласуйте план.',409);
             $kind=$item['unit_mode']??null;
             requireValue(in_array($kind,['single','bridge','set','service'],true),'Выберите единицу расчёта работы вне прайса.');
         }
         $count=countValue($item['quantity']??null,100);
         $teeth=portalTeeth(text($item,'teeth','Зубы FDI',100));
+        if ($accept) {
+            if (in_array($kind,['single','bridge'],true)) {
+                requireValue((bool)$teeth,'Укажите зубы для работы № '.($index+1).'.');
+                foreach ($teeth as $tooth) {
+                    requireValue(!isset($seen[$catalog['id']][$tooth]),"Зуб $tooth повторяется в одной и той же работе. Проверьте позиции.");
+                    $seen[$catalog['id']][$tooth]=true;
+                }
+            }
+            if (in_array($kind,['kit','repair'],true))
+                requireValue($teeth||text($item,'work_content','Состав работы',300)!=='','Уточните состав работы № '.($index+1).'.');
+        }
         if ($teeth&&in_array($kind,['single','bridge'],true))
             requireValue($count===count($teeth),'Количество не совпадает с выбранными зубами.');
         requireValue($kind!=='bridge'||$count>=2,'Укажите минимум два звена моста.');

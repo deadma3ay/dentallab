@@ -508,10 +508,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($status === 'overdue') $filter .= " AND o.status NOT IN ('ready','transferred','delivered','closed','canceled')
         AND o.due_on < (now() AT TIME ZONE dental_zone(o.lab_id))::date";
     if ($status === 'work') $filter .= " AND o.status IN ('accepted','modeling','production','quality')";
-    $missingPlan="o.planned_production AND o.status IN ('accepted','production') AND EXISTS (
+    // Include catalogue requests while the owner can still fix the route.
+    // A one-off line has no catalogue template and is planned after intake.
+    $missingPlan="(o.planned_production AND o.status IN ('accepted','production') AND EXISTS (
         SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM production_tasks t
-            WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id))";
+            WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)))
+        OR (o.status IN ('new','waiting') AND NOT o.warranty AND o.handover_mode IS NULL AND EXISTS (
+            SELECT 1 FROM order_items i JOIN catalog_items ci ON ci.lab_id=i.lab_id AND ci.id=i.catalog_item_id
+            WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL AND ci.production_template='[]'::jsonb))";
     if ($status==='unplanned') {
         manageClinic($user);
         $filter.=" AND ($missingPlan)";
@@ -1192,6 +1197,15 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
 
 function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null): array {
     $lab = $user['lab_id'];
+    // Only an explicit office action can register and accept an ordinary order
+    // in the same transaction. The portal and journal have separate rules.
+    $acceptNow=!$acceptance&&($data['accept_now']??false)===true;
+    if ($acceptNow) {
+        manageClinic($user);
+        requireValue(!journalPilot($db,$user)&&($data['entry_units']??false)===true,
+            'Изменился порядок приёмки. Откройте форму заново.',409);
+        requireSubscriptionWrite($db,$user,'status',['status'=>'accepted']);
+    }
     $pickup=($data['pickup']??'')===''?null:logisticsRecord($db,$user,id($data['pickup']));
     if ($pickup) {
         requireValue(!query($db,'SELECT 1 FROM sample_assignments WHERE lab_id=? AND request_id=? LIMIT 1',
@@ -1229,7 +1243,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
     requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
     $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
-    if (!$acceptance&&($data['entry_units']??false)===true) $items=entryUnits($db,$lab,$clinic,$items,$portal);
+    if (!$acceptance&&($data['entry_units']??false)===true) $items=entryUnits($db,$lab,$clinic,$items,$portal,$acceptNow);
     if ($portal) {
         $basket=portalBasket($db,$user,$clinic,$doctorId,$items);
         checkPortalBasket($data,$basket);
@@ -1277,6 +1291,14 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         requireValue($rule['accrual_basis']!=='review','Сначала проверьте договор клиники.',409);
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',
             [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$rule['accrual_basis'],$rule['accrual_revision'],$lab,$order]);
+    }
+    if ($acceptNow) {
+        requireValue(($data['expected_total']??null)===$total,'Сумма изменилась. Сравните цены перед приёмкой.',409);
+        // Keep both history entries, but only notify about the final state.
+        // Reuse the status transition, including task creation and reservations.
+        recordOrderEvent($db,$user,$order,'new');
+        applyChange($db,$user,'status',['id'=>$order,'status'=>'accepted']);
+        return ['id'=>$order,'status'=>'accepted','total'=>$total];
     }
     if (!$acceptance&&$user['role']==='clinic'&&journalPilot($db,$user)) {
         $key=recordOrderEvent($db,$user,$order,'new');

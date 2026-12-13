@@ -3,6 +3,8 @@ import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
+import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
+import { useCadTransfer } from './cad-transfer'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
@@ -79,7 +81,11 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office }
         <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
       <TableCell className="whitespace-normal">{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
-      {showTeam&&<TableCell className="min-w-36 max-w-56"><OrderTeam order={row}/></TableCell>}
+      {showTeam&&<TableCell className="min-w-36 max-w-56">
+        {['new','waiting'].includes(row.status)&&(row.needs_plan||row.unpriced)?
+          <span className="block whitespace-normal text-sm">Владелец<small className="block text-muted-foreground">
+            {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:<OrderTeam order={row}/>}
+      </TableCell>}
       <TableCell><Status value={row.status} />
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
         {showTeam&&(row.waiting_since||row.missing_fields||row.answer_received)&&<a href={route(row.id,from)}
@@ -206,18 +212,11 @@ export function Orders({ params, production=false,clinic,office=false }) {
   </>
 }
 
-function OrderLine({index,catalog,isLabStaff,remove}) {
-  const [text,setText]=useState('')
-  const [count,setCount]=useState('1')
-  const [basis,setBasis]=useState('')
-  const [price,setPrice]=useState('0')
-  const kind=catalog?(catalog.journal_kind||'ask'):basis
+function OrderLine({index,row,update,isLabStaff,remove}) {
+  const {catalog,teeth:text='',count='1',basis='',price='0'}=row
+  const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
   const rules=workFields(catalog)
-  const {values:teeth=[],error}=readFdi(text,kind)
-  const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
-  const quantity=byTeeth?teeth.length:Number(count)
-  const unitPrice=catalog?catalog.price:/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
-  const valid=Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
+  const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
     <div className="flex items-center justify-between gap-3">
@@ -228,18 +227,21 @@ function OrderLine({index,catalog,isLabStaff,remove}) {
     </div>
     <div className="order-line-fields">
       <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={!!catalog}/>
-      {rules.material!=='hidden'&&<PresetField name={'material'+index} defaultValue={catalog?.material} readOnly={!!catalog?.material}/>}
-      {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index}/>}
+      {rules.material!=='hidden'&&<PresetField name={'material'+index} value={catalog?.material||row.material||''}
+        onValueChange={material=>update({material})} readOnly={!!catalog?.material}/>}
+      {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index} value={row.shade||''} onValueChange={shade=>update({shade})}/>}
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
-        type="number" value={byTeeth?teeth.length:count} onChange={event=>setCount(event.target.value)} readOnly={byTeeth}
+        type="number" value={byTeeth?teeth.length:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
       {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} value={catalog?(catalog.price/100).toFixed(2):price}
-        onChange={e=>setPrice(e.target.value)} inputMode="decimal" required readOnly={!!catalog}/>}
-      {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={setBasis}
+        onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
+      {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={basis=>update({basis})}
         placeholder="Выберите способ расчёта" options={[[ 'single','Отдельные изделия' ],[ 'bridge','Звенья моста' ],[ 'set','Комплект' ],[ 'service','Услуга' ]]}/>}
-      {catalog&&rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
+      {catalog&&rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}
+        value={row.implant_system||''} onChange={e=>update({implant_system:e.target.value})}/>}
     </div>
-    {explicitQuantity(kind)&&<Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>}
+    {explicitQuantity(kind)&&<Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}
+      value={row.work_content||''} onChange={e=>update({work_content:e.target.value})}/>}
     {kind!=='model'&&<div className="space-y-3">
       <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
         <FdiField name={'teeth'+index} value={text} error={error} change={setText}/>
@@ -278,6 +280,9 @@ export function NewOrder({ user, csrf, params }) {
   const simple=isLabStaff&&!portal
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(initialRows)
+  const review=simple?officeReview(rows):null
+  const [files,setFiles]=useState([])
+  const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
@@ -303,7 +308,9 @@ export function NewOrder({ user, csrf, params }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (quote.blocked||!rows.length) return
+    if (quote.blocked||!rows.length||review?.problem) return
+    const accept=simple&&event.nativeEvent.submitter?.value==='accept'
+    if (accept&&!review.ready) return
     let units=0
     for (const [index,row] of rows.entries()) {
       if (portal&&row.catalog) {
@@ -329,15 +336,18 @@ export function NewOrder({ user, csrf, params }) {
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       unit_mode:catalog?(catalog.journal_kind||'ask'):form['unit_mode'+index],
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
+      ...(accept?{entry_revision:catalog.entry_revision}:{}),
     }))
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     const first=rows[0].catalog?.name||form.name0.trim()
     const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
+      ...(accept?{accept_now:true,expected_total:review.total}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
       ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
+      if (simple&&!pickupId&&source==='digital'&&files.length) transfer.sendScans(result.id,files)
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
     })
   }
@@ -361,8 +371,11 @@ export function NewOrder({ user, csrf, params }) {
               initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
-              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource}
+              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
+            {simple&&!pickupId&&sourceKind==='digital'&&<EntryScans files={files} change={setFiles} busy={mutation.pending}/>}
+            {simple&&sourceKind==='physical'&&files.length>0&&<p className="col-span-full text-sm text-amber-900">
+              Выбран слепок. Сканы не загрузятся. Чтобы их приложить, вернитесь к варианту «Скан или файл».</p>}
             <details className="col-span-full" open={!simple}>
             <summary className="cursor-pointer text-sm font-medium text-primary">Дополнительно</summary>
             <div className="form-grid pt-4">
@@ -395,28 +408,30 @@ export function NewOrder({ user, csrf, params }) {
               <PortalLine row={rows[index]} index={index} quote={quote}
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
-            </div>:<OrderLine key={key} index={index} catalog={catalog} isLabStaff={isLabStaff}
+            </div>:<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+              update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
               remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
         </Card>
         <Problem>{mutation.error}</Problem>
-        <div className="flex justify-end gap-2">
+        {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back}
+          source={pickupId?'physical':sourceKind} hasFiles={!!files.length}/>:<div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
-        </div>
+        </div>}
       </form>}
     </Result>}</Result>
     <Dialog open={!!nextClinic} onOpenChange={open=>{if(!open)setNextClinic('')}}>
       <DialogContent>
         <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.</DialogDescription>
+          <DialogDescription>Данные заказа, врач, филиал, позиции и цены прежней клиники будут очищены.{files.length>0?' Выбранные сканы будут убраны из формы.':''}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
           <Button onClick={()=>{
             setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows(initialRows())
-            setDoctor(null)
+            setDoctor(null);setFiles([]);chooseSource('digital')
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>
         </DialogFooter>

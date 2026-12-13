@@ -88,8 +88,10 @@ function ordinaryInquiry(PDO $db,array $user,array $order): ?array {
         !in_array($order['status'],['new','waiting'],true)) return null;
     $scope=[$user['lab_id'],$order['id']];
     $check=intakeCheck($db,$order,$scope);
-    $items=query($db,'SELECT id,catalog_item_id,name,quantity,teeth,shade,material,implant_system
-        FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll();
+    $items=query($db,'SELECT i.id,i.catalog_item_id,i.name,i.quantity,i.teeth,i.shade,i.material,i.implant_system,
+        i.unit_price,i.no_charge,i.price_adjustment,i.work_content,c.production_revision,c.tariff_revision
+        FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+        WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id',$scope)->fetchAll();
     $check['version']=hash('sha256',json_encode(['ordinary',$scope,$order['clinic_id'],$order['doctor_id'],
         $order['source'],$order['status'],$items,$check],JSON_THROW_ON_ERROR));
     return $check;
