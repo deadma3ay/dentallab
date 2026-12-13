@@ -34,6 +34,7 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
         }
         $items=query($db,"SELECT i.id::text AS id,i.name,i.teeth,i.shade,i.quantity,i.unit,i.input_kind,i.quality_checked_at,
             i.canceled_at,h.handoff_id,d.request_id,p.list_id,
+            dental_cad_blocked(i.lab_id,i.order_id,i.id) AS cad_blocked,
             EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
                 AND t.item_id=i.id AND t.finished_at IS NULL) AS pending,
             EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.order_id=i.order_id
@@ -63,7 +64,6 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
                 } catch (RequestError $e) { $orderBlock='Сверьте доступность филиала в карточке'; }
             }
         }
-        $cad=$o['source']==='digital'&&hasCadFiles($db,$o)&&!digitalSourceReady($db,$o);
         foreach ($items as &$i) {
             $i['block']=match(true) {
                 $i['canceled_at']!==null=>'Изделие отменено',
@@ -74,7 +74,7 @@ function journalBatch(PDO $db,array $user,mixed $ids,bool $papers=false): array 
                 $i['fitting']=>'Открыта примерка',
                 $i['pending']=>'Операции не завершены',
                 !$i['quality_checked_at']=>'Ожидает ОТК',
-                $cad&&$i['input_kind']!=='physical'=>'Проверьте версию скана',
+                $o['source']==='digital'&&$i['cad_blocked']&&$i['input_kind']!=='physical'=>'Проверьте версию скана',
                 default=>null,
             };
         }

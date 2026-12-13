@@ -11,7 +11,7 @@ const PENDING_INSPECTION = <<<'SQL'
       AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=o.lab_id AND f.order_id=o.id AND f.item_id=i.id)
       AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.item_id=i.id AND d.released_at IS NULL)
       AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND h.item_id=i.id)
-      AND (o.source<>'digital' OR i.input_kind='physical' OR dental_source_ready(o.lab_id,o.id,o.digital_source_ref))
+      AND (o.source<>'digital' OR i.input_kind='physical' OR dental_item_source_ready(o.lab_id,o.id,i.id,o.digital_source_ref))
       AND (i.input_kind IS NULL OR i.input_kind NOT IN ('physical','both') OR dental_samples_ready(o.lab_id,o.id,i.id))
 SQL;
 

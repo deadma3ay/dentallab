@@ -210,6 +210,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             if ($user['role']==='owner') attachQualityReviews($db,$scope,$order['items']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
+            $cadHolds=array_column($positions,'cad_blocked','id');
             if (!$clinic) $order['delivery_positions']=in_array($order['status'],['delivered','closed','canceled'],true)
                 ?[]:orderDeliveryChoices($order,$positions);
             if (array_intersect($delivering,['on_way','completed','failed']))
@@ -224,6 +225,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE production_tasks.lab_id=? AND order_id=? GROUP BY item_id",$scope)->fetchAll(PDO::FETCH_KEY_PAIR);
             foreach($order['items'] as &$item) {
                 $state=$states[$item['id']]??'unplanned';
+                $item['cad_blocked']=empty($delivering[$item['id']])&&!$item['canceled_at']&&($cadHolds[$item['id']]??false);
                 $item['production_state']=$order['status']==='canceled'||$item['canceled_at']?'canceled':match($delivering[$item['id']]??null) {
                     'new','scheduled'=>'delivery_scheduled','on_way'=>'transferred',
                     'failed'=>'delivery_failed','completed'=>'delivered',
@@ -626,6 +628,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);
     if ($action==='routing-publish') return publishRouteCalculation($db,$user,$data);
     if ($action==='order-wait-rule') return setWaitRule($db,$user,$data);
+    if ($action==='cad-scope') return scopeCadReview($db,$user,$data);
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
     if ($action==='stock-lot-quarantine') return stockLotQuarantine($db,$user,$data);

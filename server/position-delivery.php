@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 function orderPositionDelivery(PDO $db,array $order): array {
     return query($db,"SELECT i.id::text AS id,i.name,i.quantity,i.unit,i.teeth,i.quality_checked_at,
+        i.input_kind IS DISTINCT FROM 'physical' AND o.source='digital' AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS cad_blocked,
         r.id AS delivery_request_id,c.handoff_id,CASE WHEN c.handoff_id IS NOT NULL THEN 'completed' ELSE r.status END AS delivery_status
-        FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
+        FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+        LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
         LEFT JOIN delivery_items d ON d.lab_id=i.lab_id AND d.order_id=i.order_id AND d.item_id=i.id
             AND d.released_at IS NULL
         LEFT JOIN logistics_requests r ON r.lab_id=d.lab_id AND r.id=d.request_id
@@ -17,7 +19,7 @@ function availableDeliveryPositions(array $positions): array {
 
 function orderDeliveryChoices(array $order,array $positions): array {
     if (($order['handover_mode']??null)==='self') return [];
-    $available=availableDeliveryPositions($positions);
+    $available=array_values(array_filter(availableDeliveryPositions($positions),static fn(array $i): bool=>empty($i['cad_blocked'])));
     if (($order['handover_mode']??null)==='delivery'&&!$order['allow_partial_handoff']&&count($available)!==count($positions)) return [];
     return $available;
 }

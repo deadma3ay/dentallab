@@ -81,7 +81,7 @@ function productionShift(PDO $db,array $user,array $order,string $id,array $data
     $action=$data['decision']??'';
     $owner=$user['role']==='owner';
     requireValue($order['handover_mode']&&journalPilot($db,$user),'Передача смены недоступна.',409);
-    $task=query($db,"SELECT t.technician_id,t.assignee,t.assignment_revision,t.work_code_id,
+    $task=query($db,"SELECT t.technician_id,t.assignee,t.assignment_revision,t.work_code_id,t.item_id,
         COALESCE((SELECT sum(s.share_bp) FROM production_shift_requests s WHERE s.lab_id=t.lab_id AND s.task_id=t.id
           AND s.outcome='accepted'),0) AS allocated
         FROM production_tasks t JOIN order_items i ON i.lab_id=t.lab_id AND i.id=t.item_id
@@ -129,6 +129,7 @@ function productionShift(PDO $db,array $user,array $order,string $id,array $data
     }
     requireValue($action==='accept','Укажите действие.');
     requireActiveProduction($order);
+    requireReviewedCadForItems($db,$order,[$task['item_id']]);
     $names=array_column(journalLeadOptions($db,$lab),'name','id');
     requireValue(isset($names[$to]),'Доступ принимающего техника изменился.',409);
     if ($code) {

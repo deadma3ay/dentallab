@@ -27,6 +27,7 @@ const reserveStates={pending:'На согласовании',approved:'Согл�
 function taskBlocker(task) {
   if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
   if (task.order_paused) return 'Заказ на паузе'
+  if (task.cad_blocked) return 'Ждём согласования CAD'
   if (task.task_paused_at) return 'Задание на паузе'
   if (!task.started_at&&task.equipment?.busy) return 'Ожидает оборудование'
   const missing=shortages(task)
@@ -417,6 +418,9 @@ function TaskWork({ task,pending,run,technician=false }) {
   const timer=task.elapsed_seconds!=null&&<ProductionTimer seconds={task.elapsed_seconds} planned={task.planned_minutes}
     paused={!!(task.order_paused||task.task_paused_at)} />
   if (task.order_paused) return timer
+  if (task.cad_blocked) return <div className="flex flex-wrap items-center gap-2">
+    {timer}{task.started_at&&!task.task_paused_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
+  </div>
   if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
     {timer}<Button type="button" variant="outline" disabled={pending||(task.equipment?.retry&&task.equipment?.busy)}
       onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
@@ -595,7 +599,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         {order.items.map((item,index)=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={item.id}>
           <div className="min-w-0 max-w-full break-words">Позиция {index+1} · {item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}
             <ReviewDetails item={item} order={order} csrf={csrf} refresh={refresh} /></div>
-          {item.fitting_id?<span className="text-sm text-muted-foreground">Ожидает завершения примерки</span>:
+          {item.cad_blocked?<span className="text-sm text-muted-foreground">Ждём согласования CAD</span>:
+            item.fitting_id?<span className="text-sm text-muted-foreground">Ожидает завершения примерки</span>:
             item.production_state==='finished'?<span className="text-sm text-muted-foreground">Ожидает контроля</span>:
             <span className="text-sm text-muted-foreground">{item.quality_checked_at?'Проверена':item.production_state==='unplanned'?'Нужен план':'Операции не завершены'}</span>}
         </li>)}

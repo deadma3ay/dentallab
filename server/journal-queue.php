@@ -135,6 +135,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             charges.first_charged_on,
             COALESCE(charges.amount,CASE WHEN charges.handed_count>0 THEN 0 END) AS charged,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
+            i.cad_blocked_count,i.available_count,
             o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.unassigned,t.assignee,o.branch_snapshot->>'id' AS branch_id,
             lead.technician_id AS lead_id,lead.lead_name,COALESCE(lead.revision,0) AS lead_revision,
@@ -158,8 +159,17 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             count(*) AS item_count,count(quality_checked_at) AS checked_count,count(canceled_at) AS canceled_count,
             bool_or(unit_price<=0 AND NOT no_charge AND canceled_at IS NULL) AS unpriced,
             bool_or($unplanned) AS unplanned,bool_or($missingSample) AS missing_sample,
-            bool_or($pendingQuality) AS pending_quality
-            FROM order_items oi WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
+            bool_or(oi.canceled_at IS NULL AND NOT gate.blocked AND ($pendingQuality)) AS pending_quality,
+            count(*) FILTER(WHERE gate.blocked) AS cad_blocked_count,
+            count(*) FILTER(WHERE NOT gate.blocked AND oi.canceled_at IS NULL AND oi.quality_checked_at IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)
+                AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=oi.lab_id AND d.order_id=oi.order_id
+                    AND d.item_id=oi.id AND d.released_at IS NULL)) AS available_count
+            FROM order_items oi CROSS JOIN LATERAL (
+                SELECT o.source='digital' AND oi.input_kind IS DISTINCT FROM 'physical' AND oi.canceled_at IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)
+                    AND dental_cad_blocked(oi.lab_id,oi.order_id,oi.id) AS blocked OFFSET 0
+            ) gate WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
         LEFT JOIN LATERAL (SELECT bool_or(required_quantity>reserved_quantity) AS shortage,
             bool_or(technician_id IS NULL AND started_at IS NULL) AS unassigned,
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee

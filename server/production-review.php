@@ -133,6 +133,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     $item=$data['item_id']??null;
     requireValue((is_string($item)||is_int($item))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$item)===1,'Выберите изделие.');
     noOpenFitting($db,$scope,(string)$item);
+    requireReviewedCadForItems($db,$order,[$item]);
     $step=query($db,"SELECT t.*,i.quality_checked_at,i.quality_checked_by,
         (SELECT id FROM production_tasks last WHERE last.lab_id=t.lab_id AND last.order_id=t.order_id
             AND last.item_id=t.item_id ORDER BY last.position DESC LIMIT 1) AS latest,

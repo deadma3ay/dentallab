@@ -37,9 +37,10 @@ function requireReviewedCad(PDO $db,array $order): void {
 function requireReviewedCadForItems(PDO $db,array $order,mixed $ids): void {
     if ($order['source']!=='digital') return;
     if (is_array($ids)&&$ids&&count($ids)<=20) {
-        $physical=query($db,"SELECT id::text FROM order_items WHERE lab_id=? AND order_id=? AND input_kind='physical'",
+        $allowed=query($db,"SELECT id::text FROM order_items WHERE lab_id=? AND order_id=?
+            AND (input_kind='physical' OR NOT dental_cad_blocked(lab_id,order_id,id))",
             [$order['lab_id'],$order['id']])->fetchAll(PDO::FETCH_COLUMN);
-        if ($physical&&array_filter($ids,fn($item)=>!in_array($item,$physical,true))===[]) return;
+        if (!array_filter($ids,fn($item)=>!(is_int($item)||is_string($item))||!in_array((string)$item,$allowed,true))) return;
     }
     requireReviewedCad($db,$order);
 }
@@ -80,7 +81,7 @@ function cadReviewPositions(PDO $db,array $order): array {
             AND d.released_at IS NULL) OR EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id
             AND f.order_id=i.order_id AND f.item_id=i.id AND f.status<>\'planned\') OR EXISTS(SELECT 1 FROM order_handoff_items c
             WHERE c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id) AS assigned_delivery
-        FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.input_kind IS DISTINCT FROM \'physical\'
+        FROM order_items i WHERE i.lab_id=? AND i.order_id=? AND i.input_kind IS DISTINCT FROM \'physical\' AND i.canceled_at IS NULL
         ORDER BY i.id',[$order['lab_id'],$order['id']])->fetchAll();
 }
 
@@ -151,16 +152,31 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     }
     $viewer=($staff||canManageClinic($user))&&(bool)query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
     $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,v.sha256,
-        v.decision,v.uploaded_at,v.decided_at,v.decision_note,v.applied_items,author.name AS uploaded_by, reviewer.name AS decided_by
+        v.decision,v.uploaded_at,v.decided_at,v.decision_note,v.applied_items,author.name AS uploaded_by, reviewer.name AS decided_by,
+        v.review_items,v.scoped_at,v.scope_note,scoper.name AS scoped_by,
+        EXISTS(SELECT 1 FROM cad_versions prev WHERE prev.lab_id=v.lab_id AND prev.series_id=v.series_id
+            AND prev.version<v.version AND prev.decision='approved') AS has_previous
         FROM cad_series s JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id
+        LEFT JOIN users scoper ON scoper.lab_id=v.lab_id AND scoper.id=v.scoped_by
         JOIN users author ON author.id=v.author_id LEFT JOIN users reviewer ON reviewer.id=v.decided_by
         WHERE s.lab_id=? AND s.order_id=? $where ORDER BY s.title,v.version DESC",$scope)->fetchAll();
     $editable=(canManageClinic($user)||$user['role']==='clinic')&&cadMayChange($db,$order);
     $canReview=$user['role']==='owner'&&$editable;
     $started=$canReview&&cadWorkStarted($db,$order);
     $positions=!$staff&&$order['planned_production']?cadReviewPositions($db,$order):null;
-    $names=array_column($positions??[],'name','id');
+    $scopeAllowed=$canReview&&$order['source']==='digital'&&$positions&&$order['handover_mode']&&journalPilot($db,$user);
+    $names=[];
+    foreach($positions??[] as $item) $names[$item['id']]=$item['name'].($item['teeth']?' · '.$item['teeth']:'');
+    $selectable=$started;
     foreach($rows as &$row) {
+        $pending=$row['decision']==='pending'&&$row['current_version']===$row['version'];
+        $row['can_scope']=$scopeAllowed&&$pending&&$row['has_previous']&&$row['review_items']===null;
+        if ($canReview&&$pending&&($row['can_scope']||$row['review_items']!==null)) $selectable=true;
+        if (canManageClinic($user)&&$row['review_items']!==null) {
+            $row['review_items']=json_decode($row['review_items'],true,16,JSON_THROW_ON_ERROR);
+            $row['scope_names']=array_map(fn($id)=>$names[$id]??'Позиция '.$id,$row['review_items']);
+        } else unset($row['review_items'],$row['scoped_at'],$row['scope_note'],$row['scoped_by']);
+        unset($row['has_previous']);
         if (!$staff&&$row['applied_items']!==null) {
             $ids=json_decode($row['applied_items'],true,16,JSON_THROW_ON_ERROR);
             $row['affected_names']=array_map(static fn(string $id): string=>$names[$id]??'Позиция '.$id,$ids);
@@ -171,7 +187,7 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     unset($row);
     return ['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
         'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$started,
-        'review_positions'=>$started?$positions:null];
+        'review_positions'=>$selectable?$positions:null];
 }
 
 function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
@@ -276,6 +292,38 @@ function cadVersion(PDO $db,array $user,mixed $id): array {
     return $row;
 }
 
+// Narrow a replacement once. Approval may not silently change which units
+// continued on the preceding version while the replacement was pending.
+function scopeCadReview(PDO $db,array $user,array $data): array {
+    owner($user);
+    $v=cadVersion($db,$user,$data['id']??null);
+    $order=cadOrder($db,$user,$v['order_id']);
+    requireValue($order['source']==='digital'&&$order['planned_production']&&$order['handover_mode']
+        &&journalPilot($db,$user)&&cadMayChange($db,$order),'Уточнение доступно для цифровых изделий активного наряда.',409);
+    requireActiveProduction($order);
+    requireValue($v['current_version']===$v['version']&&$v['decision']==='pending'&&$v['review_items']===null,
+        'Версию или состав уже изменили. Обновите список файлов.',409);
+    requireValue(($data['confirmed']??false)===true,'Подтвердите состав замены.');
+    $reason=text($data,'note','Основание выбора изделий',600,true);
+    $ids=cadAffectedItems(cadReviewPositions($db,$order),$data['item_ids']??null,true);
+    $args=[$user['lab_id'],$order['id']];
+    $changed=query($db,"UPDATE cad_versions v SET review_items=?::jsonb,scoped_at=statement_timestamp(),scoped_by=?,scope_note=?
+        WHERE v.lab_id=? AND v.id=? AND v.decision='pending' AND v.review_items IS NULL
+        AND EXISTS(SELECT 1 FROM cad_versions p WHERE p.series_id=v.series_id AND p.lab_id=v.lab_id
+            AND p.version<v.version AND p.decision='approved')",
+        [json_encode($ids,JSON_THROW_ON_ERROR),$user['id'],$reason,$user['lab_id'],$v['id']]);
+    requireValue($changed->rowCount()===1,'Сначала согласуйте базовую версию исходника.',409);
+    // Keep an existing pause and any real equipment occupation intact.
+    $paused=query($db,"INSERT INTO production_task_pauses(lab_id,order_id,task_id,reason,paused_by,order_pause_offset)
+        SELECT t.lab_id,t.order_id,t.id,?,?,o.production_pause_total FROM production_tasks t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        WHERE t.lab_id=? AND t.order_id=? AND t.item_id=ANY(?::bigint[])
+        AND t.started_at IS NOT NULL AND t.finished_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL)",
+        ['Согласование CAD · '.mb_substr($v['title'],0,180).' · версия '.$v['version'],$user['id'],...$args,'{'.implode(',',$ids).'}']);
+    return ['id'=>$v['id'],'item_ids'=>$ids,'paused'=>$paused->rowCount()];
+}
+
 function decideCadVersion(PDO $db,array $user,array $data): array {
     owner($user);
     $row=cadVersion($db,$user,$data['id']??null);
@@ -284,12 +332,17 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
         &&$row['decision']==='pending','Согласование доступно для текущей версии и позиций без назначенной доставки.',409);
     $decision=text($data,'decision','Решение',16,true);
     requireValue(in_array($decision,['approved','rejected'],true),'Выберите решение.');
+    requireValue(($data['scoped_at']??null)===$row['scoped_at'],'Изменился состав замены. Обновите список файлов.',409);
+    $scope=$row['review_items']===null?null:json_decode($row['review_items'],true,16,JSON_THROW_ON_ERROR);
     $started=$decision==='approved'&&cadWorkStarted($db,$order);
     requireValue(!$started||($data['existing_work_confirmed']??false)===true,'Подтвердите проверку начатых работ.');
     $note=text($data,'note','Комментарий к решению',600,$decision==='rejected'||$started);
     $targets=null;
-    if ($decision==='approved'&&$order['planned_production'])
-        $targets=cadAffectedItems(cadReviewPositions($db,$order),$data['item_ids']??null,$started);
+    if ($decision==='approved'&&$order['planned_production']) {
+        $targets=cadAffectedItems(cadReviewPositions($db,$order),$data['item_ids']??null,$started||$scope!==null);
+        requireValue($scope===null||(count($targets)===count($scope)&&!array_diff($targets,$scope)),
+            'Состав замены уже зафиксирован. Проверьте изделия.',409);
+    }
     query($db,'UPDATE cad_versions SET decision=?,decision_note=?,decided_by=?,decided_at=now(),applied_items=?::jsonb WHERE lab_id=? AND id=?',
         [$decision,$note,$user['id'],$targets===null?null:json_encode($targets,JSON_THROW_ON_ERROR),$user['lab_id'],$row['id']]);
     if ($targets!==null) {
@@ -300,6 +353,7 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
             productionStatus($db,$user,$order,'quality');
         }
     }
+    if ($scope!==null&&$decision==='rejected'&&$order['handover_mode']==='delivery') syncPositionDeliveryDraft($db,$order);
     notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
     return ['id'=>$row['id']];
 }

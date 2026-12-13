@@ -87,8 +87,14 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
               {row.affected_names?.length>0&&<p className="text-sm text-muted-foreground">
                 Затронутые позиции · {row.affected_names.join(', ')}
               </p>}
+              {row.scope_names?.length>0&&<div className="space-y-1 break-words rounded-lg border bg-muted/40 p-3 text-sm">
+                <p className="font-medium">Состав замены · {row.scope_names.join(', ')}</p>
+                <p className="text-muted-foreground">{row.scoped_by} · {date(row.scoped_at,true)}</p>
+                <p>{row.scope_note}</p>
+                {latest&&row.decision==='pending'&&<p>Остальные изделия работают по прежней версии. Для изменения состава отклоните замену.</p>}
+              </div>}
               {data.can_review&&latest&&row.decision==='pending'&&<ReviewCad row={row} started={data.work_started}
-                positions={data.review_positions} csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
+                positions={startedOrScope(data,row)?data.review_positions:null} csrf={csrf} onChange={()=>{result.refresh();onChange?.()}} />}
             </article>
           })}</CardContent>
         </Card>})}
@@ -97,35 +103,57 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
   </section>
 }
 
+function startedOrScope(data,row) {
+  return data.work_started||row.can_scope||row.review_items
+}
+
 function ReviewCad({ row,started,positions,csrf,onChange }) {
   const mutation=useMutation(csrf)
   const {notes}=useCadTransfer()
   const [confirmed,setConfirmed]=useState(false)
-  const [selected,setSelected]=useState([])
+  const [scopeConfirmed,setScopeConfirmed]=useState(false)
+  const [selected,setSelected]=useState(row.review_items??[])
+  const fixed=!!row.review_items
+  const scoped=!!row.can_scope&&!fixed
+  const selectAtDecision=started||fixed
   return <form className="space-y-3" onSubmit={event=>{
     event.preventDefault()
-    const decision=event.nativeEvent.submitter?.value??'approved'
-    mutation.send('cad-decision',{id:row.version_id,decision,existing_work_confirmed:confirmed,
-      item_ids:selected,...fields(event.currentTarget)},()=>{notes.delete(row.version_id);onChange()})
+    const decision=event.nativeEvent.submitter?.value
+    if (!decision) return
+    const input={id:row.version_id,item_ids:selected,...fields(event.currentTarget)}
+    const saved=()=>{notes.delete(row.version_id);onChange()}
+    if (decision==='scope') mutation.send('cad-scope',{...input,confirmed:scopeConfirmed},saved)
+    else mutation.send('cad-decision',{...input,decision,scoped_at:row.scoped_at,existing_work_confirmed:confirmed},saved)
   }}>
-    <Field label="Комментарий к решению" name="note" maxLength={600} defaultValue={notes.get(row.version_id)??''}
+    <Field label={scoped?'Основание выбора или комментарий к решению':'Комментарий к решению'} name="note" maxLength={600} defaultValue={notes.get(row.version_id)??''}
       onChange={event=>notes.set(row.version_id,event.target.value)} />
-    {positions&&<fieldset className="space-y-2 rounded-lg border p-3">
+    {positions&&!fixed&&<fieldset className="min-w-0 space-y-2 rounded-lg border p-3">
       <legend className="px-1 text-sm font-medium">Позиции, которых касается новая версия</legend>
-      {positions.map(item=><Label key={item.id} className="gap-2">
+      {positions.map(item=><Label key={item.id} className="min-h-9 gap-2 leading-normal max-lg:min-h-11">
         <Checkbox disabled={item.assigned_delivery} checked={selected.includes(item.id)} onCheckedChange={checked=>{
+          setConfirmed(false)
+          setScopeConfirmed(false)
           setSelected(values=>checked===true?[...values,item.id]:values.filter(id=>id!==item.id))
         }} />
         <span>{item.name}{item.teeth?' · '+item.teeth:''}
-          {item.assigned_delivery?' · В доставке':item.quality_checked_at?' · Потребуется повторный контроль':''}</span>
+          {item.assigned_delivery?' · Уже передано или назначена доставка':item.quality_checked_at?' · Потребуется повторный контроль':''}</span>
       </Label>)}
+      {scoped&&<div className="space-y-2 border-t pt-3">
+        <p className="text-sm text-muted-foreground">Если решение нужно отложить, укажите основание и зафиксируйте состав. Остальные изделия смогут продолжить работу по прежней версии.</p>
+        <Label className="items-start leading-normal"><Checkbox checked={scopeConfirmed} onCheckedChange={v=>setScopeConfirmed(v===true)} />
+          Замена касается только выбранных изделий. Начатые задания по ним встанут на паузу.</Label>
+        <Button type="submit" value="scope" variant="outline" className="h-auto min-h-10 whitespace-normal"
+          disabled={mutation.pending||!scopeConfirmed||!selected.length}>Зафиксировать состав без согласования</Button>
+      </div>}
     </fieldset>}
+    {fixed&&<p className="text-sm text-muted-foreground">После решения техник возобновляет задания вручную. У начатой операции сохраняется исходная версия файла.</p>}
     {started&&<Label><Checkbox checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
       Проверил, как новая версия влияет на начатые работы
     </Label>}
     <Problem>{mutation.error}</Problem>
     <div className="flex flex-wrap gap-2">
-      <Button type="submit" value="approved" disabled={mutation.pending||(started&&!confirmed)||(Boolean(positions)&&selected.length===0)}>Согласовать</Button>
+      <Button type="submit" value="approved" disabled={mutation.pending||(started&&!confirmed)||(selectAtDecision&&Boolean(positions)&&selected.length===0)||(scoped&&!started&&selected.length>0)}>
+        {scoped&&!started?'Согласовать для всех':'Согласовать'}</Button>
       <Button type="submit" value="rejected" variant="outline" disabled={mutation.pending}>Отклонить</Button>
     </div>
   </form>

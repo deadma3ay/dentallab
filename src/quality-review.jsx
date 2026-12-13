@@ -66,7 +66,7 @@ export function ReviewFields({items,answers,onChange}) {
 export function ReviewDetails({item,order,csrf,refresh}) {
   const events=item.quality_history||[]
   const source=item.review_source
-  const canCheck=item.review_steps?.length&&!order.paused&&!order.production_paused_at&&
+  const canCheck=item.review_steps?.length&&!order.paused&&!order.production_paused_at&&!item.cad_blocked&&
     ['production','quality','ready'].includes(order.status)
   const canRepeat=canCheck&&Boolean(order.handover_mode)
   if (!canCheck&&!events.length) return null

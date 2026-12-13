@@ -1888,6 +1888,11 @@ CREATE TABLE IF NOT EXISTS cad_versions (
 );
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS source_snapshot jsonb;
 ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS applied_items jsonb;
+ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS review_items jsonb
+    CHECK (review_items IS NULL OR (jsonb_typeof(review_items)='array' AND jsonb_array_length(review_items)>0));
+ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS scoped_by uuid REFERENCES users(id);
+ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS scoped_at timestamptz;
+ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS scope_note text;
 CREATE UNIQUE INDEX IF NOT EXISTS cad_series_order_scope ON cad_series(lab_id,order_id,id);
 CREATE UNIQUE INDEX IF NOT EXISTS cad_version_series_scope ON cad_versions(lab_id,series_id,id);
 CREATE TABLE IF NOT EXISTS cad_item_sources (
@@ -1901,7 +1906,7 @@ CREATE TABLE IF NOT EXISTS cad_item_sources (
     FOREIGN KEY (lab_id,order_id,series_id) REFERENCES cad_series(lab_id,order_id,id),
     FOREIGN KEY (lab_id,series_id,version_id) REFERENCES cad_versions(lab_id,series_id,id)
 );
-CREATE OR REPLACE FUNCTION dental_cad_series_sources(scope_lab uuid,target_order uuid)
+CREATE OR REPLACE FUNCTION dental_resolved_cad_sources(scope_lab uuid,target_order uuid,target_item bigint)
 RETURNS TABLE(series_id uuid,version_id uuid) LANGUAGE sql STABLE AS $$
     SELECT s.id,approved.id FROM cad_series s
     LEFT JOIN cad_versions latest
@@ -1910,8 +1915,19 @@ RETURNS TABLE(series_id uuid,version_id uuid) LANGUAGE sql STABLE AS $$
         SELECT v.id FROM cad_versions v
         WHERE v.lab_id=s.lab_id AND v.series_id=s.id AND v.version<=s.current_version AND v.decision='approved'
         ORDER BY v.version DESC LIMIT 1
-    ) approved ON latest.decision IN ('approved','rejected')
+    ) approved ON latest.decision IN ('approved','rejected') OR (
+        target_item IS NOT NULL AND latest.decision='pending' AND latest.review_items IS NOT NULL
+        AND NOT (latest.review_items @> jsonb_build_array(target_item::text)))
     WHERE s.lab_id=scope_lab AND s.order_id=target_order
+$$;
+-- Whole-order actions still need every series to be resolved.
+CREATE OR REPLACE FUNCTION dental_cad_series_sources(scope_lab uuid,target_order uuid)
+RETURNS TABLE(series_id uuid,version_id uuid) LANGUAGE sql STABLE AS $$
+    SELECT * FROM dental_resolved_cad_sources(scope_lab,target_order,NULL)
+$$;
+CREATE OR REPLACE FUNCTION dental_cad_blocked(scope_lab uuid,target_order uuid,target_item bigint)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM dental_resolved_cad_sources(scope_lab,target_order,target_item) s WHERE s.version_id IS NULL)
 $$;
 CREATE OR REPLACE FUNCTION dental_source_ready(scope_lab uuid,target_order uuid,manual_reference text)
 RETURNS boolean LANGUAGE sql STABLE AS $$
@@ -1920,7 +1936,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
 $$;
 CREATE OR REPLACE FUNCTION dental_item_cad_versions(scope_lab uuid,target_order uuid,target_item bigint)
 RETURNS TABLE(id uuid,title text,format text,version integer) LANGUAGE sql STABLE AS $$
-    SELECT v.id,s.title,s.format,v.version FROM dental_cad_series_sources(scope_lab,target_order) source
+    SELECT v.id,s.title,s.format,v.version FROM dental_resolved_cad_sources(scope_lab,target_order,target_item) source
     JOIN cad_series s ON s.id=source.series_id AND s.lab_id=scope_lab AND s.order_id=target_order
     LEFT JOIN cad_item_sources a
         ON a.lab_id=s.lab_id AND a.order_id=s.order_id AND a.series_id=s.id AND a.item_id=target_item
@@ -1930,8 +1946,8 @@ RETURNS TABLE(id uuid,title text,format text,version integer) LANGUAGE sql STABL
 $$;
 CREATE OR REPLACE FUNCTION dental_item_source_ready(scope_lab uuid,target_order uuid,target_item bigint,manual_reference text)
 RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT dental_source_ready(scope_lab,target_order,manual_reference)
-        AND (manual_reference<>'' OR EXISTS(SELECT 1 FROM dental_item_cad_versions(scope_lab,target_order,target_item)))
+    SELECT NOT dental_cad_blocked(scope_lab,target_order,target_item)
+        AND (COALESCE(manual_reference,'')<>'' OR EXISTS(SELECT 1 FROM dental_item_cad_versions(scope_lab,target_order,target_item)))
 $$;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_messages boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS notifications (

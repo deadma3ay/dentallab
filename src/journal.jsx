@@ -260,6 +260,7 @@ function Stage({row}) {
   if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
   if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
   const label=row.command==='plan'?'Нужен план работ':
+    row.active&&row.cad_blocked_count>0?'Проверить CAD · '+row.cad_blocked_count:
     row.fitting_status==='doctor'?'У врача на примерке':row.fitting_status==='returning'?'Ждём возврат с примерки':
     row.fitting_status==='packed'?'На примерку':row.fitting_ready?'Контроль к примерке':
     row.awaiting_receipt?'Слепок у курьера':row.need_return?'Ждёт возврата':
@@ -384,9 +385,9 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {(!!item.applied_bp||item.adjustment_reason)&&<span className={muted}>{ruleText(item.applied_bp)}
           {item.adjustment_reason&&<> · По прайсу — {ruleText(item.clinic_bp).toLowerCase()} · {item.adjustment_reason}</>}</span>}
         {order.handover_mode&&<span className="break-words text-sm font-medium">{item.canceled_at?'Отменено · '+item.cancel_reason:item.handoff_id?'Передано':
-          order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.quality_checked_at?'Контроль пройден':
+          order.status==='canceled'?'Отменено':item.fitting_id?'Назначена примерка':item.cad_blocked?'Ждём согласования CAD':item.quality_checked_at?'Контроль пройден':
           item.missing_sample?'Ожидает приёмки и проверки образцов':
-          order.missing_source&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
+          order.missing_source&&!order.cad_blocked_count&&order.source==='digital'&&item.input_kind!=='physical'?'Ожидает проверки скана':
           item.needs_check?'Ожидает контроля качества':'В работе'}</span>}
         {(owner||order.receipt_revision)&&!item.no_charge&&item.outstanding!=null&&<span className={muted}>{item.outstanding===0?'Оплачено':
           'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}
@@ -415,7 +416,13 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         refresh={()=>{card.refresh();onUpdate()}}/>}
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
-      {owner&&order.allow_partial_handoff&&order.pending_quality&&['handoff','delivery'].includes(order.command)&&
+      {owner&&order.command==='files'&&order.can_handoff_independent&&<section aria-label="Готовые изделия" className="space-y-2">
+        <h3 className="font-semibold">Можно передать отдельно</h3>
+        <NextAction row={{...order,command:order.handover_mode==='self'?'handoff':'delivery',
+          next_action:order.handover_mode==='self'?'Сдать':'Оформить доставку'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      </section>}
+      {owner&&order.pending_quality&&(order.allow_partial_handoff&&['handoff','delivery'].includes(order.command)||
+        order.command==='files'&&order.cad_blocked_count>0)&&
         <details key={'quality-'+order.checked_count}>
           <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить другое изделие</summary>
           <NextAction row={{...order,command:'check-item',next_action:'Проверить изделие'}} csrf={csrf}
@@ -476,7 +483,7 @@ function CancelRemainder({row,csrf,refresh}) {
 function NextAction({row,csrf,refresh}) {
   const action=useMutation(csrf)
   const [checked,setChecked]=useState(false)
-  const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id)
+  const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id&&!i.canceled_at&&!i.cad_blocked)
   const choose=row.allow_partial_handoff&&available.length>1
   const [picked,setPicked]=useState([])
   const [mode,setMode]=useState('')
@@ -517,6 +524,7 @@ function NextAction({row,csrf,refresh}) {
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
   if (row.command==='assign') return <Assign id={id} action={action} refresh={refresh} />
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
+  if (row.command==='documents') return <Button asChild><a href={'#/orders/'+id+'?tab=docs'}>Открыть документы</a></Button>
   if (row.command==='open') return <div className="flex flex-wrap gap-2">
     {row.active&&<Button asChild><a href={'#/orders/'+id+'?tab='+(row.source==='physical'&&row.missing_source?'logistics':'work')}>{row.next_action}</a></Button>}
     <Button variant="outline" onClick={refresh}>Обновить</Button>

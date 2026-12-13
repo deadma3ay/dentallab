@@ -281,8 +281,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             WHEN i.input_kind IS NULL AND o.source='physical' THEN EXISTS(SELECT 1 FROM logistics_requests l
                 WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='pickup' AND l.status='completed')
             ELSE true END AS samples_ready,
+        o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical' AND dental_cad_blocked(o.lab_id,o.id,t.item_id) AS cad_blocked,
         CASE WHEN o.source='digital' AND i.input_kind IS DISTINCT FROM 'physical'
-            THEN t.source_snapshot IS NOT NULL OR dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref)
+            THEN CASE WHEN t.source_snapshot IS NOT NULL THEN NOT dental_cad_blocked(o.lab_id,o.id,t.item_id)
+                ELSE dental_item_source_ready(o.lab_id,o.id,t.item_id,o.digital_source_ref) END
             ELSE true END AS scan_ready,
         EXISTS(SELECT 1 FROM production_tasks x WHERE x.lab_id=t.lab_id AND x.order_id=t.order_id
             AND ((x.item_id=t.item_id AND x.position<t.position) OR x.id=t.batch_task_id) AND x.finished_at IS NULL) AS prior_open
@@ -503,6 +505,9 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     }
     requireValue($task!==null,'Задание не найдено.',404);
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
+    if ($task['cad_blocked']&&(in_array($action,['production-start','production-finish','production-task-resume'],true)
+        ||($action==='production-equipment'&&($data['decision']??null)==='take')))
+        throw new RequestError('Для этого изделия ещё не согласован исходник CAD.',409);
     if (!empty($task['shift_id'])&&in_array($action,TECH_TASK_COMMANDS,true))
         requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
     if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish'],true))

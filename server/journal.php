@@ -588,6 +588,9 @@ function journalRows(PDO $db,array $user,array $params): array {
     foreach ($rows as &$row) {
         if (!$finance) unset($row['balance'],$row['charged']);
         [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$owner);
+        if ($row['active']&&!$row['paused']&&$row['cad_blocked_count']>0&&$row['handover_mode']) {
+            $row['can_handoff_independent']=$row['allow_partial_handoff']&&$row['available_count']>0;
+        }
     }
     unset($row);
     if ($single) {
@@ -606,12 +609,15 @@ function journalRows(PDO $db,array $user,array $params): array {
                 WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) AS sample_ids,
             COALESCE(price_snapshot->>'source',pricing_source) AS price_source,quality_checked_at,c.handoff_id,i.canceled_at,i.cancel_reason,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id) AS fitting_id,
-            quality_checked_at IS NULL AND i.canceled_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id)
+            gate.blocked AS cad_blocked,
+            NOT gate.blocked AND quality_checked_at IS NULL AND i.canceled_at IS NULL AND NOT EXISTS(SELECT 1 FROM dental_open_fitting_items f WHERE f.lab_id=i.lab_id AND f.item_id=i.id)
             AND EXISTS (SELECT 1 FROM production_tasks t
                 WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
                 GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL)) AS needs_check
             FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id
-            WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",$scope)->fetchAll();
+            CROSS JOIN LATERAL (SELECT ?::text='digital' AND i.input_kind IS DISTINCT FROM 'physical'
+                AND c.handoff_id IS NULL AND i.canceled_at IS NULL AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS blocked OFFSET 0) gate
+            WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$rows[0]['source'],...$scope])->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
         $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);
         $rows[0]['lead_history']=orderLeadHistory($db,$scope);
@@ -651,6 +657,7 @@ function journalAction(array $row,bool $owner): array {
     return match (true) {
         !$row['active']&&$row['awaiting_receipt']=>['samples','Принять место','Администратор'],
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
+        !$row['active']&&$row['handed_count']>0&&isset($row['balance'])&&$row['balance']===0=>['documents','Документы',''],
         !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата',$owner?'Владелец':'Администратор']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],
         !empty($row['waiting_since'])=>['await-answer','Открыть запрос','Врач'],
@@ -658,6 +665,12 @@ function journalAction(array $row,bool $owner): array {
         !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
             $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],
         $row['needs_plan']=>['plan','Задать операции','Владелец'],
+        $row['cad_blocked_count']>0&&$row['handover_mode']&&$owner=>['files','Проверить CAD','Владелец'],
+        $row['cad_blocked_count']>0&&$row['handover_mode']&&(!$row['allow_partial_handoff']||!$row['available_count'])
+            &&!$row['awaiting_receipt']&&!$row['awaiting_review']&&!$row['rejected_sample']&&!$row['unassigned_samples']=>$responsible,
+        $row['cad_blocked_count']>0&&$row['handover_mode']&&$row['allow_partial_handoff']&&$row['available_count']>0=>
+            $self?['handoff','Сдать','Администратор']:['delivery','Оформить доставку','Администратор'],
+        $row['cad_blocked_count']>0&&$row['handover_mode']=>['samples','Проверить образцы','Администратор'],
         $row['handover_mode']==='delivery'&&$row['draft_ready']=>
             ['delivery','Оформить доставку','Администратор'],
         $row['status']==='ready'=>$self?['handoff','Сдать','Администратор']:['open','Открыть','Доставка'],
