@@ -77,6 +77,13 @@ try {
     $options=$activeWorkers();
     checked(count($options)===1&&$options[0]['name']==='technician'&&(int)$options[0]['orders']===1,'active staff only');
     $worker=$options[0]['worker'];
+    $workload=fn()=>$byTeam(['workload'=>'1']);
+    $load=$workload();
+    checked(count($load)===1&&$load[0]['technician']&&$load[0]['worker']===$worker&&$load[0]['orders']===1
+        &&$load[0]['assigned']===1&&$load[0]['remaining']===12&&!$load[0]['unknown'],'load before receiving the file');
+    checked($view($owner,['workload'=>'1'])===$load&&!str_contains(json_encode($load),$tech['id']),'same safe projection');
+    blocked(fn()=>$view($buyer,['workload'=>'1','status'=>'all']),403);
+    blocked(fn()=>$view($tech,['workload'=>'1','status'=>'all']),403);
     $detail=fn($id)=>readWorkspace($db,$admin,'order',['id'=>$id]);
     $office=$detail($pending);
     $progress=$office['team_progress'][$first];
@@ -98,6 +105,7 @@ try {
     $finish($pending,$first);
     checked(!$notifications(),'no more active tasks for this scan');
     checked(!$activeWorkers()&&!$byTeam(['worker'=>$worker])['count'],'completed history absent from open assignments');
+    checked($workload()[0]['tasks']===0&&$workload()[0]['due']===null,'idle technician retained');
     checked($card($pending)['status']==='production'&&$view($admin)['count']===1,'unplanned item still blocks whole order');
     $quality($pending,$lines[0]['id']);
     blocked(fn()=>$quality($pending,$lines[1]['id']),409);
@@ -142,6 +150,8 @@ try {
     $paused=$card($legacy)['timer'];
     checked($paused['paused'],'existing timer paused');
     checked(!$byTeam(['assignment'=>'started'])['count']&&$byTeam(['assignment'=>'paused'])['count']===1,'paused legacy timer');
+    $legacyLoad=array_values(array_filter($workload(),fn($r)=>$r['tasks']));
+    checked(count($legacyLoad)===1&&$legacyLoad[0]['paused']===1&&$legacyLoad[0]['unknown']===1,'timer has no norm');
     blocked(fn()=>applyChange($db,$owner,'operation',['id'=>$legacy,'name'=>'Финиш','rate'=>0,'included'=>true,'use_timer'=>true]),409);
     checked($card($legacy)['timer']['seconds']===$paused['seconds'],'existing timer remains paused');
     applyChange($db,$owner,'production-resume',['id'=>$legacy]);
@@ -176,5 +186,40 @@ try {
         $byTeam(['assignment'=>'assigned','worker'=>$manualWorker[0]])['count']===1,'worker and status must match the same operation');
     checked($byTeam(['assignment'=>'free'])['count']===1&&$byTeam(['assignment'=>'scan'])['count']===0,'unclaimed steps');
     checked($detail($chain)['team_progress'][$tasks[1]['id']]['prior_open'],'previous operation pending');
+    $idle=$user('technician');
+    $other=query($db,"INSERT INTO labs(name) VALUES ('Вне группы') RETURNING id")->fetchColumn();
+    query($db,"INSERT INTO users(lab_id,name,email,password_hash,role)
+        VALUES (?,'Private',gen_random_uuid()::text||'@example.test','!','technician')",[$other]);
+    $people=$workload();
+    checked(count($people)===4&&!in_array('Private',array_column($people,'name'),true),'own roster and open pools');
+    $byWorker=fn()=>array_column(array_filter($workload(),fn($r)=>!!$r['worker']),null,'worker');
+    $directory=$byWorker();
+    $pool=array_values(array_filter($people,fn($r)=>!$r['worker']));
+    checked($directory[$worker]['started']===1&&$directory[$manualWorker[0]]['assigned']===1
+        &&!$directory[$manualWorker[0]]['technician']&&$pool[0]['pool']==='free'
+        &&$pool[0]['remaining']===5&&$directory[md5('user:'.$idle['id'])]['tasks']===0,'namesakes and unclaimed task');
+    query($db,'UPDATE labs SET journal_enabled=true WHERE id=?',[$lab]);
+    $step=['order_id'=>$chain,'id'=>$tasks[0]['id']];
+    productionWrite($db,$tech,'production-time-estimate',$step+['minutes'=>29,'reason'=>'Пересчёт','revision'=>0,'order_paused'=>false]);
+    checked($byWorker()[$worker]['remaining']===29,'updated estimate');
+    productionWrite($db,$tech,'production-task-pause',$step+['reason'=>'Ожидание']);
+    $pausedLoad=$byWorker()[$worker];
+    checked($pausedLoad['paused']===1&&!$pausedLoad['started']&&$pausedLoad['remaining']===29,'pause preserves estimate');
+    query($db,"UPDATE users SET disabled_at=now() WHERE lab_id=? AND id=?",[$lab,$idle['id']]);
+    checked(count($workload())===3,'exclude inactive technicians without work');
+    query($db,'UPDATE labs SET journal_enabled=false WHERE id=?',[$lab]);
+    $next=$make([$priced]);
+    $status($next,'accepted');
+    $secondNumber=$card($next)['number'];
+    query($db,"UPDATE production_tasks SET agreed_due_on=(now() AT TIME ZONE dental_zone(lab_id))::date-1
+        WHERE lab_id=? AND order_id=?",[$lab,$next]);
+    $combined=$byWorker()[$worker];
+    checked($combined['overdue']&&$combined['nearest']===$secondNumber&&$combined['remaining']===41
+        &&$combined['orders']===2&&$combined['paused']===1&&$combined['assigned']===1
+        &&$byTeam(['worker'=>$worker])['count']===$combined['orders'],'nearest task deadline and distinct orders');
+    $status($next,'canceled');
+    checked(!$byWorker()[$worker]['overdue']&&$byWorker()[$worker]['orders']===1,'exclude canceled assignment');
+    echo "Deadlines OK. Two orders, one overdue step, exclusion on cancellation.\n";
+    echo "Workload OK. Active, paused, revised time, timer, manual, unassigned, idle, namesakes, scope.\n";
     echo "Admin team OK. Privacy, timing, same names, open steps and dependencies.\n";
 } finally { $db->rollBack(); }

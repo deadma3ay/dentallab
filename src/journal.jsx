@@ -20,6 +20,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLab
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
+import { TeamLoadButton } from './team-load'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -210,6 +211,9 @@ function Registry({id,route,user,csrf,storage}) {
   },[current])
   return <>
     <Heading title="Наряды">
+      <TeamLoadButton onSelect={value=>{
+        setTerm('');setQuery('');setFilter('open');setWait('');applyTeam(value)
+      }}/>
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <DraftSwitcher/>
       <Button asChild><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>

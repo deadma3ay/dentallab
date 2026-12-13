@@ -1,6 +1,7 @@
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels } from './assignment-filter'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
+import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
@@ -151,6 +152,10 @@ export function Orders({ params, production=false,clinic,office=false }) {
   const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+      {office&&<TeamLoadButton onSelect={value=>{
+        setQuery('')
+        change({...value,q:'',doctor_id:'',status:'all',page:1,sort:'due'})
+      }}/>}
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}

@@ -317,7 +317,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
-    else page=<Orders params={params} />
+    else page=<Orders params={params} office={clinical} />
   } else if (section==='production' && owner) {
     page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} />
   } else if (section==='technicians' && owner) {

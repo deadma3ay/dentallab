@@ -462,6 +462,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return orderCounts($db,$scope,$filter);
     }
     requireValue($action === 'orders','Раздел не найден.',404);
+    if (isset($params['workload'])) return orderWorkload($db,$user);
     if (isset($params['worker_options'])) {
         manageClinic($user);
         $active=orderTeamSql(true);
@@ -600,6 +601,53 @@ function orderTeamSql(bool $active): string {
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
         WHERE t.lab_id=? $where AND t.ended_at IS NULL";
+}
+
+// Use the very same open steps as the order filters, including timers without
+// a task. Keep job counts separate from distinct orders and from shift capacity.
+function orderWorkload(PDO $db,array $user): array {
+    manageClinic($user);
+    $lab=$user['lab_id'];
+    $active=orderTeamSql(true);
+    $elapsed=ACTIVE_TASK_SECONDS;
+    $target=TASK_TARGET_SECONDS;
+    $estimateJoin=TASK_ESTIMATE_JOIN;
+    return query($db,"WITH roster AS (
+        SELECT md5('user:'||u.id::text) AS worker,root.name
+        FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
+        WHERE u.lab_id=? AND u.role='technician' AND u.disabled_at IS NULL AND root.disabled_at IS NULL
+    ), jobs AS (
+        SELECT j.worker,j.assignee,j.state,j.order_id,j.number,j.step,
+            CASE WHEN j.worker IS NULL THEN j.state END AS pool,
+            least(o.due_on,t.agreed_due_on,f.finish_by::date) AS due,
+            CASE WHEN t.started_at IS NOT NULL THEN ceil(($target-floor($elapsed))/60.0)::int
+                ELSE t.planned_minutes END AS minutes
+        FROM ($active) j JOIN orders o ON o.id=j.order_id AND o.lab_id=?
+        LEFT JOIN production_tasks t ON t.lab_id=o.lab_id AND t.order_id=o.id AND t.id=j.task_id
+        LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id
+        $estimateJoin
+        LEFT JOIN LATERAL (
+            SELECT max(a.paused_at) FILTER(WHERE a.ended_at IS NULL) AS paused_at,
+                max(a.order_pause_offset) FILTER(WHERE a.ended_at IS NULL) AS order_offset,sum(a.excluded) AS excluded
+            FROM production_task_pauses a WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
+        ) p ON true
+    ), groups AS (
+        SELECT worker,pool,max(assignee) AS name,count(DISTINCT order_id) AS orders,count(*) AS tasks,
+            count(*) FILTER(WHERE state='started') AS started,count(*) FILTER(WHERE state='assigned') AS assigned,
+            count(*) FILTER(WHERE state='paused') AS paused,
+            (array_agg('№ '||number||' · '||step ORDER BY due,number,step)
+                FILTER(WHERE state='started'))[1] AS current_step,
+            sum(minutes) FILTER(WHERE minutes>0) AS remaining,
+            count(*) FILTER(WHERE minutes IS NULL OR minutes<=0) AS unknown,
+            min(due) AS due,(array_agg(number ORDER BY due,number))[1] AS nearest
+        FROM jobs GROUP BY worker,pool
+    )
+    SELECT COALESCE(r.worker,g.worker) AS worker,COALESCE(r.name,g.name) AS name,g.pool,
+        r.worker IS NOT NULL AS technician,COALESCE(g.orders,0) AS orders,COALESCE(g.tasks,0) AS tasks,
+        g.started,g.assigned,g.paused,g.current_step,g.remaining,g.unknown,g.due,g.nearest,
+        g.due<(now() AT TIME ZONE dental_zone(?))::date AS overdue
+    FROM groups g FULL JOIN roster r ON r.worker=g.worker
+    ORDER BY g.due NULLS LAST,g.started DESC,name,worker,g.pool",[$lab,$lab,$lab,$lab,$lab])->fetchAll();
 }
 
 function attachOrderTeam(PDO $db,array $user,array &$rows): void {

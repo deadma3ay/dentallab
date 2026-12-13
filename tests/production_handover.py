@@ -42,9 +42,14 @@ def exercise(f):
     t=queue(a)[0]
     def active_people():
         return {r["name"]:r["worker"] for r in admin.request("orders",worker_options="1")}
+    def load():
+        return {r["name"]:r for r in admin.request("orders",workload="1")}
     def matches(worker,state):
         return f["order"] in {r["id"] for r in admin.request("journal",filter="all",worker=worker,assignment=state)["rows"]}
     original=active_people()["Техник смены"]
+    before=load()
+    assert before["Техник смены"]["current_step"]=="№ "+str(t["number"])+" · "+t["name"]
+    assert before["Техник Б"]["tasks"]==0 and not before["Техник Б"]["current_step"]
     assert matches(original,"started")
     revision=t["assignment_revision"]
     assert t["shift_options"]==[dict(id=second,name="Техник Б")]
@@ -82,6 +87,8 @@ def exercise(f):
     initial=queue(a)[0]
     assert initial["task_paused_at"]
     assert matches(original,"paused") and not matches(original,"started")
+    paused=load()["Техник смены"]
+    assert not paused["current_step"] and paused["paused"]==1
     offer=a.request(action,proposal)["offer"]
     assert b.request(inbox)[0]["resume"]
     accept.update(offer=offer)
@@ -95,6 +102,10 @@ def exercise(f):
     after=queue(b)[0]
     assert not matches(original,"started") and not matches(original,"paused")
     assert matches(active_people()["Техник Б"],"started")
+    changed=load()
+    assert changed["Техник смены"]["tasks"]==0
+    assert changed["Техник Б"]["current_step"]==before["Техник смены"]["current_step"]
+    print("Workload OK. Paused task and single transfer to the second technician")
     print("Office sees the active technician before and after shift acceptance and the intervening pause")
     history=after["shifts"]
     assert not after["task_paused_at"]

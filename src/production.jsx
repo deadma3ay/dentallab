@@ -21,6 +21,7 @@ import { useMutation, useQuery } from './api'
 import { operationUnitOptions } from './operation-billing'
 import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
+import { TeamLoad } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
@@ -486,10 +487,9 @@ function TaskWork({ task,pending,run,error,technician=false }) {
 }
 
 export function Technicians({ csrf }) {
-  const result=useQuery('technicians')
   const mutation=useMutation(csrf)
   const [invite,setInvite]=useState('')
-  return <><Heading title="Техники" description="Доступ к назначенным производственным заданиям">
+  return <><Heading title="Техники" description="Загрузка и доступ к заданиям">
     <Button disabled={mutation.pending} onClick={()=>mutation.send('invite-technician',{},response=>{
       setInvite(location.origin+'/#/activate/'+response.token)
     })}>Пригласить техника</Button>
@@ -497,10 +497,14 @@ export function Technicians({ csrf }) {
     <Problem>{mutation.error}</Problem>
     {invite&&<section className="panel mb-4 p-4"><Field label="Одноразовая ссылка на 24 часа" readOnly value={invite}
       onFocus={event=>event.target.select()} /></section>}
-    <Result state={result}>{staff=><section className="panel">
-      {staff.length?<ul className="divide-y">{staff.map(person=><li key={person.id} className="px-5 py-3">{person.name}</li>)}</ul>:
-        <Empty title="Нет приглашённых техников с активированной учётной записью" />}
-    </section>}</Result>
+    <section className="panel pt-4">
+      <TeamLoad select={({worker,assignment})=>{
+        const params=new URLSearchParams({sort:'due'})
+        if (worker) params.set('worker',worker)
+        if (assignment) params.set('assignment',assignment)
+        window.location.hash='#/orders?'+params
+      }}/>
+    </section>
   </>
 }
 
