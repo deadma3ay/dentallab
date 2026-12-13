@@ -6,19 +6,20 @@ import { IntakeDecision, CollectionReview } from './auto-intake'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, Plus, Wallet } from 'lucide-react'
+import { ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, Plus, SlidersHorizontal, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
 import { OrderTeam } from './order-team'
+import { AssignmentFilter, assignments } from './assignment-filter'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -164,6 +165,19 @@ function Registry({id,route,user,csrf,storage}) {
     try { saved=localStorage.getItem(storage+'-wait') } catch { /* Optional preference */ }
     return saved&&saved!=='none'&&Object.hasOwn(waitOptions,saved)?saved:''
   })
+  const [team,setTeam]=useState(()=>({
+    worker:sessionStorage.getItem(storage+'-worker')||'',
+    assignment:sessionStorage.getItem(storage+'-assignment')||'',
+  }))
+  const [editing,setEditing]=useState(null)
+  const teamActive=team.worker||team.assignment
+  function applyTeam(value={worker:'',assignment:''}) {
+    sessionStorage.setItem(storage+'-worker',value.worker)
+    sessionStorage.setItem(storage+'-assignment',value.assignment)
+    setTeam(value)
+    setEditing(null)
+    navigate()
+  }
   const shortcut=journalShortcut(user,term)
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
@@ -183,7 +197,7 @@ function Registry({id,route,user,csrf,storage}) {
     } catch { /* Session only */ }
   },[filter,page,term,storage,wait])
   const target=id||anchor
-  const params={filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{})}
+  const params={filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{}),...(teamActive?team:{})}
   const reg=useQuery('journal',params,30000)
   const current=reg.dataKey===JSON.stringify(params)?reg.data:null
   const cursor=current?.rows.find(row=>row.id===target)
@@ -214,8 +228,21 @@ function Registry({id,route,user,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} placeholder="Номер, врач, клиника, техник, FDI"
+          <SearchBox label="Найти наряд" value={term} placeholder="Найти наряд или техника"
             onChange={event=>{setTerm(event.target.value);navigate()}} />
+          <Sheet open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
+            <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
+            <SheetContent side="right" className="w-full sm:max-w-sm">
+              <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Производственные задания нарядов</SheetDescription></SheetHeader>
+              <div className="filters-body">
+                {editing&&<AssignmentFilter value={editing} change={setEditing}/>}
+              </div>
+              <SheetFooter>
+                <Button variant="outline" onClick={()=>setEditing({worker:'',assignment:''})}>Сбросить</Button>
+                <Button onClick={()=>applyTeam(editing)}>Применить</Button>
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
           {view.menu}
         </div>
       </div>
@@ -233,8 +260,10 @@ function Registry({id,route,user,csrf,storage}) {
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
           {owner&&<span>Долг {rub(data.debt)}</span>}
           {(wait||data.has_waits)&&<WaitFilter value={wait} onChange={value=>{setWait(value);navigate()}}/>}
-          {term&&(filter!=='all'||wait)&&<Button variant="link" size="sm" onClick={()=>{setWait('');setFilter('all');navigate()}}>Искать во всём архиве</Button>}
-          {(filter!=='open'||term||wait)&&<Button size="sm" variant="ghost" onClick={()=>{navigate();setFilter('open');setTerm('');setWait('')}}>Сбросить</Button>}
+          {teamActive&&<span className="break-words">{[team.worker&&(data.worker_name||'Нет открытых заданий'),
+            team.assignment&&assignments.find(([id])=>id===team.assignment)?.[1]].filter(Boolean).join(' · ')}</span>}
+          {term&&(filter!=='all'||wait||teamActive)&&<Button variant="link" size="sm" onClick={()=>{setWait('');setFilter('all');applyTeam()}}>Искать во всём архиве</Button>}
+          {(filter!=='open'||term||wait||teamActive)&&<Button size="sm" variant="ghost" onClick={()=>{applyTeam();setFilter('open');setTerm('');setWait('')}}>Сбросить</Button>}
           <AssemblyTools selection={selection} rows={data.rows} csrf={csrf}/>
         </div>
         {!id&&anchor&&current&&!cursor&&<p role="status" className="border-t bg-muted px-5 py-3 text-sm">

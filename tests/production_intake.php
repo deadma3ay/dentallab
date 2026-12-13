@@ -72,9 +72,26 @@ try {
     checked($card($pending)['items'][0]['template_steps']===1,'new template discoverable');
     productionWrite($db,$owner,'production-plan',['order_id'=>$pending]);
     $first=$card($pending)['tasks'][0]['id'];
+    $byTeam=fn($params)=>$view($admin,['status'=>'all']+$params);
+    $activeWorkers=fn()=>$byTeam(['worker_options'=>'1']);
+    $options=$activeWorkers();
+    checked(count($options)===1&&$options[0]['name']==='technician'&&(int)$options[0]['orders']===1,'active staff only');
+    $worker=$options[0]['worker'];
+    $detail=fn($id)=>readWorkspace($db,$admin,'order',['id'=>$id]);
+    $office=$detail($pending);
+    $progress=$office['team_progress'][$first];
+    checked(!$progress['source_ready']&&!isset($office['tasks'])&&!array_intersect(['labor_cost_hour','material_id','reserved_quantity',
+        'assignee','rate','salary','billing_rate','equipment_cost_hour','crew'],array_keys($progress)),'safe admin projection');
+    checked(!isset(readWorkspace($db,$buyer,'order',['id'=>$pending])['team_progress']),'clinic has no progress');
+    foreach ([['worker_options'=>'1'],['worker'=>$worker],['assignment'=>'free']] as $params)
+        blocked(fn()=>$view($buyer,['status'=>'all']+$params),403);
+    blocked(fn()=>productionTasks($db,$admin,$pending),403);
+    checked($byTeam(['assignment'=>'assigned','worker'=>$worker])['count']===1,'assigned before start');
     blocked(fn()=>$finish($pending,$first),409);
     $source($pending);
+    checked($detail($pending)['team_progress'][$first]['source_ready'],'admin sees source');
     $finish($pending,$first);
+    checked(!$activeWorkers()&&!$byTeam(['worker'=>$worker])['count'],'completed history absent from open assignments');
     checked($card($pending)['status']==='production'&&$view($admin)['count']===1,'unplanned item still blocks whole order');
     $quality($pending,$lines[0]['id']);
     blocked(fn()=>$quality($pending,$lines[1]['id']),409);
@@ -112,11 +129,13 @@ try {
     stockWrite($db,$owner,'stock-reserve',['material'=>$mid,'quantity'=>'3','id'=>$legacy]);
     applyChange($db,$owner,'timer-start',['id'=>$legacy]);
     $start=$card($legacy)['timer']['started_at'];
+    checked($byTeam(['assignment'=>'started'])['rows'][0]['id']===$legacy,'legacy timer active');
     applyChange($db,$owner,'timer-start',['id'=>$legacy]);
     checked($card($legacy)['timer']['started_at']===$start,'timer not duplicated');
     applyChange($db,$owner,'production-pause',['id'=>$legacy,'reason'=>'Проверка таймера']);
     $paused=$card($legacy)['timer'];
     checked($paused['paused'],'existing timer paused');
+    checked(!$byTeam(['assignment'=>'started'])['count']&&$byTeam(['assignment'=>'paused'])['count']===1,'paused legacy timer');
     blocked(fn()=>applyChange($db,$owner,'operation',['id'=>$legacy,'name'=>'Финиш','rate'=>0,'included'=>true,'use_timer'=>true]),409);
     checked($card($legacy)['timer']['seconds']===$paused['seconds'],'existing timer remains paused');
     applyChange($db,$owner,'production-resume',['id'=>$legacy]);
@@ -135,4 +154,21 @@ try {
     checked(!$finished['timer']&&count($finished['operations'])===2&&$finished['total']===107000,'legacy cost and work');
     checked(!count($finished['reserves'])&&stockMaterial($db,$lab,$mid)['stock']===4750,'legacy stock');
     echo "Existing jobs OK. Manual stock, actual work, pause, timer, correction, total and release.\n";
+    $chain=$make([$manual]);
+    $status($chain,'accepted');
+    $route=$plan($chain,$card($chain)['items'][0]['id']);
+    $route['steps'][]=['name'=>'Полировка','minutes'=>12,'assignee'=>'technician'];
+    $route['steps'][]=['name'=>'Контроль','minutes'=>5];
+    productionWrite($db,$owner,'production-plan-position',$route);
+    $source($chain);
+    $tasks=$card($chain)['tasks'];
+    productionWrite($db,$tech,'production-start',['order_id'=>$chain,'id'=>$tasks[0]['id']]);
+    $manualWorker=array_values(array_diff(array_column($activeWorkers(),'worker'),[$worker]));
+    checked(count($manualWorker)===1,'do not merge same-name people');
+    checked($byTeam(['assignment'=>'started','worker'=>$worker])['count']===1&&
+        $byTeam(['assignment'=>'started','worker'=>$manualWorker[0]])['count']===0&&
+        $byTeam(['assignment'=>'assigned','worker'=>$manualWorker[0]])['count']===1,'worker and status must match the same operation');
+    checked($byTeam(['assignment'=>'free'])['count']===1&&$byTeam(['assignment'=>'scan'])['count']===0,'unclaimed steps');
+    checked($detail($chain)['team_progress'][$tasks[1]['id']]['prior_open'],'previous operation pending');
+    echo "Admin team OK. Privacy, timing, same names, open steps and dependencies.\n";
 } finally { $db->rollBack(); }

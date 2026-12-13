@@ -40,6 +40,12 @@ def exercise(f):
     def stock():
         return owner.request("material",id=f["material"])
     t=queue(a)[0]
+    def active_people():
+        return {r["name"]:r["worker"] for r in admin.request("orders",worker_options="1")}
+    def matches(worker,state):
+        return f["order"] in {r["id"] for r in admin.request("journal",filter="all",worker=worker,assignment=state)["rows"]}
+    original=active_people()["Техник смены"]
+    assert matches(original,"started")
     revision=t["assignment_revision"]
     assert t["shift_options"]==[dict(id=second,name="Техник Б")]
     assert not queue(b) and not b.request(inbox)
@@ -75,6 +81,7 @@ def exercise(f):
     a.request("production-task-pause",dict(cmd,reason="Ожидание смены"))
     initial=queue(a)[0]
     assert initial["task_paused_at"]
+    assert matches(original,"paused") and not matches(original,"started")
     offer=a.request(action,proposal)["offer"]
     assert b.request(inbox)[0]["resume"]
     accept.update(offer=offer)
@@ -86,6 +93,9 @@ def exercise(f):
     assert b.request(action,accept,key=key)==saved
     b.request(action,accept,expect=409)
     after=queue(b)[0]
+    assert not matches(original,"started") and not matches(original,"paused")
+    assert matches(active_people()["Техник Б"],"started")
+    print("Office sees the active technician before and after shift acceptance and the intervening pause")
     history=after["shifts"]
     assert not after["task_paused_at"]
     ended=after["pauses"][0]["ended_at"]

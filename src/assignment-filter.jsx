@@ -1,0 +1,25 @@
+import { useQuery } from './api'
+import { Choice, FilterGroup, Result } from './ui'
+
+export const assignments=[['all','Все'],['assigned','Назначено'],['started','Выполняется'],['paused','На паузе'],['free','Без исполнителя'],['scan','По бирке']]
+const withoutWorker=value=>value==='free'||value==='scan'
+
+export function AssignmentFilter({value,change}) {
+  const result=useQuery('orders',{worker_options:'1'})
+  return <div className="space-y-4">
+    <Result state={result}>{workers=>{
+      const options=workers.map(({worker,name,orders,example})=>{
+        const duplicate=workers.some(w=>w.worker!==worker&&w.name===name)
+        const sameExample=duplicate&&workers.some(w=>w.worker!==worker&&w.name===name&&w.example===example)
+        const hint=duplicate?' · наряд № '+example+(sameExample?' · '+worker.slice(0,4):''):''
+        return [worker,name+hint+' ('+orders+')']
+      })
+      if (value.worker&&!workers.some(w=>w.worker===value.worker)) options.push([value.worker,'Нет открытых заданий'])
+      return <Choice label="Исполнитель" options={[[ 'all','Все исполнители' ],...options]} value={value.worker||'all'}
+        onValueChange={worker=>change({worker:worker==='all'?'':worker,assignment:worker!=='all'&&withoutWorker(value.assignment)?'':value.assignment})}/>
+    }}</Result>
+    <FilterGroup label="Открытые задания" values={assignments} value={value.assignment||'all'}
+      onChange={v=>change({worker:withoutWorker(v)?'':value.worker,assignment:v==='all'?'':v})}/>
+    <p className="text-xs text-muted-foreground">В скобках указано число нарядов с незавершёнными заданиями в лаборатории.</p>
+  </div>
+}

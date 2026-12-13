@@ -660,6 +660,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $where='true';
         $offset=0;
     }
+    $worker=$single?null:orderAssignmentFilter($user,$params,$scope,$extra);
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachOrderTeam($db,$user,$rows);
@@ -676,6 +677,9 @@ function journalRows(PDO $db,array $user,array $params): array {
     if ($single) {
         requireValue(count($rows)===1,'Наряд не найден.',404);
         $scope=[$lab,$rows[0]['id']];
+        if ($rows[0]['active']&&$rows[0]['team']) {
+            $rows[0]['team_progress']=productionTasks($db,$user,$rows[0]['id'],progressOnly:true);
+        }
         $rows[0]['items']=query($db,"SELECT i.id::text AS id,name,teeth,shade,quantity,unit,unit_price,price_adjustment,
             (price_snapshot->>'applied_bp')::integer AS applied_bp,(price_snapshot->>'clinic_bp')::integer AS clinic_bp,
             ".($owner?"price_snapshot->>'adjustment_reason' AS adjustment_reason,":"")."
@@ -747,7 +751,8 @@ function journalRows(PDO $db,array $user,array $params): array {
         $list['first_order']=true;
     if ($pending=openScanCount($db,$lab)) $list['incoming']=$pending;
     if ($result['has_waits']??false) $list['has_waits']=true;
-    if ($term!==''&&$current===1&&($params['wait']??'')==='') $list+=trialSearchPage($db,$user,$term);
+    if ($worker) $list['worker_name']=orderWorkerName($db,$lab,$worker);
+    if (!$extra&&$term!==''&&$current===1&&($params['wait']??'')==='') $list+=trialSearchPage($db,$user,$term);
     return $list;
 }
 

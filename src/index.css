@@ -325,6 +325,8 @@
   .registry-toolbar { padding-inline: 12px; }
   .registry-tools { width: 100%; margin-top: 0; }
   .registry-tools [data-slot="input-group"] { width: auto; }
+  .journal-list .registry-tools { flex-wrap: wrap; }
+  .journal-list .registry-tools [data-slot="input-group"] { flex: 1 1 200px; }
   .tech-queue, .tech-queue tbody, .tech-queue tr, .tech-queue td {
     display: block; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
   }

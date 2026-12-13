@@ -1,4 +1,17 @@
-const states={started:'Работает',paused:'Пауза',assigned:'Назначен',free:'Без исполнителя',done:'Выполнено'}
+import { taskBlocker } from './task-status'
+
+const states={started:'Работает',paused:'Пауза',assigned:'Назначен',free:'Без исполнителя',scan:'По бирке',done:'Выполнено'}
+
+function stepLabel(order,t,item) {
+  const progress=order.team_progress?.[t.task_id]
+  const teeth=Array.isArray(item?.teeth)?item.teeth.join(', '):item?.teeth
+  const step=[t.step,item?.name,teeth].filter(Boolean).join(' · ')
+  if (!progress) return step
+  const reason=taskBlocker({...progress,assignee:t.assignee,started_at:['started','paused'].includes(t.state),
+    task_paused_at:t.state==='paused'})
+  if (reason==='Нужен исполнитель'||reason==='Задание на паузе') return step
+  return [step,reason||(['assigned','scan'].includes(t.state)?'Можно начать':'')].filter(Boolean).join(' · ')
+}
 
 export function OrderTeam({order,detail=false}) {
   if (!order.team) return null
@@ -14,15 +27,14 @@ export function OrderTeam({order,detail=false}) {
   const lines=Object.keys(states).flatMap(state=>{
     const people=new Map()
     for (const t of visible.filter(t=>t.state===state)) {
-      if (!people.has(t.assignee)) people.set(t.assignee,new Set())
-      const item=items?.get(t.item_id)
-      const teeth=Array.isArray(item?.teeth)?item.teeth.join(', '):item?.teeth
-      people.get(t.assignee).add([t.step,item?.name,teeth].filter(Boolean).join(' · '))
+      const key=t.worker||t.assignee
+      if (!people.has(key)) people.set(key,{person:t.assignee,steps:new Set()})
+      people.get(key).steps.add(stepLabel(order,t,items?.get(t.item_id)))
     }
-    return [...people].map(([person,steps])=>({state,person,steps:[...steps].join(detail?'\n':', ')}))
+    return [...people].map(([key,{person,steps}])=>({state,key,person,steps:[...steps].join(detail?'\n':', ')}))
   })
   return <span className="grid gap-1.5 whitespace-normal text-sm leading-5 [overflow-wrap:anywhere]">
-    {lines.map(({state,person,steps})=><span key={state+'-'+person} className="block">
+    {lines.map(({state,key,person,steps})=><span key={state+'-'+key} className="block">
       <span className="block font-medium">{person||states[state]}</span>
       <span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>
     </span>)}

@@ -138,7 +138,14 @@ def shared(f):
             assert len(tasks)==3 and tasks[0]["work_basis"]=="order"
             return tasks[0]
         task=first()
-        team=admin.request("journal",id=order)["team"]
+        card=admin.request("journal",id=order)
+        team=card["team"]
+        assert card["team_progress"][task["id"]]["batch_waiting"]
+        worker=team[0]["worker"]
+        for office in (admin,owner):
+            page=office.request("journal",filter="all",worker=worker,assignment="assigned",anchor=order)
+            assert order in {r["id"] for r in page["rows"]} and page["worker_name"]==tech.session()["name"]
+            assert not office.request("journal",filter="all",worker=worker,assignment="free")["count"]
         details=[t for t in team if t["step"]=="Обработка"]
         assert len(team)==3 and len(details)==2 and len({t["item_id"] for t in details})==2
         assert all(t["assignee"]==tech.session()["name"] for t in details)

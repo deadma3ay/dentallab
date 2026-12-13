@@ -247,6 +247,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
             if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
+            if (canManageClinic($user)&&in_array($order['status'],['accepted','modeling','production','quality'],true)) {
+                $order['team_progress']=isset($order['tasks'])?productionProgress($order['tasks']):
+                    productionTasks($db,$user,$order['id'],progressOnly:true);
+            }
             if ($user['role']==='owner') attachQualityReviews($db,$scope,$order['items']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
@@ -456,6 +460,13 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return orderCounts($db,$scope,$filter);
     }
     requireValue($action === 'orders','Раздел не найден.',404);
+    if (isset($params['worker_options'])) {
+        manageClinic($user);
+        $active=orderTeamSql(true);
+        return query($db,"SELECT worker, max(assignee) AS name, count(DISTINCT order_id) AS orders,max(number) AS example
+            FROM ($active) jobs WHERE worker IS NOT NULL GROUP BY worker ORDER BY name,worker",[$lab,$lab])->fetchAll();
+    }
+    $worker=orderAssignmentFilter($user,$params,$scope,$filter);
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
         $doctorId=id($params['doctor_id']);
@@ -524,34 +535,78 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     return [
         'rows'=>$rows,
         'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
+        ...($worker?['worker_name'=>orderWorkerName($db,$lab,$worker)]:[]),
     ];
 }
 
-// Only fetch the current, already-authorized page. A coordinator or the
-// author of a manual time entry is not necessarily the person doing the work.
+function orderAssignmentFilter(array $user,array $params,array &$scope,string &$filter): ?string {
+    $lab=$user['lab_id'];
+    $worker=text($params,'worker','Исполнитель',32);
+    $assignment=text($params,'assignment','Состояние задания',12);
+    if ($worker!==''||$assignment!=='') {
+        manageClinic($user);
+        $active=orderTeamSql(true);
+        requireValue($worker===''||preg_match('/^[a-f0-9]{32}$/D',$worker)===1,'Неизвестный исполнитель.');
+        requireValue(in_array($assignment,['','assigned','free','scan','started','paused'],true),'Неизвестное состояние задания.');
+        // All conditions must match one open step, before counting and paging.
+        $filter.=" AND o.id IN (SELECT order_id FROM ($active) jobs WHERE true";
+        array_push($scope,$lab,$lab);
+        if ($worker!=='') {
+            $filter.=' AND worker=?';
+            $scope[]=$worker;
+        }
+        if ($assignment!=='') {
+            $filter.=' AND state=?';
+            $scope[]=$assignment;
+        }
+        $filter.=')';
+    }
+    return $worker!==''?$worker:null;
+}
+
+function orderWorkerName(PDO $db,string $lab,string $worker): ?string {
+    $active=orderTeamSql(true);
+    return query($db,"SELECT max(assignee) FROM ($active) jobs WHERE worker=?",[$lab,$lab,$worker])->fetchColumn()?:null;
+}
+
+// One definition for the office list, its filters and the journal. Keep people
+// with the same name separate. A typed label is not a technician account.
+function orderTeamSql(bool $active): string {
+    $where=$active?"AND o.status IN ('accepted','modeling','production','quality')":'AND t.order_id=ANY(?::uuid[])';
+    $unfinished=$active?'AND t.finished_at IS NULL':'';
+    return "SELECT t.order_id,o.number,t.item_id::text AS item_id,t.id AS task_id,t.name AS step,t.assignee,
+        CASE WHEN t.technician_id IS NOT NULL THEN md5('user:'||t.technician_id::text)
+            WHEN t.assignee<>'' THEN md5('manual:'||t.assignee) END AS worker,
+        CASE WHEN t.finished_at IS NOT NULL THEN 'done'
+            WHEN t.assignee='' AND w.dispatch='scan' THEN 'scan'
+            WHEN t.assignee='' THEN 'free'
+            WHEN (o.production_paused_at IS NOT NULL AND t.started_at IS NOT NULL) OR EXISTS(
+                SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL) THEN 'paused'
+            WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state
+        FROM production_tasks t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
+        WHERE t.lab_id=? $where $unfinished
+            AND NOT t.outsourced AND i.canceled_at IS NULL
+        UNION ALL
+        SELECT t.order_id,o.number,NULL::text,NULL,'Таймер',u.name,md5('user:'||u.id::text),
+            CASE WHEN o.production_paused_at IS NOT NULL THEN 'paused' ELSE 'started' END
+        FROM operation_timers t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
+        WHERE t.lab_id=? $where AND t.ended_at IS NULL";
+}
+
 function attachOrderTeam(PDO $db,array $user,array &$rows): void {
     if (!$rows||!canManageClinic($user)) return;
     $lab=$user['lab_id'];
     $scope=[$lab,'{'.implode(',',array_column($rows,'id')).'}'];
-    // A task after shared preparation still has its own technician and item.
-    $tasks=query($db,"SELECT t.order_id,t.item_id::text AS item_id,t.name AS step,t.assignee,
-        CASE WHEN t.finished_at IS NOT NULL THEN 'done'
-            WHEN t.assignee='' THEN 'free'
-            WHEN EXISTS(SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL) THEN 'paused'
-            WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state
-        FROM production_tasks t
-        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
-        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[])
-            AND NOT t.outsourced AND i.canceled_at IS NULL
-        UNION ALL
-        SELECT t.order_id,NULL::text,'Таймер',u.name,'started' FROM operation_timers t
-        JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
-        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[]) AND t.ended_at IS NULL
-        ORDER BY order_id,assignee,item_id,step",[...$scope,...$scope]);
+    $tasks=query($db,orderTeamSql(false).' ORDER BY order_id,assignee,item_id,step',[...$scope,...$scope]);
     $teams=[];
     foreach ($tasks as $task) {
         $id=$task['order_id'];
-        unset($task['order_id']);
+        unset($task['order_id'],$task['number']);
         $teams[$id][]=$task;
     }
     foreach ($rows as &$row) {

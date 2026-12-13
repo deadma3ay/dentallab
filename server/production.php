@@ -219,11 +219,36 @@ function allocateProductionMaterial(PDO $db,array $user,string $material,bool $n
     return array_values($allocated);
 }
 
-function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag='',bool $needsEstimate=false): array {
-    requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
+// The front desk only needs the availability of an operation. Never forward a
+// raw task, an estimate, the stock ledger, pay or the names of other crew.
+function productionProgress(array $tasks): array {
+    $result=[];
+    $keys=array_flip(['order_paused','fitting_blocked','fitting_status','cad_blocked','expired_short',
+        'samples_ready','input_kind','batch_waiting','source_ready','prior_open','work_dispatch','no_admission']);
+    foreach ($tasks as $task) {
+        if ($task['finished_at']||$task['item_canceled_at']||$task['outsourced']) continue;
+        $blocked=array_intersect_key($task,$keys);
+        $blocked['equipment_busy']=!empty($task['equipment']['busy']);
+        foreach ([$task,...$task['extra_materials']] as $material) {
+            if ($material['material_id']&&$material['required_quantity']-($material['run_quantity']??0)>$material['reserved_quantity']) {
+                $blocked['material_short']=true;
+                break;
+            }
+        }
+        $result[$task['id']]=$blocked;
+    }
+    return $result;
+}
+
+function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag='',bool $needsEstimate=false,
+    bool $progressOnly=false): array {
+    if ($progressOnly) {
+        requireValue($order!==null&&!$queueOnly&&$tag===''&&canManageClinic($user),'Карточка недоступна.',403);
+    } else requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
     $where=$order?'AND o.id=?':'';
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
-    if ($queueOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality') AND t.finished_at IS NULL";
+    if ($queueOnly||$progressOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality')
+        AND t.finished_at IS NULL AND i.canceled_at IS NULL";
     if ($user['role']==='technician') {
         $where.=' AND (t.technician_id=?';
         $scope[]=$user['id'];
@@ -274,7 +299,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $estimateJoin=TASK_ESTIMATE_JOIN;
     if ($needsEstimate) $where.=" AND t.started_at IS NOT NULL AND i.canceled_at IS NULL AND (SELECT journal_enabled FROM labs WHERE id=t.lab_id)
         AND ".TASK_TARGET_SECONDS."<=floor($elapsed)";
-    $history=!$queueOnly&&$order&&$user['role']==='owner'?"(SELECT jsonb_agg(jsonb_build_object(
+    $history=!$progressOnly&&!$queueOnly&&$order&&$user['role']==='owner'?"(SELECT jsonb_agg(jsonb_build_object(
         'revision',v.revision,'minutes',v.minutes,'elapsed_seconds',v.elapsed_seconds,'author',u.name,
         'reason',v.reason,'recorded_at',v.recorded_at) ORDER BY v.revision DESC)
         FROM production_time_estimates v JOIN users u ON u.lab_id=v.lab_id AND u.id=v.author_id
@@ -367,6 +392,11 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     }
     unset($task);
     attachWorkCrew($db,$user,$tasks);
+    if ($progressOnly) {
+        attachEquipment($db,$user,$tasks);
+        attachTaskSupplies($db,$user,$tasks);
+        return productionProgress($tasks);
+    }
     attachTaskShifts($db,$user,$tasks);
     attachEquipment($db,$user,$tasks);
     attachTaskSupplies($db,$user,$tasks);

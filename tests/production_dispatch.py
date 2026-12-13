@@ -70,6 +70,7 @@ def exercise(f):
     first=create(f,office,["11"])
     t,=jobs(first)
     assert not t["technician_id"]
+    assert first["id"] in {r["id"] for r in office.request("journal",filter="all",assignment="free")["rows"]}
     for c in people+[office]:
         c.request(preview,id=t["id"],expect=403)
         c.request(action,dict(id=t["id"],order_id=first["id"]),expect=403)
@@ -127,6 +128,10 @@ def exercise(f):
     owner.request("production-template",dict(id=f["catalog"],steps=[dict(job,technician_id=best),f["scan"]]))
     manual=jobs(create(f,owner,["16"]))
     assert manual[0]["technician_id"]==best and manual[0]["assignment_revision"]==0 and manual[1]["technician_id"] is None
+    tag_jobs=office.request("journal",filter="all",assignment="scan")
+    assert tag_jobs["count"]==1 and tag_jobs["rows"][0]["id"]==manual[1]["order_id"]
+    assert manual[1]["order_id"] not in {r["id"] for r in office.request("journal",filter="all",assignment="free")["rows"]}
+    assert "scan" in {r["state"] for r in tag_jobs["rows"][0]["team"]}
     owner.request(preview,id=manual[1]["id"],expect=404)
     owner.request(action,dict(order_id=manual[1]["order_id"],id=manual[1]["id"],technician_id=best),expect=409)
     owner.request("production-template",dict(id=f["catalog"],steps=[job]))

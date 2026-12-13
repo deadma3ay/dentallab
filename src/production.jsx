@@ -24,41 +24,11 @@ import { ProjectQueue } from './dental-projects'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
-const qty = amount => String(Number(amount)/1000).replace('.',',')
-const outstanding = task => Number(task.required_quantity)-Number(task.run_quantity||0)
-const deficit = task => outstanding(task)-Number(task.reserved_quantity)
-const supplies=task=>[task,...(task.extra_materials||[])].filter(s=>s.material_id)
-const shortages=task=>supplies(task).filter(s=>deficit(s)>0)
+import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
+
 const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
 const reportAction=action=>action==='production-run'||action==='production-output'
 const familiar=(task,result)=>result?.duplicate&&[...(task?.outputs||[]),...(task?.runs||[])].some(r=>r.id===result.id)
-
-function taskBlocker(task) {
-  if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
-  if (task.order_paused) return 'Заказ на паузе'
-  if (task.cad_blocked) return 'Ждём согласования CAD'
-  if (task.task_paused_at) return 'Задание на паузе'
-  if (!task.started_at&&task.equipment?.busy) return 'Ожидает оборудование'
-  const missing=shortages(task)
-  if (missing.length) return 'Дефицит '+missing.map(s=>(task.extra_materials?.length?s.material+' · ':'')+qty(deficit(s))+' '+s.unit).join(', ')
-  if (task.expired_short&&!task.started_at) return 'Недостаточно доступных партий'
-  if (task.samples_ready===false) return task.input_kind?'Ожидает проверки слепка':'Ожидает забора'
-  if (task.batch_waiting) return 'Общая подготовка ждёт исходники других изделий'
-  if (!task.source_ready) return 'Ожидает исходных данных'
-  if (task.prior_open) return 'Ожидает предыдущую операцию'
-  if (task.outsourced) return task.contract?(task.contract.overdue?'Подрядчик просрочил сдачу':'Ожидает приёмки'):'Выберите подрядчика'
-  if (task.no_admission) return 'Требуется допуск к операции'
-  if (!task.assignee&&task.work_dispatch==='scan') return ''
-  if (!task.assignee) return 'Нужен исполнитель'
-  return ''
-}
-
-function taskState(task) {
-  if (task.finished_at) return 'Завершено'
-  if (task.item_canceled_at) return 'Отменено'
-  if (['canceled','closed'].includes(task.order_status)) return 'Закрыто'
-  return taskBlocker(task)||(task.started_at?'В работе':'Можно начать')
-}
 
 function TaskDigitalSource({ task }) {
   const source=task.source_snapshot
@@ -267,14 +237,17 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
       const options=[...new Set(tasks.map(executor).filter(Boolean))].sort()
       const visible=tasks.filter(task=>lookup===code&&
         (assignee==='all'||!assignee||executor(task)===assignee)&&
-        (state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
+        ((['free','scan'].includes(state)&&!task.outsourced&&!task.assignee&&state===(task.work_dispatch==='scan'?'scan':'free'))||
+        state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
         <div className="flex flex-wrap gap-3 p-4">
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
-            onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
-          <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
+            onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan'].includes(state)) setState('all')}}
+            options={[['all','Все'],...options.map(name=>[name,name])]} />}
+          <Choice name="state-filter" label="Состояние" value={state}
+            onValueChange={next=>{setState(next);if (['free','scan'].includes(next)) setAssignee('all')}} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
-            ['estimate','Уточнить время'],...(!technician?[['external','Внешнее производство']]:[]),
+            ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
           ]} />
         </div>
         {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
