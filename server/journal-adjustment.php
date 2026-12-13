@@ -35,6 +35,46 @@ function orderAdjustmentRule(array $user,array $data,array $rate): array {
         'grant_revision'=>$user['role']==='owner'?null:$rate['discount_revision']];
 }
 
+// Only a hint for the author. The write path reads the current grant again.
+function officeDiscountGrant(PDO $db,array $user): array {
+    if ($user['role']!=='administrator') return [];
+    return query($db,'SELECT max_discount,revision AS discount_revision FROM dental_journal_discounts
+        WHERE lab_id=? AND member_id=?',[$user['lab_id'],$user['id']])->fetch()?:[];
+}
+
+// Keep the author's confirmation in the draft even if a tariff or permission
+// changes. Restoring a draft never entitles the author to use the old rule.
+function officeAdjustment(mixed $raw): array {
+    requireValue(is_array($raw)&&in_array($raw['direction']??null,['discount','markup','none'],true),
+        'Укажите скидку или надбавку.');
+    $direction=$raw['direction'];
+    requireValue($direction==='none'||journalPercent($raw['percent']??null)>0,'Укажите процент больше нуля.');
+    $percent=$direction==='none'?'0':trim((string)$raw['percent']);
+    $revision=$raw['revision']??null;
+    requireValue($revision===null||is_int($revision),'Проверьте лимит скидки.');
+    $reason=text($raw,'reason','Причина изменения',300,true);
+    $scope=$raw['scope']??null;
+    requireValue(is_array($scope)&&array_is_list($scope)&&count($scope)>0&&count($scope)<=20,'Проверьте состав наряда.',409);
+    foreach ($scope as $unit) requireValue(is_string($unit)&&strlen($unit)<=200&&
+        preg_match('/^[a-f0-9]{64}:[a-z]+:[0-9]+:[0-9,]*:[0-9]+$/D',$unit),'Проверьте состав наряда.',409);
+    return compact('direction','percent','reason','revision','scope');
+}
+
+function officeApplyAdjustment(array &$priced,array &$lines,array $items,array $rates,array $manual,array $rule): void {
+    $scope=[];
+    foreach ($priced as $i=>$line) {
+        $rate=$line['rate'];
+        if (($rate['source']??null)!=='catalog'||$line['unit_price']<=0) continue;
+        $quote=$rates[$rate['catalog_id']];
+        $version=officeQuote($quote['item'],$quote)['decision_version'];
+        $scope[]=implode(':',[$version,$items[$i]['unit_mode'],$line['quantity'],
+            implode(',',portalTeeth($lines[$i][1])),$i+1]);
+        $priced[$i]['rate']+=$rule+['office_bp'=>$rule['applied_bp']];
+        $lines[$i][9]=$rule['applied_bp']<0?'discount':'catalog';
+    }
+    requireValue($scope&&$scope===$manual['scope'],'Врач, тариф или состав наряда изменились. Проверьте сумму ещё раз.',409);
+}
+
 // A price belongs to one deliverable item. Keep the selected FDI number
 // instead of the array offset, and bind indivisible items to their composition.
 function journalOneTimePrices(array $user,array $work,bool $office=false): array {

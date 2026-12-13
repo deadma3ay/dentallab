@@ -191,6 +191,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 WHERE c.lab_id=order_items.lab_id AND c.id=order_items.catalog_item_id),0) END AS template_steps,':'';
         $order['items'] = query($db,'SELECT '.$preview.'id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,COALESCE(entry_kind,price_snapshot->>\'kind\') AS construction,
+            (price_snapshot->>\'applied_bp\')::integer AS applied_bp,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
@@ -294,6 +295,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             array_column(warrantyEligibleLines($order,$positions),'id'));
         if ($user['role']==='owner') {
             $order['operation_time_history']=readOperationTimeCorrections($db,$scope);
+            $order['office_adjustments']=query($db,"SELECT DISTINCT (i.price_snapshot->>'office_bp')::integer AS bp,
+                (i.price_snapshot->>'clinic_bp')::integer AS clinic_bp,i.price_snapshot->>'adjustment_reason' AS reason,
+                u.name AS author,o.created_at FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+                JOIN users u ON u.lab_id=i.lab_id AND u.id::text=i.price_snapshot->>'adjusted_by'
+                WHERE i.lab_id=? AND i.order_id=? AND i.price_snapshot->>'office_bp' IS NOT NULL",$scope)->fetchAll();
             $order['usage_history']=usageHistory($db,$scope);
             $order['material_change_history']=readProductionMaterialChanges($db,$scope);
             $order['reserve_request_history']=productionReserveHistory($db,$scope);
@@ -1300,6 +1306,13 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     if ($acceptance) requireValue(count($acceptance['units'])===count($items),'Проверьте состав наряда.',409);
     requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
     $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
+    if (array_key_exists('adjustment',$data)) {
+        manageClinic($user);
+        requireValue(!$acceptance&&!journalPilot($db,$user)&&($data['entry_units']??false)===true,
+            'Откройте обычный наряд заново.',409);
+        $manual=officeAdjustment($data['adjustment']);
+        $rule=orderAdjustmentRule($user,['adjustment'=>$manual],journalAdjustmentPolicy($db,[$lab,$clinic],$user));
+    }
     $rates=$pricedLines=[];
     $entered=$items;
     $overrides=[];
@@ -1363,7 +1376,11 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         $lines[] = $line;
         $total += $line[4]*$line[5]+($acceptance['units'][$index]['rate']['adjustment']??0);
     }
+    if (isset($manual)) officeApplyAdjustment($pricedLines,$lines,$items,$rates,$manual,$rule);
     if ($pricedLines) $total=portalAllocate($pricedLines);
+    if (isset($manual)) requireValue(($data['expected_total']??null)===$total&&
+        ($data['expected_changes']??null)===array_column($pricedLines,'price_adjustment'),
+        'Изменился расчёт по изделиям. Проверьте скидку или надбавку.',409);
     if ($overrides) requireValue(($data['expected_total']??null)===$total,'Сумма изменилась. Сверьте разовые цены.',409);
     if (!$acceptance&&!$basket) {
         // Check the original rows after validation, so a group of separate

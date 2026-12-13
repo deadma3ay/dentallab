@@ -98,8 +98,9 @@ function catalogRead(PDO $db, array $user, array $params): array {
         $personal=$context&&$doctor?array_column(query($db,'SELECT catalog_item_id,price,valid_from,valid_to,revision
             FROM doctor_rates WHERE lab_id=? AND clinic_id=? AND doctor_id=? AND catalog_item_id=ANY(?::uuid[])',
             [$user['lab_id'],$clinic['id'],$doctor,'{'.implode(',',$active).'}'])->fetchAll(),null,'catalog_item_id'):[];
+        $grant=officeDiscountGrant($db,$user);
         foreach ($rows as &$row) if (isset($rates[$row['id']])) {
-            $row=officeQuote($row,$rates[$row['id']]);
+            $row=officeQuote($row,$rates[$row['id']])+$grant;
             if ($context&&$doctor) $row['doctor_rate']=$personal[$row['id']]??null;
         }
         unset($row);

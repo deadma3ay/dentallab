@@ -1617,13 +1617,15 @@ CREATE TABLE IF NOT EXISTS journal_discount_access (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (lab_id,member_id,revision)
 );
--- Both rights need an active administrator and an active login, but their grants are independent.
+-- Discounts are shared by both order forms. Payment access remains journal-only.
 CREATE OR REPLACE VIEW dental_journal_discounts AS
-    SELECT m.lab_id,m.member_id,m.member_revision,m.login_revision,COALESCE(a.revision,0) AS revision,
-        CASE WHEN a.member_revision=m.member_revision AND a.login_revision=m.login_revision THEN a.max_discount ELSE 0 END AS max_discount
-    FROM dental_journal_receivers m
+    SELECT m.lab_id,m.id AS member_id,m.auth_revision AS member_revision,u.auth_revision AS login_revision,
+        COALESCE(a.revision,0) AS revision,
+        CASE WHEN a.member_revision=m.auth_revision AND a.login_revision=u.auth_revision THEN a.max_discount ELSE 0 END AS max_discount
+    FROM users m JOIN users u ON u.lab_id=m.lab_id AND u.id=COALESCE(m.login_user_id,m.id)
     LEFT JOIN LATERAL (SELECT r.* FROM journal_discount_access r
-        WHERE r.lab_id=m.lab_id AND r.member_id=m.member_id ORDER BY r.revision DESC LIMIT 1) a ON true;
+        WHERE r.lab_id=m.lab_id AND r.member_id=m.id ORDER BY r.revision DESC LIMIT 1) a ON true
+    WHERE m.role='administrator' AND m.clinic_id IS NULL AND u.clinic_id IS NULL AND m.disabled_at IS NULL AND u.disabled_at IS NULL;
 -- A project is a technical proposal. Only final acceptance can bind one order
 -- to a case across all its revisions. No patient XML or scan is stored here.
 CREATE TABLE IF NOT EXISTS dental_projects (

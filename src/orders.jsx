@@ -3,7 +3,7 @@ import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
-import { EntryScans, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
+import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { OneTimePrice } from './one-time-price'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
@@ -300,7 +300,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
           {repricing?'Проверяем цену…':line.stale?'Проверьте разовую цену':<>
             {line.parts.map(part=><p key={part.number}>
               {part.label} · {part.free?'Без оплаты':part.base?rub(part.base+part.change):'Нужна оценка'}
-              {!part.free&&(part.custom?' · разовая цена':catalog.rate_bp?' · '+ruleText(catalog.rate_bp):'')}
+              {!part.free&&(part.custom?' · разовая цена':line.bp?' · '+ruleText(line.bp):'')}
             </p>)}
             {line.parts.every(part=>part.base||part.free)&&<p className="font-semibold">Итого за работу · {rub(line.amount)}</p>}
           </>}
@@ -309,7 +309,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
             quantity+' × '+rub(unitPrice)+(line?.change?' '+(line.change>0?'+ ':'− ')+rub(Math.abs(line.change)):'')+' = '+rub(line?.amount??unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
       {catalog&&!custom&&!repricing&&<p className="mt-1 text-muted-foreground">
         {catalog.pricing_source==='doctor'?'Тариф врача':catalog.pricing_source==='contract'?'Прайс клиники':'Общий прайс'}
-        {!!catalog.rate_bp&&' · '+ruleText(catalog.rate_bp)}
+        {!!line?.bp&&' · '+ruleText(line.bp)}
         {previous!=null&&previous!==catalog.price&&' · Раньше за единицу '+rub(previous)}
       </p>}
     </div>}
@@ -405,7 +405,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const simple=isLabStaff&&!portal
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
-  const review=portal?null:officeReview(rows)
+  const [adjustment,setAdjustment]=useState(saved?.adjustment??null)
+  const review=portal?null:officeReview(rows,adjustment)
   const pairs=useToothReview(rows,portal)
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
@@ -443,12 +444,14 @@ function OrderForm({ user, csrf, params,initial }) {
     setSelectedClinic(id)
   }
   const {draft,files,missing,changeFiles,release,progress}=useOfficeDraft(initial,csrf,simple?{
+    adjustment,
     clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
     reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,assignment,
     source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
   }:null)
   const reusable=nextClinic&&simple?rows.filter(row=>row.catalog):[]
   function changeClinic(works) {
+    setAdjustment(null)
     setSelectedClinic(nextClinic.id)
     setDoctor(nextClinic.doctor)
     setNextClinic(null)
@@ -549,7 +552,8 @@ function OrderForm({ user, csrf, params,initial }) {
       ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
       ...(accept?{accept_now:true}:{}),
-      ...(accept||items.some(item=>item.one_time)?{expected_total:review.total}:{}),
+      ...(accept||adjustment||items.some(item=>item.one_time)?{expected_total:review.total}:{}),
+      ...(simple&&adjustment?{adjustment,expected_changes:review.lines.flatMap(line=>line.parts.map(p=>p.change))}:{}),
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
@@ -658,7 +662,11 @@ function OrderForm({ user, csrf, params,initial }) {
               remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
-          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
+          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>
+          {simple&&<OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
+            disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
+            change={next=>{setAdjustment(next);mutation.setError('')}}/>}
+          </CardContent>
         </Card>
         </fieldset>
         <Problem>{mutation.error}</Problem>
@@ -708,6 +716,7 @@ function OrderForm({ user, csrf, params,initial }) {
         {simple&&rows.length>reusable.length&&<p className="text-sm font-medium text-amber-900">
           Работы вне прайса не перенесутся · {rows.length-reusable.length}
         </p>}
+        {adjustment&&<p className="text-sm">Для другой клиники применятся её условия. Разовая скидка или надбавка не перенесётся.</p>}
         {!!reusable.length&&<KeepWorks rows={reusable} next={nextClinic} apply={changeClinic}/>}
         <DialogFooter className="max-lg:[&>button]:min-h-11">
           <Button variant="outline" onClick={()=>setNextClinic(null)}>Отмена</Button>

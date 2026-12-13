@@ -83,6 +83,12 @@ function officeRegistrationScans(PDO $db,array $user,array $data): array {
     $body=json_decode($json,true,12,JSON_THROW_ON_ERROR);
     // The same locked draft covers scans and private price decisions. An
     // older client must not register the order with a decision missing.
+    if (isset($body['adjustment'])||isset($data['adjustment'])) {
+        requireValue(isset($body['adjustment'],$data['adjustment'])&&
+            officeAdjustment($body['adjustment'])===officeAdjustment($data['adjustment'])&&
+            ($body['doctor_id']??'')===($data['doctor_id']??''),
+            'В черновике другие условия оплаты. Проверьте наряд.',409);
+    }
     if (array_column($body['rows'],'one_time')||array_column((array)($data['items']??[]),'one_time')) {
         owner($user);
         $items=$data['items']??[];

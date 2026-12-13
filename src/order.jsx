@@ -1,7 +1,7 @@
 import { OrderPrices } from './order-prices'
 import { OrderSamples } from './samples'
 import { pointLabel } from './delivery-point'
-import { workTotal } from './journal-amounts'
+import { ruleText, workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
 import { Ask, OrderQuestions } from './clarifications'
 import { OrderTeam, itemExecution } from './order-team'
@@ -267,7 +267,8 @@ export function Order({ id, params, user, csrf }) {
               order.team&&['queued','active','blocked'].includes(item.production_state)?
                 itemExecution(order,item,positionState[item.production_state]):positionState[item.production_state]}</TableCell>}
             <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
-              {!!item.price_adjustment?<small className="block text-muted-foreground">{item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
+              {!!item.price_adjustment?<small className="block text-muted-foreground">{item.applied_bp?ruleText(item.applied_bp):
+                item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
                 !item.no_charge&&priceLabels[item.price_source||item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.price_source||item.pricing_source]}</small>}
             </TableCell>
           </TableRow>)}</TableBody>
@@ -368,6 +369,11 @@ export function Order({ id, params, user, csrf }) {
             </TableRow>)}</TableBody>
           </Table>
         </section>}
+        {isOwner&&order.office_adjustments?.map((row,i)=><section key={i} aria-label="Условия при оформлении" className="space-y-2 border-t p-5 text-sm">
+          <p className="font-semibold">При оформлении · {ruleText(row.clinic_bp)} → {ruleText(row.bp)}</p>
+          <p className="break-words">{row.reason}</p>
+          <p className="text-muted-foreground">{row.author} · {date(row.created_at,true)}</p>
+        </section>)}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
           <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
           <Table className="order-price-history"><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>

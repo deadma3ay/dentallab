@@ -72,7 +72,7 @@ function portalAllocate(array &$lines): int {
     $groups=[];
     foreach ($lines as $index=>$line) {
         $rate=$line['rate'];
-        if (!empty($rate['portal'])&&$rate['source']==='catalog') $groups[$rate['clinic_bp']][]=$index;
+        if (!empty($rate['portal'])&&$rate['source']==='catalog') $groups[$rate['applied_bp']??$rate['clinic_bp']][]=$index;
     }
     foreach ($groups as $bp=>$keys) {
         $units=$items=[];

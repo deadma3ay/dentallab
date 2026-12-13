@@ -1,11 +1,12 @@
 import { useEffect, useId, useState } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { readFdi } from './fdi'
 import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
-import { Problem, rub } from './ui'
-import { distributeAdjustment, oneTimeCents, priceTargets, ruleText } from './journal-amounts'
+import { Choice, Field, Problem, rub } from './ui'
+import { distributeAdjustment, oneTimeCents, percentText, percentValue, priceTargets, ruleText } from './journal-amounts'
 import { api } from './api'
 
 // Use the very same count for the editable row, the total and the submit action.
@@ -99,9 +100,14 @@ export function officePriceWork(row) {
   return {work,rate}
 }
 
-export function officeReview(rows) {
+function adjustmentBp({direction,percent}) {
+  return direction==='none'?0:percentValue(percent)*(direction==='discount'?-1:1)
+}
+
+export function officeReview(rows,adjustment=null) {
   let subtotal=0,units=0,priced=true,problem=''
-  const groups=new Map()
+  let policy=null,eligible=0
+  const scope=[],shares=[]
   const lines=rows.map(()=>({amount:0,change:0,parts:[]}))
   const reasons=[]
   for (const [i,row] of rows.entries()) {
@@ -138,9 +144,15 @@ export function officeReview(rows) {
       line.parts.push(part)
       subtotal+=base
       line.amount+=base
-      if (!entry&&c?.rate_bp&&base) {
-        if (!groups.has(c.rate_bp)) groups.set(c.rate_bp,[])
-        groups.get(c.rate_bp).push(part)
+      if (!entry&&c?.decision_version&&['catalog','discount'].includes(c.pricing_source)&&base) {
+        policy??=c
+        eligible+=base
+        scope.push([c.decision_version,kind,kind==='single'?1:quantity,
+          kind==='single'?teeth[n]||'':teeth.join(','),part.number].join(':'))
+        shares.push(part)
+      } else if (!entry&&c?.rate_bp&&base) {
+        // A clinic can see the adjusted amount but never the private confirmation key.
+        shares.push(part)
       }
     }
     const missing=[]
@@ -160,17 +172,77 @@ export function officeReview(rows) {
     if (missing.length) reasons.push(prefix+'Уточните '+missing.join(', ')+'.')
   }
   if (units>20) problem='В наряде может быть до 20 выдаваемых изделий.'
+  const stale=!!adjustment&&(!policy||adjustment.scope.length!==scope.length||
+    scope.some((key,i)=>adjustment.scope[i]!==key)||(adjustment.revision??null)!==(policy.discount_revision??null))
+  if (stale) problem||='Изменились условия наряда. Проверьте сумму или верните цену по прайсу.'
+  const bp=adjustment&&!stale?adjustmentBp(adjustment):policy?.rate_bp??rows[shares[0]?.index]?.catalog?.rate_bp??0
   let total=subtotal
-  for (const [bp,shares] of groups) {
-    problem=distributeAdjustment(shares,bp)||problem
+  if (shares.length) {
+    if (shares.some(p=>rows[p.index].catalog.rate_base*(10000+bp)>1e13))
+      problem||='Цена с надбавкой превышает 10 000 000 ₽ за единицу.'
+    else problem=distributeAdjustment(shares,bp)||problem
     for (const share of shares) {
+      lines[share.index].bp=bp
       lines[share.index].change+=share.change
       lines[share.index].amount+=share.change
       total+=share.change
     }
   }
   if (total>10000000000) problem='Сумма наряда превышает допустимый предел.'
-  return {total,subtotal,lines,bp:groups.keys().next().value,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
+  return {total,subtotal,lines,bp,scope,eligible,policy,stale,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
+}
+
+export function OfficeAdjustment({rows,review,owner,value,change,disabled}) {
+  const [editing,edit]=useState(null)
+  const {policy,eligible}=review
+  const base=policy?.rate_bp??0
+  const allowed=eligible>0&&(owner||base<=0&&policy.max_discount>-base)
+  if (!allowed&&!value) return null
+  const {direction,percent,reason}=editing||{}
+  const update=patch=>edit({...editing,...patch})
+  const preview=editing?{direction,percent:direction==='none'?'0':percent,reason:reason.trim(),
+    revision:policy?.discount_revision??null,scope:review.scope}:null
+  const bp=editing?adjustmentBp(preview):0
+  const issue=!editing?'':!allowed?'Нет доступных работ для изменения.':
+    direction!=='none'&&!percentValue(percent)?'Укажите процент больше нуля, до двух знаков после запятой.':
+    bp<=-10000?'Для бесплатной работы укажите основание у каждого изделия.':
+    bp===base?'Такой процент уже действует по прайсу.':
+    !owner&&(direction!=='discount'||bp>=base||-bp>policy.max_discount)?'Увеличьте скидку в пределах своего лимита.':''
+  const calc=editing&&!issue?officeReview(rows,preview):null
+  return <section aria-label="Условия наряда" className="flex flex-wrap items-center gap-3 text-sm">
+    {value&&<span className="font-medium">{review.stale?'Нужно проверить условия':ruleText(review.bp)+' только в этом наряде'}</span>}
+    {allowed&&<Button type="button" variant="outline" disabled={disabled}
+      onClick={()=>edit(value||{direction:'discount',percent:'',reason:''})}>
+      {value?'Проверить и изменить':owner?'Скидка или надбавка':'Изменить скидку'}
+    </Button>}
+    {value&&<Button type="button" variant="ghost" onClick={()=>change(null)}>Вернуть по прайсу</Button>}
+    <Dialog open={!!editing} onOpenChange={open=>{if(!open)edit(null)}}>
+      {editing&&<DialogContent className="max-h-[90svh] overflow-y-auto">
+        <DialogHeader className="text-left">
+          <DialogTitle>Цена только для этого наряда</DialogTitle>
+          <DialogDescription>Сумма по общему прайсу — {rub(eligible)}. Новый процент заменит действующий. Договорные и разовые цены сохранятся.</DialogDescription>
+        </DialogHeader>
+        <p className="text-sm">По прайсу · {ruleText(base)}{!owner&&policy&&' · Ваш лимит '+percentText(policy.max_discount)}</p>
+        {owner&&<Choice label="Изменение цены" options={[['discount','Скидка'],['markup','Надбавка'],['none','Без корректировки']]}
+          value={direction} onValueChange={direction=>update({direction})}/>}
+        {direction!=='none'&&<Field label={direction==='discount'?'Скидка, %':'Надбавка, %'} inputMode="decimal"
+          value={percent} maxLength={9} onChange={e=>update({percent:e.target.value})}/>}
+        <Field label="Причина изменения" value={reason} maxLength={300} onChange={e=>update({reason:e.target.value})}/>
+        <p className="text-sm text-muted-foreground">{reason&&!/\p{L}/u.test(reason)?'Напишите причину словами.':'Причина останется в истории владельца. Клиника её не увидит.'}</p>
+        <Problem>{(direction==='none'||percent?issue:'')||calc?.problem}</Problem>
+        {calc&&!calc.problem&&<div role="status" className="space-y-1 rounded-lg bg-muted p-3 text-sm">
+          <p>До корректировки · {rub(calc.subtotal)}</p>
+          <p>{ruleText(bp)} · {rub(calc.total-calc.subtotal)}</p>
+          <p className="font-semibold">{calc.priced?'Итого':'Оценённые работы'} · {rub(calc.total)}</p>
+        </div>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={()=>edit(null)}>Отмена</Button>
+          <Button type="button" disabled={disabled||!calc||!!calc.problem||!/\p{L}/u.test(reason)}
+            onClick={()=>{change(preview);edit(null)}}>Применить к наряду</Button>
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>
+  </section>
 }
 
 export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
@@ -181,7 +253,7 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
       <ToothReview check={pairs} onRefresh={onRefresh}/>
       {!pairs.blocked&&(problem?<Problem>{problem}</Problem>:<>
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{!priced?' · Сумма после оценки':total?' на '+rub(total):' · Без оплаты'}</p>
-        {priced&&review.subtotal!==total&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
+        {priced&&!!review.bp&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         {!waitForLink&&<p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':

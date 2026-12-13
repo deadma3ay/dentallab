@@ -218,7 +218,9 @@ export function useOfficeRates(rows,setRows,clinic,doctor,enabled) {
   const [error,setError]=useState('')
   const [previous,setPrevious]=useState(null)
   const selected=enabled?rows.filter(r=>r.catalog?.active):[]
-  const changed=selected.some(r=>(r.catalog.rate_doctor||'')!==doctor)
+  const general=selected.map(r=>r.catalog).filter(c=>['catalog','discount'].includes(c.pricing_source))
+  const changed=selected.some(r=>(r.catalog.rate_doctor||'')!==doctor)||
+    general.some(c=>c.rate_bp!==general[0].rate_bp||c.discount_revision!==general[0].discount_revision)
   const ids=(changed||retry)?[...new Set(selected.map(r=>r.catalog.id))].join(','):''
   useEffect(()=>{
     setError('')

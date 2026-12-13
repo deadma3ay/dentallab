@@ -38,12 +38,13 @@ function officeAssignmentPreview(PDO $db,array $user,array $params): array {
         [$clinic,$lab,'{'.implode(',',$ids).'}'])->fetchAll();
     $catalog=array_column($rows,null,'id');
     $rates=portalRates($db,$lab,$clinic,portalDoctor($db,$user,$clinic,$params),$ids);
+    $grant=officeDiscountGrant($db,$user);
     foreach ($result['works'] as &$work) {
         if (!$work['item']) continue;
         $item=$catalog[$work['item']['id']]??null;
         requireValue($item!==null&&array_intersect_key($item,$work['item'])==$work['item'],
             'Прайс изменился. Проверьте задание ещё раз.',409);
-        $work['item']=officeQuote($item,$rates[$item['id']]);
+        $work['item']=officeQuote($item,$rates[$item['id']])+$grant;
     }
     unset($work);
     return $result;
@@ -95,8 +96,9 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
         if ($item->catalog['active']) $active[]=$item->catalog_id;
     }
     $rates=portalRates($db,$scope[0],$body->clinic,($body->doctor_id??'')?:null,$active);
+    $grant=officeDiscountGrant($db,$user);
     foreach ($body->rows as $item) if (isset($item->catalog_id,$rates[$item->catalog_id]))
-        $item->catalog=officeQuote($item->catalog,$rates[$item->catalog_id]);
+        $item->catalog=officeQuote($item->catalog,$rates[$item->catalog_id])+$grant;
     return $row;
 }
 
@@ -112,6 +114,7 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
     $body=officeDraftStrings($raw,['clinic','branch','doctor_id','doctor','due','priority','title','reference','source','pickup']);
     $assignment=text($raw,'assignment','Задание врача',4000);
     if ($assignment!=='') $body['assignment']=$assignment;
+    if (isset($raw['adjustment'])) $body['adjustment']=officeAdjustment($raw['adjustment']);
     requireValue(in_array($body['source']??null,['digital','physical'],true)&&
         in_array($body['priority']??null,['normal','urgent'],true),'Проверьте источник и приоритет.');
     $url=scanLink($raw);
@@ -198,6 +201,11 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
     $before=json_decode($prior,true,12,JSON_THROW_ON_ERROR);
     $after=json_decode($body,true,12,JSON_THROW_ON_ERROR);
     if (array_column($before['rows'],'one_time')) owner($user);
+    if (isset($before['adjustment'])) {
+        requireValue(array_key_exists('adjustment',$data['body']),'Откройте черновик в обновлённой версии Dental.',409);
+        requireValue($before['clinic']===$after['clinic']||!isset($after['adjustment']),
+            'Для другой клиники согласуйте скидку или надбавку заново.',409);
+    }
     if (isset($before['source_url'])) {
         requireValue(array_key_exists('source_url',$data['body']),'Откройте черновик в обновлённой версии Dental.',409);
         requireValue($before['clinic']===$after['clinic']||!isset($after['source_url']),
