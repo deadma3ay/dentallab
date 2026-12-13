@@ -35,8 +35,9 @@ def exercise(f):
     assert [q[i]["price"] for i in ids]==[450000,400000,100000]
     assert [other[i]["price"] for i in ids]==[420000,390000,100000]
     assert all(r["currency"]=="RUB" for r in q.values())
+    instructions="Две отдельные\nПроверить маркировку"
     works=[
-        dict(catalog_id=ids[0],teeth=["11","12"],kind="single",input_kinds=["digital","digital"],shade="A2",note="Две отдельные"),
+        dict(catalog_id=ids[0],teeth=["11","12"],kind="single",input_kinds=["digital","digital"],shade="A2",note=instructions),
         dict(catalog_id=bridge,teeth=["14","15","16"],kind="bridge",input_kinds=["both"],shade="B1",implant_system="QA 01",note="Целый мост"),
         dict(catalog_id=model,teeth=[],kind="model",input_kinds=["physical"],note="Только модель")]
     for work in works:
@@ -96,7 +97,7 @@ def exercise(f):
     assert [i["teeth"] for i in items]==["11","12","14 15 16",""]
     assert [i["quantity"] for i in items]==[1,1,3,1]
     assert items[2]["unit"]=="зв."
-    assert [i["technical_note"] for i in items]==["Две отдельные","Две отдельные","Целый мост","Только модель"]
+    assert [i["technical_note"] for i in items]==[instructions,instructions,"Целый мост","Только модель"]
     assert [i["price_source"] for i in items]==["catalog","catalog","contract","catalog"]
     assert items[2]["material"]=="Цирконий" and items[2]["implant_system"]=="QA 01"
     assert len(state["samples"])==2 and items[2]["sample_ids"]!=items[3]["sample_ids"]
@@ -104,6 +105,9 @@ def exercise(f):
     assert work["source"]=="mixed" and work["items"][2]["implant_system"]=="QA 01"
     tasks=lambda: tech.request("production-queue",order=order)
     assert [t["planned_minutes"] for t in tasks()]==[10,10,36,8]
+    assert [t["technical_note"] for t in tasks()[:2]]==[instructions]*2
+    assert [i["technical_note"] for i in work["items"][:2]]==[instructions]*2
+    print("PASS multiline note in both crown tasks, journal card and work order preview.")
     assert tasks()[2]["implant_system"]=="QA 01" and tasks()[2]["required_quantity"]==1500
     owner.request("production-source",dict(order_id=order,reference="SCAN-TEST"))
     assert [t["source_ready"] for t in tasks()]==[True,True,False,False]

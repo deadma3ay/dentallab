@@ -185,7 +185,8 @@ function workOrderPdfSource(array $document): array {
         if ($value!=='') $details.='<tr><th>'.$escape($label).'</th><td>'.$escape($value).'</td></tr>';
     }
     $lines=static function(array $values) use ($escape): string {
-        return '<tr><td>'.implode('</td><td>',array_map($escape,$values)).'</td></tr>';
+        $cells=array_map(static fn($v)=>nl2br($escape($v),false),$values);
+        return '<tr><td>'.implode('</td><td>',$cells).'</td></tr>';
     };
     $items='';
     foreach($snapshot['items'] as $item) {

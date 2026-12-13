@@ -267,7 +267,7 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
               {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
               {task.work_basis!=='order'&&task.no_input_reason&&<small className="block max-w-64 whitespace-normal break-words">Без исходника · {task.no_input_reason}</small>}
               {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
-              {task.technical_note&&<small className="block max-w-64 whitespace-normal break-words">{task.technical_note}</small>}
+              {task.technical_note&&<small className="block max-w-64 whitespace-pre-wrap break-words">{task.technical_note}</small>}
               <TaskDigitalSource task={task} /></TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
               <small className="block text-muted-foreground">{task.case_code}</small>

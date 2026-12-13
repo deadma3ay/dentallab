@@ -78,7 +78,7 @@ function ReviewUnit({id,csrf,onBack}) {
           <p>{[item.material,item.quantity+' '+item.unit].filter(Boolean).join(' · ')}</p>
           {item.review_source.product.no_input_reason&&<p>Без исходника · {item.review_source.product.no_input_reason}</p>}
           {item.review_source.product.work_content&&<p>{item.review_source.product.work_content}</p>}
-          {item.review_source.product.technical_note&&<p>{item.review_source.product.technical_note}</p>}
+          {item.review_source.product.technical_note&&<p className="whitespace-pre-wrap break-words">{item.review_source.product.technical_note}</p>}
         </div>
         <ReviewDetails item={{...item,needs_check:true}} order={order} csrf={csrf}
           refresh={()=>onBack('Наряд № '+item.number+' · '+product(item)+'. Решение сохранено.')} />

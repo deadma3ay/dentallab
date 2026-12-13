@@ -1,6 +1,9 @@
 import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
 import { workParameters, fieldNames } from './work-fields'
+import { useId } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { CatalogPicker } from './catalog'
 import { Choice, Field, Problem } from './ui'
@@ -96,6 +99,7 @@ export function checkWorks(works,rates) {
 }
 
 export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
+  const noteId=useId()
   const w=works.find(work=>work.key===current)||works[0]
   const {kind,teeth,shade,input,custom,note,item}=w
   const {item:template,rules,retired}=workParameters(w,rates)
@@ -206,7 +210,10 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
         {reason!==w.no_input_reason&&<Button type="button" variant="outline" onClick={()=>patch({no_input_reason:reason})}>
           Подтвердить основание</Button>}</>:<p>Проверьте врача и шаблон. Разрешение на работу без исходника не подтверждено.</p>}
     </div>}
-    <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>patch({note:event.target.value})} />
+    <div className="field">
+      <Label htmlFor={noteId}>Комментарий для техника</Label>
+      <Textarea id={noteId} rows={2} maxLength={500} value={note} onChange={e=>patch({note:e.target.value})}/>
+    </div>
     {works.length===1&&!entryError&&<Problem>{incomplete}</Problem>}
     {!locked&&<div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={addBlank}

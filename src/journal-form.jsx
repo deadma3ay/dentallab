@@ -25,9 +25,36 @@ function DoctorStart({recent,pick}) {
     const timer=setTimeout(()=>setQuery(term.trim()),180)
     return ()=>clearTimeout(timer)
   },[term])
-  return <div className="space-y-2 border-t pt-4">
+  const search=useRef(null)
+  function navigate(event) {
+    if (event.nativeEvent.isComposing||event.altKey||event.metaKey||event.ctrlKey||!term.trim()) return
+    const input=search.current
+    if (event.key==='Escape') {
+      event.preventDefault()
+      setTerm('')
+      input.focus()
+      return
+    }
+    // Only the results mounted for the current text can be selected. A new
+    // keystroke removes the previous query, including during the debounce.
+    const options=Array.from(event.currentTarget.querySelectorAll('[data-doctor-result]'))
+    if (event.key==='Enter'&&event.repeat) { event.preventDefault();return }
+    if (event.key==='Enter'&&event.target===input) {
+      event.preventDefault()
+      if (options.length===1) options[0].click()
+      else options[0]?.focus()
+      return
+    }
+    if (!options.length||!['ArrowDown','ArrowUp'].includes(event.key)) return
+    event.preventDefault()
+    const index=options.indexOf(event.target)
+    const next=index<0?(event.key==='ArrowDown'?0:options.length-1):index+(event.key==='ArrowDown'?1:-1)
+    const target=options[next]||input
+    target.focus()
+  }
+  return <div className="space-y-2 border-t pt-4" onKeyDown={navigate}>
     <Label htmlFor="doctor-lookup">Найти врача</Label>
-    <Input id="doctor-lookup" type="search" autoComplete="off" maxLength={100} value={term}
+    <Input ref={search} id="doctor-lookup" type="search" autoComplete="off" maxLength={100} value={term}
       placeholder="Фамилия врача, клиника или ИНН" onChange={event=>setTerm(event.target.value)} />
     {term.trim()?query===term.trim()&&<DoctorMatches key={query} query={query} pick={pick} />:<DoctorOptions results={recent} pick={pick} />}
   </div>
@@ -49,7 +76,8 @@ function DoctorOptions({results,pick,searching=false}) {
       </>}
       {!searching&&data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние врачи</p>}
       {searching&&!data.doctors.length&&<p className="text-sm text-muted-foreground">Врач не найден. Уточните фамилию или выберите клинику.</p>}
-      {data.doctors.map(d=><Button variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" key={d.id} onClick={()=>pick(d)}>
+      {searching&&data.doctors.length>1&&<p role="status" className="w-full text-sm text-muted-foreground">Выберите врача и проверьте клинику. Стрелки перемещают фокус, Enter подтверждает выбор.</p>}
+      {data.doctors.map(d=><Button data-doctor-result={searching?d.id:undefined} variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" key={d.id} onClick={()=>pick(d)}>
         {[d.name,d.specialty,d.clinic,d.inn&&'ИНН '+d.inn,data.doctors.some(x=>x.id!==d.id&&x.name===d.name&&x.clinic===d.clinic)&&d.id.slice(0,6)].filter(Boolean).join(' · ')}
       </Button>)}
     </div>}</Result>
@@ -58,6 +86,7 @@ function DoctorOptions({results,pick,searching=false}) {
 export function NewJournalOrder({owner,csrf,draft,params,controls}) {
   const clinics=useQuery('clinics')
   const recent=useQuery('journal-suggestions')
+  const clinicField=useRef(null)
   const [pickup,setPickup]=useState(()=>params.get('pickup')||draft.current.pickup||null)
   const [clinic,setClinic]=useState(draft.current.clinic||(pickup&&params.get('clinic'))||'')
   const [next,setNext]=useState('')
@@ -75,10 +104,10 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
     <Heading title="Новый наряд" back={pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
       <Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>
     </Heading>
-    <fieldset disabled={draft.busy} className="panel min-w-0 space-y-4 p-4 sm:p-5">
+    <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5">
       {controls}
       <Result state={clinics}>{rows=>rows.length?
-        <Choice label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
+        <Choice triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
           if (clinic&&value!==clinic) setNext(value)
           else if (!clinic) changeClinic(value)
         }} />:
@@ -86,6 +115,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
       {!clinic&&<DoctorStart recent={recent} pick={row=>{
         draft.current={clinic:row.clinic_id,doctor:row.id}
         setClinic(row.clinic_id)
+        clinicField.current?.focus()
       }} />}
       {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}

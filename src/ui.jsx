@@ -45,12 +45,12 @@ export function Field({ label, className, ...props }) {
   return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Input {...props} id={id} /></div>
 }
 
-export function Choice({ label, options, className, placeholder='Выберите значение', ...props }) {
+export function Choice({ label, options, triggerRef, className, placeholder='Выберите значение', ...props }) {
   const id = useId()
   return <div className={cn('field', className)}>
     <Label htmlFor={id}>{label}</Label>
     <Select {...props}>
-      <SelectTrigger id={id} className="w-full"><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectTrigger ref={triggerRef} id={id} className="w-full"><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent position="popper" sideOffset={4}>
         {options.map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
       </SelectContent>

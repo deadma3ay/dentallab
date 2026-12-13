@@ -137,6 +137,25 @@
 .filter-choices [data-slot="toggle-group-item"][data-state="on"] { background: var(--primary); color: var(--primary-foreground); }
 .field { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+/* Preserve quadrant order. Eight 44px targets plus seven 4px gaps need 380px. */
+.fdi-grid { container-type: inline-size; }
+.fdi-arch { display: grid; gap: 8px; }
+.fdi-quadrant { display: grid; gap: 4px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container (width < 188px) {
+  .fdi-quadrant { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (width >= 380px) {
+  .fdi-quadrant { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+@container (width >= 776px) {
+  .fdi-arch { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+}
+@media (max-width: 1024px), (pointer: coarse) {
+  .order-entry :is([data-slot="button"],[data-slot="select-trigger"],[data-slot="input"],button:not([role="checkbox"]),summary),
+  .order-entry label:has([data-slot="checkbox"]), .fdi-grid button { min-width: 44px; min-height: 44px; }
+  .order-entry summary { align-content: center; }
+}
 .item-fields { display: grid; grid-template-columns: 2fr 1fr 1fr .75fr .75fr 1fr auto; gap: 12px; align-items: end; }
 
 [data-slot="sidebar-header"] { height: 82px; padding: 24px 16px 22px; }

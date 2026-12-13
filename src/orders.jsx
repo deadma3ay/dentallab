@@ -207,7 +207,7 @@ export function NewOrder({ user, csrf, params }) {
     <Result state={pickup}>{visit=><Result state={clinics}>{data => isLabStaff && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
-      : <form key={formVersion} ref={formElement} onSubmit={submit} className="space-y-4">
+      : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">

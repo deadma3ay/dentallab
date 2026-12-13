@@ -51,7 +51,7 @@ export function ReviewFields({items,answers,onChange}) {
         <p>{[product.material,product.implant_system,product.quantity&&[product.quantity,product.unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
         {product.no_input_reason&&<p>Без исходника · {product.no_input_reason}</p>}
         {product.work_content&&<p>{product.work_content}</p>}
-        {product.technical_note&&<p>{product.technical_note}</p>}
+        {product.technical_note&&<p className="whitespace-pre-wrap break-words">{product.technical_note}</p>}
         <ReviewSources source={source}/>
       </div>
       {labels.length>0&&<p className="text-muted-foreground" aria-live="polite">Проверено {selected.length} из {labels.length}</p>}

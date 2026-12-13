@@ -391,7 +391,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {item.material&&<span className={muted}>{item.material}</span>}
         {item.implant_system&&<span className={muted}>Система импланта · {item.implant_system}</span>}
         {item.work_content&&<div className="break-words">{item.work_content}</div>}
-        {item.technical_note&&<div className="break-words">{item.technical_note}</div>}
+        {item.technical_note&&<div className="whitespace-pre-wrap break-words">{item.technical_note}</div>}
         <UsedLots lots={item.used_lots} />
         <span className={muted}>{item.quantity} {item.unit} {order.warranty?'· По гарантии':item.no_charge?'· Без оплаты':
           order.unpriced&&!item.no_charge&&!Number(item.unit_price)?'· Нужна оценка':<>× {rub(item.unit_price)}

@@ -61,7 +61,10 @@ function moveFocus(event) {
   const index=buttons.indexOf(event.target)
   if (index<0) return
   event.preventDefault()
-  const columns=buttons[0].offsetTop===buttons[8].offsetTop?16:8
+  // Read the rendered row, including narrow cards and enlarged text.
+  const top=buttons[0].getBoundingClientRect().top
+  const columns=buttons.findIndex(b=>b.getBoundingClientRect().top>top+1)
+  if (columns<1) return
   const col=index%columns
   const destination={
     ArrowLeft:index-(col>0?1:0),ArrowRight:index+(col<columns-1?1:0),
@@ -74,11 +77,11 @@ export function ToothGrid({teeth,toggle,disabled=false}) {
   const [active,setActive]=useState(null)
   const current=active||teeth[0]||'11'
   const hint=useId()
-  return <div className="space-y-2" role="group" aria-label="Зубная формула" aria-describedby={hint} onKeyDown={moveFocus}>
+  return <div className="fdi-grid space-y-2" role="group" aria-label="Зубная формула" aria-describedby={hint} onKeyDown={moveFocus}>
     <span id={hint} className="sr-only">Стрелки для перемещения, пробел для выбора или снятия отметки.</span>
-    {arches.map((arch,index)=><div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4" key={arch}
+    {arches.map((arch,index)=><div className="fdi-arch" key={arch}
       role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
-      {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
+      {[0,8].map(start=><div className="fdi-quadrant" key={start}>
         {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="min-w-0 px-0" key={n}
           disabled={disabled} tabIndex={current===n?0:-1} onFocus={()=>setActive(n)} aria-pressed={teeth.includes(n)}
           variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
