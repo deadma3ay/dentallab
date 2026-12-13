@@ -241,7 +241,7 @@ export function Document({ id, user, csrf, params }) {
           </li>)}
         </ul></CardContent>
       </Card>}
-      {!doc.cancelled_at&&!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
+      {doc.can_view_payments!==false&&!doc.cancelled_at&&!doc.archived&&doc.kind==='invoice'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
           {canManagePayments&&<div className="flex flex-wrap gap-2">

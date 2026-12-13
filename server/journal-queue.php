@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // Work out the queue and totals first. Load detailed positions, staff and
 // shipment history for the selected 30 orders only, in the same SQL snapshot.
-function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $extra,string $where,int $offset,array $params,?string $viewer=null): array {
+function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $extra,string $where,int $offset,array $params,?string $viewer=null,bool $owner=false): array {
     [$day,$term,$lab]=$scope;
     // Choose the most urgent matching wait before pagination. A coordinator
     // keeps the case after the deadline, when their backup also sees it.
@@ -15,6 +15,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         'question','cad','stock'=>"kind='$wait'",
         default=>throw new RequestError('Неизвестный фильтр ожиданий.',422),
     };
+    $personal=$where==='attention';
+    if ($personal) $where='personal';
     if ($wait!=='') $where="($where) AND wait_id IS NOT NULL";
     $money=$finance?'COALESCE(inv.due,charges.amount+COALESCE(adj.delta,0)-COALESCE(cash.paid,0)-COALESCE(credits.paid,0),0)':'NULL::bigint';
     $ledger=$finance?'LEFT JOIN (SELECT order_id,sum(amount) AS amount FROM order_charges
@@ -74,9 +76,45 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         WHERE t.lab_id=oi.lab_id AND t.order_id=oi.order_id AND t.item_id=oi.id
         GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL))";
 
+    // The full journal is sorted by urgency for the lab. Only the action
+    // filter narrows the queue to this workspace, before totals and paging.
+    $mine='lead_id=viewer OR (overdue AND backup_id=viewer)';
+    $prioritize=$personal?"($mine) DESC NULLS LAST,":'';
+    $workFilter='true';
+    if ($personal) {
+        $manager=$owner?'true':'false';
+        $workFilter="CASE
+            WHEN sp.awaiting_receipt OR sp.need_return THEN true
+            WHEN NOT o.active THEN o.handover_mode IS NOT NULL AND ($money)>0
+            WHEN w.id IS NOT NULL THEN COALESCE(w.mine,false)
+            WHEN o.paused THEN false
+            WHEN o.status IN ('new','waiting') THEN NOT EXISTS (
+                SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id AND q.state='waiting')
+                AND ($manager OR NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
+                    AND oi.canceled_at IS NULL AND oi.unit_price<=0 AND NOT oi.no_charge))
+            WHEN sp.awaiting_review OR sp.rejected OR o.draft_ready THEN true
+            WHEN o.status='ready' THEN o.handover_mode='self'
+            WHEN o.allow_partial_handoff AND o.handover_mode='self' AND EXISTS (
+                SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
+                    AND oi.quality_checked_at IS NOT NULL AND oi.canceled_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)) THEN true
+            WHEN fit.status IN ('packed','returning') THEN true
+            WHEN fit.status='doctor' THEN false
+            WHEN EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id AND ($missingSample))
+                THEN sp.order_id IS NULL
+            WHEN NOT $manager THEN false
+            WHEN o.status='quality' OR fit.can_pack OR (o.source='digital' AND ($missingSource)) THEN true
+            WHEN EXISTS (SELECT 1 FROM dental_production_demands t WHERE t.lab_id=o.lab_id AND t.order_id=o.id
+                AND t.finished_at IS NULL AND t.technician_id IS NULL AND t.started_at IS NULL) THEN true
+            ELSE EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
+                AND ((o.planned_production AND $unplanned) OR (o.allow_partial_handoff AND $pendingQuality)))
+        END";
+    }
+
     return journalPage($db,"WITH input AS (SELECT ?::date AS today,dental_fold(?::text) AS term,?::uuid AS lab,?::uuid AS viewer),
     candidates AS MATERIALIZED (
         SELECT o.lab_id,o.id,o.number,o.status,o.due_on,o.planned_production,o.allow_partial_handoff,
+            o.handover_mode,o.delivery_draft IS NOT NULL AS draft_ready,
             o.source,o.digital_source_ref,o.production_paused_at IS NOT NULL AS paused,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN inp.term='' THEN 0 WHEN o.number::text=inp.term THEN 3
@@ -114,12 +152,12 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         FROM input inp JOIN order_waits w ON w.lab_id=inp.lab AND w.closed_at IS NULL
         JOIN order_wait_rules r ON r.lab_id=w.lab_id AND r.kind=w.kind AND r.revision=w.revision
     ), first_wait AS (
-        SELECT DISTINCT ON (order_id) order_id,id,deadline,overdue
-        FROM open_waits WHERE $match ORDER BY order_id,deadline,opened_at,id
+        SELECT DISTINCT ON (order_id) order_id,id,deadline,overdue,($mine) AS mine
+        FROM open_waits WHERE $match ORDER BY order_id,$prioritize deadline,opened_at,id
     ), flags AS (
         SELECT o.id,o.number,o.active,o.exact,o.today,o.due_on,fit.visit_date AS fitting_date,
             least(o.due_on,fit.visit_date) AS control_date,$money AS balance,
-            w.id AS wait_id,CASE WHEN w.overdue THEN w.deadline END AS wait_late,
+            ($workFilter) AS personal,w.id AS wait_id,CASE WHEN w.overdue THEN w.deadline END AS wait_late,
             COALESCE(sp.awaiting_receipt OR sp.need_return,false) OR CASE
                 WHEN NOT o.active THEN false
                 WHEN w.id IS NOT NULL THEN true

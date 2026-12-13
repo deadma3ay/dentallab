@@ -42,7 +42,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
       const effective=Number(doc.effective_total??doc.total)
       return <>
         <div className="flex flex-wrap items-center gap-2"><strong className="text-2xl tabular-nums">{rub(doc.total)}</strong>
-          {doc.kind==='invoice'&&<Badge variant="outline">{doc.cancelled_at?'Отменён '+date(doc.cancelled_at):paid>effective?'Переплата':paid===effective?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
+          {doc.kind==='invoice'&&(doc.can_view_payments!==false||doc.cancelled_at)&&<Badge variant="outline">{doc.cancelled_at?'Отменён '+date(doc.cancelled_at):paid>effective?'Переплата':paid===effective?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
           {doc.revision>1&&<Badge variant="secondary">Редакция {doc.revision}</Badge>}
         </div>
         {doc.corrections?.length>0&&<p className="text-sm text-muted-foreground">Начислено с корректировками {rub(effective)}</p>}

@@ -5,8 +5,8 @@ import { workTotal, ruleText } from './journal-amounts'
 import { IntakeDecision, CollectionReview } from './auto-intake'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
-import { useEffect, useState } from 'react'
-import { Download, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChartNoAxesColumn, Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -43,7 +43,7 @@ const muted='block text-sm text-muted-foreground'
 export function Journal({id,params,user,csrf}) {
   if (id==='dental') return <ProjectDecision key={params.get('project')} focus={params.get('project')} csrf={csrf}/>
   if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
-  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
+  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup'),params.get('work'),params.get('clinic')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
   return <Registry id={id} route={params} user={user} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 
@@ -189,8 +189,8 @@ function Registry({id,route,user,csrf,storage}) {
     if (current) setPage(Math.max(1,Math.min(current.page,Math.ceil(current.count/30))))
   },[current])
   return <>
-    <Heading title="Наряды" description="Работы лаборатории и выдача изделий">
-      <Button variant="outline" asChild><a href="#/logistics">Заборы и доставка</a></Button>
+    <Heading title="Наряды">
+      {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <Button asChild><a href="#/journal/new"><Plus />Новый наряд</a></Button>
     </Heading>
     {owner&&current?.first_order&&<section className="panel mb-4 flex flex-wrap items-center justify-between gap-3 p-5">
@@ -249,7 +249,7 @@ function Registry({id,route,user,csrf,storage}) {
     </section>
     {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash='#/'}}>
       <SheetContent key={id} onCloseAutoFocus={event=>event.preventDefault()} className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
-        <CardBody key={id} id={id} cursor={cursor} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
+        <CardBody key={id} id={id} target={route.get('focus')} cursor={cursor} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
       </SheetContent>
     </Sheet>}
   </>
@@ -331,37 +331,69 @@ function JournalList({rows,view,focus,selection}) {
           <TableCell><ControlDate row={row}/></TableCell>
           <TableCell><Stage row={row} list /></TableCell>
           <TableCell>
-            <a className="block hover:text-primary" href={link(row.id)} onClick={event=>focus.remember(event,row)}
+            <a className="block hover:text-primary" href={link(row.id)+'?focus=amount'} onClick={event=>focus.remember(event,row)}
               aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
               <Amount row={row} />
             </a>
           </TableCell>
           {columns.map(col=><TableCell key={col.key}><span title={col.format(row)}>{col.format(row)}</span></TableCell>)}
-          <TableCell><Button asChild variant="outline" size="sm"><a onClick={event=>focus.remember(event,row)} href={link(row.id)}>{row.next_action}</a></Button></TableCell>
+          <TableCell><Button asChild variant="outline" size="sm"><a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=action'}>{row.next_action}</a></Button></TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </div>
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id} className={selection.active?'relative pl-7':''}>
       {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}
-      <a {...bind(row)} className="block space-y-2 break-words p-4 text-sm">
+      <div className="space-y-2 break-words p-4 text-sm">
+        <a {...bind(row)} className="block">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
         {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><Amount row={row} /></div>
-          <span className="font-semibold text-primary">{row.next_action} →</span></div>
-      </a>
+        </a>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row}/></a>
+          <Button size="sm" variant="outline" asChild><a href={link(row.id)+'?focus=action'} onClick={event=>focus.remember(event,row)}>{row.next_action}</a></Button>
+        </div>
+      </div>
     </li>)}</ul>
   </>
 }
 
-function CardBody({id,csrf,owner,onUpdate,cursor}) {
+// Resolve the target against fresh server state. Never perform a mutation from a link.
+function useCardTarget(target,row) {
+  const panel=useRef(null)
+  const visited=useRef('')
+  useEffect(()=>{
+    if (!row||!panel.current||!['amount','action'].includes(target)) return
+    const key=row.id+':'+target
+    if (visited.current===key) return
+    const destinations={clarify:'question','await-answer':'question',documents:'documents',
+      samples:'samples','sample-return':'samples',fitting:'fitting',open:'status'}
+    const name=target==='amount'?'amount':destinations[row.command]||'action'
+    const frame=requestAnimationFrame(()=>{
+      if (!panel.current) return
+      const node=panel.current.querySelector('[data-part="'+name+'"]')
+      if (!node) return
+      const sheet=panel.current.closest('[role="dialog"]')
+      if (sheet) {
+        sheet.scrollTop+=node.getBoundingClientRect().top-sheet.getBoundingClientRect().top-16
+        node.focus({preventScroll:true})
+        visited.current=key
+      }
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[row,target])
+  return panel
+}
+
+function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
   const card=useQuery('journal',{id})
   const [preview,setPreview]=useState(null)
   useEffect(()=>{ if (!card.loading) setPreview(null) },[card.loading])
   const row=card.data
+  const panel=useCardTarget(target,row)
   return <>
     <SheetHeader className="border-b bg-card p-5">
       <SheetTitle className="pr-8 text-xl">{row?'Наряд № '+row.number:'Наряд'}</SheetTitle>
@@ -372,8 +404,8 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       <LatestAnswer question={preview}/>
       <p className={muted}>Обновляем позиции и доступные действия…</p>
     </div>}
-    <Result state={card}>{order=><div className="space-y-4 p-4 sm:p-5">
-      <div className="flex flex-wrap justify-between gap-3">
+    <Result state={card}>{order=><div ref={panel} className="space-y-4 p-4 sm:p-5">
+      <div tabIndex={-1} data-part="status" className="flex flex-wrap justify-between gap-3">
         <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
@@ -405,7 +437,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       {order.original_order&&<a className="table-link block text-sm" href={order.original_order.journal?link(order.original_order.id):'#/orders/'+order.original_order.id}>
         {order.original_order.decision==='billable'?'Платная работа по рекламации · ':''}Исходный наряд № {order.original_order.number}</a>}
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
-      <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
+      <div tabIndex={-1} data-part="amount" aria-label="Состав и стоимость" className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
         {item.input_kind&&<span className={muted}>{[inputLabels[item.input_kind],item.no_input_reason].filter(Boolean).join(' · ')}</span>}
         {item.material&&<span className={muted}>{item.material}</span>}
@@ -428,7 +460,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
           'К оплате '+rub(item.outstanding)} · {order.documents.some(d=>d.kind==='invoice')?'В счёте':'Без счёта'}</span>}
         {owner&&<ReviewDetails item={item} order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
       </div>)}</div>
-      <OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      <div data-part="samples" tabIndex={-1} className="empty:hidden"><OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} /></div>
       {owner&&order.active&&!order.paused&&order.source==='digital'&&order.missing_source&&
         !['source','files'].includes(order.command)&&<details>
           <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить цифровой исходник</summary>
@@ -445,12 +477,14 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
       })}
-      {order.handover_mode&&order.planned_production&&<Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/>}
-      {order.intake&&<IntakeQuestion key={order.intake.version} order={order} csrf={csrf}
+      {order.handover_mode&&order.planned_production&&<div data-part="fitting" tabIndex={-1}><Fittings orderId={id} csrf={csrf} onUpdate={()=>{card.refresh();onUpdate()}}/></div>}
+      {order.intake&&<div data-part="question" tabIndex={-1} className="empty:hidden"><IntakeQuestion key={order.intake.version} order={order} csrf={csrf}
         onAnswer={answer=>{setPreview(answer);card.refresh();onUpdate()}}
-        refresh={()=>{card.refresh();onUpdate()}}/>}
+        refresh={()=>{card.refresh();onUpdate()}}/></div>}
+      <div data-part="action" tabIndex={-1} className="empty:hidden">
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
         row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+      </div>
       {owner&&order.command==='files'&&order.can_handoff_independent&&<section aria-label="Готовые изделия" className="space-y-2">
         <h3 className="font-semibold">Можно передать отдельно</h3>
         <NextAction row={{...order,command:order.handover_mode==='self'?'handoff':'delivery',
@@ -476,7 +510,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {owner&&<Button asChild variant="outline" size="sm"><a href={'#/finance/reconciliation?'+new URLSearchParams({
           clinic:order.clinic_id,from:order.first_charged_on||order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
       </div>
-      <div className="space-y-3 border-t pt-4">
+      <div data-part="documents" tabIndex={-1} className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Документы</h3>
         {order.documents.map(doc=><div key={doc.id} className="flex flex-wrap items-center justify-between gap-2">
           <a className="table-link" href={'#/documents/'+doc.id}>{docLabels[doc.kind]} № {doc.number}</a>

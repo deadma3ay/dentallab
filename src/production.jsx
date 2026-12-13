@@ -185,12 +185,12 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, coordination=false, csrf, orderId,project }) {
+export function ProductionQueue({ technician=false, coordination=false, piecework=false, csrf, orderId,project }) {
   if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
-  return <TaskQueue technician={technician} coordination={coordination} csrf={csrf} orderId={orderId}/>
+  return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId}/>
 }
 
-function TaskQueue({technician,coordination,csrf,orderId}) {
+function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
   const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
@@ -223,6 +223,7 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
     },reload)
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
+    {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
     <Button variant="outline" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
   </Heading>

@@ -20,7 +20,7 @@ import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, S
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
 
-export function Dashboard() {
+export function Dashboard({office=false}) {
   const counts = useQuery('dashboard')
   const orders = useQuery('orders')
   const cards = [
@@ -30,8 +30,11 @@ export function Dashboard() {
     { key: 'ready', label: 'Готовы к передаче', icon: PackageCheck, filter: 'ready' },
   ]
   return <>
-    <Heading title="Главная" description="Заказы и сроки вашей лаборатории">
-      <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>
+    <Heading title={office?'Сводка':'Главная'} description="Заказы и сроки вашей лаборатории" back={office?'#/':undefined}>
+      {office?<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
+        <Button asChild variant="outline"><a href="#/production">Загрузка производства</a></Button>
+        <Button asChild><a href="#/journal/new"><Plus/>Новый наряд</a></Button></>:
+        <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
     </Heading>
     <Result state={counts}>{data => <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
       {cards.map(({ key, label, icon: Icon, filter }) => <Card key={key} className="gap-1 py-0 shadow-none">

@@ -87,14 +87,15 @@ function Distribution({pickup,action,done}) {
                 <p className="text-xs text-muted-foreground">{short(box.id)} · {status[box.state]}</p>
               </div>
               <Choice label={'Наряд для места '+box.number} value={order?.id||'later'} disabled={blocked}
-                className="min-w-0 [&_button>span]:min-w-0 [&_button>span]:truncate"
-                options={[['later','Связать позже'],...rows.map(o=>[o.id,orderTitle(o)])]}
+                className="min-w-0 grid-cols-1 [&_button]:min-w-0 [&_button>span]:min-w-0 [&_button>span]:overflow-hidden [&_button_span_span]:truncate"
+                options={[['later','Связать позже'],...rows.map(o=>[o.id,
+                  <span className="block min-w-0 max-w-[min(26rem,calc(100vw-6rem))] whitespace-normal [overflow-wrap:anywhere]">{orderTitle(o)}</span>])]}
                 onValueChange={id=>{
                   const next=rows.find(o=>o.id===id)
                   update(box,next,next?.items.length===1?[next.items[0].id]:[])
                 }}/>
               {order&&<div className="space-y-2 sm:col-span-2">
-                <p className="text-xs text-muted-foreground">{order.title} · срок {date(order.due_on)}</p>
+                <p className="text-xs text-muted-foreground">{order.case_code} · {order.title} · срок {date(order.due_on)}</p>
                 {order.items.length===1?<p>{itemTitle(order.items[0])}</p>:<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <Button size="sm" type="button" variant="outline" disabled={blocked}
                     onClick={()=>update(box,order,all?[]:order.items.map(i=>i.id))}>

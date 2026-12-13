@@ -53,7 +53,12 @@ def exercise(f):
             assert result.read().startswith(b"%PDF")
         return doc
 
+    def actions(user):
+        return {r["id"]:r["command"] for r in user.request("journal",filter="attention")["rows"]}
+
+    assert order not in actions(admin)
     finish(0)
+    assert actions(admin)[order]=="handoff"
     assert read()["command"] == "handoff"
     hand = dict(id=order, item_ids=items[:1], recipient="Получатель А", handed_on=today)
     admin.request("journal-handoff", dict(hand, item_ids=items), expect=409)
@@ -98,7 +103,23 @@ def exercise(f):
     assert read()["balance"] == 600000 and owner.request("journal", filter="debt")["count"] == 1
     settlement = owner.request("reconciliation", clinic=f["clinic"], to=today, **{"from": today})
     assert int(settlement["closing"]) == 600000 and len([r for r in settlement["rows"] if r["kind"] == "handoff"]) == 2
-    print("OK two handoffs · 2 acts, 1 invoice, 2 charges, 1 payment, due 6000 · no duplicate")
+    assert actions(owner)[order]=="payment" and order not in actions(admin)
+    limited=admin.request("document",id=inv)
+    assert limited["total"]==900000 and not limited["can_view_payments"] and not limited["payments"]
+    assert not set(limited).intersection({"applied_paid","refundable","order_allocations","advance_moves","payment_transfers","payment_refunds"})
+    registry=admin.request("documents",kind="invoice")
+    assert not registry["can_view_payments"] and len(registry["rows"])==1
+    assert "paid" not in registry["rows"][0] and "payment_state" not in registry["rows"][0]
+    admin.request("documents",payment="partial",expect=403)
+    admin.request("documents",finance="1",expect=403)
+    print("PASS reception sees the invoice, not receipts or balances. Filter and finance restricted.")
+    key=str(uuid.uuid4())
+    final=dict(id=inv,amount="6000",reference="TEST-FINAL-"+order)
+    owner.request("payment",final,key=key)
+    owner.request("payment",final,key=key)
+    assert read()["balance"]==0 and order not in actions(owner)
+    assert len(owner.request("document",id=inv)["payments"])==2
+    print("OK two handoffs · 2 acts, 1 invoice, 2 charges, partial 3000 then 6000, scoped actions, no duplicate")
 
 
 if __name__ == "__main__":

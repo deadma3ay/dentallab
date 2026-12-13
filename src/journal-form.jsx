@@ -83,12 +83,13 @@ function DoctorOptions({results,pick,searching=false}) {
     </div>}</Result>
 }
 
-export function NewJournalOrder({owner,csrf,draft,params,controls}) {
+export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem}) {
   const clinics=useQuery('clinics')
   const recent=useQuery('journal-suggestions')
   const clinicField=useRef(null)
   const [pickup,setPickup]=useState(()=>params.get('pickup')||draft.current.pickup||null)
-  const [clinic,setClinic]=useState(draft.current.clinic||(pickup&&params.get('clinic'))||'')
+  const [clinic,setClinic]=useState(draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
+  const [fromPrice,setFromPrice]=useState(priceItem)
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
     if (pickup&&clinic&&value!==clinic) {
@@ -97,6 +98,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
     }
     const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth,quantity})=>makeWork({item,kind,teeth,quantity}))
     draft.current=keep&&works.length?{clinic:value,works}:{clinic:value}
+    if (clinic) setFromPrice(null)
     setNext('')
     setClinic(value)
   }
@@ -106,6 +108,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
     </Heading>
     <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5">
       {controls}
+      {!clinic&&fromPrice&&<p className="text-sm">Из прайса · <strong>{fromPrice.name}</strong></p>}
       <Result state={clinics}>{rows=>rows.length?
         <Choice triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
           if (clinic&&value!==clinic) setNext(value)
@@ -117,7 +120,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
         setClinic(row.clinic_id)
         clinicField.current?.focus()
       }} />}
-      {clinic&&<ClinicFields key={clinic} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
+      {clinic&&<ClinicFields key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
         presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
@@ -193,13 +196,13 @@ function ReferenceField({check}) {
   </div>
 }
 
-function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
+function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
   const branches=useQuery('clinic-branches',{clinic,suggest_handover:1})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
   const [doctor,setDoctor]=useState(saved.doctor||(pickup&&presetDoctor)||'')
   const [branch,setBranch]=useState(saved.branch||(pickup&&presetBranch)||'')
-  const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(saved,!!pickup)])
+  const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(priceItem?{item:priceItem}:saved,!!pickup)])
   const [current,select]=useState(works[0].key)
   const [project,setProject]=useState(saved.project_id||null)
   function applyProject(row) {

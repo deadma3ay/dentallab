@@ -29,6 +29,10 @@ export function Stock({ csrf,role='owner' }) {
   const result=useQuery('stock')
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
+      {role==='owner'&&<>
+        <Button variant="outline" asChild><a href="#/suppliers">Поставщики</a></Button>
+        <Button variant="outline" asChild><a href="#/purchases">Закупки</a></Button>
+      </>}
       {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
     </Heading>
     <section className="panel" aria-label="Остатки">

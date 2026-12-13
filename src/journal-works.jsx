@@ -19,6 +19,10 @@ export function draftWork(w) {
 
 const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов',repair:'Ремонт',kit:'Комплект'}
 
+export function catalogWork({id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule},pickup=false) {
+  return makeWork({item:{id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule}},pickup)
+}
+
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
@@ -126,8 +130,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     if (w.key===key) select(next[0].key)
   }
   function choose(items) {
-    const selected=items.map(({id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule})=>
-      makeWork({item:{id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule}},!!pickup))
+    const selected=items.map(item=>catalogWork(item,!!pickup))
     const [first,...rest]=selected
     const replace=!item||first.item.id===item.id
     const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first

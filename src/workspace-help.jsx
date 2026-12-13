@@ -45,14 +45,14 @@ export function WorkspaceTitle({session,onWorkspace,section}) {
         </DropdownMenuLabel>
         <WorkspaceChoices {...{user,workspaces,staffWorkspaces,onWorkspace}}/>
         <DropdownMenuSeparator/>
-        {user.role==='owner'&&<DropdownMenuItem asChild><a href="#/settings"><Settings2/>Настройки лаборатории</a></DropdownMenuItem>}
+        {!user.journal&&user.role==='owner'&&<DropdownMenuItem asChild><a href="#/settings"><Settings2/>Настройки лаборатории</a></DropdownMenuItem>}
         <DropdownMenuItem onSelect={()=>setOpen(true)}><CircleHelp/>Где это теперь?</DropdownMenuItem>
-        <DropdownMenuItem asChild><a href="#/support">Поддержка</a></DropdownMenuItem>
+        {!user.journal&&<DropdownMenuItem asChild><a href="#/support">Поддержка</a></DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" className="order-1" size="icon-sm" variant="ghost" aria-label="Помощь" title="Где это теперь?">
+        <Button type="button" className={user.journal?'':'order-1'} size="icon-sm" variant="ghost" aria-label="Помощь" title="Где это теперь?">
           <CircleHelp/>
         </Button>
       </DialogTrigger>

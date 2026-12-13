@@ -313,6 +313,18 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $doc['corrections']=invoiceCorrections($db,$user,$doc);
             $doc['effective_total']=(int)$doc['total']+array_sum(array_column($doc['corrections'],'delta'));
         }
+        // Reception may prepare and print an invoice without reading receipts.
+        if (!canReadDocumentPayments($db,$user)) {
+            $doc['can_view_payments']=false;
+            $doc['payments']=[];
+            $doc['can_cancel']=false;
+            if ($doc['cancelled_at']) {
+                $doc['editable']=false;
+                $doc['cancellation']=['total'=>$doc['total']];
+            }
+            $doc['related']=relatedDocuments($db,$doc);
+            return $doc;
+        }
         $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
             WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
         $doc['can_cancel']=$user['role']==='owner'&&$doc['kind']==='invoice'&&$order['handover_mode']
@@ -415,7 +427,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'documents') {
         return documentRegister($db,$user,$params,$scope,$filter);
     }
-    if ($action==='dashboard') return orderCounts($db,$scope,$filter);
+    if ($action==='dashboard') {
+        requireValue($user['role']!=='administrator'||!journalPilot($db,$user),'Сводка доступна владельцу.',403);
+        return orderCounts($db,$scope,$filter);
+    }
     requireValue($action === 'orders','Раздел не найден.',404);
     $doctor=null;
     if (($params['doctor_id']??'')!=='') {
@@ -494,6 +509,10 @@ function invoiceTotals(PDO $db,string $base,array $scope): array {
         COALESCE(sum(GREATEST(0,$applied-$effective)),0) AS overpaid $base",$scope)->fetch();
 }
 
+function canReadDocumentPayments(PDO $db,array $user): bool {
+    return $user['role']!=='administrator'||!journalPilot($db,$user)||journalReceiptRevision($db,$user)>0;
+}
+
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
     $accountant=$user['role']==='accountant';
     $finance = $accountant||($params['finance'] ?? '')==='1';
@@ -537,7 +556,13 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     requireValue(!$from || !$to || $from<=$to,'Дата «По» должна быть не раньше даты «С».');
     if ($from) { $where .= " AND $created>=?::date"; $scope[]=$from; }
     if ($to) { $where .= " AND $created<=?::date"; $scope[]=$to; }
+    $canReadPayments=canReadDocumentPayments($db,$user);
     $payment = text($params,'payment','Оплата',12);
+    if (!$canReadPayments) {
+        requireValue(in_array($payment,['','all'],true),'Нет доступа к статусам оплаты.',403);
+        $paid='NULL::bigint';
+        $payState='NULL::text';
+    }
     if (in_array($payment,['paid','partial','overdue','unpaid','overpaid','cancelled','none'],true)) {
         $where .= " AND ($payState)=?";
         $scope[] = $payment;
@@ -557,6 +582,11 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         'count'=>(int)query($db,"SELECT count(*) $base",$scope)->fetchColumn(),
         'all'=>$all,
     ];
+    if (!$canReadPayments) {
+        $result['can_view_payments']=false;
+        foreach ($result['rows'] as &$row) unset($row['paid'],$row['payment_state']);
+        unset($row);
+    }
     if ($finance) $result['totals']=invoiceTotals($db,$base,$scope);
     if ($accountant) $result['finance_access']=accountantAccess($db,$user);
     return $result;

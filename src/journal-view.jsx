@@ -37,7 +37,7 @@ export function useJournalView(storage,finance) {
   const [view,setView]=useState(()=>{
     let saved
     try { saved=JSON.parse(localStorage.getItem(storage+'-view')) } catch { /* Optional preference */ }
-    return {density:saved?.density==='compact'?'compact':'normal',
+    return {density:saved?.density==='normal'?'normal':'compact',
       columns:Array.isArray(saved?.columns)?Object.keys(options).filter(k=>saved.columns.includes(k)):[]}
   })
   const allowed=Object.keys(options).filter(k=>finance||k!=='payment')

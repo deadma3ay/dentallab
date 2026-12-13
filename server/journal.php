@@ -622,7 +622,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $where='true';
         $offset=0;
     }
-    $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null);
+    $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachIntakeFlags($db,$lab,$rows);
     foreach ($rows as &$row) {

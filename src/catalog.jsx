@@ -45,13 +45,33 @@ function CatalogPages({ search, count }) {
   </div>
 }
 
-export function Catalog({ csrf }) {
-  const search=useCatalogSearch(false)
+function ClinicPrices({clinic,setClinic}) {
+  const clinics=useQuery('clinics')
+  return <Result state={clinics}>{rows=><Choice label="Цены для" className="w-full max-w-sm min-w-0 grid-cols-1"
+    value={clinic} onValueChange={setClinic} options={[['base','Базовый прайс'],...rows.map(c=>[c.id,c.name])]} />}</Result>
+}
+
+export function Catalog({csrf,office=false,owner=true}) {
+  const [clinic,setClinic]=useState('base')
+  const target=clinic==='base'?undefined:clinic
+  return <>
+    <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'}>
+      {office&&<Button variant="outline" asChild><a href="#/journal/new"><Plus/>Новый наряд</a></Button>}
+      {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />Добавить позицию</a></Button>}
+    </Heading>
+    {office&&<div className="mb-4 flex flex-wrap items-end gap-3">
+      <ClinicPrices clinic={clinic} setClinic={setClinic}/>
+      {owner&&target&&<Button variant="outline" asChild><a href={'#/clinics/'+target+'?mode=pricing'}>Настроить тарифы</a></Button>}
+    </div>}
+    <PriceTable key={clinic} clinic={target} office={office} owner={owner} csrf={csrf}/>
+    {office&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
+  </>
+}
+
+function PriceTable({clinic,office,owner,csrf}) {
+  const search=useCatalogSearch(!owner||!!clinic,clinic)
   const mutation=useMutation(csrf)
   return <>
-    <Heading title="Каталог" description="Конструкции и цены для новых заказов">
-      <Button asChild size="lg"><a href="#/catalog/new"><Plus />Добавить позицию</a></Button>
-    </Heading>
     <Problem>{mutation.error}</Problem>
     <section className="panel" aria-label="Каталог позиций">
       <div className="border-b px-5 py-3"><CatalogSearch search={search} className="max-w-[420px]" /></div>
@@ -60,15 +80,22 @@ export function Catalog({ csrf }) {
           <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
             <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
-            <TableCell><a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>
+            <TableCell>{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
               {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}</TableCell>
-            <TableCell>{item.sku}</TableCell><TableCell>{item.unit}</TableCell><TableCell className="fin-value text-right">{rub(item.price)}</TableCell>
-            <TableCell className="text-right"><Actions label={'Действия '+item.sku} disabled={mutation.pending} items={[
+            <TableCell>{item.sku}</TableCell><TableCell>{item.unit}</TableCell><TableCell className="fin-value text-right">{rub(item.price)}
+              {clinic&&<span className="block text-xs font-normal text-muted-foreground">
+                {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted?'Тариф клиники':'Базовый прайс'}
+              </span>}</TableCell>
+            <TableCell className="text-right">
+              {office&&item.active&&<Button size="sm" variant="link" asChild>
+                <a href={'#/journal/new?work='+item.id+(clinic?'&clinic='+clinic:'')}>В наряд</a>
+              </Button>}
+              {owner&&<Actions label={'Действия '+item.sku} disabled={mutation.pending} items={[
               {text:'Редактировать',href:'#/catalog/'+item.id,icon:Pencil},
               {text:item.active?'В архив':'Восстановить',icon:item.active?Archive:ArchiveRestore,
                 onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)},
-            ]} /></TableCell>
+            ]} />}</TableCell>
           </TableRow>)}</TableBody>
         </Table>:<Empty icon={Package} title={search.query?'Ничего не найдено':'Каталог пуст'} />}
         <CatalogPages search={search} count={data.count} />

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
+import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings as Gear, Tags, Users, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
 import './index.css'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -85,7 +85,7 @@ const navigation = [
   ['logistics','Логистика',Truck],
   ['documents','Документы',FileText],
   ['finance','Финансы',Wallet,true],
-  ['staff','Сотрудники',Wrench,true],
+  ['staff','Сотрудники',Users,true],
   ['settings','Настройки',Settings2,true],
   ['subscription','Подписка',Wallet,true],
   ['support','Поддержка',Headset],
@@ -143,18 +143,77 @@ function Access({ session, route, refresh }) {
   </main>
 }
 
+const officeGroups=[
+  ['orders','Заказы',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
+  ['lab','Лаборатория',[['production','Производство',Wrench,true],['stock','Склад',Boxes,true],['logistics','Логистика',Truck]]],
+  ['finance','Финансы',[['catalog','Прайс',Tags],['finance','Расчёты',Wallet]]],
+]
+const parents={journal:'',orders:'',dashboard:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',documents:'finance'}
+const officeTitles={dashboard:'Сводка',catalog:'Прайс',finance:'Расчёты',suppliers:'Поставщики',technicians:'Техники'}
+const defaultGroups={orders:true,lab:false,finance:true}
+
+function OfficeMenu({user,route,close}) {
+  const active=Object.hasOwn(parents,route.section)?parents[route.section]:route.section
+  const storage=['dental','menu',user.lab_id,user.id,user.role].join(':')
+  const groups=officeGroups.map(([key,title,links])=>[key,title,links.filter(([,,,restricted])=>!restricted||user.role==='owner')])
+  const group=groups.find(([,,links])=>links.some(([path])=>path===active))?.[0]
+  const [expanded,setExpanded]=useState(()=>{
+    let saved
+    try {saved=JSON.parse(localStorage.getItem(storage))} catch { /* Optional preference */ }
+    return Object.fromEntries(Object.entries(defaultGroups).map(([k,v])=>[k,typeof saved?.[k]==='boolean'?saved[k]:v]))
+  })
+  // Reveal the destination only on navigation. A manual collapse stays in effect during refreshes.
+  useEffect(()=>{
+    if(group) setExpanded(prev=>prev[group]?prev:{...prev,[group]:true})
+  },[group,route.section,route.id])
+  useEffect(()=>{
+    try {localStorage.setItem(storage,JSON.stringify(expanded))} catch { /* Session only */ }
+  },[storage,expanded])
+  return <nav aria-label="Разделы" className="space-y-3">
+    {groups.map(([key,title,links])=>links.length>0&&<div key={key}>
+      <Button variant="ghost" type="button" className="w-full justify-between px-3 text-sm font-semibold text-muted-foreground max-md:h-11"
+        aria-expanded={expanded[key]} aria-controls={'group-'+key} onClick={()=>setExpanded(prev=>({...prev,[key]:!prev[key]}))}>
+        {title}<ChevronDown className={expanded[key]?'':'-rotate-90'}/>
+      </Button>
+      <div id={'group-'+key} hidden={!expanded[key]}>
+        <SidebarMenu>{links.map(([path,label,Icon])=><SidebarMenuItem key={path}>
+          <SidebarMenuButton asChild isActive={active===path}>
+            <a href={'#/'+path} aria-current={active===path?'page':undefined} onClick={close}><Icon/><span>{label}</span></a>
+          </SidebarMenuButton>
+        </SidebarMenuItem>)}</SidebarMenu>
+      </div>
+    </div>)}
+  </nav>
+}
+
+function OfficeTools({owner,unread,section}) {
+  return <div className="ml-auto flex shrink-0 items-center gap-1">
+    <Button asChild size="icon-sm" variant="ghost"><a href="#/messages" title="Сообщения" aria-label="Сообщения"
+      aria-current={section==='messages'?'page':undefined}><MessageSquare/></a></Button>
+    <NotificationLink unread={unread}/>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label="Управление" title="Управление"><Gear/></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-48">
+        {navigation.filter(([key])=>key==='support'||owner&&['staff','settings','subscription'].includes(key))
+          .map(([key,title,Icon])=><DropdownMenuItem key={key} asChild>
+            <a href={'#/'+key}><Icon/>{title}</a>
+          </DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>
+}
+
 function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout }) {
   const { setOpenMobile } = useSidebar()
-  const pilotLinks=[['','Наряды',ClipboardList],['clinics','Клиники',Building2],
-    [user.role==='owner'?'finance':'documents','Расчёты',Wallet]]
   const links=user.role==='dispatcher'?[['logistics','Рейсы',Truck],...navigation.filter(([key])=>key==='support')]:
     user.role==='controller'?[['quality','На проверке',ClipboardList],...navigation.filter(([key])=>key==='support')]:
-    user.journal?user.role==='administrator'?pilotLinks:
-    [...pilotLinks,['dashboard','Сводка',House],...navigation.filter(([key])=>!['','orders','clinics','finance'].includes(key))]:navigation
+    navigation
   const active=user.role==='dispatcher'&&!route.section?'logistics':user.role==='controller'&&!route.section?'quality':user.journal&&route.section==='journal'?'':route.section
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
-    <SidebarContent><SidebarMenu aria-label="Разделы">
+    <SidebarContent>{user.journal?<OfficeMenu key={[user.lab_id,user.id,user.role].join(':')} user={user} route={route} close={()=>setOpenMobile(false)} />:<SidebarMenu aria-label="Разделы">
       {links.filter(([key,,,restricted])=>key==='piecework'?user.piecework:key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
@@ -164,7 +223,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
           <a href={'#/'+key} aria-current={key===active?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
       </SidebarMenuItem>)}
-    </SidebarMenu></SidebarContent>
+    </SidebarMenu>}</SidebarContent>
     <SidebarFooter><SidebarMenu><SidebarMenuItem>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -180,9 +239,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
           {user.journal&&<>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild><a href="#/orders">Прежний список заказов</a></DropdownMenuItem>
-            <DropdownMenuItem asChild><a href="#/dashboard">Прежняя главная</a></DropdownMenuItem>
-            {user.role==='administrator'&&['messages','logistics','support'].map(key=>
-              <DropdownMenuItem key={key} asChild><a href={'#/'+key}>{navigation.find(row=>row[0]===key)[1]}</a></DropdownMenuItem>)}
+            {user.support_operator&&<DropdownMenuItem asChild><a href="#/support-desk">Очередь поддержки</a></DropdownMenuItem>}
           </>}
           <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
         </DropdownMenuContent>
@@ -210,7 +267,7 @@ function Workspace({ session, route, refresh }) {
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
   const journal=user.journal&&(!section||section==='journal')
-  const crumbs = journal?'Наряды':operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
+  const crumbs = journal?'Наряды':user.journal&&Object.hasOwn(officeTitles,section)?officeTitles[section]:operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
     section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':user.role==='controller'?'На проверке':
     user.role==='dispatcher'?'Рейсы':accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
@@ -254,7 +311,7 @@ function Workspace({ session, route, refresh }) {
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
     else page=<Orders params={params} />
   } else if (section==='production' && owner) {
-    page=<ProductionQueue csrf={csrf} orderId={params.get('order')} />
+    page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {
@@ -274,6 +331,8 @@ function Workspace({ session, route, refresh }) {
       <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} scanner={summary.data?.cad} />
   } else if (section==='subscription' && owner) {
     page=<Subscription csrf={csrf} refreshSession={refresh} />
+  } else if (section==='catalog'&&user.journal&&!id) {
+    page=<Catalog office owner={owner} csrf={csrf}/>
   } else if (section==='catalog' && owner) {
     page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
   } else if (section==='messages') {
@@ -284,6 +343,8 @@ function Workspace({ session, route, refresh }) {
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
+  } else if (section==='finance'&&user.journal&&!owner) {
+    page=<Documents user={user} params={params} reception />
   } else if (section==='finance' && owner) {
     page=id==='reconciliation'?<Reconciliation csrf={csrf} key={params.toString()} params={params} />:
       id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
@@ -300,7 +361,9 @@ function Workspace({ session, route, refresh }) {
       id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
-  } else page=<Dashboard />
+  } else if (user.journal&&!owner) {
+    page=<Problem>Раздел недоступен для этого рабочего места. <a className="underline" href="#/">К нарядам</a></Problem>
+  } else page=<Dashboard office={owner&&user.journal} />
   async function onLogout() {
     await logout.send('logout',{},async()=>{
       if (courier) clearCourierStorage(user)
@@ -323,7 +386,8 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <WorkspaceTitle session={session} onWorkspace={onWorkspace} section={journal?'journal':section}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
-        <NotificationLink unread={summary.data?.unread??0} /></header>
+        {user.journal?<OfficeTools owner={owner} section={section} unread={summary.data?.unread??0}/>:
+          <NotificationLink unread={summary.data?.unread??0} />}</header>
       <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         <TransferNotice route={route} />

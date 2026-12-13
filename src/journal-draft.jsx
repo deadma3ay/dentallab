@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, useQuery } from './api'
 import { Problem, Result, date } from './ui'
+import { catalogWork } from './journal-works'
 import { NewJournalOrder } from './journal-form'
 
 // Keep the editable body out of browser storage. Serialize saves and replay a lost
@@ -59,7 +60,8 @@ function SavedForm({initial,params,owner,csrf,reload}) {
   const [,render]=useState(0)
   const [draft]=useState(()=>editor(initial,csrf,()=>render(n=>n+1)))
   const requested=params.get('pickup')
-  const mismatch=initial.body&&requested&&(requested!==initial.body.pickup||params.get('clinic')!==initial.body.clinic)
+  const work=!requested&&params.get('work')
+  const mismatch=initial.body&&(work||requested&&(requested!==initial.body.pickup||params.get('clinic')!==initial.body.clinic))
   useEffect(()=>{
     function warn(e) {
       if (!draft.dirty()&&!draft.busy) return
@@ -108,7 +110,16 @@ function SavedForm({initial,params,owner,csrf,reload}) {
     <Button asChild><a href="#/journal/new">Продолжить черновик</a></Button>
     {controls}
   </section>
+  if (work) return <FromPrice work={work} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>
   return <NewJournalOrder owner={owner} csrf={csrf} params={params} draft={draft} controls={controls} />
+}
+
+function FromPrice({work,...props}) {
+  const clinic=props.params.get('clinic')||undefined
+  const state=useQuery('catalog',{work,clinic,active:'1',portal:'1'})
+  return <Result state={state}>{data=>data.rows.length===1
+    ?<NewJournalOrder {...props} priceItem={catalogWork(data.rows[0]).item}/>
+    :<section className="panel p-5">Работа недоступна. <a className="table-link" href="#/catalog">Вернуться в прайс</a></section>}</Result>
 }
 
 export function JournalDraft(props) {

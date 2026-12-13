@@ -40,10 +40,20 @@ def run(pw,peer,folder):
         expect(dialog.get_by_text("Выбрано мест 3 из 3 · нарядов 2")).to_be_visible()
         expect(confirm(dialog)).to_be_enabled()
         dialog.locator("[data-sample-places]").evaluate("el=>el.scrollTop=0")
-        for w,h in [(1440,950),(1024,810),(768,1024),(844,390),(360,800),(390,844)]:
+        for w,h in [(1440,950),(1024,810),(768,1024),(844,390),(320,640),(360,800),(390,844)]:
             p.set_viewport_size(dict(width=w,height=h))
+            dialog.evaluate("""async el => {
+                await document.fonts.ready
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+                await Promise.allSettled(el.getAnimations({subtree:true})
+                    .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished))
+            }""")
             expect(confirm(dialog)).to_be_in_viewport(ratio=0.99)
             assert dialog.locator("[data-sample-places]").evaluate("el=>el.clientHeight>80 && el.scrollWidth<=el.clientWidth+1"),w
+            assert dialog.get_by_role("combobox").evaluate_all("""buttons=>buttons.length===3&&buttons.every(b=>
+                b.getBoundingClientRect().right<=b.closest("section").getBoundingClientRect().right)"""),w
+            if w==360:
+                dialog.screenshot(path=str(folder/"Dental-sample-split-narrow.png"))
         check(p,dialog,folder,"mapping","sample-split")
         confirm(dialog).click()
         expect(dialog).to_have_count(0)
@@ -62,7 +72,7 @@ def run(pw,peer,folder):
         expect(confirm(stale)).to_be_disabled()
         assert len(saved)==1 and saved[0][0:2]==("admin","journal-sample-distribute") and saved[0][2]["remaining"]==0,saved
         assert not errors,errors
-        print("PASS split UI: 3 boxes, 2 orders, physical items only, incomplete blocked, search, one submit, durable links, stale owner reload, six viewports")
+        print("PASS split UI: 3 boxes, 2 orders, physical items only, incomplete blocked, search, one submit, durable links, stale owner reload, seven widths for the dialog")
     except Exception:
         if p:
             print("Browser failure",p.url,errors,p.locator("body").inner_text()[-1050:])

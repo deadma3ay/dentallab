@@ -39,8 +39,8 @@ export function InvoiceTotals({ totals }) {
   </CardContent></Card>
 }
 
-export function Documents({ user, params, finance=false,clinic }) {
-  const section=clinic?clinicPath(clinic):finance?'#/finance':'#/documents'
+export function Documents({ user, params, finance=false,clinic,reception=false }) {
+  const section=clinic?clinicPath(clinic):finance||reception?'#/finance':'#/documents'
   const here=section+(params.size?'?'+params:'')
   const initialQuery=params.get('q')??''
   const applied=getFilters(params)
@@ -67,7 +67,8 @@ export function Documents({ user, params, finance=false,clinic }) {
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    {!clinic&&<Heading title={finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
+    {!clinic&&<Heading title={reception||finance&&user.journal?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
+      {(reception||finance&&user.journal)&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
       {finance&&result.data?.finance_access?.issue&&<Button asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}
@@ -89,7 +90,7 @@ export function Documents({ user, params, finance=false,clinic }) {
             <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
               <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
-              {filtersOpen&&<DocumentFilters applied={applied} finance={finance} query={initialQuery} clinic={clinic}
+              {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </Sheet>
           </div>
@@ -119,7 +120,7 @@ export function Documents({ user, params, finance=false,clinic }) {
   </>
 }
 
-function DocumentFilters({ applied,finance,query,clinic,onApply }) {
+function DocumentFilters({ applied,finance,query,clinic,onApply,showPayments }) {
   const [draft,setDraft]=useState(applied)
   const [forCount,setForCount]=useState(applied)
   const valid=!draft.from || !draft.to || draft.from<=draft.to
@@ -141,8 +142,8 @@ function DocumentFilters({ applied,finance,query,clinic,onApply }) {
         <Field label="По" type="date" value={draft.to} onChange={event=>update({to:event.target.value,period:'all'})} />
       </div>
       {!valid&&<Problem>Дата «По» должна быть не раньше даты «С».</Problem>}
-      <FilterGroup label="Статус счёта" value={draft.payment} values={finance?payments.filter(([key])=>!['none','cancelled'].includes(key)):payments}
-        onChange={payment=>update({payment})} />
+      {showPayments&&<FilterGroup label="Статус счёта" value={draft.payment} values={finance?payments.filter(([key])=>!['none','cancelled'].includes(key)):payments}
+        onChange={payment=>update({payment})} />}
     </div>
     <SheetFooter>
       <Button variant="outline" onClick={()=>setDraft(defaultFilters)}>Сбросить</Button>
@@ -167,8 +168,8 @@ function DocumentTable({ rows,finance,returnTo,user }) {
             <span className="doc-kind-icon" data-kind={doc.kind}><Icon size={16} /></span>
             <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
               <div className="mt-1 text-xs text-muted-foreground">
-                {doc.kind==='invoice'?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
-                  :doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
+                {doc.kind==='invoice'&&doc.payment_state?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
+                  :doc.cancelled_at?'Отменён':doc.kind!=='invoice'&&doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
               </div>
               {doc.billing_period&&<div className="mt-1 text-xs text-muted-foreground">Период {doc.billing_period}</div>}
             </div>

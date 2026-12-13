@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix="help-",ignore_cleanup_errors=True) as t
     open_topic(p,"оплата труда","piecework","Моя выработка")
     switch(p,"Администратор")
     expect(button(p,"Выбрать наряды")).to_be_visible()
-    assert p.locator('[aria-label="Разделы"] a').all_text_contents()==["Наряды","Клиники","Расчёты"]
+    assert p.locator('[aria-label="Разделы"] a:visible').all_text_contents()==["Наряды","Клиники","Прайс","Расчёты"]
     q=p.get_by_label("Найти наряд",exact=True)
     q.fill("оплата труда")
     expect(p.get_by_text("Перейти к действию")).to_have_count(0)

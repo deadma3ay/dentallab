@@ -41,6 +41,11 @@ function catalogRead(PDO $db, array $user, array $params): array {
     $args = [$user['lab_id']];
     $where = 'WHERE i.lab_id=?';
     if ($user['clinic_id'] || ($params['active'] ?? '')==='1') $where .= ' AND i.active';
+    if (isset($params['work'])) {
+        requireValue(journalEnabled($db,$user),'Прайс приёмки недоступен.',403);
+        $where .= ' AND i.active AND i.id=?';
+        $args[] = id($params['work']);
+    }
     $term = text($params,'q','Поиск',100);
     if ($term !== '') {
         $where .= " AND strpos(dental_fold(i.name || ' ' || i.sku),dental_fold(?))>0";
@@ -55,6 +60,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
         foreach ($rows as &$row) if (isset($rates[$row['id']])) {
             $r=$rates[$row['id']];
             $row['price']=$r['display'];
+            $row['clinic_adjusted']=$r['rate']['clinic_bp']!==0;
             if ($r['rate']['source']==='doctor') $row['pricing_source']='doctor';
         }
         unset($row);
