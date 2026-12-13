@@ -93,7 +93,7 @@ function ToothIcon({number,lower}) {
   </svg>
 }
 
-export function ToothGrid({teeth,toggle,disabled=false}) {
+export function ToothGrid({teeth,toggle,disabled=false,conflicts=[],conflictId}) {
   const [active,setActive]=useState(null)
   const current=active||teeth[0]||'11'
   const hint=useId()
@@ -105,7 +105,8 @@ export function ToothGrid({teeth,toggle,disabled=false}) {
           {arch.split(' ').slice(start,start+4).map(n=><Button type="button" className={'fdi-tooth '+(lower?'flex-col-reverse':'flex-col')} key={n}
             title={(lower?'Нижняя':'Верхняя')+' челюсть · '+(side?'слева':'справа')+' у пациента · зуб '+n}
             disabled={disabled} tabIndex={current===n?0:-1} onFocus={()=>setActive(n)} aria-pressed={teeth.includes(n)}
-            variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}><ToothIcon number={n} lower={lower}/>{n}</Button>)}
+            aria-invalid={conflicts.includes(n)||undefined} aria-describedby={conflicts.includes(n)?conflictId:undefined}
+            variant={conflicts.includes(n)?'destructive':teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}><ToothIcon number={n} lower={lower}/>{n}</Button>)}
         </div>)}
       </div>)}
     </div>)}

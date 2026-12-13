@@ -192,13 +192,15 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
 }
 
 function journalWrite(PDO $db,array $user,string $action,array $data): array {
+    // The owner sets one catalogue rule for every entry point, including
+    // laboratories that only use the ordinary order form.
+    if ($action==='journal-tooth-pair') return changeToothPair($db,$user,$data);
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
         'journal-auto-intake'=>changeIntakeRule($db,$user,$data),
-        'journal-tooth-pair'=>changeToothPair($db,$user,$data),
         'journal-month-issue'=>issueMonthlySet($db,$user,$data),
         'journal-scan-register'=>registerIncomingScan($db,$user,$data),
         'journal-scan-update'=>updateIncomingScan($db,$user,$data),

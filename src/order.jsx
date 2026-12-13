@@ -90,6 +90,16 @@ function OfficeRequest({order,owner,busy,accept,price,refresh}) {
   const missing=items.filter(item=>!item.template_steps)
   const templates=new Map(missing.filter(item=>item.catalog_item_id).map(item=>[item.catalog_item_id,item.name]))
   const canAccept=order.next.includes('accepted')
+  if (order.inquiry.tooth_conflict) return <section aria-label="Проверка состава" className="mb-4 space-y-3 rounded-xl border bg-card p-4 text-sm">
+    <Problem>{order.inquiry.tooth_conflict}</Problem>
+    <p>Сверьте номера зубов с врачом. Разрешённые сочетания проверяет владелец в прайсе, в разделе «Работы на одном зубе».</p>
+    <div className="flex flex-wrap gap-2">
+      {owner&&[...new Map(items.filter(i=>i.catalog_item_id&&i.teeth).map(i=>[i.catalog_item_id,i.name]))].map(([id,name])=>
+        <Button key={id} size="sm" variant="outline" asChild><a className="max-w-full" href={'#/catalog/'+id+'?order='+order.id}>
+          <span className="truncate">{name} · Прайс</span></a></Button>)}
+      <Button size="sm" onClick={refresh} disabled={busy}>Проверить ещё раз</Button>
+    </div>
+  </section>
   if (!canAccept&&!templates.size&&!unpriced) return null
   return <section aria-label="Приёмка наряда" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
     <div className="min-w-0 flex-1 basis-64">

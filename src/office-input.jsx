@@ -8,7 +8,7 @@ import { Choice, date, Problem, rub } from './ui'
 import { QuickWork } from './catalog'
 import { portalRow } from './portal-basket'
 import { workFields, fieldNames } from './work-fields'
-import { officeReview } from './office-intake'
+import { officeReview, ToothReview, useToothReview } from './office-intake'
 
 const fold=s=>s.toLowerCase().replaceAll('ё','е').trim()
 
@@ -95,6 +95,7 @@ function Proposal({proposal,clinic,doctor,due,apply}) {
   const resolved=works.length>0&&lines.every(Boolean)
   const needsKind=resolved&&lines.some(l=>l.row.catalog.journal_kind==='ask')
   const review=resolved&&!needsKind?officeReview(lines.map(l=>l.row)):null
+  const pairs=useToothReview(resolved&&!needsKind?lines.map(l=>l.row):[])
   const conflict=lines.some(l=>l?.skipped.length)
   return <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
     {proposal.due&&<p>{due&&due!==proposal.due?
@@ -119,7 +120,9 @@ function Proposal({proposal,clinic,doctor,due,apply}) {
     })}
     {conflict&&<p className="text-amber-900">Подберите подходящую работу или уточните текст задания. Несовпадающие данные не перенесены.</p>}
     {review?.problem&&<Problem>{review.problem}</Problem>}
-    {resolved&&!conflict&&!review?.problem&&<div className="flex flex-wrap items-center gap-3">
+    <ToothReview check={pairs}/>
+    {pairs.message&&<p>Исправьте номера зубов в тексте задания выше.</p>}
+    {resolved&&!conflict&&!review?.problem&&!pairs.blocked&&<div className="flex flex-wrap items-center gap-3">
       <Button type="button" onClick={()=>apply(lines.map(l=>({...portalRow(l.row.catalog),...l.row})),proposal.due)}>Заполнить наряд</Button>
       <span>{needsKind?'Выберите единицу расчёта в наряде.':review.ready?'Итого по прайсу · '+rub(review.total):'Проверьте параметры и сумму перед приёмкой.'}</span>
     </div>}

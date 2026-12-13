@@ -24,6 +24,12 @@ function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false):
 
 function catalogRead(PDO $db, array $user, array $params): array {
     $clinic=pricingClinic($db,$user,$params);
+    if (isset($params['pair_ids'])) {
+        requireValue(canManageClinic($user)||$user['role']==='clinic','Прайс недоступен.',403);
+        $ids=explode(',',text($params,'pair_ids','Работы',740,true));
+        requireValue(count($ids)<=20,'Добавьте до 20 работ.');
+        return ['together'=>toothPairs($db,$user['lab_id'],array_map('id',$ids))];
+    }
     if (($params['materials']??'')==='1') {
         requireValue(canManageClinic($user)||$user['role']==='clinic','Прайс недоступен.',403);
         // Only materials visible on active price-list entries. No stock or case data.
@@ -48,7 +54,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
         requireValue((bool)$row,'Позиция каталога не найдена.',404);
         $row['production_template']=json_decode($row['production_template'],true,8,JSON_THROW_ON_ERROR);
         $row['quality_checks']=json_decode($row['quality_checks'],true,8,JSON_THROW_ON_ERROR);
-        if (journalPilot($db,$user)) $row+=toothSettings($db,$user['lab_id'],$row['id']);
+        $row+=toothSettings($db,$user['lab_id'],$row['id']);
         $row+=query($db,"$priced WHERE i.lab_id=? AND i.id=?",[$clinic['id']??null,$user['lab_id'],$row['id']])->fetch();
         if ($canQuote&&$row['active']&&($doctor||isset($params['portal'])||$context))
             $row=officeQuote($row,portalRates($db,$user['lab_id'],$clinic['id'],$doctor,[$row['id']])[$row['id']]);
@@ -181,7 +187,6 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
 // form sends one row per construction, including works outside the price list.
 function entryUnits(array $items,bool $portal,bool $accept,array $rates): array {
     $out=[];
-    $seen=[];
     foreach ($items as $index=>$item) {
         requireValue(is_array($item),'Проверьте позиции заказа.');
         unset($item['entry_kind']);
@@ -220,13 +225,8 @@ function entryUnits(array $items,bool $portal,bool $accept,array $rates): array 
         if (($item['entry_kind']??null)==='model')
             requireValue(!$teeth&&$count===1,'Для модели нужна одна позиция без номеров зубов.');
         if ($accept) {
-            if (in_array($kind,['single','bridge'],true)) {
+            if (in_array($kind,['single','bridge'],true))
                 requireValue((bool)$teeth,'Укажите зубы для работы № '.($index+1).'.');
-                foreach ($teeth as $tooth) {
-                    requireValue(!isset($seen[$catalog['id']][$tooth]),"Зуб $tooth повторяется в одной и той же работе. Проверьте позиции.");
-                    $seen[$catalog['id']][$tooth]=true;
-                }
-            }
             if (in_array($kind,['kit','repair'],true))
                 requireValue($teeth||text($item,'work_content','Состав работы',300)!=='','Уточните состав работы № '.($index+1).'.');
         }

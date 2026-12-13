@@ -314,7 +314,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['intake']=portalIntake($db,$user,$order);
         if (!$order['intake']&&($inquiry=ordinaryInquiry($db,$user,$order))) {
             $order['inquiry']=$inquiry;
-            if ($inquiry['pending']||$inquiry['missing'])
+            if ($inquiry['pending']||$inquiry['missing']||$inquiry['tooth_conflict']||!$inquiry['priced'])
                 $order['next']=array_values(array_diff($order['next'],['accepted']));
         }
         if ($user['role']==='owner'&&!$order['intake']&&!$order['handover_mode']&&!$order['warranty']&&
@@ -1072,13 +1072,17 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
         }
         requireValue(!isset($data['basket_version']),'Порядок расчёта изменился. Обновите заявку.',409);
         $total = (int)$order['total'];
+        $positions=portalExisting($db,[$lab,$order['id']]);
         foreach ($items as $item) {
             requireValue(is_array($item) && isset($item['catalog_id']),'Выберите позицию из каталога.');
             $line = orderLine($db,$user,$order['clinic_id'],$item);
+            $positions[]=['teeth'=>$line[1],'catalog_item_id'=>$line[6]];
             $total += $line[4]*$line[5];
             $itemId=insertOrderLine($db,$lab,$order['id'],$line,null,text($item,'implant_system','Система импланта',100),text($item,'work_content','Состав работы',300));
             if ($sampleIds) attachAddedSamples($db,$lab,$order['id'],$itemId,$sampleIds);
         }
+        $conflict=toothConflict($db,$lab,$positions);
+        requireValue(!$conflict,$conflict??'');
         requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
         query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$order['id']]);
         return ['ok'=>true];
@@ -1142,6 +1146,8 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
         $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
         if ($next==='accepted'&&!$portal&&!$order['warranty']&&!$order['handover_mode']) {
             $review=ordinaryInquiry($db,$user,$order);
+            requireValue(!$review['tooth_conflict'],$review['tooth_conflict']??'',409);
+            requireValue($review['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
             requireValue(!$review['missing'],'Сначала уточните обязательные параметры изделий.',409);
             if ($review['question']||isset($data['inquiry_version'])) {
                 requireValue(($data['inquiry_version']??null)===$review['version'],
@@ -1292,6 +1298,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     requireValue(!isset($data['delivery_to']),'Точку доставки согласует лаборатория при приёмке наряда.');
     $portal=!$acceptance&&journalPilot($db,$user)&&array_column($items,'catalog_id');
     $rates=$pricedLines=[];
+    $entered=$items;
     if (!$acceptance&&($data['entry_units']??false)===true) {
         if (!$portal) $rates=portalRates($db,$lab,$clinic,$doctorId,array_map('id',array_column($items,'catalog_id')));
         $items=entryUnits($items,$portal,$acceptNow,$rates);
@@ -1329,6 +1336,14 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         $total += $line[4]*$line[5]+($acceptance['units'][$index]['rate']['adjustment']??0);
     }
     if ($pricedLines) $total=portalAllocate($pricedLines);
+    if (!$acceptance&&!$basket) {
+        // Check the original rows after validation, so a group of separate
+        // crowns does not shift the numbers in the message shown to the user.
+        $positions=array_map(static fn($row)=>['teeth'=>text($row,'teeth','Зубы FDI',100),
+            'catalog_item_id'=>$row['catalog_id']??null],$entered);
+        $conflict=toothConflict($db,$lab,$positions);
+        requireValue(!$conflict,$conflict??'');
+    }
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
     $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot)

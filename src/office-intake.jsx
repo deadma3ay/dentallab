@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { readFdi } from './fdi'
@@ -6,6 +6,7 @@ import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { Problem, rub } from './ui'
 import { distributeAdjustment, ruleText } from './journal-amounts'
+import { api } from './api'
 
 // Use the very same count for the editable row, the total and the submit action.
 export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
@@ -19,12 +20,77 @@ export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) 
   return {kind,teeth,error,byTeeth,quantity,unitPrice,valid}
 }
 
+// Compare the original rows, before a row of individual crowns is split up.
+// Only send catalogue IDs for overlapping work. No tooth numbers or draft text.
+export function useToothReview(rows,portal=false) {
+  const [revision,reload]=useState(0)
+  const [result,setResult]=useState(null)
+  const seen=new Map(),overlaps=[],ids=new Set()
+  rows.forEach((row,index)=>{
+    const {teeth,error,kind}=entryLine(row)
+    if (error||kind==='model') return
+    const id=row.catalog?.id
+    for (const tooth of teeth) {
+      const previous=seen.get(tooth)||[]
+      for (const peer of previous) {
+        // The portal quote already validates all catalogue rows together.
+        if (portal&&peer.id&&id) continue
+        const distinct=!!(id&&peer.id&&id!==peer.id)
+        if (distinct) {ids.add(id);ids.add(peer.id)}
+        overlaps.push({tooth,index,id,peer,distinct})
+      }
+      previous.push({index,id})
+      seen.set(tooth,previous)
+    }
+  })
+  const list=[...ids].sort().join(',')
+  const key=list&&list+'/'+revision
+  useEffect(()=>{
+    if (!key) {setResult(null);return}
+    const ctrl=new AbortController()
+    api('catalog',{pair_ids:list},{signal:ctrl.signal}).then(data=>{
+      if (!ctrl.signal.aborted) setResult({key,together:data.together})
+    }).catch(error=>{
+      if (!ctrl.signal.aborted) setResult({key,error:error.message})
+    })
+    return ()=>ctrl.abort()
+  },[key,list])
+  const active=key&&result?.key===key?result:null
+  const pending=!!key&&!active
+  const issues=rows.map(()=>({teeth:new Set(),others:new Set()}))
+  let first=null
+  for (const pair of overlaps) {
+    const {index,peer,tooth,id,distinct}=pair
+    if (distinct&&(!active?.together||active.together[id]?.includes(peer.id))) continue
+    first??=pair
+    for (const [i,j] of [[index,peer.index],[peer.index,index]]) {
+      issues[i].teeth.add(tooth)
+      issues[i].others.add(j+1)
+    }
+  }
+  const message=first?'Зуб '+first.tooth+' выбран в работах № '+(first.peer.index+1)+' и № '+(first.index+1)+'. '+
+    (first.distinct?'В прайсе нет разрешения на это сочетание.':'Проверьте повтор и уберите лишнюю отметку.'):''
+  return {pending,issues,message,error:active?.error,blocked:pending||!!message||!!active?.error,
+    canRetry:!!list&&!pending,refresh:()=>reload(n=>n+1)}
+}
+
+export function ToothReview({check,onRefresh}) {
+  if (check.pending) return <p role="status" className="text-sm text-muted-foreground">Проверяем работы на одном зубе…</p>
+  if (!check.blocked&&!check.canRetry) return null
+  return <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
+    {check.blocked?<div className="min-w-0 flex-1 basis-64"><Problem>{check.message||check.error}</Problem></div>:
+      <p className="text-muted-foreground">Работы на одном зубе разрешены в прайсе.</p>}
+    {check.canRetry&&<Button type="button" size="sm" variant="outline" onClick={()=>{onRefresh?.();check.refresh()}}>
+      Проверить сочетание ещё раз
+    </Button>}
+  </div>
+}
+
 export function officeReview(rows) {
   let subtotal=0,units=0,priced=true,problem=''
   const groups=new Map()
   const lines=rows.map(()=>({amount:0,change:0}))
   const reasons=[]
-  const selected=new Set()
   for (const [i,row] of rows.entries()) {
     const c=row.catalog
     const {kind,teeth,error,quantity,unitPrice,valid}=entryLine(row)
@@ -53,11 +119,6 @@ export function officeReview(rows) {
     if (c) {
       if (['single','bridge'].includes(kind)) {
         if (!teeth.length) missing.push('номера зубов')
-        for (const n of teeth) {
-          const key=c.id+'/'+n
-          if (selected.has(key)) problem ||= prefix+'Зуб '+n+' уже выбран для этой работы.'
-          selected.add(key)
-        }
       }
       for (const [key,mode] of Object.entries(workFields(c,kind))) {
         if (mode==='required'&&!(key==='material'&&c.material)&&!row[key]?.trim())
@@ -81,20 +142,22 @@ export function officeReview(rows) {
   return {total,subtotal,lines,bp:groups.keys().next().value,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
 }
 
-export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
-  const {ready,problem,units,priced,total,reasons}=review
+export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
+  const {problem,units,priced,total,reasons}=review
+  const ready=review.ready&&!pairs.blocked
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
-      {problem?<Problem>{problem}</Problem>:<>
+      <ToothReview check={pairs} onRefresh={onRefresh}/>
+      {!pairs.blocked&&(problem?<Problem>{problem}</Problem>:<>
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{priced?' на '+rub(total):' · Сумма после оценки'}</p>
-        {priced&&review.subtotal!==total&&<p>{ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
+        {priced&&review.subtotal!==total&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
         {!waitForLink&&<p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
             hasFiles?'Сканы перейдут в наряд. Начать работу можно после проверки.':
               'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
           'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>}
-      </>}
+      </>)}
     </div>}
     {waitForLink&&<p role="status" className="basis-full text-sm text-amber-900">
       {waitForLink} {!invalidLink&&(draft?'Можно отложить наряд и продолжить из «Моих черновиков».':'Выберите клинику для сохранения.')}

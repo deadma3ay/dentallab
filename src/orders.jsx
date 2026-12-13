@@ -3,7 +3,7 @@ import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
-import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
+import { EntryScans, OfficeSubmit, entryLine, officeReview, ToothReview, useToothReview } from './office-intake'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
@@ -13,7 +13,7 @@ import { useCadTransfer } from './cad-transfer'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
 import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, Files, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -239,7 +239,9 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   </>
 }
 
-function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous}) {
+function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous,issue}) {
+  const hint=useId()
+  const conflicts=[...issue.teeth]
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
   const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
   const chooseKind=catalog?.journal_kind==='ask'
@@ -280,7 +282,11 @@ function OrderLine({index,row,update,isLabStaff,remove,line,repricing,previous})
         <FdiField name={'teeth'+index} value={text} error={error} change={setText}/>
         <p className="pb-2 text-sm text-muted-foreground">Выберите зубы на схеме или введите номера.{teeth.length>0&&' Выбрано '+teeth.length}</p>
       </div>
-      <ToothGrid teeth={teeth} disabled={!!error} toggle={change}/>
+      <ToothGrid teeth={teeth} disabled={!!error} toggle={change} conflicts={conflicts} conflictId={hint}/>
+      {conflicts.length>0&&<p id={hint} className="text-sm font-medium text-destructive">
+        {conflicts.length===1?'Зуб ':'Зубы '}{conflicts.join(', ')} · также в {issue.others.size===1?'работе':'работах'} № {[...issue.others].join(', ')}.
+        Нажмите на лишний номер, чтобы снять отметку.
+      </p>}
       {!kind&&teeth.length>0&&<p className="text-sm text-amber-900">Выберите единицу расчёта. От неё зависят количество и сумма.</p>}
       {!!kind&&teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
     </div>}
@@ -339,6 +345,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
   const review=portal?null:officeReview(rows)
+  const pairs=useToothReview(rows,portal)
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
   const digital=simple&&!pickupId&&sourceKind==='digital'
@@ -377,7 +384,7 @@ function OrderForm({ user, csrf, params,initial }) {
     source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
   }:null)
   const waitForLink=digital&&linkWait(scanLink,files.length)
-  const blocked=rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+  const blocked=pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
   function readAssignment(text) {
     const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
@@ -555,22 +562,26 @@ function OrderForm({ user, csrf, params,initial }) {
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
             </div>:<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+              issue={pairs.issues[index]}
               line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
               update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
               remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
+          {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
         </Card>
         </fieldset>
         <Problem>{mutation.error}</Problem>
         {rates.blocked&&<Problem>{rates.error}</Problem>}
         {!portal&&rows.some(r=>r.catalog)&&(rates.error||mutation.error)&&<Button variant="outline" type="button" onClick={()=>{rates.refresh();mutation.setError('')}}>Обновить расчёт</Button>}
-        {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
+        {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit
+          review={review} pairs={pairs} onRefresh={()=>mutation.setError('')}
+          busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
           source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
           waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex flex-wrap justify-end gap-2">
-          {review&&!review.problem&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
+          {review&&!review.problem&&!pairs.blocked&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
-          <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
+          <Button type="submit" disabled={mutation.pending||blocked||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>}
       </form>}
     </Result>}</Result>

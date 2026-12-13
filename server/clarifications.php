@@ -92,6 +92,8 @@ function ordinaryInquiry(PDO $db,array $user,array $order): ?array {
         i.unit_price,i.no_charge,i.price_adjustment,i.work_content,c.production_revision,c.tariff_revision
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id',$scope)->fetchAll();
+    $check['tooth_conflict']=toothConflict($db,$scope[0],$items);
+    $check['priced']=$items&&!array_filter($items,fn($row)=>!$row['unit_price']&&!$row['no_charge']);
     $check['version']=hash('sha256',json_encode(['ordinary',$scope,$order['clinic_id'],$order['doctor_id'],
         $order['source'],$order['status'],$items,$check],JSON_THROW_ON_ERROR));
     return $check;
