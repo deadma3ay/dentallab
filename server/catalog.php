@@ -3,10 +3,11 @@ declare(strict_types=1);
 require_once __DIR__.'/portal-pricing.php';
 require_once __DIR__.'/tooth-pairs.php';
 
-function catalogPriceQuery(bool $owner,bool $portal=false): string {
+function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false): string {
     $internal=$owner?',i.no_input_reason,i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
         COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
+    if ($showPlan) $internal.=',jsonb_array_length(i.production_template) AS template_steps';
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
         d.price AS doctor_price,d.revision AS doctor_revision';
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,i.implant_hidden,i.shade_rule,i.material_rule,
@@ -35,7 +36,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
         requireValue($pilot&&(canManageClinic($user)||$user['role']==='clinic'),'Расчёт недоступен.',403);
         return portalPreview($db,$user,$clinic['id'],$doctor,$params);
     }
-    $priced=catalogPriceQuery($user['role']==='owner');
+    $priced=catalogPriceQuery($user['role']==='owner',false,canManageClinic($user));
     if (isset($params['id'])) {
         owner($user);
         $row = query($db,'SELECT id,production_template,production_revision,quality_checks FROM catalog_items WHERE lab_id=? AND id=?',
@@ -49,6 +50,15 @@ function catalogRead(PDO $db, array $user, array $params): array {
     $args = [$user['lab_id']];
     $where = 'WHERE i.lab_id=?';
     if ($user['clinic_id'] || ($params['active'] ?? '')==='1') $where .= ' AND i.active';
+    $plan=$params['plan']??'all';
+    if ($plan!=='all') {
+        manageClinic($user);
+        $where.=match($plan) {
+            'auto'=>' AND jsonb_array_length(i.production_template)>0',
+            'manual'=>' AND jsonb_array_length(i.production_template)=0',
+            default=>throw new RequestError('Выберите фильтр шаблона производства.',422),
+        };
+    }
     if (isset($params['work'])) {
         requireValue(journalEnabled($db,$user),'Прайс приёмки недоступен.',403);
         $where .= ' AND i.active AND i.id=?';

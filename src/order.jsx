@@ -18,7 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
-import { CatalogPicker } from './catalog'
+import { CatalogPicker, PlanHint } from './catalog'
 import { AppendWorks } from './portal-basket'
 import { IssueDocuments } from './document-preview'
 import { IssueWorkOrder } from './work-order'
@@ -138,16 +138,20 @@ export function Order({ id, params, user, csrf }) {
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
             {user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
               disabled={update.pending||order.items.length>=20||order.clarification_pending} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
-              <CatalogPicker owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
+              <CatalogPicker showPlan={canManage} owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
                 onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />}
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
+        {canManage&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
+          При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
+        </p>}
         <Table aria-label="Позиции заказа" className="min-w-[590px]">
           <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
             <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+              {canManage&&!item.canceled_at&&<PlanHint steps={item.template_steps}/>}
               {item.no_input_reason&&<div className="whitespace-normal break-words text-xs text-muted-foreground">Без исходника · {item.no_input_reason}</div>}
               {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>

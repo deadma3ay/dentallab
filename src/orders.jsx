@@ -17,7 +17,7 @@ import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
-import { CatalogPicker } from './catalog'
+import { CatalogPicker, PlanHint } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
@@ -184,7 +184,9 @@ function OrderLine({index,catalog,isLabStaff,remove}) {
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
     <div className="flex items-center justify-between gap-3">
-      <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}</strong>
+      <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}
+        {isLabStaff&&catalog&&<PlanHint steps={catalog.template_steps}/>}
+      </strong>
       <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}><Trash2/></Button>
     </div>
     <div className="order-line-fields">
@@ -315,7 +317,7 @@ export function NewOrder({ user, csrf, params }) {
               <CardTitle>Работы</CardTitle>
               <p className="text-sm text-muted-foreground">{isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
             </div>
-            <CatalogPicker triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
+            <CatalogPicker showPlan={isLabStaff} triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>

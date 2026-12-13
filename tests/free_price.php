@@ -166,6 +166,32 @@ try {
         'priority'=>'normal','items'=>[['name'=>'Первая работа','quantity'=>1,'price'=>'0']]])['id'];
     $correct(['id'=>$initial]+$manual);
     checked($read($initial)['total']===240000,'legacy first quote');
+    foreach ([$owner,$admin] as $operator) {
+        $auto=catalogRead($db,$operator,['plan'=>'auto']);
+        $manualOnly=catalogRead($db,$operator,['plan'=>'manual','q'=>'TEMP']);
+        checked($auto['count']===1&&$auto['rows'][0]['template_steps']===1,'template filter');
+        checked($manualOnly['count']===1&&$manualOnly['rows'][0]['template_steps']===0,'no template filter');
+        checked(readWorkspace($db,$operator,'order',['id'=>$plain])['items'][0]['template_steps']===0,'manual before acceptance');
+    }
+    checked(!isset(catalogRead($db,$who,[])['rows'][0]['template_steps']),'clinic catalog privacy');
+    blocked(fn()=>catalogRead($db,$who,['plan'=>'auto']),403);
+    blocked(fn()=>catalogRead($db,$admin,['plan'=>'bogus']),422);
+    $job=createOrder($db,$owner,['title'=>'Пример','clinic'=>$clinic,'due_on'=>$day,'source'=>'digital',
+        'priority'=>'normal','items'=>[['catalog_id'=>$item,'quantity'=>2,'teeth'=>'11 12','shade'=>'A2']]])['id'];
+    $inspect=fn($user)=>readWorkspace($db,$user,'order',['id'=>$job]);
+    checked(!isset($inspect($who)['items'][0]['template_steps']),'no template preview for clinic');
+    checked($inspect($admin)['items'][0]['template_steps']===1&&!$inspect($admin)['team'],'before acceptance');
+    applyChange($db,$admin,'status',['id'=>$job,'status'=>'accepted']);
+    checked(!isset($inspect($admin)['items'][0]['template_steps'])&&$inspect($admin)['team'][0]['step']==='Каркас','task after acceptance');
+    query($db,"UPDATE users SET name='Дежурный' WHERE lab_id=? AND id=?",[$lab,$owner['id']]);
+    applyChange($db,$owner,'status',['id'=>$plain,'status'=>'accepted']);
+    applyChange($db,$owner,'timer-start',['id'=>$plain]);
+    $found=$list($admin,'дежурный');
+    checked(count($found)===1&&$found[0]['id']===$plain&&$found[0]['team'][0]['state']==='started','running manual timer');
+    checked(!$list($who,'дежурный'),'no timer search for clinic');
+    applyChange($db,$owner,'timer-cancel',['id'=>$plain]);
+    checked(!$list($admin,'дежурный'),'no ended timer in search');
+    echo "Plan OK. Filters, pending templates, assigned tasks, manual timers and clinic privacy.\n";
     echo "OR13 OK. Ordinary workspace, legacy first correction, lost updates and stale restoration rejected.\n";
     echo "OR12 OK. Missing price, authority, reason, stale price, missing plan, review, intake, reprice, QC, two split handoffs, acts and 9000 RUB in charges.\n";
 } finally { $db->rollBack(); }

@@ -173,7 +173,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         $order['result_point']=resultPoint($order);
         unset($order['branch_snapshot'],$order['result_destination']);
-        $order['items'] = query($db,'SELECT id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
+        // Preview the current template only before acceptance. Afterwards the tasks are the source of truth.
+        $preview=canManageClinic($user)&&in_array($order['status'],['new','waiting'],true)
+            ?'COALESCE((SELECT jsonb_array_length(c.production_template) FROM catalog_items c
+                WHERE c.lab_id=order_items.lab_id AND c.id=order_items.catalog_item_id),0) AS template_steps,':'';
+        $order['items'] = query($db,'SELECT '.$preview.'id,name,teeth,material,shade,implant_system,work_content,input_kind,no_input_reason,quantity,unit_price,price_adjustment,no_charge,catalog_item_id,sku,unit,pricing_source,quality_checked_at,canceled_at,
             price_snapshot->>\'source\' AS price_source,price_snapshot->>\'kind\' AS construction,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
@@ -463,7 +467,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $filter.=" OR EXISTS (SELECT 1 FROM production_tasks t
                 JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
                 WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND i.canceled_at IS NULL
-                    AND NOT t.outsourced AND t.batch_task_id IS NULL AND strpos(dental_fold(t.assignee),dental_fold(?))>0)";
+                    AND (o.status<>'canceled' OR t.finished_at IS NOT NULL)
+                    AND NOT t.outsourced AND t.batch_task_id IS NULL AND strpos(dental_fold(t.assignee),dental_fold(?))>0)
+                OR EXISTS (SELECT 1 FROM operation_timers t JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
+                    WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL
+                    AND o.status<>'canceled' AND strpos(dental_fold(u.name),dental_fold(?))>0)";
+            $scope[]=$search;
             $scope[]=$search;
         }
         $filter.=')';

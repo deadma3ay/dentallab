@@ -15,9 +15,17 @@ import { ClinicSections } from './clinic-sections'
 import { ruleText } from './journal-amounts'
 import { PresetField } from './dental-presets'
 import { ProductionTemplate } from './production'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
+import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, fields, rub } from './ui'
 
-function useCatalogSearch(active,clinic,doctor) {
+export function PlanHint({steps}) {
+  if (steps==null) return null
+  const count=steps===1?'1 операция':steps<=4?steps+' операции':steps+' операций'
+  return <span className="mt-1 block whitespace-normal text-xs font-normal text-muted-foreground">
+    {steps?'По шаблону · '+count:'Без шаблона · план вручную'}
+  </span>
+}
+
+function useCatalogSearch(active,clinic,doctor,plan='all') {
   const [query,setQuery] = useState('')
   const [page,setPage] = useState(1)
   const [committed,setCommitted] = useState('')
@@ -25,7 +33,7 @@ function useCatalogSearch(active,clinic,doctor) {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})})
+  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})})
   return {query,setQuery,page,setPage,state}
 }
 
@@ -70,12 +78,18 @@ export function Catalog({csrf,office=false,owner=true,journal=false}) {
 }
 
 function PriceTable({clinic,office,owner,csrf}) {
-  const search=useCatalogSearch(!owner||!!clinic,clinic)
+  const [plan,setPlan]=useState('all')
+  const search=useCatalogSearch(!owner||!!clinic,clinic,null,plan)
   const mutation=useMutation(csrf)
   return <>
     <Problem>{mutation.error}</Problem>
     <section className="panel" aria-label="Каталог позиций">
-      <div className="border-b px-5 py-3"><CatalogSearch search={search} className="max-w-[420px]" /></div>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b px-5 py-4">
+        <CatalogSearch search={search} className="max-w-[420px]" />
+        <FilterGroup label="Шаблон производства" value={plan}
+          values={[[ 'all','Все' ],['auto','С шаблоном'],['manual','Без шаблона']]}
+          onChange={value=>{setPlan(value);search.setPage(1)}}/>
+      </div>
       <Result state={search.state}>{data=><>
         {data.rows.length?<Table aria-label="Позиции каталога" className="min-w-[530px]">
           <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
@@ -83,7 +97,8 @@ function PriceTable({clinic,office,owner,csrf}) {
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
             <TableCell>{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
-              {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}</TableCell>
+              {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}
+              <PlanHint steps={item.template_steps}/></TableCell>
             <TableCell>{item.sku}</TableCell><TableCell>{item.unit}</TableCell><TableCell className="fin-value text-right">{rub(item.price)}
               {clinic&&<span className="block text-xs font-normal text-muted-foreground">
                 {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted?'Тариф клиники':'Базовый прайс'}
@@ -98,7 +113,7 @@ function PriceTable({clinic,office,owner,csrf}) {
                 onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)},
             ]} />}</TableCell>}
           </TableRow>)}</TableBody>
-        </Table>:<Empty icon={Package} title={search.query?'Ничего не найдено':'Каталог пуст'} />}
+        </Table>:<Empty icon={Package} title={search.query||plan!=='all'?'Ничего не найдено':'Каталог пуст'} />}
         <CatalogPages search={search} count={data.count} />
       </>}</Result>
     </section>
@@ -264,7 +279,7 @@ export function CatalogForm({ item:initial, csrf, onSave }) {
   </form>}</Result>
 }
 
-export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ', triggerLabel='Каталог', blockedReason }) {
+export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ', triggerLabel='Каталог', blockedReason, showPlan=false }) {
   const [open,setOpen] = useState(false)
   const [newItem,setNewItem] = useState(false)
   const [selected,setSelected] = useState({})
@@ -284,7 +299,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />{triggerLabel}</Button></PopoverTrigger>
       <PopoverContent align="end" sideOffset={4} aria-label="Подбор позиций" className="catalog-picker">
-        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} blockedReason={blockedReason} />
+        <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} blockedReason={blockedReason} showPlan={showPlan} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
           {owner?<Button type="button" variant="ghost" size="sm" onClick={()=>{setOpen(false);setNewItem(true)}}><Plus />Добавить в каталог</Button>:<span />}
           <Button type="button" size="sm" disabled={!count || disabled} onClick={()=>add(Object.values(selected))}>
@@ -311,7 +326,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
   </>
 }
 
-function CatalogPickerList({ selected,setSelected,limit,clinic,doctor,blockedReason }) {
+function CatalogPickerList({ selected,setSelected,limit,clinic,doctor,blockedReason,showPlan }) {
   const search=useCatalogSearch(true,clinic,doctor)
   const baseId=useId()
   const count=Object.keys(selected).length
@@ -335,6 +350,7 @@ function CatalogPickerList({ selected,setSelected,limit,clinic,doctor,blockedRea
               <span className="block font-medium">{item.name}</span>
               <span className="block text-xs text-muted-foreground">{item.sku} · {item.pricing_source==='doctor'&&'Тариф врача · '}
                 {reason||(!Number(item.price)?'Нужна оценка':rub(item.price)+' / '+item.unit)}</span>
+              {showPlan&&<PlanHint steps={item.template_steps}/>}
             </label>
           </li>
         })}
