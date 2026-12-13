@@ -7,7 +7,7 @@ const LAB_EXPORT_TABLES = [
     'orders','order_items','order_events','order_clarifications','order_pause_events','order_price_events','operations',
     'order_wait_rules','order_waits','order_lead_history',
     'packing_lists','packing_places',
-    'doctor_rates','clinic_accrual_rules','journal_receipt_access','journal_discount_access','order_handoffs','ready_handoff_items','free_handoff_items','order_charges',
+    'doctor_rates','clinic_accrual_rules','clinic_intake_rules','portal_intake_decisions','journal_receipt_access','journal_discount_access','order_handoffs','ready_handoff_items','free_handoff_items','order_charges',
     'order_fittings','fitting_items','fitting_events',
     'operation_timers','operation_time_corrections','production_tasks','production_task_supplies','production_quality_events','production_task_pauses','production_material_changes','production_reserve_requests','order_cost_entries',
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','invoice_cancellations','payments','payment_transfers','payment_refunds',

@@ -1518,6 +1518,31 @@ CREATE TABLE IF NOT EXISTS clinic_accrual_rules (
     PRIMARY KEY (lab_id,clinic_id,revision),
     FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
 );
+-- A new version supersedes the last decision, including a switch back to manual intake.
+CREATE TABLE IF NOT EXISTS clinic_intake_rules (
+    lab_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    mode text NOT NULL CHECK (mode IN ('manual','self','delivery')),
+    accrual_revision integer NOT NULL,
+    partial_handoff boolean NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,clinic_id,revision),
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id)
+);
+CREATE TABLE IF NOT EXISTS portal_intake_decisions (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    clinic_id uuid NOT NULL,
+    revision integer,
+    outcome text NOT NULL,
+    collection jsonb,
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,order_id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    FOREIGN KEY (lab_id,clinic_id,revision) REFERENCES clinic_intake_rules(lab_id,clinic_id,revision)
+);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_snapshot jsonb;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_adjustment bigint NOT NULL DEFAULT 0
     CHECK (price_adjustment=0 OR (price_snapshot IS NOT NULL AND quantity*unit_price+price_adjustment>0));

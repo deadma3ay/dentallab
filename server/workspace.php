@@ -149,8 +149,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
-        $order['history'] = query($db,'SELECT e.status,e.created_at,u.name AS author FROM order_events e
-            JOIN users u ON e.author_id=u.id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
+        $order['history'] = query($db,"SELECT e.status,e.created_at,
+            CASE WHEN e.status='accepted' AND d.outcome='accepted' THEN 'Автоприём · правило № '||d.revision
+                 ELSE u.name END AS author FROM order_events e JOIN users u ON e.author_id=u.id
+            LEFT JOIN portal_intake_decisions d ON d.lab_id=e.lab_id AND d.order_id=e.order_id
+            WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC",$scope)->fetchAll();
         $order['messages'] = decodeChatPhotos(query($db,'SELECT m.id,m.body,m.created_at,u.name AS author,'.chatPhotoSql(false).' FROM messages m
             JOIN users u ON m.author_id=u.id WHERE m.lab_id=? AND m.order_id=? ORDER BY m.id DESC LIMIT 100',$scope)->fetchAll());
         $operationId=$user['role']==='owner'?'id::text,':'';
@@ -259,6 +262,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         $order['intake']=portalIntake($db,$user,$order);
+        if (journalEnabled($db,$user)) $order['intake_decision']=portalDecision($db,$scope);
         $order['clarifications']=($clinic||canManageClinic($user))?clarificationHistory($db,$scope,$clinic?$user['id']:null):[];
         $order['clarification_pending']=$order['status']==='waiting'&&(bool)openClarification($db,$scope);
         if ($order['intake']) $order['next']=array_values(array_diff($order['next'],['waiting']));
@@ -580,12 +584,17 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     }
 }
 
-function addEvent(PDO $db, array $user, string $order, string $status): void {
+function recordOrderEvent(PDO $db, array $user, string $order, string $status): string {
     $event=query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status) VALUES (?,?,?,?) RETURNING id',
         [$user['lab_id'],$order,$user['id'],$status])->fetchColumn();
     if ($status==='new') scheduleOrderNotices($db,$user['lab_id'],$order);
+    return 'order-event:'.$event;
+}
+
+function addEvent(PDO $db, array $user, string $order, string $status): void {
+    $key=recordOrderEvent($db,$user,$order,$status);
     if (in_array($status,['new','waiting','accepted','ready','delivered','canceled'],true))
-        notifyOrder($db,$user,$order,'order_'.$status,'order-event:'.$event);
+        notifyOrder($db,$user,$order,'order_'.$status,$key);
 }
 
 function activeTimer(PDO $db, string $lab, string $order): array|false {
@@ -958,7 +967,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',
             [$acceptance['handover_mode'],(int)$acceptance['allow_partial_handoff'],$rule['accrual_basis'],$rule['accrual_revision'],$lab,$order]);
     }
-    addEvent($db,$user,$order,'new');
+    if (!$acceptance&&$user['role']==='clinic'&&journalPilot($db,$user)) {
+        $key=recordOrderEvent($db,$user,$order,'new');
+        if (!processPortalSubmission($db,$user,$order,$data,$basket)) notifyOrder($db,$user,$order,'order_new',$key);
+    } else addEvent($db,$user,$order,'new');
     return ['id'=>$order]+($acceptance?['total'=>$total]:[]);
 }
 

@@ -1,4 +1,5 @@
 import { workTotal, ruleText } from './journal-amounts'
+import { IntakeDecision, CollectionReview } from './auto-intake'
 import { WaitHistory } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useState } from 'react'
@@ -354,6 +355,7 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка в филиал':''}</p>
+      <IntakeDecision order={order}/>
       <WaitHistory order={order} owner={owner}/>
       {owner&&order.active&&order.shortage&&!order.paused&&
         <MaterialShortages orderId={id} csrf={csrf} onSaved={()=>{card.refresh();onUpdate()}}/>}
@@ -492,6 +494,7 @@ function NextAction({row,csrf,refresh}) {
   const choose=row.allow_partial_handoff&&available.length>1
   const [picked,setPicked]=useState([])
   const [mode,setMode]=useState('')
+  const [defer,setDefer]=useState(false)
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [verified,verify]=useState([])
   const places=selected.filter(i=>i.pickup_place)
@@ -509,10 +512,12 @@ function NextAction({row,csrf,refresh}) {
         <Choice label="Способ выдачи" value={mode} onValueChange={setMode}
           options={[[ 'self','Самовывоз' ],...(row.branch?[[ 'delivery','Доставка в филиал' ]]:[])]}/></>)}
     {row.intake?.missing_plans>0&&<p className="text-sm">Без шаблона · {row.intake.missing_plans}. После приёмки владелец задаёт операции вручную.</p>}
+    <CollectionReview collection={row.intake?.collection} defer={defer} onChange={setDefer}/>
     <Problem>{action.error}</Problem>
     {action.error?<Button variant="outline" onClick={refresh}>Обновить заявку</Button>:
       <Button disabled={action.pending||!row.intake?.priced||row.intake.requires_handover&&!mode}
-        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version,handover_mode:mode},refresh)}>Принять заказ</Button>}
+        onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version,handover_mode:mode,
+          ...(defer?{defer_collection:true}:{})},refresh)}>Принять заказ</Button>}
   </div>
   if (row.command==='price'||row.command==='plan') return <div className="space-y-3 text-sm">
     <p>{row.command==='price'?'Владелец должен назначить цену каждой позиции до приёмки.':

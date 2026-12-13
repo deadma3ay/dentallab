@@ -52,6 +52,11 @@ function clinicDirectory(PDO $db,array $user,array $data): array {
         SQL;
     }
     $office=$user['role']==='owner'?',c.billing_mode':'';
+    if ($office && journalPilot($db,$user)) $office.=",c.allow_partial_handoff,
+        (SELECT json_build_object('mode',a.mode,'revision',a.revision,'accrual',a.accrual_revision,
+            'partial',a.partial_handoff,'recorded_at',a.recorded_at)
+         FROM clinic_intake_rules a WHERE a.lab_id=c.lab_id AND a.clinic_id=c.id
+         ORDER BY a.revision DESC LIMIT 1) AS intake_rule";
     $sql="WITH hits AS ($hits), best AS (
             SELECT DISTINCT ON(id) * FROM hits ORDER BY id,archived,priority,label
         ), ranked AS (

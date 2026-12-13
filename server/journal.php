@@ -12,6 +12,7 @@ require_once __DIR__.'/journal-packing.php';
 require_once __DIR__.'/trial-archive.php';
 require_once __DIR__.'/piecework.php';
 require_once __DIR__.'/accrual.php';
+require_once __DIR__.'/auto-intake.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -53,8 +54,10 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
             $routes[$item['id']]['production_revision']??null];
     }
     $check=intakeCheck($db,$order,$scope);
-    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check],JSON_THROW_ON_ERROR)),
-        'requires_handover'=>$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
+    $collection=portalDecision($db,$scope)['collection']??null;
+    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check,$collection],JSON_THROW_ON_ERROR)),
+        'requires_handover'=>$collection!==null||$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
+        'collection'=>$collection,
         'priced'=>$priced,'missing_plans'=>$missing,'extra_operations'=>$extra]+$rule+$check;
 }
 
@@ -81,6 +84,7 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=?,case_code=?
             WHERE lab_id=? AND id=?',[$mode,(int)$intake['allow_partial_handoff'],$intake['accrual_basis'],
             $intake['accrual_revision'],$code,$user['lab_id'],$order['id']]);
+        if ($intake['collection']) acceptPortalCollection($db,$user,$order,$intake['collection'],$data);
     }
     return true;
 }
@@ -118,6 +122,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
         'journal-policy'=>saveJournalPolicy($db,$user,$data),
         'journal-accrual'=>changeAccrualRule($db,$user,$data),
+        'journal-auto-intake'=>changeIntakeRule($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-lead'=>assignOrderLead($db,$user,$data),
         'journal-batch-review','journal-batch-create'=>preparePacking($db,$user,$data,$action==='journal-batch-create'),
@@ -623,6 +628,7 @@ function journalRows(PDO $db,array $user,array $params): array {
                 AND c.handoff_id IS NULL AND i.canceled_at IS NULL AND dental_cad_blocked(i.lab_id,i.order_id,i.id) AS blocked OFFSET 0) gate
             WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id",[$rows[0]['source'],...$scope])->fetchAll();
         $rows[0]['intake']=portalIntake($db,$user,$rows[0]);
+        $rows[0]['intake_decision']=portalDecision($db,$scope);
         $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);
         $rows[0]['lead_history']=orderLeadHistory($db,$scope);
         if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;

@@ -1,4 +1,5 @@
 import { workTotal } from './journal-amounts'
+import { IntakeDecision } from './auto-intake'
 import { OrderQuestions } from './clarifications'
 import { useState } from 'react'
 import { Fittings } from './fittings'
@@ -87,6 +88,7 @@ export function Order({ id, params, user, csrf }) {
         }))} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
+      <IntakeDecision order={order}/>
       {order.intake&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">

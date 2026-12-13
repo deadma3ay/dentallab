@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CollectionFields } from './auto-intake'
 import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -163,6 +164,7 @@ export function NewOrder({ user, csrf, params }) {
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??params.get('clinic')??'')
   const [nextClinic,setNextClinic]=useState('')
   const [formVersion,resetForm]=useState(0)
+  const [sourceKind,chooseSource]=useState('digital')
   const [branch,setBranch]=useState(null)
   const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
   const [pickedDoctor,setDoctor]=useState(null)
@@ -192,6 +194,8 @@ export function NewOrder({ user, csrf, params }) {
     const { title, source, priority, due_on, doctor, doctor_id, case_code } = form
     mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title,
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
+      ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
+        window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
       ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
     })
@@ -215,11 +219,13 @@ export function NewOrder({ user, csrf, params }) {
             <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
-              <Choice label="Исходные данные" name="source" defaultValue="digital" options={Object.entries(sourceLabels)} />}
+              <Choice label="Исходные данные" name="source" value={sourceKind} onValueChange={chooseSource} options={Object.entries(sourceLabels)} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
               initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
             <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
+            {user.role==='clinic'&&portal&&sourceKind==='physical'&&!pickupId&&
+              (branch?<CollectionFields key={branch.id} branch={branch}/>:<p className="text-sm text-muted-foreground">Для забора слепков выберите филиал.</p>)}
           </CardContent>
         </Card>
         <Card className="gap-4 shadow-none">

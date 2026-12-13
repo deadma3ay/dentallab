@@ -27,7 +27,8 @@ function notifyOrder(PDO $db,array $actor,string $order,string $type,string $key
     $lab=$actor['lab_id'];
     $clinic=query($db,'SELECT clinic_id FROM orders WHERE lab_id=? AND id=?',[$lab,$order])->fetchColumn();
     $audience=$type==='message'?(canManageClinic($actor)?'clinic':'clinic_staff'):'clinic_and_staff';
-    notify($db,$lab,$type,$key,'order',$order,$audience,$clinic,$actor['id']);
+    $automatic=$type==='order_accepted'&&!empty($actor['automatic_intake']);
+    notify($db,$lab,$type,$key,'order',$order,$audience,$clinic,$automatic?null:$actor['id']);
 }
 
 function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
