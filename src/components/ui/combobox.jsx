@@ -31,7 +31,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     return terms.every(part=>words.includes(part))
   }) : options
   const results = editable&&query==='' ? options : matches
-  const suggestion = !disabled && partial && fold(partial).length>=2 && matches.length===1 ? matches[0] : null
+  const suggestions = !disabled && partial && fold(partial).length>=2 ? matches.slice(0,3) : []
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
   const index = active<0 && terms.length && results.length ? 0 : active
   const optionId = i => listId+'-'+i
@@ -104,9 +104,12 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
           aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={open&&index>=0?optionId(index):undefined}
           className="truncate pr-10" value={editable?current:query??chosen} disabled={disabled} required={required}
           placeholder={placeholder} autoComplete="off" spellCheck={false}
-          onClick={e=>{if(!open&&!editable)e.currentTarget.select();show()}}
+          onClick={e=>{
+            if (query===null && !partial && chosen && !e.currentTarget.matches(':disabled')) e.currentTarget.select()
+            show()
+          }}
           onFocus={e=>{
-            if (!editable) e.currentTarget.select()
+            if (!partial && chosen) e.currentTarget.select()
             if (!restoring.current) show()
           }}
           onKeyDown={navigate}
@@ -131,11 +134,13 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     </PopoverAnchor>
     {/* Keep the same space when focus leaves. A button under the pointer
         must not move between pointerdown and click. */}
-    {suggestion&&<button type="button" onClick={()=>pick(suggestion[0])}
-      className={cn("flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11",open&&'invisible')}>
-      <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
-      <span className="min-w-0 [overflow-wrap:anywhere]">{suggestion[1]}</span>
-    </button>}
+    {suggestions.length>0&&<div className={cn("space-y-1",open&&'invisible')}>
+      {suggestions.map(([key,title])=><button key={key} type="button" onClick={()=>pick(key)}
+        className="flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11">
+        <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+      </button>)}
+    </div>}
     <PopoverContent align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
