@@ -82,7 +82,7 @@ try {
     requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
     $action = $_GET['action'] ?? 'session';
     requireValue(is_string($action),'Неверное действие.',400);
-    if ($method==='POST'&&$action==='cad-upload') {
+    if ($method==='POST'&&in_array($action,['cad-upload','journal-scan-upload'],true)) {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE']??'','multipart/form-data;'),'Ожидается загрузка файла.',415);
         requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 20 МБ.',413);
     } elseif ($method === 'POST') {
@@ -180,6 +180,7 @@ try {
             if ($action === 'correction-pdf') invoiceCorrectionPdf($db,$user,$_GET);
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
+            if ($action==='journal-scan-download') downloadIncomingScan($db,$user,$_GET);
             if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
             if ($action === 'courier-route-pdf') courierRoutePdf($db,$user,$_GET);
             $result = readWorkspace($db,$user,$action,$_GET);
@@ -214,12 +215,13 @@ try {
                     in_array($action,['payment','payment-transfer','advance-receive','advance-allocate','receipt-plan','receipt-confirm','charge-followup'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
-            if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);
+            if (in_array($action,['cad-upload','journal-scan-upload'],true)) requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=match ($action) {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'journal-forecast'=>previewReadiness($db,$user,$data),
                 'journal-practice'=>previewPracticeOrder($db,$user,$data),
                 'journal-month-prepare'=>prepareMonthlyPdfs($db,$user,$data),
+                'journal-scan-upload'=>uploadIncomingScan($db,$user,$_POST,$_FILES),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),
             };

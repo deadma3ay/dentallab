@@ -2,7 +2,7 @@
 declare(strict_types=1);
 foreach(['core','cad','notifications','production','production-reserve','production-pause','workspace','position-delivery',
     'logistics','logistics-shipments','stock','branches','courier','operation-billing','route-inputs','route-calculations',
-    'courier-stops'] as $module) require __DIR__.'/../server/'.$module.'.php';
+    'courier-stops','delivery-point'] as $module) require_once __DIR__.'/../server/'.$module.'.php';
 
 function assertCadPosition(bool $ok,string $description): void {
     if (!$ok) throw new RuntimeException($description);

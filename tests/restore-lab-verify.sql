@@ -126,7 +126,12 @@ DO $$ BEGIN
             AND contents=convert_to('Synthetic owner','UTF8') AND encode(sha256(contents),'hex')=sha256)
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
-        OR (SELECT count(*) FROM cad_versions)<>1 OR (SELECT count(*) FROM warranty_photos)<>1
+        OR NOT EXISTS(SELECT 1 FROM scan_messages m JOIN scan_message_keys k ON k.message_id=m.id AND k.lab_id=m.lab_id
+            JOIN cad_series s ON s.incoming_id=m.id AND s.lab_id=m.lab_id
+            JOIN cad_versions v ON v.series_id=s.id AND v.lab_id=m.lab_id
+            WHERE s.order_id IS NULL AND m.order_id IS NULL AND m.manifest=jsonb_build_array(v.sha256)
+              AND m.assignment='Pending scan' AND k.source_key='sample-mail')
+        OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1
         OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT sum(cost) FROM stock_movement_lots l JOIN materials m
             ON m.lab_id=l.lab_id AND m.id=l.material_id WHERE m.sku='RESTORE-QA') IS DISTINCT FROM 2050

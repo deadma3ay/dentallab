@@ -10,7 +10,12 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM clinic_price_history WHERE revision=2 AND new_price IS NULL)<>2
         OR (SELECT count(*) FROM documents)<>1 OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
-        OR (SELECT count(*) FROM cad_versions)<>2 OR (SELECT count(*) FROM warranty_photos)<>1
+        OR NOT EXISTS(SELECT 1 FROM scan_messages m JOIN scan_message_keys k ON k.message_id=m.id AND k.lab_id=m.lab_id
+            JOIN cad_series s ON s.incoming_id=m.id AND s.lab_id=m.lab_id
+            JOIN cad_versions v ON v.series_id=s.id AND v.lab_id=m.lab_id
+            WHERE s.order_id IS NULL AND m.order_id IS NULL AND m.manifest=jsonb_build_array(v.sha256)
+              AND m.assignment='Pending scan' AND k.source_key='sample-mail')
+        OR (SELECT count(*) FROM cad_versions)<>3 OR (SELECT count(*) FROM warranty_photos)<>1
         OR (SELECT count(*) FROM chat_photos)<>1
         OR (SELECT count(*) FROM trial_work_transfers)<>2
         OR (SELECT count(*) FROM order_clarifications WHERE state='answered' AND resolved_by=recipient_id)<>2

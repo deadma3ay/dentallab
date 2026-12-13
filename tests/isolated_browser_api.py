@@ -20,7 +20,11 @@ def exercise():
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
-    if sys.argv[2:]==["--reception"]:
+    if sys.argv[2:]==["--incoming-scans"]:
+        from incoming_scans import fixture
+        users,context=fixture()
+        send({"ready":True})
+    elif sys.argv[2:]==["--reception"]:
         from reception_fixture import fixture
         users,context=fixture()
         send(context)

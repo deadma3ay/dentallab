@@ -79,7 +79,7 @@ function syncOrderWaits(PDO $db,string $lab): void {
             WHERE q.lab_id=? AND q.state='waiting'",
         'cad'=>"SELECT s.lab_id,s.order_id,'cad',v.id,'Версия '||v.version||' · '||s.title
             FROM cad_versions v JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id
-            AND s.current_version=v.version WHERE v.lab_id=? AND v.decision='pending'",
+            AND s.current_version=v.version WHERE s.order_id IS NOT NULL AND v.lab_id=? AND v.decision='pending'",
         'stock'=>waitStockSql(),
     ];
     $enabled=[];

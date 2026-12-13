@@ -1,6 +1,7 @@
 import { Eye, MessageSquare, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { IncomingScans } from './incoming-scans'
 import { useQuery } from './api'
 import { clinicPath } from './clinic-sections'
 import { ClinicChatPage, ClinicChatThreads } from './clinic-chat'
@@ -11,10 +12,13 @@ export function MessagesWorkspace({ id,user,csrf,params,refreshCount }) {
   const general=params.get('view')==='clinic'
   const clinic=params.get('clinic')||user.clinic_id
   if (id==='clinic'&&clinic) return <ClinicChatPage clinic={clinic} user={user} csrf={csrf} refreshCount={refreshCount} />
-  const navigation=<nav className="mb-4 flex gap-2" aria-label="Тип переписки">
-    <Button asChild variant={general?'outline':'secondary'}><a href="#/messages">По заказам</a></Button>
+  const scans=user.journal&&id==='incoming'
+  const navigation=<nav className="mb-4 flex flex-wrap gap-2" aria-label="Тип переписки">
+    <Button asChild variant={general||scans?'outline':'secondary'}><a href="#/messages">По заказам</a></Button>
     <Button asChild variant={general?'secondary':'outline'}><a href="#/messages?view=clinic">Общие чаты</a></Button>
+    {user.journal&&<Button asChild variant={scans?'secondary':'outline'}><a href="#/messages/incoming">Входящие сканы</a></Button>}
   </nav>
+  if (scans) return <IncomingScans key={params.toString()} csrf={csrf} params={params} navigation={navigation}/>
   return general?<><Heading title="Сообщения" />{navigation}<ClinicChatThreads user={user} /></>:
     <Inbox navigation={navigation} />
 }

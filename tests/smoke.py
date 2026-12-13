@@ -110,16 +110,20 @@ def sample_photo():
             chunk(b"IEND",b""))
 
 
-def mesh_upload(client, order, name, contents, expect=200, series=""):
+def mesh_upload(client, order, name, contents, expect=200, series="", incoming_revision=None):
     boundary="DentalBoundary"+uuid.uuid4().hex
     fields={"order":order}
+    action="cad-upload"
+    if incoming_revision:
+        action="journal-scan-upload"
+        fields={"incoming":order,"revision":incoming_revision}
     if series:
         fields["series"]=series
     body=b"".join((f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode()
                   for key,value in fields.items())
     body+=(f'--{boundary}\r\nContent-Disposition: form-data; name="mesh"; filename="{name}"\r\n'
            'Content-Type: application/octet-stream\r\n\r\n').encode()+contents+f"\r\n--{boundary}--\r\n".encode()
-    request=urllib.request.Request(ORIGIN+"/api.php?action=cad-upload",data=body,headers={
+    request=urllib.request.Request(ORIGIN+"/api.php?action="+action,data=body,headers={
         "Content-Type":"multipart/form-data; boundary="+boundary,"X-CSRF-Token":client.csrf})
     try:
         response=client.http.open(request,timeout=60)

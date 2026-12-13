@@ -2223,6 +2223,52 @@ CREATE TABLE IF NOT EXISTS cad_series (
     UNIQUE (lab_id,id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS cad_series_title ON cad_series(lab_id,order_id,lower(title),format);
+-- One incoming set can predate an order. Originals stay in the same private
+-- version store, with the same quota and the same backup manifest.
+CREATE TABLE IF NOT EXISTS scan_messages (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    clinic_id uuid NOT NULL,
+    branch_id uuid,
+    doctor_id uuid,
+    channel text NOT NULL CHECK (channel IN ('mail','whatsapp','manual')),
+    sender text NOT NULL,
+    assignment text NOT NULL DEFAULT '',
+    source_url text NOT NULL DEFAULT '',
+    expired boolean NOT NULL DEFAULT false,
+    manifest jsonb NOT NULL CHECK (jsonb_typeof(manifest)='array' AND jsonb_array_length(manifest)<=20),
+    fingerprint text,
+    revision uuid NOT NULL DEFAULT gen_random_uuid(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    author_id uuid NOT NULL REFERENCES users(id),
+    order_id uuid,
+    accepted_by uuid REFERENCES users(id),
+    accepted_at timestamptz,
+    FOREIGN KEY (lab_id,clinic_id) REFERENCES clinics(lab_id,id),
+    FOREIGN KEY (lab_id,clinic_id,branch_id) REFERENCES clinic_branches(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,clinic_id,doctor_id) REFERENCES clinic_doctors(lab_id,clinic_id,id),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
+    UNIQUE(lab_id,id), UNIQUE(lab_id,order_id), UNIQUE(lab_id,fingerprint),
+    CHECK ((order_id IS NULL)=(accepted_by IS NULL) AND (order_id IS NULL)=(accepted_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS scan_messages_queue ON scan_messages(lab_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS scan_message_keys (
+    lab_id uuid NOT NULL,
+    message_id uuid NOT NULL,
+    channel text NOT NULL,
+    source_key text NOT NULL,
+    PRIMARY KEY (lab_id,channel,source_key),
+    FOREIGN KEY (lab_id,message_id) REFERENCES scan_messages(lab_id,id)
+);
+ALTER TABLE cad_series ADD COLUMN IF NOT EXISTS incoming_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='cad_series'::regclass AND conname='cad_series_incoming_scope') THEN
+        ALTER TABLE cad_series ADD CONSTRAINT cad_series_incoming_scope FOREIGN KEY (lab_id,incoming_id) REFERENCES scan_messages(lab_id,id);
+        ALTER TABLE cad_series ADD CONSTRAINT cad_series_source CHECK (order_id IS NOT NULL OR incoming_id IS NOT NULL);
+        ALTER TABLE cad_series ALTER COLUMN order_id DROP NOT NULL;
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS cad_incoming_title ON cad_series(lab_id,incoming_id,lower(title),format) WHERE incoming_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS cad_versions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL,

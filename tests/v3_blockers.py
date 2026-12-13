@@ -33,6 +33,7 @@ CASES = {
     "clinic_directory.py": "02 (clinic search and duplicates)",
     "doctor_archive.py": "02 (archive, history and personal access)",
     "clinic_access.py": "02 (clinic access and restoration)",
+    "incoming_scans.py": "UX 3.2 (scan receipt to order)",
     "journal_draft.py": "UX17 (draft and pickup)",
     "journal_works.py": "04 (multiple works and sources)",
     "tariff_items.py": "04 (tariff quantities and composition for repairs and kits)",

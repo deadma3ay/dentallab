@@ -72,11 +72,22 @@ other="cad/10000000-0000-4000-8000-000000000002/70000000-0000-4000-8000-00000000
 mkdir -p "$work/private/$(dirname "$relative")" "$work/private/$(dirname "$other")"
 printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' >"$work/private/$relative"
 cp "$work/private/$relative" "$work/private/$other"
+incoming="cad/10000000-0000-4000-8000-000000000001/70000000-0000-4000-8000-000000000006"
+cp "$work/private/$relative" "$work/private/$incoming"
 printf 'Not referenced by a CAD version' >"$work/private/$(dirname "$relative")/unreferenced"
 mesh_bytes=$(wc -c <"$work/private/$relative" | tr -d ' ')
 mesh_digest=$(sha256sum "$work/private/$relative" | cut -d ' ' -f 1)
 psql -X -v ON_ERROR_STOP=1 -v "mesh_bytes=$mesh_bytes" -v "mesh_digest=$mesh_digest" -d fixture -q <<'SQL'
+INSERT INTO scan_messages (id,lab_id,clinic_id,sender,channel,assignment,author_id,manifest) VALUES
+    ('71000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',
+     'Synthetic sender','mail','Pending scan','30000000-0000-4000-8000-000000000001',jsonb_build_array(:'mesh_digest'::text));
+INSERT INTO scan_message_keys (lab_id,message_id,channel,source_key)
+    SELECT lab_id,id,channel,'sample-mail' FROM scan_messages;
+INSERT INTO cad_series (id,lab_id,incoming_id,title,format,current_version)
+    SELECT '70000000-0000-4000-8000-000000000005',lab_id,id,'Pending','obj',1 FROM scan_messages;
 INSERT INTO cad_versions (id,lab_id,series_id,version,bytes,sha256,author_id) VALUES
+    ('70000000-0000-4000-8000-000000000006','10000000-0000-4000-8000-000000000001',
+     '70000000-0000-4000-8000-000000000005',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000001'),
     ('70000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001',
      '70000000-0000-4000-8000-000000000001',1,:'mesh_bytes',:'mesh_digest','30000000-0000-4000-8000-000000000001'),
     ('70000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000002',
@@ -106,6 +117,8 @@ PHP_BIN="$php_bin" sh "$project/scripts/recover-lab-backup.sh" "$server_bin" "$b
     "10000000-0000-4000-8000-000000000001" "$work/scope"
 test ! -e "$work/scope/$other"
 cmp "$work/scope/$relative" "$work/private/$relative"
+cmp "$work/scope/$incoming" "$work/private/$incoming"
+cmp "$bundle/$incoming" "$work/private/$incoming"
 pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d scoped "$work/scope/database.dump"
 psql -X -v ON_ERROR_STOP=1 --single-transaction -d scoped -q -f "$project/tests/restore-lab-verify.sql"
 if PHP_BIN="$php_bin" sh "$project/scripts/recover-lab-backup.sh" "$server_bin" "$bundle" \

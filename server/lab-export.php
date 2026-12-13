@@ -24,7 +24,7 @@ const LAB_EXPORT_TABLES = [
     'logistics_requests','logistics_events','logistics_shipments','logistics_shipment_events','shipment_incidents','delivery_items',
     'sample_assignments','sample_items','sample_reviews',
     'courier_route_versions','courier_marks','lab_routing_inputs','courier_shift_inputs','warranty_claims','warranty_handoff_items',
-    'messages','order_lab_notes','clinic_messages','cad_series','cad_item_sources',
+    'messages','order_lab_notes','clinic_messages','scan_message_keys','cad_series','cad_item_sources',
 ];
 const LAB_EXPORT_ATTACHMENTS = [
     'document_pdf_files'=>['id','contents','pdf',true],
@@ -107,6 +107,9 @@ function createLabExport(PDO $db,string $directory,string $archive,string $lab):
             'SELECT row_to_json(l) AS entry FROM labs l WHERE l.id=?',$lab));
         $counts['actors']=putLabExportRows($zip,$directory,'actors',labExportRows($db,
             "SELECT jsonb_build_object('id',id,'name',name,'role',role,'clinic_id',clinic_id) AS entry FROM users WHERE lab_id=?",$lab));
+        // A temporary download URL can act as a credential. Never export it.
+        $counts['scan_messages']=putLabExportRows($zip,$directory,'scan_messages',labExportRows($db,
+            "SELECT to_jsonb(t)-'source_url' AS entry FROM scan_messages t WHERE t.lab_id=?",$lab));
         foreach(LAB_EXPORT_TABLES as $table)
             $counts[$table]=putLabExportRows($zip,$directory,$table,labExportRows($db,
                 "SELECT row_to_json(t) AS entry FROM $table t WHERE t.lab_id=?",$lab));

@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
+import { ReceivedFiles } from './incoming-scans'
 import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
@@ -83,12 +84,12 @@ function DoctorOptions({results,pick,searching=false}) {
     </div>}</Result>
 }
 
-export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem}) {
+export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,incoming}) {
   const clinics=useQuery('clinics')
   const recent=useQuery('journal-suggestions')
   const clinicField=useRef(null)
-  const [pickup,setPickup]=useState(()=>params.get('pickup')||draft.current.pickup||null)
-  const [clinic,setClinic]=useState(draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
+  const [pickup,setPickup]=useState(()=>incoming?null:params.get('pickup')||draft.current.pickup||null)
+  const [clinic,setClinic]=useState(incoming?.clinic_id||draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
   const [fromPrice,setFromPrice]=useState(priceItem)
   const [next,setNext]=useState('')
   function changeClinic(value,keep=false) {
@@ -103,14 +104,14 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem}) {
     setClinic(value)
   }
   return <>
-    <Heading title="Новый наряд" back={pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
-      <Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>
+    <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
+      {!incoming&&<Button variant="outline" asChild><a href="#/orders/new">Полная форма заказа</a></Button>}
     </Heading>
     <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5">
       {controls}
       {!clinic&&fromPrice&&<p className="text-sm">Из прайса · <strong>{fromPrice.name}</strong></p>}
       <Result state={clinics}>{rows=>rows.length?
-        <Choice triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
+        <Choice disabled={!!incoming} triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
           if (clinic&&value!==clinic) setNext(value)
           else if (!clinic) changeClinic(value)
         }} />:
@@ -120,7 +121,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem}) {
         setClinic(row.clinic_id)
         clinicField.current?.focus()
       }} />}
-      {clinic&&<ClinicFields key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
+      {clinic&&<ClinicFields incoming={incoming} key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
         presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
@@ -196,12 +197,13 @@ function ReferenceField({check}) {
   </div>
 }
 
-function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
+function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
   const branches=useQuery('clinic-branches',{clinic,suggest_handover:1})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
-  const [doctor,setDoctor]=useState(saved.doctor||(pickup&&presetDoctor)||'')
-  const [branch,setBranch]=useState(saved.branch||(pickup&&presetBranch)||'')
+  const [reviewed,setReviewed]=useState(false)
+  const [doctor,setDoctor]=useState(incoming?.doctor_id||saved.doctor||(pickup&&presetDoctor)||'')
+  const [branch,setBranch]=useState(incoming?.branch_id||saved.branch||(pickup&&presetBranch)||'')
   const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(priceItem?{item:priceItem}:saved,!!pickup)])
   const [current,select]=useState(works[0].key)
   const [project,setProject]=useState(saved.project_id||null)
@@ -231,8 +233,8 @@ function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,pre
   },[branch,branches.data])
   useEffect(()=>{
     draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
-      ...(project&&{project_id:project})})
-  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project])
+      ...(project&&{project_id:project}),...(incoming&&{incoming_id:incoming.id})})
+  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -242,19 +244,20 @@ function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,pre
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
   const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
-  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
+  const hasScan=kinds.some(k=>k==='digital'||k==='both')
+  const ready=(!incoming||reviewed&&hasScan)&&!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
     <div className="grid gap-4 sm:grid-cols-2">
       <Result state={doctors}>{rows=>rows.length?
-        <Choice label="Врач" value={archived?'':doctor} onValueChange={v=>{
+        <Choice disabled={!!incoming?.doctor_id} label="Врач" value={archived?'':doctor} onValueChange={v=>{
           setDoctor(v)
           if (plan.mode==='existing') setPlan({mode:'existing'})
         }} options={choices(rows)} />:
         <a className="table-link" href={'#/clinics/'+clinic+'?mode=doctors'}>Добавить врача</a>}</Result>
       <Result state={branches}>{rows=>rows.length?
-        <Choice label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({});if (to) delivery.setTo({...to,confirmed:false})}} options={choices(rows)} />:
+        <Choice disabled={!!incoming?.branch_id} label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({});if (to) delivery.setTo({...to,confirmed:false})}} options={choices(rows)} />:
         <p className="self-end text-muted-foreground">Без филиала</p>}</Result>
       {archived&&<div className="sm:col-span-2"><Problem>Врач из черновика недоступен. Выберите действующего врача для расчёта.</Problem></div>}
       {unavailable&&<div className="space-y-2 sm:col-span-2">
@@ -266,7 +269,15 @@ function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,pre
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
     </div>
-    {!pickup&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
+    {incoming&&<section className="space-y-3 border-y py-4">
+      <h2 className="font-semibold">Задание врача</h2>
+      <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{incoming.assignment}</p>
+      <ReceivedFiles row={incoming}/>
+      <Label className="flex items-center gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setReviewed(v===true)}/>Скан получен и проверен</Label>
+      <p className="text-sm text-muted-foreground">Перед началом работ согласуйте версии файлов в наряде.</p>
+      {!!units.length&&!hasScan&&<Problem>Выберите скан как исходник хотя бы одной работы.</Problem>}
+    </section>}
+    {!pickup&&!incoming&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
       onAttach={applyProject} onRemove={()=>applyProject(null)}/>}
     <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked} rates={quoted} locked={!!project}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
@@ -280,7 +291,8 @@ function ClinicFields({priceItem,clinic,owner,csrf,draft,pickup,presetBranch,pre
     {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} invalidFdi={checked.invalidFdi} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
-      details={{branch:site,...delivery.payload,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
+      details={{...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
+        branch:site,...delivery.payload,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
       <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
   </>

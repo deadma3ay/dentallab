@@ -60,8 +60,10 @@ function SavedForm({initial,params,owner,csrf,reload}) {
   const [,render]=useState(0)
   const [draft]=useState(()=>editor(initial,csrf,()=>render(n=>n+1)))
   const requested=params.get('pickup')
+  const scan=params.get('incoming')
+  const incoming=scan||initial.body?.incoming_id
   const work=!requested&&params.get('work')
-  const mismatch=initial.body&&(work||requested&&(requested!==initial.body.pickup||params.get('clinic')!==initial.body.clinic))
+  const mismatch=initial.body&&(work||scan&&scan!==initial.body.incoming_id||requested&&(requested!==initial.body.pickup||params.get('clinic')!==initial.body.clinic))
   useEffect(()=>{
     function warn(e) {
       if (!draft.dirty()&&!draft.busy) return
@@ -110,8 +112,19 @@ function SavedForm({initial,params,owner,csrf,reload}) {
     <Button asChild><a href="#/journal/new">Продолжить черновик</a></Button>
     {controls}
   </section>
+  if (incoming) return <FromIncoming id={incoming} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>
   if (work) return <FromPrice work={work} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>
   return <NewJournalOrder owner={owner} csrf={csrf} params={params} draft={draft} controls={controls} />
+}
+
+function FromIncoming({id,...props}) {
+  const state=useQuery('journal-scans',{id})
+  return <Result state={state}>{row=>row.ready?<NewJournalOrder {...props} incoming={row}/>:
+    <section className="panel space-y-4 p-5">
+      {row.order_id?<a className="table-link" href={'#/journal/'+row.order_id}>Комплект уже принят · наряд № {row.order_number}</a>:
+        <a className="table-link" href={'#/messages/incoming?scan='+row.id}>Проверить файлы и задание врача</a>}
+      {props.controls}
+    </section>}</Result>
 }
 
 function FromPrice({work,...props}) {

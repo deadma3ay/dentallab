@@ -43,7 +43,7 @@ const muted='block text-sm text-muted-foreground'
 export function Journal({id,params,user,csrf}) {
   if (id==='dental') return <ProjectDecision key={params.get('project')} focus={params.get('project')} csrf={csrf}/>
   if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
-  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('pickup'),params.get('work'),params.get('clinic')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
+  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('incoming'),params.get('pickup'),params.get('work'),params.get('clinic')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
   return <Registry id={id} route={params} user={user} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 
@@ -193,6 +193,9 @@ function Registry({id,route,user,csrf,storage}) {
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <Button asChild><a href="#/journal/new"><Plus />Новый наряд</a></Button>
     </Heading>
+    {!!current?.incoming&&<div className="mb-3">
+      <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>
+    </div>}
     {owner&&current?.first_order&&<section className="panel mb-4 flex flex-wrap items-center justify-between gap-3 p-5">
       <div><h2 className="font-semibold">Первый запуск</h2>
         <p className="text-sm text-muted-foreground">Добавьте клинику и врача, проверьте цену и шаблон на пробном наряде.</p></div>
@@ -434,6 +437,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
       </p>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
+      {order.incoming_id&&<a className="table-link block text-sm" href={'#/messages/incoming?scan='+order.incoming_id}>Исходные сканы и задание врача</a>}
       {order.original_order&&<a className="table-link block text-sm" href={order.original_order.journal?link(order.original_order.id):'#/orders/'+order.original_order.id}>
         {order.original_order.decision==='billable'?'Платная работа по рекламации · ':''}Исходный наряд № {order.original_order.number}</a>}
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}

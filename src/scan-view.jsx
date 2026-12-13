@@ -10,8 +10,12 @@ const name=row=>row.title+'.'+row.format+' · версия '+row.version
 const views=[['front','Спереди'],['top','Сверху'],['side','Сбоку']]
 const colors=['#d7e5ff','#f5bd8d']
 
+const downloadUrl=row=>row.incoming?
+  '/api.php?action=journal-scan-download&incoming='+encodeURIComponent(row.incoming)+'&id='+encodeURIComponent(row.version_id):
+  '/api.php?action=cad-download&id='+encodeURIComponent(row.version_id)
+
 async function readFile(row,signal) {
-  const response=await fetch('/api.php?action=cad-download&id='+encodeURIComponent(row.version_id),
+  const response=await fetch(downloadUrl(row),
     {signal,cache:'no-store',credentials:'same-origin',redirect:'error'})
   if (!response.ok) throw new Error('Версия недоступна. Проверьте подключение и права на файл.')
   const buffer=await response.arrayBuffer()
@@ -205,6 +209,6 @@ export function ScanView({first,files}) {
     {others.length>0&&<Choice label="Вторая модель" value={overlay} onValueChange={setOverlay}
       options={[[ 'none','Без наложения' ],...others.map(row=>[row.version_id,name(row)])]} />}
     <LoadSurface key={overlay} first={first} second={second} />
-    <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+first.version_id}>Скачать оригинал</a></Button>
+    <Button asChild size="sm" variant="outline"><a href={downloadUrl(first)}>Скачать оригинал</a></Button>
   </DialogContent>
 }

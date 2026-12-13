@@ -16,6 +16,7 @@ require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/auto-intake.php';
 require_once __DIR__.'/month-documents.php';
 require_once __DIR__.'/owner-start.php';
+require_once __DIR__.'/incoming-scans.php';
 
 function journalPilot(PDO $db,array $user): bool {
     return (bool)query($db,'SELECT journal_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
@@ -106,6 +107,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
+        'journal-scans'=>incomingScans($db,$user,$params),
         'journal-start'=>ownerStart($db,$user),
         'journal-month-documents'=>monthlyDocumentPreview($db,$user,$params),
         'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
@@ -137,6 +139,8 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-auto-intake'=>changeIntakeRule($db,$user,$data),
         'journal-tooth-pair'=>changeToothPair($db,$user,$data),
         'journal-month-issue'=>issueMonthlySet($db,$user,$data),
+        'journal-scan-register'=>registerIncomingScan($db,$user,$data),
+        'journal-scan-update'=>updateIncomingScan($db,$user,$data),
         'journal-create'=>acceptJournalOrder($db,$user,$data),
         'journal-lead'=>assignOrderLead($db,$user,$data),
         'journal-batch-review','journal-batch-create'=>preparePacking($db,$user,$data,$action==='journal-batch-create'),
@@ -393,7 +397,9 @@ function journalReference(PDO $db,array $user,array $params): array {
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $project=projectForAcceptance($db,$user,$data);
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
-    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true);
+    $incoming=isset($data['incoming_id'])?id($data['incoming_id']):null;
+    if ($incoming) requireValue(isset($data['draft_revision'])&&!$project,'Откройте черновик из входящих.',409);
+    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true,$incoming);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
@@ -420,6 +426,7 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     if ($project) query($db,'UPDATE dental_projects SET order_id=? WHERE lab_id=? AND id=?',
         [$order['id'],$user['lab_id'],$project]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
+    if ($incoming) acceptIncomingScan($db,$user,$data,$inputs,$order['id']);
     applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
     if (!empty($data['lead_id'])) assignOrderLead($db,$user,[
         'id'=>$order['id'],'lead_id'=>$data['lead_id'],'revision'=>0]);
@@ -667,6 +674,8 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['intake_decision']=portalDecision($db,$scope);
         $rows[0]['waits']=orderWaitHistory($db,$scope,$owner);
         $rows[0]['lead_history']=orderLeadHistory($db,$scope);
+        $receipt=query($db,'SELECT id FROM scan_messages WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
+        if ($receipt) $rows[0]['incoming_id']=$receipt;
         if ($receiptRevision) $rows[0]['receipt_revision']=$receiptRevision;
         $spent=productionLotHistory($db,$scope,$owner,'item_id');
         if ($owner&&$rows[0]['planned_production']) attachQualityReviews($db,$scope,$rows[0]['items']);
@@ -694,6 +703,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $list=['rows'=>$rows,'page'=>$current,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
     if ($owner&&!$list['count']&&!query($db,'SELECT 1 FROM orders WHERE lab_id=? LIMIT 1',[$user['lab_id']])->fetchColumn())
         $list['first_order']=true;
+    if ($pending=openScanCount($db,$lab)) $list['incoming']=$pending;
     if ($result['has_waits']??false) $list['has_waits']=true;
     if ($term!==''&&$current===1&&($params['wait']??'')==='') $list+=trialSearchPage($db,$user,$term);
     return $list;

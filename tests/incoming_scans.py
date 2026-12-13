@@ -1,0 +1,130 @@
+"""Real CGI and postgres in a throwaway lab. Stub only the virus scanner."""
+import hashlib
+import os
+import time
+import subprocess
+import uuid
+from pathlib import Path
+from smoke import mesh_upload
+from journal_shift import setup, toggle
+from supply_roles import sign_in
+
+
+def fixture():
+    root=Path.cwd()
+    if (os.environ.get("DENTAL_TEST_ORIGIN")!="https://dental.invalid"
+        or root.parent!=Path("/tmp") or not root.name.startswith("dental-check-")):
+        raise RuntimeError("Requires disposable CGI test root")
+    f=setup()
+    subprocess.run(["php8.5","server/admin.php","viewer",f["lab"],"on"],check=True)
+    db=root/"scanner-fixture"
+    db.mkdir()
+    for name in ("main","daily"):
+        (db/(name+".cvd")).write_bytes(f"ClamAV-VDB:TEST:51:1:90:hash:sig:builder:{int(time.time())}".encode().ljust(512)+b"test")
+    with (root/"server/private/cad-scanner.ini").open("x") as config:
+        config.write('binary="/usr/bin/true"\n'+"".join(k+'="'+str(db)+'"\n' for k in ("certs","library_path","database")))
+    return {k:sign_in(f[k],f["password"]) for k in ("email","administrator","technician")},f
+
+
+def run():
+    users,f=fixture()
+    try:
+        verify(users,f)
+    finally:
+        # fixture creates this file exclusively inside the disposable CGI root.
+        Path("server/private/cad-scanner.ini").unlink()
+
+
+def verify(users,f):
+    owner,admin,tech=users.values()
+    view="journal-scans"
+    create="journal-scan-register"
+    edit="journal-scan-update"
+    base=dict(sender="Доктор",channel="mail",message_id="source-A",clinic=f["clinic"],branch=f["branch"],doctor=f["doctors"][0])
+    tech.request(view,expect=403)
+    tech.request(create,base,expect=403)
+    admin.request(create,dict(base,source_url="file:///not-allowed"),expect=422)
+    link=dict(base,source_url="https://example.test/receipt")
+    admin.request(create,dict(link,branch=""),expect=422)
+    mid=admin.request(create,link)["id"]
+    def read():
+        return owner.request(view,id=mid)
+    def change(row,expect=200,**changes):
+        return admin.request(edit,dict(id=mid,revision=row["revision"],**changes),expect=expect)
+    assert owner.request(create,dict(link,message_id="forward"))["id"]==mid
+    initial=read()
+    assert not initial["ready"] and not initial["complete"]
+    change(initial,expired=True)
+    change(initial,assignment="late",expect=409)
+    change(read(),expired=False,expect=422)
+    change(read(),expired=False,source_url="https://example.test/new")
+    a=b"solid fixture\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid fixture\n"
+    b=a.replace(b"1 0 0",b"2 0 0")
+    manifest=[hashlib.sha256(x).hexdigest() for x in (a,b)]
+    change(read(),manifest=manifest*2,expect=422)
+    change(read(),manifest=[hashlib.sha256(b"not an STL").hexdigest()])
+    mesh_upload(admin,mid,"broken.stl",b"not an STL",expect=422,incoming_revision=read()["revision"])
+    assert not read()["files"]
+    change(read(),manifest=manifest)
+    rev=read()["revision"]
+    def upload(contents,name="upper.stl",status=200,revision=rev):
+        return mesh_upload(admin,mid,name,contents,expect=status,incoming_revision=revision)
+    upload(b"wrong file",status=409)
+    first=upload(a)
+    assert upload(a,"copy.stl")["id"]==first["id"]
+    change(read(),manifest=[manifest[1]],expect=409)
+    owner.request("cad-download",id=first["id"],expect=404)
+    tech.request("journal-scan-download",incoming=mid,id=first["id"],expect=403)
+    upload(b,status=409)
+    upload(b,status=409,revision=first["revision"])
+    assert not read()["complete"]
+    upload(b,"lower.stl",revision=first["revision"])
+    assert read()["complete"] and not read()["ready"]
+    body=dict(clinic=f["clinic"],branch=f["branch"],doctor=f["doctors"][0],incoming_id=mid)
+    admin.request("journal-draft-save",dict(body=body),expect=409)
+    change(read(),assignment="Коронки 11, 12")
+    assert read()["ready"]
+    duplicate=dict(base,manifest=manifest[::-1],message_id="B",channel="whatsapp")
+    assert admin.request(create,duplicate)["duplicate"]
+    admin.request(create,dict(duplicate,manifest=manifest[:1]),expect=409)
+    other=owner.request("clinic",dict(name="Другой получатель"))["id"]
+    admin.request(create,dict(duplicate,clinic=other,branch="",doctor=""),expect=409)
+    assert owner.request("journal")["incoming"]==1
+    other_lab=setup()
+    sign_in(other_lab["email"],other_lab["password"]).request(view,id=mid,expect=404)
+    cmd=dict(clinic=f["clinic"],doctor_id=f["doctors"][0],catalog_id=f["catalog"])
+    quote=admin.request("journal-quote",**cmd)
+    order=dict(cmd,branch=f["branch"],kind="single",source="digital",handover_mode="self",version=quote["version"],
+               shade="A2",teeth=["11","12"],due_on="2031-02-01",incoming_reviewed=True,incoming_revision=read()["revision"])
+    drafts=[client.request("journal-draft-save",dict(body=body))["revision"] for client in (admin,owner)]
+    order.update(draft_revision=drafts[0])
+    admin.request("journal-create",order,expect=409)
+    order.update(incoming_id=mid)
+    admin.request("journal-create",dict(order,incoming_reviewed=False),expect=422)
+    change(read(),assignment="11 и 12, A2")
+    admin.request("journal-create",order,expect=409)
+    assert admin.request("journal-draft")["revision"]==drafts[0]
+    order["incoming_revision"]=read()["revision"]
+    key=str(uuid.uuid4())
+    created=admin.request("journal-create",order,key=key)
+    assert created==admin.request("journal-create",order,key=key)
+    owner.request("journal-create",dict(order,draft_revision=drafts[1]),expect=409)
+    owner.request("journal-draft-clear",dict(revision=drafts[1]))
+    assert owner.request(create,link)["order_id"]==read()["order_id"]==created["id"]
+    upload(a,status=409)
+    assert owner.request(view)["open"]==0 and owner.request("journal")["count"]==1
+    assert admin.request("journal",id=created["id"])["incoming_id"]==mid and read()["source_url"]==""
+    files=owner.request("cad-files",order=created["id"])["files"]
+    assert len(files)==2 and all(v["decision"]=="pending" for v in files)
+    tasks=lambda: owner.request("order",id=created["id"])["tasks"]
+    assert tasks() and not any(t["source_ready"] for t in tasks())
+    for file in files:
+        owner.request("cad-decision",dict(id=file["version_id"],decision="approved"))
+    assert all(t["source_ready"] for t in tasks())
+    toggle(f["lab"],False)
+    owner.request(view,expect=403)
+    print("OK link renewal, verified files, retries, scope, revision, competing receptionists, single order, pending CAD")
+
+
+if __name__=="__main__":
+    run()

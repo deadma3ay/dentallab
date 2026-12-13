@@ -191,11 +191,7 @@ function readCadFiles(PDO $db,array $user,array $params): array {
             ['projects'=>dentalProjectHistory($db,$order),'project_clinic'=>$order['clinic_id']]:[]);
 }
 
-function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
-    requireValue(canManageClinic($user)||$user['role']==='clinic','Загрузка недоступна для этой роли.',403);
-    $lab=$user['lab_id'];
-    $order=cadOrder($db,$user,$params['order']??null);
-    requireValue(cadMayChange($db,$order),'В заказе нет позиций, доступных для изменения исходника.',409);
+function cadUploadInfo(array $files): array {
     $file=$files['mesh']??null;
     requireValue(is_array($file)&&($file['error']??null)===UPLOAD_ERR_OK&&is_string($file['tmp_name']??null)
         &&is_uploaded_file($file['tmp_name']),'Выберите один файл до 20 МБ.',422);
@@ -207,18 +203,45 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
         'Проверьте имя файла.');
     $format=strtolower(pathinfo($name,PATHINFO_EXTENSION));
     requireValue(in_array($format,CAD_FORMATS,true),'Поддерживаются STL, PLY и OBJ.');
-    $requested=text($params,'series','Связанный файл',36);
     $title=text(['title'=>pathinfo($name,PATHINFO_FILENAME)],'title','Имя файла',150,true);
     $digest=hash_file('sha256',$path);
     requireValue(is_string($digest),'Не удалось прочитать файл.',422);
-    $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
-    if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) return $existing;
+    return [$path,$size,$format,$title,$digest];
+}
+
+function cadValidateUpload(PDO $db,string $lab,string $scope,string $path,string $format,int $size): void {
     $settings=cadScannerConfig();
     requireValue($settings!==null,'Проверка файлов временно недоступна. Сообщите владельцу лаборатории.',503);
-    cadCheckCapacity($db,$lab,$order['id'],$size);
+    cadCheckCapacity($db,$lab,$scope,$size);
     validateMesh($path,$format,$size);
     scanCadMesh($path,$settings);
     requireValue(cadScannerConfig()!==null,'Срок действия базы истёк. Повторите загрузку после обновления.',503);
+}
+
+function cadStoreVersion(PDO $db,array $user,array $series,string $path,int $size,string $digest,?string &$stored): array {
+    $lab=$user['lab_id'];
+    $version=(int)$series['current_version']+1;
+    requireValue($version<=20,'У исходника может быть до 20 версий.');
+    $id=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,author_id)
+        VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$series['id'],$version,$size,$digest,$user['id']])->fetchColumn();
+    $directory=cadPrivatePath().'/'.$lab;
+    requireValue(is_dir($directory)||@mkdir($directory,0700)||is_dir($directory),'Хранилище файлов временно недоступно.',503);
+    $stored=$directory.'/'.$id;
+    requireValue(move_uploaded_file($path,$stored)&&chmod($stored,0600),'Не удалось сохранить файл.',503);
+    query($db,'UPDATE cad_series SET current_version=? WHERE lab_id=? AND id=?',[$version,$lab,$series['id']]);
+    return [$id,$version];
+}
+
+function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
+    requireValue(canManageClinic($user)||$user['role']==='clinic','Загрузка недоступна для этой роли.',403);
+    $lab=$user['lab_id'];
+    $order=cadOrder($db,$user,$params['order']??null);
+    requireValue(cadMayChange($db,$order),'В заказе нет позиций, доступных для изменения исходника.',409);
+    [$path,$size,$format,$title,$digest]=cadUploadInfo($files);
+    $requested=text($params,'series','Связанный файл',36);
+    $series=cadSeries($db,$lab,$order['id'],$requested,$title,$format);
+    if ($series&&($existing=cadDuplicate($db,$lab,$series['id'],$digest))) return $existing;
+    cadValidateUpload($db,$lab,$order['id'],$path,$format,$size);
     $stored=null;
     $db->beginTransaction();
     try {
@@ -238,15 +261,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
             $series=query($db,'INSERT INTO cad_series(lab_id,order_id,title,format) VALUES (?,?,?,?) RETURNING *',
                 [$lab,$order['id'],$title,$format])->fetch();
         }
-        $version=(int)$series['current_version']+1;
-        requireValue($version<=20,'У исходника может быть до 20 версий.');
-        $id=query($db,'INSERT INTO cad_versions(lab_id,series_id,version,bytes,sha256,author_id)
-            VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$series['id'],$version,$size,$digest,$user['id']])->fetchColumn();
-        $directory=cadPrivatePath().'/'.$lab;
-        requireValue(is_dir($directory)||@mkdir($directory,0700)||is_dir($directory),'Хранилище файлов временно недоступно.',503);
-        $stored=$directory.'/'.$id;
-        requireValue(move_uploaded_file($path,$stored)&&chmod($stored,0600),'Не удалось сохранить файл.',503);
-        query($db,'UPDATE cad_series SET current_version=? WHERE lab_id=? AND id=?',[$version,$lab,$series['id']]);
+        [$id,$version]=cadStoreVersion($db,$user,$series,$path,$size,$digest,$stored);
         notifyOrder($db,$user,$order['id'],'cad_uploaded','cad-upload:'.$id);
         syncOrderWaits($db,$lab);
     } catch (Throwable $failure) {
@@ -260,7 +275,7 @@ function uploadCadFile(PDO $db,array $user,array $params,array $files): array {
 
 function cadCheckCapacity(PDO $db,string $lab,string $order,int $size): void {
     $volume=query($db,'SELECT COALESCE(sum(v.bytes),0) AS lab_bytes,
-        COALESCE(sum(v.bytes) FILTER(WHERE s.order_id=?),0) AS order_bytes FROM cad_versions v
+        COALESCE(sum(v.bytes) FILTER(WHERE COALESCE(s.order_id,s.incoming_id)=?),0) AS order_bytes FROM cad_versions v
         JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=?',[$order,$lab])->fetch();
     requireValue((int)$volume['order_bytes']+$size<=CAD_ORDER_BYTES&&(int)$volume['lab_bytes']+$size<=CAD_LAB_BYTES,
         'В хранилище исходников достигнут лимит объёма.',413);
@@ -283,7 +298,7 @@ function cadDuplicate(PDO $db,string $lab,string $series,string $digest): array|
 
 function cadVersion(PDO $db,array $user,mixed $id): array {
     $row=query($db,'SELECT v.*,s.order_id,s.format,s.title,s.current_version FROM cad_versions v
-        JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=? AND v.id=?',[$user['lab_id'],id($id)])->fetch();
+        JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE s.order_id IS NOT NULL AND v.lab_id=? AND v.id=?',[$user['lab_id'],id($id)])->fetch();
     requireValue((bool)$row,'Файл не найден.',404);
     $order=cadOrder($db,$user,$row['order_id']);
     if ($user['role']==='controller') requireControllerSource($db,$user,$row);
@@ -361,6 +376,10 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
 
 function downloadCadFile(PDO $db,array $user,array $params): never {
     $row=cadVersion($db,$user,$params['id']??null);
+    serveCadVersion($user,$row);
+}
+
+function serveCadVersion(array $user,array $row): never {
     $path=cadPrivatePath().'/'.$user['lab_id'].'/'.$row['id'];
     requireValue(is_file($path)&&is_readable($path),'Файл не найден.',404);
     $label=$row['title'].'-v'.$row['version'].'.'.$row['format'];
