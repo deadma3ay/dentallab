@@ -88,7 +88,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='charge-history') return chargeHistory($db,$user,$params);
     if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
-    if ($action==='clinic-advances') return clinicAdvances($db,$user,$params);
+    if ($action==='clinic-advances') return clinicAdvances($db,$user,$params)+
+        ($user['role']==='accountant'?['finance_access'=>accountantAccess($db,$user)]:[]);
     if ($action==='receipt-targets') return receiptTargets($db,$user,$params);
     if ($action==='invoice-cancellation-preview') return invoiceCancellationPreview($db,$user,$params);
     if ($action==='advance-moves') return advanceMoves($db,$user,$params);
@@ -100,8 +101,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             WHERE c.lab_id=? ORDER BY c.name,c.id',[$lab])->fetchAll();
     }
     if ($action==='period-document-preview') {
+        $grant=invoiceReadAccess($db,$user,($params['mode']??'')==='handoff');
         $draft=periodBillingDraft($db,$user,$params);
-        return $draft+invoiceBankNotice($user,$draft['snapshot']['seller']);
+        if ($grant) $draft['snapshot']=accountantInvoice($draft['snapshot']);
+        return $draft+$grant+invoiceBankNotice($user,$draft['snapshot']['seller']);
     }
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
     if ($action==='warranty-quote') return billableClaimQuote($db,$user,$params);
@@ -334,15 +337,13 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         if ($doctor) unset($doc['payment_transfers']);
         $doc['related'] = $accountant?[]:relatedDocuments($db,$doc,$doctor);
         if ($accountant) {
-            unset($doc['snapshot']['doctor']);
-            foreach (array_keys($doc['snapshot']['orders']??[]) as $index) {
-                unset($doc['snapshot']['orders'][$index]['doctor'],$doc['snapshot']['orders'][$index]['doctor_id']);
-            }
+            $doc['snapshot']=accountantInvoice($doc['snapshot']);
+            $doc['finance_access']=accountantAccess($db,$user);
         }
         return $doc;
     }
     if ($action==='document-preview') {
-        manageClinic($user);
+        $grant=invoiceReadAccess($db,$user,($params['kind']??'invoice')==='invoice'&&($params['with_act']??'')!=='1'&&!isset($params['handoff_id']));
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         if (($params['kind']??'')==='work_order') return workOrderPreview($db,$order);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
@@ -359,11 +360,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             [$lab,$order['id']])->fetchColumn()>1;
         $act=$order['handover_mode']&&!$multiple&&($params['with_act']??'')==='1'?handoffDraft($db,$order,$params):null;
         $bank=$newInvoice?invoiceBankNotice($user,$snapshot['seller']):[];
-        return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),
-            'multiple_handoffs'=>$multiple,'act'=>$act]+$bank;
+        return ['snapshot'=>$grant?accountantInvoice($snapshot):$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),
+            'multiple_handoffs'=>$multiple,'act'=>$act]+$bank+$grant;
     }
     if ($action==='document-orders') {
-        manageClinic($user);
+        $grant=invoiceReadAccess($db,$user,($params['kind']??'invoice')==='invoice');
         $scope=[$lab];
         $clinicFilter='';
         if (($params['clinic']??'')!=='') {
@@ -376,7 +377,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
                     (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
-        return billingSearch($db,"SELECT o.id,o.number,o.title,c.name AS clinic,o.doctor,o.case_code,o.clinic_reference,
+        if ($grant) $eligible.=" AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')";
+        $info=$grant?"'' AS title,'' AS doctor,'' AS case_code,'' AS clinic_reference":'o.title,o.doctor,o.case_code,o.clinic_reference';
+        return billingSearch($db,"SELECT o.id,o.number,c.name AS clinic,$info,
             (o.accrual_basis='ready' AND o.status IN ('ready','transferred')) AS separate_act
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             WHERE o.lab_id=? $clinicFilter AND ($eligible)",$scope,$params,false);
@@ -555,6 +558,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         'all'=>$all,
     ];
     if ($finance) $result['totals']=invoiceTotals($db,$base,$scope);
+    if ($accountant) $result['finance_access']=accountantAccess($db,$user);
     return $result;
 }
 
@@ -577,6 +581,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Доступ к кабинету изменился. Обновите страницу.',409);
         }
         // Check the grant after taking the lab lock, including idempotent replays.
+        if ($user['role']==='accountant'&&isset(ACCOUNTANT_COMMANDS[$action])) requireAccountantCommand($db,$user,$action,$data);
         if ($user['role']==='administrator'&&in_array($action,['receipt-plan','receipt-confirm'],true))
             receiptAuthority($db,$user,$data);
         if ($action==='production-reserve-senior') checkReserveAuthority($db,$user,$data);
@@ -697,7 +702,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         owner($user);
         return ['token'=>newToken($db,$lab,null,$action==='invite-technician'?'technician':'courier')];
     }
-    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access','staff-discount-access'],true))
+    if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access','staff-discount-access','staff-finance-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
     if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))
@@ -791,7 +796,8 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         notifyOrder($db,$user,$order['id'],'message','message:'.$message);
         return ['ok'=>true];
     }
-    if (in_array($action,['status','issue'],true)) manageClinic($user);
+    if ($action==='issue') requireAccountantCommand($db,$user,$action,$data);
+    elseif ($action==='status') manageClinic($user);
     else owner($user);
     if ($action === 'status') {
         $next = text($data,'status','Статус',20,true);

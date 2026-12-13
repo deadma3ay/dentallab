@@ -35,7 +35,7 @@ export function ReverseTransfer({ invoice,transfer,csrf,refresh }) {
       </DialogHeader>
       <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
-        mutation.send('payment-transfer-reverse',{id:invoice.id,transfer:transfer.id,...fields(event.currentTarget)},()=>{
+        mutation.send('payment-transfer-reverse',{id:invoice.id,transfer:transfer.id,finance_version:invoice.finance_access?.version,...fields(event.currentTarget)},()=>{
           setOpen(false)
           refresh()
         })

@@ -161,7 +161,8 @@ try {
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
                 'reconciliation','reconciliation-pdf','reconciliation-csv','correction-pdf','payment-transfer-targets',
                 'clinic-advances','advance-moves','advance-options','receipt-targets','notifications',
-                'receivables','receivables-csv','charge-history'],true),
+                'receivables','receivables-csv','charge-history','document-orders','document-preview',
+                'billing-preparations','period-document-preview'],true),
                 'Бухгалтеру доступны счета, оплаты и сверка.',403);
             if ($action === 'pdf') documentPdf(readWorkspace($db,$user,'document',$_GET),$db);
             if ($action === 'trial-pdf') {
@@ -209,8 +210,8 @@ try {
                 if ($user['role']==='technician') requireValue($notification||in_array($action,['dental-project-review','production-reserve-senior'],true)||in_array($action,TECH_TASK_COMMANDS,true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
-                if ($user['role']==='accountant') requireValue($notification||in_array($action,['payment','payment-transfer','payment-refund',
-                    'advance-receive','advance-allocate','advance-release','advance-refund','receipt-plan','receipt-confirm','charge-followup'],true),
+                if ($user['role']==='accountant') requireValue($notification||isset(ACCOUNTANT_COMMANDS[$action])||
+                    in_array($action,['payment','payment-transfer','advance-receive','advance-allocate','receipt-plan','receipt-confirm','charge-followup'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
             if ($action==='cad-upload') requireSubscriptionWrite($db,$user,$action,$_POST);

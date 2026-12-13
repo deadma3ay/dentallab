@@ -48,7 +48,7 @@ export function InvoicePayment({ id, balance, csrf, refresh }) {
   </Dialog>
 }
 
-export function PaymentRefund({ id, limit, balance, csrf, refresh }) {
+export function PaymentRefund({ id, financeVersion, limit, balance, csrf, refresh }) {
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   const [amount,setAmount]=useState('')
@@ -67,7 +67,7 @@ export function PaymentRefund({ id, limit, balance, csrf, refresh }) {
       </DialogHeader>
       <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
-        mutation.send('payment-refund',{id,...fields(event.currentTarget)},()=>{
+        mutation.send('payment-refund',{id,finance_version:financeVersion,...fields(event.currentTarget)},()=>{
           setOpen(false)
           refresh()
         })

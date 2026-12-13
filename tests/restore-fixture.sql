@@ -73,6 +73,12 @@ INSERT INTO journal_receipt_access(lab_id,member_id,revision,member_revision,log
     WHERE u.role='administrator';
 INSERT INTO journal_discount_access(lab_id,member_id,revision,member_revision,login_revision,max_discount,author_id)
     SELECT lab_id,member_id,1,member_revision,login_revision,750,author_id FROM journal_receipt_access;
+INSERT INTO users(lab_id,name,email,password_hash,role)
+    SELECT id,'Synthetic accountant','finance-'||id::text||'@example.test','invalid','accountant' FROM labs;
+INSERT INTO accountant_access(lab_id,member_id,revision,member_revision,login_revision,issue,correction,refund,reversal,author_id)
+    SELECT u.lab_id,u.id,r,u.auth_revision,u.auth_revision,true,false,r=1,r=2,t.approved_by
+    FROM users u JOIN trial_work_transfers t ON t.lab_id=u.lab_id CROSS JOIN generate_series(1,2) r
+    WHERE u.role='accountant';
 INSERT INTO piecework_codes(lab_id,code,title,basis,dispatch,author_id)
     SELECT lab_id,'CAD','Modelling','item','assign',approved_by FROM trial_work_transfers;
 INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,category,allowed,amount,valid_from,author_id)

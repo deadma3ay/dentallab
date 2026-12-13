@@ -18,12 +18,12 @@ export function useBillingSearch(action, params) {
   return {query,setQuery,page,setPage,result:pending?{loading:true}:result}
 }
 
-export function BillingSearch({ search, onEdit }) {
+export function BillingSearch({ search, onEdit, invoiceOnly=false }) {
   const {query,setQuery,page,setPage,result}=search
   const count=Number(result.data?.count||0)
   return <div className="flex flex-wrap items-center gap-3">
     <div className="flex max-w-md grow">
-      <SearchBox label="Поиск заказов" value={query} placeholder="Номер, код, клиника или врач"
+      <SearchBox label="Поиск заказов" value={query} placeholder={invoiceOnly?'Номер заказа или клиника':'Номер, код, клиника или врач'}
         onChange={event=>{setQuery(event.target.value);onEdit?.()}} />
     </div>
     {(count>30||page>1)&&<div className="flex items-center gap-2 text-sm text-muted-foreground">

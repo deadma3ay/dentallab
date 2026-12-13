@@ -63,12 +63,15 @@ function billingSearch(PDO $db,string $sql,array $scope,array $params,bool $prep
 }
 
 function billingPreparations(PDO $db,array $user,array $params=[]): array {
-    manageClinic($user);
     $mode=$params['mode']??'';
+    $grant=invoiceReadAccess($db,$user,$mode==='handoff');
+    // Hide identifying fields before full-text search, doctor filters and counts.
+    $info=$grant?"'' AS title,'' AS case_code,'' AS clinic_reference,'' AS doctor,NULL::uuid AS doctor_id":
+        'o.title,o.case_code,o.clinic_reference,o.doctor,o.doctor_id';
     requireValue(in_array($mode,['','monthly','per_order','handoff'],true),'Укажите режим подготовки.');
     if ($mode==='handoff') return billingSearch($db,"SELECT o.id AS order_id,'handoff' AS mode,
-        h.ready_on,to_char(h.ready_on,'YYYY-MM') AS period,o.case_code,o.clinic_reference,o.accrual_basis,o.accrual_revision,
-        o.number,o.title,h.total+COALESCE(adj.delta,0) AS total,o.doctor_id,o.doctor,c.id AS clinic_id,c.name AS clinic
+        h.ready_on,to_char(h.ready_on,'YYYY-MM') AS period,o.accrual_basis,o.accrual_revision,
+        o.number,$info,h.total+COALESCE(adj.delta,0) AS total,c.id AS clinic_id,c.name AS clinic
         FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
         JOIN LATERAL (SELECT max(a.charged_on) AS ready_on,sum(a.amount) AS total FROM dental_charge_events a
@@ -93,7 +96,7 @@ function billingPreparations(PDO $db,array $user,array $params=[]): array {
 }
 
 function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,array $ids,bool $useCredit,array $reserved=[]): array {
-    manageClinic($user);
+    invoiceReadAccess($db,$user,true);
     $lab=$user['lab_id'];
     $in=implode(',',array_fill(0,count($ids),'?'));
     $orders=query($db,"SELECT o.id,o.number,o.title,o.total+COALESCE(adj.delta,0) AS total,o.doctor,h.ready_on,
@@ -157,7 +160,7 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
 }
 
 function periodBillingDraft(PDO $db,array $user,array $params): array {
-    manageClinic($user);
+    invoiceReadAccess($db,$user,($params['mode']??'')==='handoff');
     $lab=$user['lab_id'];
     $clinic=id($params['clinic']??null);
     $period=text($params,'period','Период',7,true);
@@ -196,6 +199,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
 }
 
 function issuePeriodDocuments(PDO $db,array $user,array $data,bool $preparedOnly=false): array {
+    requireAccountantCommand($db,$user,'period-document-issue',$data);
     $draft=periodBillingDraft($db,$user,$data);
     requireValue(hash_equals($draft['preview_hash'],text($data,'preview_hash','Версия предпросмотра',64,true)),
         'Данные изменились. Обновите предпросмотр перед выпуском.',409);

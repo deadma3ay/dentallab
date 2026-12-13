@@ -34,6 +34,7 @@ export function ClinicAdvances({ params, csrf, financeOnly=false }) {
 function AdvanceRegister({ clinic,clinicName,page,csrf,owner }) {
   const result=useQuery('clinic-advances',{clinic,page})
   const [dialog,setDialog]=useState(null)
+  const access=result.data?.finance_access
   const pageLink=value=>route+'?'+new URLSearchParams({clinic,page:value})
   const saved=()=>{setDialog(null);result.refresh()}
   return <>
@@ -74,14 +75,14 @@ function AdvanceRegister({ clinic,clinicName,page,csrf,owner }) {
       {['receive','allocate'].includes(dialog?.kind)&&<ReceiptDialog csrf={csrf} clinic={clinic} clinicName={clinicName} credit={dialog.row} onSave={saved} />}
       {dialog?.kind==='refund'&&<AdvanceForm csrf={csrf} action="advance-refund" title="Возврат аванса"
         description={'Платёж '+dialog.row.reference+' · доступно '+rub(dialog.row.available)}
-        args={{clinic,advance:dialog.row.id}} reference reason onSave={saved} />}
-      {dialog?.kind==='history'&&<AdvanceHistory clinic={clinic} row={dialog.row} owner={owner} setDialog={setDialog} />}
-      {dialog?.kind==='reverse'&&<ReverseReceipt clinic={clinic} row={dialog.row} move={dialog.move} csrf={csrf} onSave={saved} />}
+        args={{clinic,advance:dialog.row.id,finance_version:access?.version}} reference reason onSave={saved} />}
+      {dialog?.kind==='history'&&<AdvanceHistory clinic={clinic} row={dialog.row} canReverse={owner||access?.reversal} canRefund={owner||access?.refund} setDialog={setDialog} />}
+      {dialog?.kind==='reverse'&&<ReverseReceipt financeVersion={access?.version} clinic={clinic} row={dialog.row} move={dialog.move} csrf={csrf} onSave={saved} />}
     </Dialog>
   </>
 }
 
-function ReverseReceipt({ clinic,row,move,csrf,onSave }) {
+function ReverseReceipt({ financeVersion,clinic,row,move,csrf,onSave }) {
   const mutation=useMutation(csrf)
   return <DialogContent>
     <DialogHeader><DialogTitle>{move?'Отмена зачёта':'Сторно ошибочного поступления'}</DialogTitle>
@@ -92,7 +93,7 @@ function ReverseReceipt({ clinic,row,move,csrf,onSave }) {
     <form className="space-y-4" onSubmit={event=>{
       event.preventDefault()
       mutation.send(move?'allocation-reverse':'receipt-void',
-        {clinic,advance:row.id,...(move?{allocation:move.id}:{}),...fields(event.currentTarget)},onSave)
+        {clinic,advance:row.id,finance_version:financeVersion,...(move?{allocation:move.id}:{}),...fields(event.currentTarget)},onSave)
     }}>
       <Field label="Причина сторно" name="reason" required maxLength={400} />
       <Problem>{mutation.error}</Problem>
@@ -101,7 +102,7 @@ function ReverseReceipt({ clinic,row,move,csrf,onSave }) {
   </DialogContent>
 }
 
-function AdvanceHistory({ clinic,row,owner,setDialog }) {
+function AdvanceHistory({ clinic,row,canReverse,canRefund,setDialog }) {
   const result=useQuery('advance-moves',{clinic,id:row.id})
   return <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-lg">
     <DialogHeader><DialogTitle>Платёж {row.reference}</DialogTitle>
@@ -115,14 +116,14 @@ function AdvanceHistory({ clinic,row,owner,setDialog }) {
         <div><p>{move.kind==='order'?'Наряд № '+move.order_number+' · '+move.item:move.kind==='opening'?move.item:names[move.kind]} {move.invoice_id?
           <a className="table-link" href={'#/documents/'+move.invoice_id}>Счёт № {move.invoice_number}</a>:move.reference}</p>
           <p className="text-muted-foreground">{date(move.created_at)}{move.reversed_at&&' · отменён '+date(move.reversed_at)}{move.reason&&' · '+move.reason}</p>
-          {owner&&['order','opening'].includes(move.kind)&&!move.reversed_at&&<Button className="px-0" variant="link" size="sm"
+          {canReverse&&['order','opening'].includes(move.kind)&&!move.reversed_at&&<Button className="px-0" variant="link" size="sm"
             onClick={()=>setDialog({kind:'reverse',row,move})}>Отменить зачёт</Button>}</div>
         <strong>{rub(move.amount)}</strong>
       </li>)}
     </ul>:<p className="text-sm text-muted-foreground">Распределений нет.</p>}</Result>
     {row.available>0&&<DialogFooter>
-      {owner&&!row.opening&&!row.origin_invoice&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
-      <Button variant="outline" onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>
+      {canReverse&&!row.opening&&!row.origin_invoice&&Number(row.available)===Number(row.amount)&&<Button variant="outline" onClick={()=>setDialog({kind:'reverse',row})}>Сторнировать</Button>}
+      {canRefund&&<Button variant="outline" onClick={()=>setDialog({kind:'refund',row})}>Учесть возврат</Button>}
     </DialogFooter>}
   </DialogContent>
 }
@@ -188,14 +189,14 @@ export function InvoiceAdvances({ invoice,balance,csrf,refresh,editable }) {
         <strong>{rub(move.delta)}</strong>
       </li>)}
     </ul>}
-    {editable&&[...allocations.values()].filter(row=>row.available>0).map(row=>
+    {editable&&(!invoice.finance_access||invoice.finance_access.reversal)&&[...allocations.values()].filter(row=>row.available>0).map(row=>
       <Button key={row.id} variant="link" className="h-auto px-0 py-2"
         onClick={()=>setDialog({kind:'release',row})}>Снять зачёт аванса {row.reference}</Button>)}
     <Dialog open={dialog!==null} onOpenChange={open=>{if (!open) setDialog(null)}}>
       {dialog?.kind==='allocate'&&<AllocateAdvance invoice={invoice.id} balance={balance} csrf={csrf} onSave={saved} />}
       {dialog?.kind==='release'&&<AdvanceForm csrf={csrf} action="advance-release" title="Снять зачёт аванса"
         description={'Платёж '+dialog.row.reference+' · зачтено '+rub(dialog.row.available)}
-        args={{invoice:invoice.id,advance:dialog.row.id}} reason onSave={saved} />}
+        args={{invoice:invoice.id,advance:dialog.row.id,finance_version:invoice.finance_access?.version}} reason onSave={saved} />}
     </Dialog>
   </>
 }

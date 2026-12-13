@@ -42,7 +42,7 @@ function transferInvoicePayment(PDO $db,array $user,array $data): array {
 }
 
 function reverseInvoiceTransfer(PDO $db,array $user,array $data): array {
-    owner($user);
+    requireAccountantCommand($db,$user,'payment-transfer-reverse',$data);
     $lab=$user['lab_id'];
     $invoice=id($data['id']??null);
     $id=text($data,'transfer','Номер переноса',19,true);
@@ -80,7 +80,7 @@ function invoicePaymentTransfers(PDO $db,string $lab,string $invoice): array {
 }
 
 function registerInvoiceRefund(PDO $db,array $user,array $data): array {
-    financeAccess($user);
+    requireAccountantCommand($db,$user,'payment-refund',$data);
     $lab=$user['lab_id'];
     $invoiceId=id($data['id']??null);
     $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");

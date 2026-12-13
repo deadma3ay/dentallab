@@ -16,6 +16,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM clinic_accrual_rules)<>2 OR (SELECT count(*) FROM ready_handoff_items)<>2
         OR (SELECT count(*) FROM dental_journal_receivers WHERE enabled)<>2
         OR (SELECT count(*) FROM dental_journal_discounts WHERE max_discount=750)<>2
+        OR (SELECT count(*) FROM dental_accountant_access WHERE revision=2 AND issue AND reversal AND NOT correction AND NOT refund)<>2
         OR (SELECT count(*) FROM free_handoff_items)<>2 OR (SELECT count(*) FROM order_price_events WHERE no_charge)<>2
         OR (SELECT count(*) FROM order_handoff_items WHERE amount=0)<>2
         OR EXISTS(SELECT 1 FROM free_handoff_items JOIN dental_charge_events USING(lab_id,order_id,item_id))
@@ -67,6 +68,7 @@ SELECT jsonb_build_object(
     'reserve_rules',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lab_id,revision) FROM production_reserve_rules t),
     'waits',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM order_waits t),
     'receipt_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM journal_receipt_access t),
+    'accountant_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM accountant_access t),
     'discount_access',(SELECT jsonb_agg(to_jsonb(t) ORDER BY member_id,revision) FROM journal_discount_access t)
 ) || jsonb_build_object(
     'shipments',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM logistics_shipments t),

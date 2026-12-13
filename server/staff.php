@@ -27,10 +27,12 @@ function officeStaff(PDO $db,array $user,bool $accountingOnly=false): array {
         'wait_rules'=>!$accountingOnly&&journalPilot($db,$user)?waitRules($db,$user['lab_id']):null,
         'accounts'=>query($db,"SELECT u.id,root.name,root.email,u.role,u.disabled_at,root.id AS account_id,
                 r.revision AS receipt_revision,r.enabled AS receipt_enabled,
-                d.revision AS discount_revision,d.max_discount
+                d.revision AS discount_revision,d.max_discount,
+                f.version AS finance_version,f.issue,f.correction,f.refund,f.reversal
             FROM users u JOIN users root ON root.lab_id=u.lab_id AND root.id=COALESCE(u.login_user_id,u.id)
             LEFT JOIN dental_journal_receivers r ON r.lab_id=u.lab_id AND r.member_id=u.id
             LEFT JOIN dental_journal_discounts d ON d.lab_id=u.lab_id AND d.member_id=u.id
+            LEFT JOIN dental_accountant_access f ON f.lab_id=u.lab_id AND f.member_id=u.id
             WHERE u.lab_id=? AND u.clinic_id IS NULL AND (?::text IS NULL OR u.role=?) ORDER BY root.name,root.id,u.id<>root.id,u.role,u.id",
             [$user['lab_id'],$role,$role])->fetchAll(),
         'invitations'=>query($db,'SELECT invitation_id AS id,COALESCE(staff_email,accountant_email) AS email,'.INVITATION_ROLE.' AS role,
@@ -82,6 +84,21 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
         return ['id'=>$id];
     }
 
+    if ($action==='staff-finance-access') {
+        $rights=[];
+        foreach (['issue','correction','refund','reversal'] as $name) {
+            requireValue(is_bool($data[$name]??null),'Укажите все четыре права бухгалтера.');
+            $rights[]=(int)$data[$name];
+        }
+        $version=text($data,'finance_version','Версия прав',128,true);
+        $next=query($db,'INSERT INTO accountant_access(lab_id,member_id,revision,member_revision,login_revision,
+                issue,correction,refund,reversal,author_id)
+            SELECT lab_id,member_id,revision+1,member_revision,login_revision,?,?,?,?,? FROM dental_accountant_access
+            WHERE lab_id=? AND member_id=? AND version=? AND (issue,correction,refund,reversal)<>(?::boolean,?::boolean,?::boolean,?::boolean)
+            ON CONFLICT DO NOTHING RETURNING revision',[...$rights,$user['id'],$lab,$id,$version,...$rights])->fetchColumn();
+        requireValue($next!==false,'Права не изменились или данные сотрудника устарели. Обновите список.',409);
+        return ['revision'=>$next];
+    }
     if ($action==='staff-discount-access') {
         $revision=$data['revision']??null;
         requireValue(is_int($revision)&&$revision>=0,'Обновите список сотрудников.');

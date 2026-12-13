@@ -14,6 +14,7 @@ def main():
     password = uuid.uuid4().hex
     owner = Client()
     owner_email = owner.register("QA возвраты " + suffix, owner_token(), password)
+    owner.fixture_bank()
     accountant, _ = invite(owner, "accountant", password, suffix)
     clinic = owner.request("clinic", dict(name="QA клиника " + suffix))["id"]
     buyer = Client()
@@ -25,6 +26,9 @@ def main():
     accountant.request("payment", receipt)
     refund = dict(id=source, amount="20", reference="Возврат 1", reason="Частичный возврат")
     buyer.request("payment-refund", refund, expect=403)
+    accountant.request("payment-refund",refund,expect=403)
+    from supply_roles import grant_finance
+    refund["finance_version"]=grant_finance(owner,accountant,"refund")
     accountant.request("payment-refund", dict(refund, amount="60.01"), expect=409)
     key = str(uuid.uuid4())
     registered = accountant.request("payment-refund", refund, key=key)

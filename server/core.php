@@ -241,6 +241,8 @@ function manageClinic(array $user): void {
     requireValue(canManageClinic($user),'Доступно владельцу и администратору лаборатории.',403);
 }
 
+require_once __DIR__.'/accountant.php';
+
 function financeAccess(array $user): void {
     requireValue(in_array($user['role'],['owner','accountant'],true),'Раздел доступен владельцу и бухгалтеру.',403);
 }

@@ -9,7 +9,7 @@ from datetime import datetime
 import uuid
 from zoneinfo import ZoneInfo
 from journal_shift import setup, toggle
-from supply_roles import sign_in, invite
+from supply_roles import sign_in, invite, grant_finance
 from smoke import ORIGIN
 
 
@@ -88,6 +88,8 @@ def exercise(f):
     moves=book.request("advance-moves",**q,id=a["id"])
     undo=dict(q,advance=a["id"],allocation=next(m["id"] for m in moves if m["invoice_id"]==docs[1]),reason="QA")
     book.request("allocation-reverse",undo,expect=403)
+    grant=grant_finance(owner,book,"reversal")
+    book.request("allocation-reverse",dict(undo,finance_version=grant))
     owner.request("allocation-reverse",undo)
     assert int(invoice(1)["applied_paid"])==0 and invoice(1)["snapshot"]["paid_before_issue"]==200025
     assert owner.request("journal",id=orders[1])["balance"]==900000
@@ -95,7 +97,8 @@ def exercise(f):
     book.request("payment",dict(id=docs[0],amount="1000",reference="QA 202",overpayment_confirmed=True))
     transfer=book.request("payment-transfer",dict(id=docs[0],target_id=docs[1],reason="QA",amount="500"))
     reverse=dict(id=docs[0],transfer=transfer["id"],reason="QA")
-    book.request("payment-transfer-reverse",reverse,expect=403)
+    grant_finance(owner,book)
+    book.request("payment-transfer-reverse",dict(reverse,finance_version=grant),expect=403)
     owner.request("payment-transfer-reverse",reverse)
     assert [invoice(i)["applied_paid"] for i in range(2)]==[1000000,0]
     assert int(report()["closing"])==1499975

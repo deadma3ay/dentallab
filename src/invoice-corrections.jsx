@@ -58,7 +58,8 @@ function IssueCorrection({ invoice,csrf,onSave }) {
       </DialogHeader>
       <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
-        mutation.send('invoice-correction',{id:invoice.id,...fields(event.currentTarget)},()=>{setOpen(false);onSave()})
+        mutation.send('invoice-correction',{id:invoice.id,finance_version:invoice.finance_access?.version,
+          correction_count:invoice.corrections.length,...fields(event.currentTarget)},()=>{setOpen(false);onSave()})
       }}>
         <Choice label="Заказ" name="order_id" required value={draft.order} onValueChange={order=>update({order})}
           options={invoice.snapshot.orders.map(order=>[order.id,'№ '+order.number+' · '+order.title])} />

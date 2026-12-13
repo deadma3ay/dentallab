@@ -1401,6 +1401,34 @@ CREATE OR REPLACE VIEW dental_reserve_inbox AS
         AND h.login_id IS DISTINCT FROM COALESCE(t.login_user_id,t.id);
 -- A grant belongs to one administrator workspace. Suspending it or its login
 -- invalidates the grant even if the account is subsequently re-enabled.
+-- A grant is bound to the exact accountant workspace and the login which opened it.
+-- Suspension invalidates the entire grant, including an old owner settings form.
+CREATE TABLE IF NOT EXISTS accountant_access (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    member_id uuid NOT NULL REFERENCES users(id),
+    revision integer NOT NULL CHECK (revision>0),
+    member_revision integer NOT NULL,
+    login_revision integer NOT NULL,
+    issue boolean NOT NULL,
+    correction boolean NOT NULL,
+    refund boolean NOT NULL,
+    reversal boolean NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,member_id,revision)
+);
+CREATE OR REPLACE VIEW dental_accountant_access AS
+    SELECT m.lab_id,m.id AS member_id,m.auth_revision AS member_revision,u.auth_revision AS login_revision,
+        COALESCE(a.revision,0) AS revision,
+        concat_ws(':',m.id,m.auth_revision,u.auth_revision,COALESCE(a.revision,0)) AS version,
+        COALESCE(a.active AND a.issue,false) AS issue,COALESCE(a.active AND a.correction,false) AS correction,
+        COALESCE(a.active AND a.refund,false) AS refund,COALESCE(a.active AND a.reversal,false) AS reversal
+    FROM users m JOIN users u ON u.lab_id=m.lab_id AND u.id=COALESCE(m.login_user_id,m.id)
+    LEFT JOIN LATERAL (SELECT r.*,r.member_revision=m.auth_revision AND r.login_revision=u.auth_revision AS active
+        FROM accountant_access r WHERE r.lab_id=m.lab_id AND r.member_id=m.id
+        ORDER BY r.revision DESC LIMIT 1) a ON true
+    WHERE m.role='accountant' AND m.clinic_id IS NULL AND u.clinic_id IS NULL AND m.disabled_at IS NULL AND u.disabled_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS journal_receipt_access (
     lab_id uuid NOT NULL REFERENCES labs(id),
     member_id uuid NOT NULL REFERENCES users(id),

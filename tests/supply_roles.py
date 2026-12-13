@@ -25,6 +25,16 @@ def invite(owner,role,password,suffix):
     return client,account
 
 
+def grant_finance(owner,book,*enabled):
+    member=book.session()["id"]
+    row=next(r for r in owner.request("staff")["accounts"] if r["id"]==member)
+    rights={k:k in enabled for k in ("issue","refund","correction","reversal")}
+    owner.request("staff-finance-access",dict(rights,id=member,finance_version=row["finance_version"]))
+    access=book.request("documents",finance="1")["finance_access"]
+    assert all(access[key]==value for key,value in rights.items())
+    return access["version"]
+
+
 def main():
     with open("server/private/browser-fixture.json",encoding="utf-8") as file:
         fixture=json.load(file)

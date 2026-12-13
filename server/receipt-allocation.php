@@ -267,7 +267,7 @@ function planReceipt(PDO $db,array $user,array $data,bool $confirm): array {
 }
 
 function reverseReceipt(PDO $db,array $user,array $data,string $action): array {
-    owner($user);
+    requireAccountantCommand($db,$user,$action,$data);
     $scope=clinicScope($db,$user,$data['clinic']??null);
     $reason=text($data,'reason','Причина сторно',400,true);
     $advance=id($data['advance']??null);

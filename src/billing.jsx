@@ -49,8 +49,8 @@ export function ClinicBillingRule({ clinic, mutation, onSave }) {
   </form>
 }
 
-export function BillingPreparations({ csrf,journal }) {
-  const [mode,setMode]=useState(journal?'handoff':'per_order')
+export function BillingPreparations({ csrf,journal,invoiceOnly=false }) {
+  const [mode,setMode]=useState(journal||invoiceOnly?'handoff':'per_order')
   const [period,setPeriod]=useState('all')
   const [doctor,setDoctor]=useState('all')
   const [chosen,setChosen]=useState([])
@@ -70,16 +70,17 @@ export function BillingPreparations({ csrf,journal }) {
     search.setPage(1)
     setChosen([])
   }
-  return <><Heading title="Подготовка документов" back="#/documents">
+  return <><Heading title={invoiceOnly?'Подготовка счёта':'Подготовка документов'} back={invoiceOnly?'#/finance':'#/documents'}>
+    {invoiceOnly&&<Button asChild><a href="#/documents/new">Счёт на один заказ</a></Button>}
     {journal&&<Button size="lg" asChild><a href="#/documents/preparation?mode=month">Собрать за месяц</a></Button>}
   </Heading>
     <div className="mb-4 space-y-4">
-      <div className="max-w-sm">
+      {!invoiceOnly&&<div className="max-w-sm">
         <Choice label="Комплекты" value={mode} onValueChange={value=>change(setMode,value)}
           options={[[ 'handoff','Начисления без счёта' ],[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
-      </div>
+      </div>}
       {mode==='handoff'&&<p className="text-sm text-muted-foreground">Наряды с полным начислением, включая наряды с актом. В один счёт можно включить работы одной клиники за один месяц с одинаковым основанием начисления.</p>}
-      <BillingSearch search={search} />
+      <BillingSearch search={search} invoiceOnly={invoiceOnly} />
     </div>
     {grouped&&first&&<section className="panel mb-4 space-y-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -94,7 +95,7 @@ export function BillingPreparations({ csrf,journal }) {
         <Button type="button" variant="outline" onClick={()=>setChosen([])}>Очистить выбор</Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        {open&&<PeriodPreview csrf={csrf} params={{mode,clinic:first.clinic_id,period:first.period,orders:chosen.map(row=>row.order_id).join(',')}} />}
+        {open&&<PeriodPreview invoiceOnly={invoiceOnly} csrf={csrf} params={{mode,clinic:first.clinic_id,period:first.period,orders:chosen.map(row=>row.order_id).join(',')}} />}
       </Dialog>
     </section>}
     <Result state={search.result}>{({rows,periods,doctors})=><>
@@ -102,13 +103,13 @@ export function BillingPreparations({ csrf,journal }) {
         <div className="mb-3 grid max-w-2xl gap-3 sm:grid-cols-2">
           <Choice label="Период" value={period} onValueChange={value=>{change(setPeriod,value);setDoctor('all')}}
             options={[[ 'all','Все месяцы' ],...periods.map(value=>[value,value])]} />
-          <Choice label="Врач" value={doctor} onValueChange={value=>change(setDoctor,value)}
-            options={[[ 'all','Все врачи' ],...doctors.map(row=>[row.key,row.label])]} />
+          {!invoiceOnly&&<Choice label="Врач" value={doctor} onValueChange={value=>change(setDoctor,value)}
+            options={[[ 'all','Все врачи' ],...doctors.map(row=>[row.key,row.label])]} />}
         </div>
-        <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 заказов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение периода или врача очищает его.</p>
+        <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 заказов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение {invoiceOnly?'периода':'периода или врача'} очищает его.</p>
       </>}
       {!rows.length?<section className="panel"><Empty title={search.query?'По вашему запросу заказы не найдены':'Комплектов для подготовки пока нет'} /></section>:
-        <section className="panel"><PreparationTable rows={rows} selection={grouped?selection:null} toggle={toggle} compatible={compatible} /></section>}
+        <section className="panel"><PreparationTable invoiceOnly={invoiceOnly} rows={rows} selection={grouped?selection:null} toggle={toggle} compatible={compatible} /></section>}
     </>}</Result>
   </>
 }
@@ -124,9 +125,9 @@ function MatchingOrders({ clinic,period,doctor,selection,add,basis }) {
   }}</Result>
 }
 
-function PeriodPreview({ csrf,params }) {
+function PeriodPreview({ csrf,params,invoiceOnly }) {
   const handoff=params.mode==='handoff'
-  const [credit,setCredit]=useState(true)
+  const [credit,setCredit]=useState(!invoiceOnly)
   const request=handoff?{...params,use_credit:credit?'1':'0'}:params
   const result=useQuery('period-document-preview',request)
   const mutation=useMutation(csrf)
@@ -150,7 +151,7 @@ function PeriodPreview({ csrf,params }) {
       <form className="space-y-3" onSubmit={event=>{
         event.preventDefault()
         if (draft.bank_check) return
-        mutation.send('period-document-issue',{...request,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
+        mutation.send('period-document-issue',{...request,finance_version:draft.finance_version,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
           window.location.hash='/documents/'+response.id
         })
       }}>
@@ -164,15 +165,15 @@ function PeriodPreview({ csrf,params }) {
   </DialogContent>
 }
 
-function PreparationTable({ rows,selection,toggle,compatible }) {
+function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
   return <Table>
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
-      <TableHead>Заказ</TableHead><TableHead>Клиника и врач</TableHead>
+      <TableHead>Заказ</TableHead><TableHead>{invoiceOnly?'Клиника':'Клиника и врач'}</TableHead>
       <TableHead>Стоимость работ и позиций</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(row=><TableRow key={row.order_id}>
       {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
         disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
-      <TableCell>№ {row.number} · {row.title}
+      <TableCell>№ {row.number}{row.title&&' · '+row.title}
         <small className="block text-muted-foreground">{row.accrual_basis&&accrualLabels[row.accrual_basis]+' · '}{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>

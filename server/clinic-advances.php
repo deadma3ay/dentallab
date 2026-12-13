@@ -102,6 +102,7 @@ function receiveClinicAdvance(PDO $db,array $user,array $data): array {
 
 function moveClinicAdvance(PDO $db,array $user,string $action,array $data): array {
     financeAccess($user);
+    if ($action!=='advance-allocate') requireAccountantCommand($db,$user,$action,$data);
     $kind=substr($action,8);
     $invoiceId=$kind==='refund'?null:id($data['invoice']??null);
     $invoice=$invoiceId===null?null:transferableInvoice($db,$user,$invoiceId);

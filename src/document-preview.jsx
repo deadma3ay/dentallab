@@ -110,16 +110,16 @@ export function useDocumentPanel(close,enabled=true) {
   return enabled&&wide
 }
 
-export function NewDocument({ csrf, params }) {
-  const workOrder=params?.get('kind')==='work_order'
+export function NewDocument({ csrf, params,invoiceOnly=false }) {
+  const workOrder=!invoiceOnly&&params?.get('kind')==='work_order'
   const clinic=params?.get('clinic')??''
   const from=params?.get('from')
-  const back=isClinicActivityPath(from)?from:'#/documents'
+  const back=invoiceOnly?'#/documents/preparation':isClinicActivityPath(from)?from:'#/documents'
   const [id,setId]=useState(params?.get('order')??'')
   const search=useBillingSearch('document-orders',{clinic,target:params?.get('order')??'',...(workOrder&&{kind:'work_order'})})
   return <>
-    <Heading title={workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
-    <div className="mb-4 max-w-3xl"><BillingSearch search={search} onEdit={()=>setId('')} /></div>
+    <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
+    <div className="mb-4 max-w-3xl"><BillingSearch search={search} invoiceOnly={invoiceOnly} onEdit={()=>setId('')} /></div>
     <Result state={search.result}>{({rows})=>{
       const selected=rows.find(row=>row.id===id)
       const form=fields=><Card className="min-w-0 max-w-3xl shadow-none">
@@ -132,16 +132,16 @@ export function NewDocument({ csrf, params }) {
       </Card>
       if (!rows.length) return <Card className="shadow-none"><Empty icon={FileText}
         title={search.query?'По вашему запросу заказы не найдены':workOrder?'Нет принятых заказов':'Нет готовых заказов'}>
-        <Button variant="outline" asChild><a href={clinic?clinicPath(clinic,'orders'):'#/orders'}>Перейти к заказам</a></Button>
+        <Button variant="outline" asChild><a href={invoiceOnly?'#/finance':clinic?clinicPath(clinic,'orders'):'#/orders'}>{invoiceOnly?'К финансам':'Перейти к заказам'}</a></Button>
       </Empty></Card>
       if (!selected) return form(null)
       if (workOrder) return form(<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />)
-      return <IssueDocuments key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={params?.get('prepared')==='1'} wrapForm={form} />
+      return <IssueDocuments invoiceOnly={invoiceOnly} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly&&params?.get('prepared')==='1'} wrapForm={form} />
     }}</Result>
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,separateAct=false }) {
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,invoiceOnly=false,separateAct=false }) {
   const [kind,setKind]=useState(initialKind)
   const [act,setAct]=useState(prepared&&!separateAct)
   const [detail,setDetail]=useState(prepared)
@@ -151,12 +151,12 @@ export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind=
   const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]].filter(([key])=>key!=='act'||!separateAct)
   const inputs=<form className="space-y-3" onSubmit={event=>{event.preventDefault();if(!wide)setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
-        {!handoffId&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
+        {!handoffId&&!invoiceOnly&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
         {!wide&&<Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId?'Предпросмотр акта':'Предпросмотр'}</Button>}
       </div>
       {separateAct&&<p className="text-sm text-muted-foreground">Акты оформляются по фактическим выдачам в журнале.</p>}
-      {kind==='invoice'&&<div className="flex flex-wrap gap-4">
+      {kind==='invoice'&&!invoiceOnly&&<div className="flex flex-wrap gap-4">
         {secondary.map(([key,label,checked,select])=><Label key={key} className="gap-2">
           <Checkbox checked={checked} onCheckedChange={value=>select(value===true)} />{label}
         </Label>)}
@@ -216,7 +216,7 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
         {!inline&&<DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>}
         {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
         <Button type="button" disabled={mutation.pending||!!data.bank_check} onClick={()=>mutation.send(
-          'issue',{id:orderId,kind,preview_hash:data.preview_hash,act_hash:data.act?.preview_hash,...extra},response=>{
+          'issue',{id:orderId,kind,finance_version:data.finance_version,preview_hash:data.preview_hash,act_hash:data.act?.preview_hash,...extra},response=>{
             window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
           },
         )}>{types.length>1?'Выпустить документы':'Выпустить документ'}</Button>

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function issueInvoiceCorrection(PDO $db,array $user,array $data): array {
-    owner($user);
+    requireAccountantCommand($db,$user,'invoice-correction',$data);
     $lab=$user['lab_id'];
     $invoiceId=id($data['id']??null);
     $orderId=id($data['order_id']??null);
@@ -17,10 +17,13 @@ function issueInvoiceCorrection(PDO $db,array $user,array $data): array {
     $amount=money($data['amount']??null);
     requireValue(in_array($direction,['increase','decrease'],true)&&$amount>0,'Выберите направление и укажите сумму.');
     $delta=$direction==='increase'?$amount:-$amount;
-    $adjustments=query($db,'SELECT COALESCE(sum(delta),0) AS invoice_delta, COALESCE(sum(delta) FILTER (WHERE order_id=?),0) AS order_delta
+    $adjustments=query($db,'SELECT count(*) AS entries,COALESCE(sum(delta),0) AS invoice_delta, COALESCE(sum(delta) FILTER (WHERE order_id=?),0) AS order_delta
         FROM invoice_corrections WHERE lab_id=? AND invoice_id=?',[$orderId,$lab,$invoiceId])->fetch();
     $orderBefore=(int)$order['amount']+(int)$adjustments['order_delta'];
     $invoiceBefore=(int)$invoice['total']+(int)$adjustments['invoice_delta'];
+    if ($user['role']==='accountant'||isset($data['correction_count']))
+        requireValue(($data['correction_count']??null)===(int)$adjustments['entries'],
+            'По счёту уже провели корректировку. Обновите страницу и проверьте сумму.',409);
     requireValue($orderBefore+$delta>=0&&$invoiceBefore+$delta>=0&&$invoiceBefore+$delta<=10000000000,
         'Итог заказа и счёта должен быть неотрицательным и в пределах допустимой суммы.',409);
     if ($delta<0) {

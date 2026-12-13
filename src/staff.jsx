@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
@@ -10,6 +12,39 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRole
 
 const invitationRoles=['administrator','dispatcher','controller','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
 
+const financialRights=[
+  ['issue','Выпуск счетов','По одному наряду или по начислениям за месяц.'],
+  ['correction','Корректировка начислений','Изменение суммы наряда в сводном счёте отдельной записью.'],
+  ['refund','Возвраты','Регистрация возврата оплаты по счёту и остатка аванса.'],
+  ['reversal','Сторно','Отмена ошибочного поступления, зачёта или переноса оплаты.'],
+]
+
+function FinanceRights({person,change,mutation,close}) {
+  const [rights,setRights]=useState(()=>Object.fromEntries(financialRights.map(([key])=>[key,person[key]])))
+  return <Dialog open onOpenChange={open=>{if(!open&&!mutation.pending)close()}}>
+    <DialogContent className="max-h-[92svh] overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>Права бухгалтера</DialogTitle>
+        <DialogDescription className="break-all">{person.name} · {person.email}</DialogDescription>
+      </DialogHeader>
+      <p className="text-sm text-muted-foreground">Учёт поступлений и сверка доступны по роли. Выберите дополнительные действия.</p>
+      <div className="divide-y rounded-lg border px-4">
+        {financialRights.map(([key,title,description])=><Label key={key} className="flex cursor-pointer items-start gap-3 py-3 leading-normal">
+          <Checkbox className="mt-0.5" aria-label={title} checked={rights[key]} disabled={mutation.pending}
+            onCheckedChange={value=>setRights(prev=>({...prev,[key]:value===true}))}/>
+          <span>{title}<span className="block font-normal text-muted-foreground">{description}</span></span>
+        </Label>)}
+      </div>
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter>
+        <Button variant="outline" disabled={mutation.pending} onClick={close}>Отмена</Button>
+        <Button disabled={mutation.pending||financialRights.every(([key])=>rights[key]===person[key])}
+          onClick={()=>change('staff-finance-access',{id:person.id,finance_version:person.finance_version,...rights})}>Сохранить права</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
+
 export function Staff({ csrf }) {
   const result=useQuery('staff')
   const mutation=useMutation(csrf)
@@ -17,12 +52,14 @@ export function Staff({ csrf }) {
   const [grant,setGrant]=useState(null)
   const [receiver,setReceiver]=useState(null)
   const [discounter,setDiscounter]=useState(null)
+  const [accountant,setAccountant]=useState(null)
   function change(action,data) {
     mutation.send(action,data,response=>{
       setLink(response.token?{url:location.origin+'/#/activate/'+response.token,email:data.email.toLowerCase()}:null)
       setGrant(null)
       setReceiver(null)
       setDiscounter(null)
+      setAccountant(null)
       result.refresh()
     })
   }
@@ -71,9 +108,14 @@ export function Staff({ csrf }) {
             <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge>
               {person.receipt_enabled&&<span className="mt-1 block text-xs font-medium text-primary">Приём оплат</span>}
               {!!person.max_discount&&<span className="mt-1 block text-xs font-medium text-primary">Скидка до {percentText(person.max_discount)}</span>}
+              {person.finance_version&&<span className="mt-1 block text-xs font-medium text-primary">
+                {financialRights.filter(([key])=>person[key]).map(([,label])=>label).join(' · ')||'Без дополнительных прав'}
+              </span>}
             </TableCell>
             <TableCell className="text-right">
               <div className="flex flex-wrap justify-end gap-2">
+                {person.finance_version&&<Button variant="outline" size="sm" disabled={mutation.pending}
+                  onClick={()=>{mutation.setError('');setAccountant(person)}}>Права бухгалтера</Button>}
                 {person.receipt_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
                   onClick={()=>{mutation.setError('');setReceiver(person)}}>
                   {person.receipt_enabled?'Отозвать приём оплат':'Разрешить приём оплат'}</Button>}
@@ -101,6 +143,8 @@ export function Staff({ csrf }) {
       </section>
       {data.wait_rules&&<WaitRules rules={data.wait_rules} accounts={data.accounts} csrf={csrf} refresh={result.refresh}/>}
     </>}</Result>
+    {accountant&&<FinanceRights person={accountant} mutation={mutation} change={change}
+      close={()=>{setAccountant(null);mutation.setError('');result.refresh()}}/>}
     <Dialog open={!!discounter} onOpenChange={open=>{if(!open&&!mutation.pending){setDiscounter(null);mutation.setError('');result.refresh()}}}>
       {discounter&&<DialogContent>
         <DialogHeader>

@@ -246,7 +246,7 @@ export function Document({ id, user, csrf, params }) {
           <CardTitle>{balance<0?'Переплата':'Оплата · остаток'} {rub(Math.abs(balance))}</CardTitle>
           {canManagePayments&&<div className="flex flex-wrap gap-2">
             {doc.transferable>0&&<PaymentTransfer invoiceId={doc.id} overpayment={Number(doc.transferable)} csrf={csrf} refresh={result.refresh} />}
-            {doc.refundable>0&&<PaymentRefund id={id} limit={Number(doc.refundable)} balance={balance} csrf={csrf} refresh={result.refresh} />}
+            {doc.refundable>0&&(user.role==='owner'||doc.finance_access?.refund)&&<PaymentRefund id={id} financeVersion={doc.finance_access?.version} limit={Number(doc.refundable)} balance={balance} csrf={csrf} refresh={result.refresh} />}
           </div>}
         </CardHeader>
         <CardContent>
@@ -271,7 +271,7 @@ export function Document({ id, user, csrf, params }) {
                   {' · '}{date(transfer.created_at)}</p>
                 <p className="text-muted-foreground">{transfer.reason}{transfer.reversed_by&&' · Сторнирован записью № '+transfer.reversed_by}</p>
               </div>
-              {canManagePayments&&user.role==='owner'&&!transfer.other_cancelled_at&&!transfer.reversed_by&&!transfer.reversal_of&&
+              {canManagePayments&&(user.role==='owner'||doc.finance_access?.reversal)&&!transfer.other_cancelled_at&&!transfer.reversed_by&&!transfer.reversal_of&&
                 <ReverseTransfer invoice={doc} transfer={transfer} csrf={csrf} refresh={result.refresh} />}
               <strong>{transfer.delta>0?'+':''}{rub(transfer.delta)}</strong>
             </li>)}
@@ -280,7 +280,7 @@ export function Document({ id, user, csrf, params }) {
           {!doc.payments.length&&!doc.payment_transfers?.length&&!doc.advance_moves?.length&&!doc.order_allocations?.length&&<p className="text-sm text-muted-foreground">Оплат пока нет.</p>}
         </CardContent>
       </Card>}
-      {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={!doc.cancelled_at&&user.role==='owner'} refresh={result.refresh} />}
+      {!doc.archived&&doc.kind==='invoice'&&<InvoiceCorrections invoice={doc} csrf={csrf} canIssue={!doc.cancelled_at&&(user.role==='owner'||doc.finance_access?.correction)} refresh={result.refresh} />}
     </>
   }}</Result>
 }

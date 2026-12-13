@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
     "invoice_bank.py": "02 07 T22 (bank setup, invoice issue and PDF integrity)",
+    "finance_rights.py": "02 07 (independent accountant rights, revocation and document scope)",
+    "payment_refunds.py": "07 (refund right, overpayment and concurrent writes)",
+    "clinic_advances.py": "07 (refund and reversal rights on an advance)",
     "owner_start.py": "02 (owner setup and read-only practice order)",
     "clinic_directory.py": "02 (clinic search and duplicates)",
     "doctor_archive.py": "02 (archive, history and personal access)",
@@ -94,6 +97,7 @@ CASES = {
     "group_billing.php": "07 (one receipt across a period invoice)",
     "month_documents.py": "07 (automatic monthly selection, issue and archive)",
     "finance_reversal.php": "FN02",
+    "finance_shift.py": "FN01 FN02 (role-scoped allocation, transfer and reversal)",
     "billing_lookup.php": "FN11",
     "profitability.py": "FN20",
 }

@@ -14,6 +14,7 @@ def main():
     password = uuid.uuid4().hex
     owner = Client()
     owner.register("QA авансы " + suffix, owner_token(), password)
+    owner.fixture_bank()
     accountant, _ = invite(owner, "accountant", password, suffix)
     clinic = owner.request("clinic", dict(name="QA клиника " + suffix))["id"]
     foreign_clinic = owner.request("clinic", dict(name="QA другая клиника " + suffix))["id"]
@@ -64,6 +65,9 @@ def main():
         assert sorted(job.result() for job in jobs) == [False, True]
     assert int(accountant.request("clinic-advances", clinic=clinic)["available"]) == 0
     refund = dict(clinic=clinic, advance=advance, amount="15", reference="QA BANK-R1", reason="Возврат остатка")
+    accountant.request("advance-refund",refund,expect=403)
+    from supply_roles import grant_finance
+    refund["finance_version"]=apply["finance_version"]=grant_finance(owner,accountant,"refund","reversal")
     accountant.request("advance-refund", refund, expect=409)
     accountant.request("advance-release", dict(apply, amount="70.01", reason="QA"), expect=409)
     accountant.request("advance-release", dict(apply, amount="20", reason="Перераспределение"))
