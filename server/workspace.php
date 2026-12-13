@@ -5,6 +5,7 @@ require_once __DIR__.'/pilot-observations.php';
 require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/receivables.php';
 require_once __DIR__.'/billable-claim.php';
+require_once __DIR__.'/dispatch.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -30,7 +31,7 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
-    if ($user['role']==='owner'&&(($action==='notifications'&&($params['summary']??null)==='1')||$action==='routing-inputs')) {
+    if (in_array($user['role'],['owner','dispatcher'],true)&&(($action==='notifications'&&($params['summary']??null)==='1')||$action==='routing-inputs')) {
         try {
             checkRoutingDay($db,$user['lab_id'],$action==='routing-inputs');
         } catch (Throwable $e) {
@@ -113,14 +114,20 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL
             ORDER BY name,id",[$lab])->fetchAll();
     }
+    if ($action==='dispatch-visit') return dispatchVisit($db,$user,$params);
     if ($action==='couriers') {
-        owner($user);
-        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' ORDER BY name,id",[$lab])->fetchAll();
+        routePlanner($user);
+        $active=$user['role']==='dispatcher'?' AND disabled_at IS NULL':'';
+        return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' $active ORDER BY name,id",[$lab])->fetchAll();
     }
     if ($action==='courier-route') return courierRoute($db,$user,$params);
     if ($action==='courier-receipt') return courierReceipt($db,$user,$params);
     if ($action==='courier-reviews') return courierReviews($db,$user,$params);
-    if ($action==='routing-inputs') return readRoutingInputs($db,$user,$params)+['morning'=>routingDayInfo($db,$user['lab_id'])];
+    if ($action==='routing-inputs') {
+        $snapshot=readRoutingInputs($db,$user,$params);
+        return $snapshot+($user['role']==='owner'?['morning'=>routingDayInfo($db,$user['lab_id'])]:
+            ['labels'=>dispatchLabels($db,$user,$snapshot)]);
+    }
     if ($action==='routing-calculation') return readRouteCalculation($db,$user,$params);
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
@@ -619,6 +626,11 @@ function finishTimer(PDO $db, string $lab, string $order, string $result): void 
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data): array {
+    if ($action==='dispatch-assign') return dispatchAssign($db,$user,$data);
+    if ($user['role']==='dispatcher'&&in_array($action,['routing-visit','logistics-reschedule','logistics-branch-review'],true)) {
+        $visit=checkDispatchVisit($db,$user,$data);
+        if ($action==='routing-visit') requireValue($visit['can_edit'],'Визит нельзя изменить.',409);
+    }
     if ($action==='dental-project-submit') return submitDentalProject($db,$user,$data);
     if ($action==='dental-project-transfer') return transferDentalProject($db,$user,$data);
     if ($action==='dental-project-open') return openDentalProject($db,$user,$data);

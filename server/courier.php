@@ -22,7 +22,7 @@ function courierActions(array $point): array {
 function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null): array {
     $lab=$user['lab_id'];
     $driver=$user['role']==='courier';
-    if (!$driver) owner($user);
+    if (!$driver) routePlanner($user);
     $courier=$driver?['id'=>$user['id'],'name'=>$user['name']]:courierAccount($db,$lab,$params['courier']??null);
     $date=optionalDate($params,'date','Дата маршрута')??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
     $key=[$lab,$courier['id'],$date];
@@ -102,7 +102,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
 }
 
 function publishCourierRoute(PDO $db,array $user,array $data): array {
-    owner($user);
+    routePlanner($user);
     $plan=courierRoute($db,$user,$data);
     requireValue(hash_equals($plan['validator'],text($data,'validator','Версия маршрута',64,true)),
         'Визиты изменились. Обновите маршрут перед публикацией.',409);
@@ -120,7 +120,9 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
             'Текущие, завершённые и проблемные визиты нельзя переставлять.',409);
     }
     $stops=assignCourierStops($db,$assigned,$order,$data['groups']??null);
-    return ['revision'=>saveCourierRouteVersion($db,$user,$plan,array_map(static fn(string $id): array=>$byId[$id],$order),
+    $points=array_map(static fn(string $id): array=>$byId[$id],$order);
+    if ($user['role']==='dispatcher') validateDispatchSequence($db,$plan,$user['lab_id'],$points,$stops);
+    return ['revision'=>saveCourierRouteVersion($db,$user,$plan,$points,
         array_combine($order,range(1,count($order))),$stops,[])];
 }
 

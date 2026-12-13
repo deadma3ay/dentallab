@@ -84,6 +84,8 @@ function recordLogisticsEvent(PDO $db,array $user,string $request,string $status
         if ($visit['fitting_id']&&($status==='new'||$status==='completed'||
             ($status==='rescheduled'&&$visit['kind']==='delivery'))) $notice=false;
         if ($notice) notify($db,$lab,'logistics_'.$status,'visit:'.$event,'logistics',$request,'both',$visit['clinic_id'],$user['id']);
+        if (in_array($status,['new','failed','rescheduled','routing_delay'],true))
+            notify($db,$lab,'logistics_'.$status,'visit:'.$event,'logistics',$request,'dispatchers',null,$user['id']);
         if ($replan) queueRouteReplan($db,$lab,$visit['visit_date'],$status);
     }
 }
@@ -99,7 +101,7 @@ function visitWindow(array $data): array {
 }
 
 function rescheduleVisit(PDO $db,array $user,array $data): array {
-    owner($user);
+    routePlanner($user);
     $current=logisticsRecord($db,$user,id($data['id']??null));
     requireValue(!$current['fitting_id']||$current['kind']==='pickup','Перенесите примерку в карточке наряда.',409);
     requireValue(in_array($current['status'],['new','scheduled','failed'],true)&&
@@ -292,7 +294,8 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         recordLogisticsEvent($db,$user,$request,$status,$note);
         return ['id'=>$request];
     }
-    owner($user);
+    if ($action==='logistics-status'&&($data['status']??null)==='scheduled'&&!empty($data['courier_id'])) routePlanner($user);
+    else owner($user);
     $request=id($data['id']??null);
     $current=logisticsRecord($db,$user,$request);
     if ($action==='logistics-shipment-dispatch') {

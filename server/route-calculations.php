@@ -163,7 +163,8 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $dayReplan=$dayJob&&$dayJob['published_revisions']===null&&$dayJob['state']!=='stale'&&$dayJob['replan_reasons']!=='[]';
     }
     $info=['day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint'],
-        'submissions'=>routingSubmissions($db,$lab,$day,$courier)];
+        'submissions'=>$user['role']==='owner'?routingSubmissions($db,$lab,$day,$courier):null];
+    if ($user['role']==='dispatcher') $info['review_required']=routingSubmissionHeld($db,$lab,$day,$courier);
     if (!$row) return ['calculation'=>null]+$info;
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
@@ -189,11 +190,11 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $result['published_exclusions']=array_values(array_filter($result['excluded'],
             static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
-    return ['calculation'=>$calculation+['result'=>$result,'usage'=>routingUsage($row)]]+$info;
+    return ['calculation'=>$calculation+['result'=>$result,'usage'=>$user['role']==='owner'?routingUsage($row):null]]+$info;
 }
 
 function queueRouteCalculation(PDO $db,array $user,array $data): array {
-    owner($user);
+    routePlanner($user);
     $day=optionalDate($data,'date','Дата маршрута');
     requireValue($day!==null,'Укажите дату маршрута.');
     $courier=empty($data['courier'])?null:id($data['courier']);
@@ -250,7 +251,7 @@ function validateShiftWindows(array $snapshot,array $proposal): void {
 }
 
 function publishRouteCalculation(PDO $db,array $user,array $data): array {
-    owner($user);
+    routePlanner($user);
     $jobId=id($data['id']??null);
     $lab=$user['lab_id'];
     $row=query($db,'SELECT * FROM route_calculations WHERE id=? AND lab_id=? FOR UPDATE',[$jobId,$lab])->fetch();
@@ -322,7 +323,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
 }
 
 function routeCalculationSnapshot(PDO $db,array $job): ?array {
-    $actor=query($db,"SELECT id,role,lab_id FROM users WHERE id=? AND lab_id=? AND role='owner' AND disabled_at IS NULL",
+    $actor=query($db,"SELECT id,role,lab_id FROM users WHERE id=? AND lab_id=? AND role IN ('owner','dispatcher') AND disabled_at IS NULL",
         [$job['author_id'],$job['lab_id']])->fetch();
     if (!$actor) return null;
     try {

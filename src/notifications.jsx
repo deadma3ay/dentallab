@@ -43,6 +43,7 @@ const descriptions={
   branch_check:'Изменился филиал. Сверьте визит',branch_hold:'До выезда уточните адрес у лаборатории',
   logistics_picked_up:'Курьер забрал отправление',logistics_completed:'Логистический визит завершён',
   logistics_failed:'Проблема на точке',logistics_rescheduled:'Визит перенесён',route:'Опубликован маршрут',
+  logistics_routing_delay:'Курьер сообщил о задержке',
   shipment_lost:'Утрата места в пути',shipment_damaged:'Повреждение места в пути',shipment_resolved:'Инцидент с отправлением закрыт',
   document_invoice:'Выставлен счёт',document_act:'Выпущен акт',document_detail:'Выпущена детализация',
   document_work_order:'Выпущен заказ-наряд',

@@ -229,6 +229,10 @@ function owner(array $user): void {
     requireValue($user['role'] === 'owner', 'Доступно сотруднику лаборатории.', 403);
 }
 
+function routePlanner(array $user): void {
+    requireValue(in_array($user['role'],['owner','dispatcher'],true),'Доступно владельцу и диспетчеру.',403);
+}
+
 function canManageClinic(array $user): bool {
     return in_array($user['role'],['owner','administrator'],true);
 }

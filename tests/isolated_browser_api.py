@@ -19,7 +19,12 @@ def exercise():
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
-    if sys.argv[2:]==["--routing-morning"]:
+    if sys.argv[2:]==["--dispatcher"]:
+        from dispatcher import setup_dispatcher
+        owner,courier,planner,f=setup_dispatcher()
+        users={"email":owner,"courier":courier,"planner":planner}
+        send(f)
+    elif sys.argv[2:]==["--routing-morning"]:
         from routing_morning import setup_morning
         owner,courier,f=setup_morning()
         users={"email":owner,"courier":courier}

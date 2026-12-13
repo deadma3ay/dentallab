@@ -17,9 +17,10 @@ function storedRoutePoint(mixed $lat,mixed $lon): ?array {
 }
 
 function writeRouteInputs(PDO $db,array $user,string $action,array $data): array {
-    owner($user);
+    routePlanner($user);
     $lab=$user['lab_id'];
     if ($action==='routing-depot') {
+        owner($user);
         $point=routeCoordinatePair($data,'',true);
         $minutes=countValue($data['minutes']??null,120);
         query($db,'INSERT INTO lab_routing_inputs(lab_id,latitude,longitude,service_minutes,author_id)
@@ -29,6 +30,9 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
     } elseif ($action==='routing-shift') {
         $courier=courierAccount($db,$lab,$data['courier']??null,true);
         [$day,$from,$to]=visitWindow(['visit_date'=>$data['date']??'','window_from'=>$data['from']??'','window_to'=>$data['to']??'']);
+        if ($user['role']==='dispatcher'||isset($data['fingerprint']))
+            requireValue(($data['fingerprint']??null)===routingInputSnapshot($db,$user,['date'=>$day,'courier'=>$courier['id']])['fingerprint'],
+                'Смена или заявки изменились. Обновите данные для расчёта.',409);
         $start=routeCoordinatePair($data,'start_');
         $finish=routeCoordinatePair($data,'finish_');
         $load=courierLoad($db,$lab,$courier['id'],$day);
@@ -168,7 +172,7 @@ function routeWindowIssues(array $snapshot): array {
 }
 
 function routingInputSnapshot(PDO $db,array $user,array $params): array {
-    owner($user);
+    routePlanner($user);
     $lab=$user['lab_id'];
     $day=optionalDate($params,'date','Дата маршрута')
         ??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');

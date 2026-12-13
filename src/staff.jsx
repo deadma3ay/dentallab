@@ -8,7 +8,7 @@ import { percentText } from './journal-amounts'
 import { WaitRules } from './order-waits'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
 
-const invitationRoles=['administrator','controller','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
+const invitationRoles=['administrator','dispatcher','controller','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
 
 export function Staff({ csrf }) {
   const result=useQuery('staff')
@@ -33,6 +33,7 @@ export function Staff({ csrf }) {
     </Heading>
     <section className="panel mb-4 space-y-3 p-5">
       <h2 className="font-semibold">Пригласить сотрудника</h2>
+      <p className="text-sm text-muted-foreground">Диспетчер согласует адреса и окна визитов, назначает смены и публикует рейсы. Доступа к финансам и файлам нарядов у него нет.</p>
       <p className="text-sm text-muted-foreground">Контролёр видит изделия на проверке и их исходники. Он может подтвердить качество или вернуть изделие на доработку. Цены и расчёты скрыты.</p>
       <form className="flex flex-wrap items-end gap-3" onSubmit={event=>{
         event.preventDefault()

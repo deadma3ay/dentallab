@@ -6,6 +6,8 @@ function notify(PDO $db,string $lab,string $type,string $key,string $target,stri
     string $audience='owners',?string $recipient=null,?string $except=null,?string $routeDate=null): void {
     [$scope,$accounts]=match($audience) {
         'owners'=>["u.role='owner'",[]],
+        'dispatchers'=>["u.role='dispatcher' AND u.disabled_at IS NULL",[]],
+        'planners'=>["u.role IN ('owner','dispatcher') AND u.disabled_at IS NULL",[]],
         'clinic_staff'=>["u.role IN ('owner','administrator') AND u.disabled_at IS NULL",[]],
         'clinic_and_staff'=>["(u.role IN ('owner','administrator') AND u.disabled_at IS NULL) OR
             (u.role='clinic' AND u.clinic_id=?)",[$recipient]],

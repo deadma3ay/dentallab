@@ -51,24 +51,25 @@ export function CourierStaff({ csrf }) {
   </>
 }
 
-export function CourierPlanner({ csrf,initialDay,showInputs=false }) {
+export function CourierPlanner({ csrf,initialDay,showInputs=false,dispatcher=false,initialCourier }) {
   const people=useQuery('couriers')
-  const [courier,setCourier]=useState('')
+  const [courier,setCourier]=useState(()=>/^[a-f0-9-]{36}$/.test(initialCourier)?initialCourier:'')
   const [day,setDay]=useState(()=>/^\d{4}-\d{2}-\d{2}$/.test(initialDay)?initialDay:today())
   const [inputs,setInputs]=useState(showInputs)
   const [publication,setPublication]=useState(0)
-  return <><Heading title="Маршруты курьеров" back="#/logistics">
+  return <><Heading title={dispatcher?'Рейсы':'Маршруты курьеров'} back={dispatcher?undefined:'#/logistics'}>
     <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
-    <Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>
+    {!dispatcher&&<Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>}
   </Heading>
-    <CourierReviews csrf={csrf} />
-    <Result state={people}>{staff=>staff.length?<>
+    {!dispatcher&&<CourierReviews csrf={csrf} />}
+    <Result state={people}>{staff=>staff.length||dispatcher?<>
+      {!staff.length&&<p className="mb-4 text-sm">Нет активных курьеров. Попросите владельца пригласить сотрудника.</p>}
       <div className="mb-4 grid max-w-xl gap-3 sm:grid-cols-2 no-print">
         <Choice label="Курьер" value={courier||'all'} onValueChange={value=>setCourier(value==='all'?'':value)}
           options={ [['all','Все курьеры'],...staff.map(person=>[person.id,person.name])] } />
         <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
       </div>
-      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf}
+      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf} dispatcher={dispatcher} staff={staff}
         onPublished={()=>setPublication(value=>value+1)} showDay={()=>setCourier('')} />}
       {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf} />}
     </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>

@@ -308,6 +308,45 @@ export function LogisticsItem({ id, csrf, user }) {
   </>}}</Result>
 }
 
+export function DispatchVisit({ id,csrf }) {
+  const result=useQuery('dispatch-visit',{id})
+  const staff=useQuery('couriers')
+  const assignment=useMutation(csrf)
+  return <Result state={result}>{row=>{
+    const back='#/logistics/routes?date='+row.visit_date
+    const route=row.courier_id?back+'&courier='+row.courier_id:null
+    return <div key={row.dispatch_version}>
+      <Heading title={visitTitle(row)+' · '+row.clinic} description={date(row.visit_date)+' · '+showWindow(row)+' · '+row.id.slice(0,8).toUpperCase()} back={back}>
+        <Button type="button" variant="outline" onClick={result.refresh}>Обновить визит</Button>
+        {route&&<Button asChild><a href={route}>Маршрут курьера</a></Button>}
+      </Heading>
+      {row.branch_check&&<BranchVisitReview key={row.branch_change.version} row={row} owner csrf={csrf} refresh={result.refresh}/>}
+      <section className="panel space-y-4 p-5" aria-label="Данные визита">
+        <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          {[['Адрес',row.address],['Контакт',row.contact],['Комментарий для курьера',row.comment],
+            ['Статус',states[row.status]],['Мест',String(row.places)],['Курьер',row.courier||'Не назначен']]
+            .map(([label,value])=><div key={label} className="min-w-0 break-words">
+              <p className="mb-1 text-muted-foreground">{label}</p><p>{value||'—'}</p></div>)}
+        </div>
+        {row.can_assign&&<Result state={staff}>{people=>{
+          const available=people.filter(person=>row.status!=='scheduled'||person.id!==row.courier_id)
+          return available.length?<form className="flex flex-wrap items-end gap-3 border-t pt-4" onSubmit={event=>{
+            event.preventDefault()
+            assignment.send('dispatch-assign',{id,dispatch_version:row.dispatch_version,...fields(event.currentTarget)},result.refresh)
+          }}>
+            <Choice label={row.status==='scheduled'?'Другой курьер':'Курьер на выезд'} className="w-full sm:max-w-xs" name="courier_id"
+              options={available.map(person=>[person.id,person.name])} required/>
+            <Button type="submit" disabled={assignment.pending}>{row.status==='scheduled'?'Сменить курьера':'Назначить курьера'}</Button>
+          </form>:!people.length?<Problem>Нет активных курьеров</Problem>:null
+        }}</Result>}
+        <Problem>{assignment.error}</Problem>
+        {row.can_move&&<RescheduleForm row={row} csrf={csrf} refresh={result.refresh}/>}
+        {row.can_edit&&<VisitRoutingInputs row={row} csrf={csrf} refresh={result.refresh}/>}
+      </section>
+    </div>
+  }}</Result>
+}
+
 function BranchVisitReview({row,owner,csrf,refresh}) {
   const action=useMutation(csrf)
   const change=row.branch_change
@@ -333,7 +372,7 @@ function BranchVisitReview({row,owner,csrf,refresh}) {
         {owner&&<form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
           if (!decision) return
-          action.send('logistics-branch-review',{id:row.id,version:change.version,decision,...fields(event.currentTarget)},refresh)
+          action.send('logistics-branch-review',{id:row.id,dispatch_version:row.dispatch_version,version:change.version,decision,...fields(event.currentTarget)},refresh)
         }}>
           {change.blocked&&<p className="text-amber-900">{change.blocked}</p>}
           <Choice label="Решение по этому визиту" value={decision} onValueChange={value=>{decide(value);action.setError('')}}
@@ -374,7 +413,7 @@ function RescheduleForm({ row,csrf,refresh }) {
     <summary className="cursor-pointer text-sm font-medium">Перенести визит</summary>
     <form className="mt-3 max-w-xl space-y-3" onSubmit={event=>{
       event.preventDefault()
-      mutation.send('logistics-reschedule',{id:row.id,...fields(event.currentTarget)},refresh)
+      mutation.send('logistics-reschedule',{id:row.id,dispatch_version:row.dispatch_version,...fields(event.currentTarget)},refresh)
     }}>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Новая дата" type="date" name="visit_date" required defaultValue={row.visit_date} />

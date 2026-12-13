@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -161,7 +162,7 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
   const [confirm,setConfirm]=useState(false)
   const {partial,ready,fingerprint}=inputs
   const outdated=state.data?.fingerprint&&state.data.fingerprint!==fingerprint
-  const held=!!state.data?.submissions?.pending.length
+  const held=state.data?.review_required||!!state.data?.submissions?.pending.length
   const busy=held||['queued','running','ready','provider_waiting','submission_unknown'].includes(state.data?.calculation?.state)
   const disabled=mutation.pending||busy||!!outdated
   function calculate() {
@@ -170,7 +171,9 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
     <Problem>{mutation.error}</Problem>
-    {outdated&&<Problem>Заявки или смены изменились. Обновите данные для расчёта.</Problem>}
+    {outdated&&<div className="flex flex-wrap items-center gap-2"><Problem>Заявки или смены изменились.</Problem>
+      <Button type="button" size="sm" variant="outline" onClick={refreshInputs}>Обновить данные</Button></div>}
+    {state.data?.review_required&&<Problem>Владельцу нужно сверить отправку в сервис. Доступно ручное планирование.</Problem>}
     <Result state={state}>{({calculation,day_replan,submissions})=><>
       {day_replan&&<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         Есть перерасчёт на весь день. <Button type="button" size="sm" variant="outline" onClick={showDay}>Открыть перерасчёт дня</Button>
@@ -282,7 +285,63 @@ export function RouteCoordinates({ point, prefix='', label='', required=false })
   </div>
 }
 
-export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
+function DispatchQueue({ data,staff,onRefresh }) {
+  const [issuesOnly,setIssuesOnly]=useState(false)
+  const [query,setQuery]=useState('')
+  const term=query.trim().toLocaleLowerCase('ru')
+  const drivers=new Map(staff.map(driver=>[driver.id,driver.name]))
+  const onShift=new Set(data.vehicles.map(vehicle=>vehicle.id))
+  const pendingIds=new Set(data.pending.map(visit=>visit.id))
+  const problems=new Map()
+  for (const row of data.issues) if (row.visit_id) {
+    if (!problems.has(row.visit_id)) problems.set(row.visit_id,[])
+    problems.get(row.visit_id).push(reasons[row.code])
+  }
+  const visits=[...data.pending,...data.fixed].filter(visit=>data.labels?.[visit.id]).map(visit=>{
+    const meta=data.labels[visit.id]
+    const issues=problems.get(visit.id)??[]
+    const pending=pendingIds.has(visit.id)
+    if (pending&&visit.courier_id&&drivers.has(visit.courier_id)&&!onShift.has(visit.courier_id)) issues.push('Не задана смена')
+    if (visit.status==='failed') issues.push('Визит не выполнен')
+    if (visit.status==='on_way'&&meta.delay_until) issues.push('Задержка до '+new Date(meta.delay_until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Yekaterinburg'}))
+    if (pending&&!visit.courier_id) issues.push('Без курьера')
+    return {...visit,issues,code:visit.id.slice(0,8).toUpperCase(),name:[meta.clinic,meta.branch].filter(Boolean).join(' · ')}
+  }).sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length)||Number(b.urgent)-Number(a.urgent)||
+    a.window[0].localeCompare(b.window[0]))
+  const count=visits.filter(row=>row.issues.length).length
+  const filtered=visits.filter(row=>(!issuesOnly||row.issues.length)&&(!term||
+    [row.name,row.address,row.order_number,row.code,drivers.get(row.courier_id)].join(' ').toLocaleLowerCase('ru').includes(term)))
+  const states={new:'Новая',scheduled:'Назначена',on_way:'В пути',picked_up:'Забрано',completed:'Выполнена'}
+  return <section className="overflow-hidden rounded-lg border" aria-label="Заявки на рейс">
+    <div className="flex flex-wrap items-center gap-2 p-3">
+      <h3 className="mr-auto text-sm font-semibold">Заявки на рейс · {visits.length}</h3>
+      <Input type="search" aria-label="Поиск заявок" placeholder="Клиника, адрес или код" value={query} onChange={event=>setQuery(event.target.value)}
+        className="h-8 w-full sm:w-56"/>
+      <Button size="sm" type="button" variant={issuesOnly?'default':'outline'} aria-pressed={issuesOnly}
+        onClick={()=>setIssuesOnly(!issuesOnly)}>Требуют внимания · {count}</Button>
+      <Button size="sm" type="button" variant="outline" onClick={onRefresh}>Обновить</Button>
+    </div>
+    {!filtered.length?<p className="px-3 pb-3 text-sm text-muted-foreground">
+      {term?'По запросу ничего не найдено':issuesOnly?'Все заявки разобраны':'На эту дату заявок нет'}</p>:
+      <ul className="divide-y border-t">
+        {filtered.map(row=><li key={row.id}>
+          <a className="grid gap-1 px-3 py-3 text-sm hover:bg-muted/50 sm:grid-cols-[7rem_1fr_1fr] sm:items-center"
+            href={'#/logistics/'+row.id}>
+            <span className="tabular-nums">{row.window.map(t=>t.slice(0,5)).join('–')}
+              <span className="ml-2 text-xs text-muted-foreground sm:ml-0 sm:block">{row.code}</span></span>
+            <span className="min-w-0 break-words"><span className="table-link font-medium">{visitKinds[row.kind]} · {row.name}</span>
+              {row.urgent&&<span className="ml-2 text-amber-900">Срочно</span>}
+              <span className="block text-muted-foreground">{row.address}{row.order_number?' · Наряд № '+row.order_number:''}</span></span>
+            <span className="min-w-0 break-words">{drivers.get(row.courier_id)}
+              <span className={'block '+(row.issues.length?'text-amber-900':'text-muted-foreground')}>
+                {row.issues.length?row.issues.join(' · '):states[row.status]}</span></span>
+          </a>
+        </li>)}
+      </ul>}
+  </section>
+}
+
+export function RoutingInputs({ day,courier,csrf,onPublished,showDay,dispatcher=false,staff=[] }) {
   const result=useQuery('routing-inputs',{date:day,...(courier&&{courier})})
   const mutation=useMutation(csrf)
   function save(action,event,extra={}) {
@@ -297,7 +356,8 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
       const byId=new Map(data.pending.map(visit=>[visit.id,visit]))
       const combined=(data.partial?.stops??data.stops).filter(stop=>stop.visit_ids.length>1)
       return <>
-        {!courier&&<RoutingDay schedule={data.morning} day={day} csrf={csrf} refresh={result.refresh}/>}
+        {dispatcher?<DispatchQueue data={data} staff={staff} onRefresh={()=>{result.refresh();onPublished()}}/>:
+          !courier&&<RoutingDay schedule={data.morning} day={day} csrf={csrf} refresh={result.refresh}/>}
         <p className="text-sm text-muted-foreground" role="status">{data.ready?'Данные заполнены':'Нужно уточнить данные'}
           {' · заявок '+data.pending.length+' · зафиксировано '+data.fixed.length}</p>
         {!data.partial&&Boolean(data.issues.length)&&<ul className="space-y-1 text-sm">
@@ -318,15 +378,15 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
         <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
           csrf={csrf} inputs={data} refreshInputs={result.refresh} onPublished={()=>{result.refresh();onPublished?.()}} showDay={showDay} />
         <div className="grid gap-4 lg:grid-cols-2">
-          <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
+          {!dispatcher&&<form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
             <h3 className="text-sm font-semibold">Лаборатория</h3>
             <RouteCoordinates point={data.depot} required />
             <Field label="Обслуживание заявки по умолчанию, мин." name="minutes" type="number" min={1} max={120}
               defaultValue={data.service_minutes} required />
             <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить лабораторию</Button>
-          </form>
-          {courier&&<form className="space-y-3 rounded-lg border p-4"
-            onSubmit={event=>save('routing-shift',event,{courier,date:day})}>
+          </form>}
+          {courier&&<form key={data.fingerprint} className="space-y-3 rounded-lg border p-4"
+            onSubmit={event=>save('routing-shift',event,{courier,date:day,fingerprint:data.fingerprint})}>
             <h3 className="text-sm font-semibold">Смена курьера</h3>
             <div className="form-grid">
               <Field label="Начало смены" name="from" type="time" defaultValue={shift?.window[0].slice(0,5)} required />
@@ -356,7 +416,7 @@ export function VisitRoutingInputs({ row,csrf,refresh }) {
     <form className="mt-3 max-w-xl space-y-3" onSubmit={event=>{
       event.preventDefault()
       const values=fields(event.currentTarget)
-      mutation.send('routing-visit',{id:row.id,...values,urgent:values.urgent==='on'},refresh)
+      mutation.send('routing-visit',{id:row.id,dispatch_version:row.dispatch_version,...values,urgent:values.urgent==='on'},refresh)
     }}>
       <RouteCoordinates point={{lat:row.route_latitude,lon:row.route_longitude}} />
       {row.branch&&<p className="text-sm text-muted-foreground">Без отдельной точки используются координаты филиала.</p>}

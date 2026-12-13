@@ -59,6 +59,7 @@ CASES = {
     "routing_scope.py": "05 (partial plan, held visits, stale proposal and full window)",
     "routing_load.py": "05 (vehicle capacity, custody, manual sequence, handoff and calculated plans)",
     "routing_morning.py": "05 (calendar, day opening, local preparation, single notice and opt-out)",
+    "dispatcher.py": "05 (dispatcher, independent day planning, publication, role revocation)",
     "routing_reconciliation.py": "05 (missing receipt, retry protection, spending ledger and stale results)",
     "partial_delivery.py": "LG03",
     "quality_rework.py": "PR02",

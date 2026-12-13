@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator','controller'];
+const OFFICE_ROLES=['accountant','storekeeper','purchaser','administrator','controller','dispatcher'];
 const STAFF_ROLES=[...OFFICE_ROLES,'technician','courier'];
 const INVITATION_ROLE="COALESCE(staff_role,CASE WHEN accountant_email IS NOT NULL THEN 'accountant' END)";
 
@@ -108,11 +108,17 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     }
     $found=query($db,"UPDATE users SET disabled_at=CASE WHEN ?::boolean THEN NULL ELSE COALESCE(disabled_at,now()) END,
         auth_revision=auth_revision+CASE WHEN disabled_at IS NULL AND NOT ?::boolean THEN 1 ELSE 0 END
-        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier','controller')
+        WHERE lab_id=? AND id=? AND role IN ('accountant','storekeeper','purchaser','administrator','technician','courier','controller','dispatcher')
         AND (?::text IS NULL OR role=?) RETURNING id",
         [$enabled?'true':'false',$enabled?'true':'false',$lab,$id,$role,$role])->fetchColumn();
     requireValue((bool)$found,'Сотрудник не найден.',404);
     if (!$enabled) {
+        // A disabled planner's unpublished work must not lock or silently resume the queue.
+        query($db,"UPDATE route_calculations j SET state='stale',
+            lease_until=CASE WHEN provider_dispatches>0 AND provider_id IS NULL THEN lease_until END
+            FROM users u WHERE u.lab_id=? AND u.id=? AND u.role='dispatcher'
+            AND j.lab_id=u.lab_id AND j.author_id=u.id AND j.published_revisions IS NULL
+            AND j.state IN ('queued','running','ready')",[$lab,$id]);
         revokeWaitRules($db,$user,$id);
         revokeOrderLeads($db,$user,$id);
         // Record revocation as a new rule, invalidating settings forms open before suspension.
@@ -130,6 +136,10 @@ function officeRoute(array $user,string $method,string $action): void {
     $shared=['stock','material','purchases','purchase-workspace','purchase-batch','notifications'];
     $notifications=['notification-read','notification-read-all','notification-settings'];
     $allowed=match ([$user['role'],$method]) {
+        ['dispatcher','GET']=>['notifications','couriers','dispatch-visit','courier-route','courier-route-pdf',
+            'routing-inputs','routing-calculation'],
+        ['dispatcher','POST']=>[...$notifications,'dispatch-assign','logistics-reschedule','logistics-branch-review',
+            'routing-shift','routing-visit','routing-calculate','routing-publish','courier-publish'],
         ['controller','GET']=>['quality-queue','cad-download','notifications'],
         ['controller','POST']=>[...$notifications,'production-quality','production-rework'],
         ['storekeeper','GET']=>[...$shared,'stock-units'],

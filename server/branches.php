@@ -69,6 +69,7 @@ function flagBranchVisits(PDO $db,string $lab,array $saved): array {
     foreach ($pending as $visit) {
         $key='branch-check:'.$visit['id'].':'.$saved['revision'];
         notify($db,$lab,'branch_check',$key,'logistics',$visit['id'],'clinic_staff');
+        notify($db,$lab,'branch_check',$key,'logistics',$visit['id'],'dispatchers');
         if ($visit['courier_id']&&$visit['route_position']!==null)
             notify($db,$lab,'branch_hold',$key,'route',$visit['courier_id'],'account',$visit['courier_id'],null,$visit['visit_date']);
     }
@@ -119,7 +120,7 @@ function visitBranchChange(PDO $db,array $visit): array {
 }
 
 function confirmVisitBranch(PDO $db,array $user,array $data): array {
-    owner($user);
+    routePlanner($user);
     $lab=$user['lab_id'];
     $visit=logisticsRecord($db,$user,id($data['id']??null));
     $change=visitBranchChange($db,$visit);

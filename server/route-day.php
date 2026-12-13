@@ -123,7 +123,7 @@ function assembleMorningRoute(PDO $db,array $actor,string $day): array {
     $job=query($db,"INSERT INTO route_calculations(lab_id,route_date,author_id,fingerprint,replan_reasons,
         morning,input_ready,available_at) VALUES (?,?,?,?,?::jsonb,true,?,clock_timestamp()+interval '30 seconds') RETURNING id",
         [$lab,$day,$actor['id'],$snapshot['fingerprint'],'["morning"]',$snapshot['ready']?'true':'false'])->fetchColumn();
-    notify($db,$lab,'route_morning','route-morning:'.$day,'route',$lab,'owners',null,null,$day);
+    notify($db,$lab,'route_morning','route-morning:'.$day,'route',$lab,'planners',null,null,$day);
     return ['state'=>$snapshot['ready']?'queued':'needs_input','id'=>$job]+$details;
 }
 
