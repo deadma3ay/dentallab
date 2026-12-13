@@ -33,8 +33,22 @@ function useCatalogSearch(active,clinic,doctor,plan='all') {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const state=useQuery('catalog',{active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})})
-  return {query,setQuery,page,setPage,state}
+  const params={active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:{}),...(doctor?{doctor_id:doctor}:{})}
+  const state=useQuery('catalog',params)
+  const pending=query.trim()!==committed||state.loading||(!state.error&&state.dataKey!==JSON.stringify(params))
+  return {query,setQuery,page,setPage,state,pending}
+}
+
+export function QuickWork({clinic,doctor,onAdd}) {
+  const {state,pending,setQuery}=useCatalogSearch(true,clinic,doctor)
+  const rows=pending?[]:state.data?.rows||[]
+  return <Choice label="Работа из прайса" placeholder="Название или артикул" value="" maxLength={100}
+    onSearchChange={setQuery} pending={pending} emptyMessage={state.error||'Работа не найдена. Проверьте название или артикул.'}
+    options={rows.map(row=>[row.id,[row.name,row.sku,Number(row.price)?rub(row.price)+' / '+row.unit:'Нужна оценка'].filter(Boolean).join(' · ')])}
+    onValueChange={id=>{
+      const item=rows.find(row=>row.id===id)
+      if (item) onAdd([item])
+    }} />
 }
 
 function CatalogSearch({ search, className }) {

@@ -19,7 +19,7 @@ import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
-import { CatalogPicker, PlanHint } from './catalog'
+import { CatalogPicker, PlanHint, QuickWork } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
 import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
@@ -273,9 +273,11 @@ export function NewOrder({ user, csrf, params }) {
   const [formVersion,resetForm]=useState(0)
   const [sourceKind,chooseSource]=useState('digital')
   const [branch,setBranch]=useState(null)
-  const [rows, setRows] = useState(() => [{key:crypto.randomUUID()}])
   const [pickedDoctor,setDoctor]=useState(null)
   const portal=!!(user.journal||user.portal_pricing)
+  const simple=isLabStaff&&!portal
+  const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
+  const [rows, setRows] = useState(initialRows)
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
@@ -301,7 +303,7 @@ export function NewOrder({ user, csrf, params }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (quote.blocked) return
+    if (quote.blocked||!rows.length) return
     let units=0
     for (const [index,row] of rows.entries()) {
       if (portal&&row.catalog) {
@@ -353,20 +355,25 @@ export function NewOrder({ user, csrf, params }) {
                 if (!selectedClinic) setSelectedClinic(value)
                 else if (selectedClinic!==value) setNextClinic(value)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
-              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} autoSingle={portal}/>
+              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={setBranch} autoSingle={portal||simple}/>
             </>}
-            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} />
+            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
+              initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
             <Field label="Срок" name="due_on" type="date" required />
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
+            <details className="col-span-full" open={!simple}>
+            <summary className="cursor-pointer text-sm font-medium text-primary">Дополнительно</summary>
+            <div className="form-grid pt-4">
+            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} />
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
-            {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
-              initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
             <div className="space-y-1">
               <Field label="Номер работы в клинике" name="case_code" placeholder="Например, К-142" maxLength={48} aria-describedby="case-hint"/>
               <p id="case-hint" className="text-xs text-muted-foreground">Если клиника присвоила свой номер, укажите его без ФИО пациента. Можно оставить пустым.</p>
             </div>
+            </div>
+            </details>
             {user.role==='clinic'&&portal&&sourceKind==='physical'&&!pickupId&&
               (branch?<CollectionFields key={branch.id} branch={branch}/>:<p className="text-sm text-muted-foreground">Для забора слепков выберите филиал.</p>)}
           </CardContent>
@@ -381,20 +388,22 @@ export function NewOrder({ user, csrf, params }) {
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
-          <CardContent className="space-y-4">{rows.map(({key,catalog},index) => portal&&catalog?
+          <CardContent className="space-y-4">
+            {simple&&!rows.length&&(pickupId||selectedClinic)&&<QuickWork clinic={pickupId?visit.clinic_id:selectedClinic} onAdd={addCatalog}/>}
+            {rows.map(({key,catalog},index) => portal&&catalog?
             <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
               <PortalLine row={rows[index]} index={index} quote={quote}
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
             </div>:<OrderLine key={key} index={index} catalog={catalog} isLabStaff={isLabStaff}
-              remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(row=>row.key!==key))}/>)}
+              remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
         </Card>
         <Problem>{mutation.error}</Problem>
         <div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
-          <Button type="submit" disabled={mutation.pending||quote.blocked}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
+          <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
         </div>
       </form>}
     </Result>}</Result>
@@ -406,7 +415,7 @@ export function NewOrder({ user, csrf, params }) {
         <DialogFooter>
           <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
           <Button onClick={()=>{
-            setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows([{key:crypto.randomUUID()}])
+            setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows(initialRows())
             setDoctor(null)
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>

@@ -6,7 +6,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
-import { CatalogPicker } from './catalog'
+import { CatalogPicker, QuickWork } from './catalog'
 import { Choice, Field, Problem } from './ui'
 import { inputLabels } from './samples'
 import { ToothGrid, FdiField, readFdi } from './fdi'
@@ -168,11 +168,13 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
       <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
       {!locked&&<CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />}
     </div>
+    {!item&&!locked&&<QuickWork key={JSON.stringify([w.key,clinic,doctor])} clinic={clinic} doctor={doctor} onAdd={choose}/>}
     {!item&&recent?.length>0&&<div className="flex flex-wrap items-center gap-2">
       <span className="text-sm text-muted-foreground">Недавние работы</span>
       {recent.map(row=><Button key={row.id} type="button" variant="outline" size="sm"
         className="h-auto max-w-full whitespace-normal" onClick={()=>choose([row])}>{row.name} · {row.sku}</Button>)}
     </div>}
+    {(locked||hasWork(w))&&<>
     <div className="grid gap-4 sm:grid-cols-2">
       {fixed||locked?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}{locked&&' · '+teeth.join(', ')}</div>:
         <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,quantity:'1',work_content:'',teeth:[],fdi_entry:undefined,shade:'',custom:{},input:input==='custom'?'digital':input})}
@@ -225,5 +227,6 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
         <Plus />Добавить работу</Button>
       {works.length===1&&hasWork(w)&&<Button variant="ghost" type="button" onClick={()=>remove(w.key)}>Убрать работу</Button>}
     </div>}
+    </>}
   </>
 }

@@ -30,7 +30,21 @@ def run(pw,peer,folder):
         field("Найти врача").press("Enter")
         expect(p.get_by_role("combobox",name="Врач",exact=True)).to_have_value(re.compile(re.escape(name)))
         field("Срок").fill(f["due"])
-        add(p,"Коронка ZrO₂","Выбрать")
+        if name=="Смирнова":
+            expect(field("Зубы FDI")).to_have_count(0)
+            work=field("Работа из прайса")
+            work.click()
+            work.press_sequentially("корон",delay=85)
+            result=p.get_by_role("listbox",name="Варианты · Работа из прайса")
+            expect(result).to_contain_text("Коронка ZrO₂")
+            if result.get_by_role("option").count()==1:
+                work.press("Enter")
+            else:
+                result.get_by_role("option",name=re.compile("Коронка ZrO₂")).first.click()
+            expect(result).to_have_count(0)
+            expect(field("Зубы FDI")).to_be_visible()
+        else:
+            add(p,"Коронка ZrO₂","Выбрать")
         field("Оттенок").fill(shade)
         field("Зубы FDI").fill(teeth)
         expect(button(p,"Принять наряд")).to_be_enabled()

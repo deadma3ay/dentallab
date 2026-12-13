@@ -9,7 +9,8 @@ const normalize = text => String(text).toLowerCase().replaceAll('ё','е').trim(
 // Reference fields submit only an option key. A preset is editable and submits
 // the typed text even if the laboratory uses a designation outside the list.
 export function Combobox({ id, label, options, value, defaultValue='', name, disabled, required,
-  triggerRef, placeholder, onValueChange, editable=false, swatches=false, onExpand, note, ...inputProps }) {
+  triggerRef, placeholder, onValueChange, editable=false, swatches=false, onExpand, note,
+  onSearchChange, pending=false, emptyMessage, ...inputProps }) {
   const listId = useId()
   const anchor = useRef(null)
   const input = useRef(null)
@@ -25,7 +26,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   // changes. A completed option opens the whole list for replacement.
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
   const terms = fold(query ?? partial).split(/\s+/).filter(Boolean)
-  const results = terms.length ? options.filter(([,title])=>{
+  const results = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
@@ -50,6 +51,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   function close() {
     setOpen(false)
     setQuery(null)
+    onSearchChange?.('')
     setCursor(null)
   }
   function change(key) {
@@ -111,6 +113,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
             const text=event.target.value
             show()
             setQuery(text)
+            onSearchChange?.(text)
             setCursor(null)
             if (editable) change(text)
           }}/>
@@ -145,7 +148,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         </button>)}
       </div>
       {!results.length&&<p role="status" className="px-2.5 py-2 text-sm text-muted-foreground">
-        {editable?'Нет совпадений. Можно оставить свой вариант.':'Нет совпадений'}
+        {pending?'Ищу…':emptyMessage||(editable?'Нет совпадений. Можно оставить свой вариант.':'Нет совпадений')}
       </p>}
       {note&&<p className="p-2 text-xs text-muted-foreground">{note}</p>}
     </PopoverContent>
