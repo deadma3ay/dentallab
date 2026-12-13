@@ -8,6 +8,7 @@ import { StationControl } from './equipment'
 import { ContractWork, ContractDeadline } from './contract-work'
 import { Manufacturing, RunHistory } from './manufacturing'
 import { useConsumption, UsedLots } from './production-lots'
+import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
 import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
@@ -607,6 +608,9 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {(!active||task.finished_at||!task.extra_materials?.length)&&supplies(task).map(s=>
             <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(outstanding(s))} {s.unit}
+              {task.finished_at&&s.usage_origin!=='runs'&&
+                <span> · {order.usage_history?.some(event=>event.task_id===task.id&&event.material_id===s.material_id)
+                  ?'Исправлено, при завершении · '+usageLabel(s.usage_origin):usageLabel(s.usage_origin)}</span>}
               {task.finished_at&&s.base_material_quantity>0&&s.actual_quantity!=null&&Number(s.actual_quantity)!==Number(s.base_material_quantity)&&
                 <> (норма {qty(s.base_material_quantity)} {s.unit}, отклонение {Number(s.actual_quantity)>Number(s.base_material_quantity)?'+':''}{qty(s.actual_quantity-s.base_material_quantity)} {s.unit})</>}
             </span>)}

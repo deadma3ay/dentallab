@@ -107,12 +107,17 @@ try {
     blocked(fn()=>$command('finish',$finish+['extra_materials'=>[$bad,$cReport]]),409);
     blocked(fn()=>$command('finish',$finish+['extra_materials'=>[$bReport,$bReport]]),422);
     checked($before===$stocks()&&!$task()['finished_at']&&$task()['started_at'],'Partial consumption on error');
-    $finish['extra_materials']=[$cReport,$bReport];
+    blocked(fn()=>$command('finish',$finish+['extra_materials'=>[$cReport,$bReport+['usage_origin'=>'norm']]]),422);
+    blocked(fn()=>$command('finish',$finish+['extra_materials'=>[$cReport+['usage_origin'=>'runs'],$bReport]]),422);
+    checked($before===$stocks()&&!$task()['finished_at'],'Incorrect origin partially applied');
+    $finish['extra_materials']=[$cReport,$bReport+['usage_origin'=>'measured']];
     $command('finish',$finish);
     blocked(fn()=>$command('finish',$finish),409);
     $ops=query($db,'SELECT * FROM operations WHERE lab_id=? AND order_id=?',$scope)->fetchAll();
     checked(count($ops)===1&&$ops[0]['minutes']===10&&count($task()['used_lots'])===3,'A single labor operation with 3 lots');
     checked(array_column($task()['extra_materials'],'actual_quantity')===[1000,0]&&array_sum(array_column($stocks(),'reserved'))===0,'Actual per material');
+    checked($task()['usage_origin']==='declared'&&array_column($task()['extra_materials'],'usage_origin')===['measured','declared'],
+        'Source must follow the material even when lines are reordered');
     $costs=fn()=>orderCosts($db,$lab,visibleOrder($db,$owner,$order)+['invoice_total'=>false,
         'material_costs'=>orderStockCost($db,$lab,$order),'tasks'=>$tasks()]);
     checked($costs()['actual_total']===4500&&(int)$costs()['categories']['labor']['planned']===1000
@@ -121,6 +126,11 @@ try {
     $state=usageOptions($db,$owner,$opt);
     correctUsage($db,$owner,$opt+['version'=>$state['version'],'quantity'=>'0.5','reason'=>'Verified',
         'lot_usage'=>[['lot_id'=>$lots['B2'],'quantity'=>'0.5']]]);
+    $movements=stockRead($db,$owner,'material',['id'=>$b])['movements'];
+    $manual=array_values(array_filter($movements,fn($m)=>$m['kind']==='consume'&&!$m['correction_revision']));
+    checked(count($manual)===1&&$manual[0]['manual_origin']==='measured','Original measurement missing');
+    checked(!array_filter($movements,fn($m)=>$m['correction_revision']&&$m['manual_origin']),'Correction marked as measured');
+    checked(usageHistory($db,$scope)[0]['material_id']===$b,'Wrong corrected material');
     checked($costs()['actual_total']===3500&&$task()['actual_quantity']===1500&&$task()['extra_materials'][0]['actual_quantity']===500,'Extra correction cost');
     $repeat=['item_id'=>$itemId,'review_task'=>$tid,'step_id'=>$tid,'minutes'=>5,'reason'=>'QC','quantity'=>'0.2'];
     blocked(fn()=>$command('rework',$repeat),422);
@@ -156,5 +166,7 @@ try {
     $scope=['order_id'=>$weighted['id'],'task_id'=>$wt['id']];
     checked(usageOptions($db,$owner,$scope)['billed']===300&&usageOptions($db,$owner,$scope+['material_id'=>$b])['billed']===null,
         'Incorrect commercial scope during correction');
+    checked($tasks()[0]['extra_materials'][0]['usage_origin']==='measured','Usage source lost');
+    checked(productionTasks($db,$owner,$weighted['id'])[0]['extra_materials'][0]['usage_origin']==='norm','Missing norm on extra material');
     echo "Multi OK. 3 SKUs, 1 task, shortage, holds, approvals, split lots, atomic finish, 45 to 35 RUB, rework.\n";
 } finally { $db->rollBack(); }

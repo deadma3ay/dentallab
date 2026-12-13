@@ -89,11 +89,13 @@ DO $$ BEGIN
             WHERE t.outsourced AND e.actual=80000 AND j.receipt='QA receipt' AND o.minutes=0 AND o.included)
         OR (SELECT count(*) FROM manufacturing_blanks)<>1
         OR (SELECT count(*) FROM manufacturing_outputs)<>1
+        OR (SELECT count(*) FROM production_task_supplies WHERE usage_origin='declared')<>1
         OR NOT EXISTS (SELECT 1 FROM manufacturing_runs r
             JOIN manufacturing_outputs v ON v.lab_id=r.lab_id AND v.task_id=r.task_id AND v.id=r.output_id
             JOIN manufacturing_blanks b ON b.lab_id=r.lab_id AND b.lot_id=r.lot_id
             JOIN production_tasks t ON t.lab_id=r.lab_id AND t.id=r.task_id
             WHERE b.code='DISK-A' AND v.estimate=450 AND t.usage_origin='runs'
+                AND v.estimate_basis='software' AND v.estimate_program='CAM QA'
                 AND t.actual_quantity=250 AND r.quantity=500 AND t.run_quantity=500)
         OR (SELECT count(*) FROM dental_production_demands WHERE material_id IS NOT NULL)<>2
         OR (SELECT count(*) FROM dental_production_demands d JOIN production_tasks t ON t.id=d.id

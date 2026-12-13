@@ -89,6 +89,8 @@ CASES = {
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "contract_work.py": "UX 3.2 (external production)",
+    "task_supplies.php": "UX 3.2 (per-material consumption sources)",
+    "usage_corrections.php": "UX 3.2 (stock corrections)",
     "manufacturing.py": "UX 3.2 (model, run and material cost)",
     "journal_warranty.py": "PR19",
     "claim_work.py": "06 (billable work after a claim)",

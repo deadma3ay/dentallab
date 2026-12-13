@@ -14,8 +14,10 @@ function attachManufacturing(PDO $db,array $user,array &$tasks): void {
     }
     if (!$index) return;
     $scope=[$user['lab_id'],'{'.implode(',',array_keys($index)).'}'];
-    $outputs=query($db,'SELECT id,task_id,revision,format,sha256,bytes,estimate,created_at FROM manufacturing_outputs
-        WHERE lab_id=? AND task_id=ANY(?::uuid[]) ORDER BY revision DESC',$scope);
+    $outputs=query($db,'SELECT v.id,v.task_id,v.revision,v.format,v.sha256,v.bytes,v.estimate,
+        v.estimate_basis,v.estimate_program,v.created_at,u.name AS author
+        FROM manufacturing_outputs v JOIN users u ON u.lab_id=v.lab_id AND u.id=v.author_id
+        WHERE v.lab_id=? AND v.task_id=ANY(?::uuid[]) ORDER BY v.revision DESC',$scope);
     foreach ($outputs as $row) $tasks[$index[$row['task_id']]]['outputs'][]=$row;
     $costs=$user['role']==='owner'?',a.cost,l.unit_cost,l.remaining_cost,l.quantity AS lot_total':'';
     $runs=query($db,"SELECT r.id,r.task_id,r.job,r.run,r.method,r.basis,r.outcome,r.reason,r.reference,r.quantity,r.loss,
@@ -43,18 +45,27 @@ function manufacturingOutput(PDO $db,array $user,array $task,array $data): array
     requireValue(preg_match('/^[a-f0-9]{64}$/D',$digest)&&in_array($format,['stl','ply','obj'],true)
         &&is_int($size)&&$size>0&&$size<=104857600,'Проверьте результат моделирования.');
     $estimate=($data['estimate']??'')!==''?milliQuantity($data['estimate'],true):null;
+    $basis=$data['estimate_basis']??null;
+    $program=text($data,'estimate_program','Программа расчёта',100);
+    requireValue($estimate===null?$basis===null:in_array($basis,['software','manual'],true),
+        'Укажите источник оценки расхода или оставьте оценку пустой.');
+    requireValue(($basis==='software')===($program!==''),'Название программы нужно только для программной оценки.');
+    $program=$program===''?null:$program;
     foreach ($task['outputs'] as $output) if ($output['sha256']===$digest) {
         requireValue((int)$output['bytes']===$size&&$output['format']===$format,
             'Сведения об экспорте расходятся. Сверьте версию.',409);
-        return ['id'=>$output['id'],'revision'=>$output['revision'],'duplicate'=>true];
+        // Re-export never edits the earlier estimate or creates a new physical run.
+        $different=$estimate!==null&&($estimate!==$output['estimate']||$basis!==$output['estimate_basis']
+            ||$program!==$output['estimate_program']);
+        return ['id'=>$output['id'],'revision'=>$output['revision'],'duplicate'=>true,'estimate_conflict'=>$different];
     }
     $revision=count($task['outputs']);
     requireValue($revision===($data['previous_revision']??null),'Результат моделирования изменился. Обновите задание.',409);
     requireValue($revision<100,'Для задания сохранено 100 версий.',409);
     $snapshot=$task['source_snapshot']===null?null:json_encode($task['source_snapshot'],JSON_THROW_ON_ERROR);
     $row=query($db,'INSERT INTO manufacturing_outputs(lab_id,order_id,task_id,revision,sha256,format,bytes,
-        source_snapshot,estimate,author_id) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id,revision',
-        [...$scope,$revision+1,$digest,$format,$size,$snapshot,$estimate,$user['id']])->fetch();
+        source_snapshot,estimate,estimate_basis,estimate_program,author_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id,revision',
+        [...$scope,$revision+1,$digest,$format,$size,$snapshot,$estimate,$basis,$program,$user['id']])->fetch();
     return $row+['duplicate'=>false];
 }
 

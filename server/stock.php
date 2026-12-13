@@ -183,12 +183,16 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     $material['movements'] = query($db,'SELECT s.id,s.kind,s.quantity,s.note,s.created_at,s.order_id,s.production_task_id,
         uc.revision AS correction_revision,sa.return_number,rb.id AS return_batch,rb.number AS return_batch_number,
         rs.name AS return_supplier,mv.revision AS model_revision,mr.basis AS usage_basis,mr.loss,mb.code AS blank,
+        mr.reference AS run_reference,mv.estimate,mv.estimate_basis,mv.estimate_program,est.name AS estimate_author,
+        CASE WHEN s.kind=\'consume\' AND uc.revision IS NULL AND mr.id IS NULL
+            THEN CASE WHEN s.material_id=t.material_id THEN t.usage_origin ELSE extra.usage_origin END END AS manual_origin,
         t.item_id::text AS item_id,i.name AS item_name,i.teeth AS item_teeth,t.name AS task_name,
         o.number AS order_number,o.title AS order_title,c.name AS clinic,u.name AS author,
         COALESCE(a.lots,\'[]\'::jsonb) AS lots
         FROM stock_movements s LEFT JOIN orders o ON s.lab_id=o.lab_id AND s.order_id=o.id
         LEFT JOIN manufacturing_runs mr ON mr.lab_id=s.lab_id AND mr.movement_id=s.id
         LEFT JOIN manufacturing_outputs mv ON mv.lab_id=mr.lab_id AND mv.task_id=mr.task_id AND mv.id=mr.output_id
+        LEFT JOIN users est ON est.lab_id=mv.lab_id AND est.id=mv.author_id
         LEFT JOIN manufacturing_blanks mb ON mb.lab_id=mr.lab_id AND mb.material_id=mr.material_id AND mb.lot_id=mr.lot_id
         LEFT JOIN stock_lot_audits sa ON sa.lab_id=s.lab_id AND sa.material_id=s.material_id AND sa.movement_id=s.id AND sa.kind=\'supplier_return\'
         LEFT JOIN stock_lots sl ON sl.lab_id=sa.lab_id AND sl.material_id=sa.material_id AND sl.id=sa.lot_id
@@ -197,6 +201,7 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         LEFT JOIN production_usage_corrections uc ON uc.lab_id=s.lab_id AND uc.order_id=s.order_id AND uc.task_id=s.production_task_id
             AND s.id IN (uc.returned,uc.consumed)
         LEFT JOIN production_tasks t ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.production_task_id
+        LEFT JOIN production_task_supplies extra ON extra.lab_id=t.lab_id AND extra.task_id=t.id AND extra.material_id=s.material_id
         LEFT JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
         LEFT JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         JOIN users u ON u.lab_id=s.lab_id AND u.id=s.author_id

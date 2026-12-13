@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { estimateLabel, usageLabel } from './consumption-source'
 import { Boxes, Plus, ShoppingCart } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -125,7 +126,9 @@ export function Material({ id, csrf,role='owner' }) {
           <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
           <TableCell>{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
-            {lot.blank&&<small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>}
+            {lot.blank&&(role==='owner'?<Button type="button" variant="link" className="block h-auto max-w-52 whitespace-normal px-0 py-1 text-left [overflow-wrap:anywhere]"
+              onClick={()=>setOperation({kind:'blank',lot})}>Заготовка {lot.blank}</Button>:
+              <small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>)}
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
             {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
             {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
@@ -160,6 +163,9 @@ export function Material({ id, csrf,role='owner' }) {
           <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
             {item.model_revision&&<small className="block">Модель v{item.model_revision} · {item.usage_basis==='report'?'по отчёту':'измерено'}
               {item.blank&&' · заготовка '+item.blank}{item.loss>0&&' · потери '+quantity(item.loss)+' '+row.unit}</small>}
+            {item.manual_origin&&<small className="block">{usageLabel(item.manual_origin)}</small>}
+            {item.run_reference&&<small className="block">Отчёт № {item.run_reference}</small>}
+            {item.estimate!=null&&<small className="block text-muted-foreground">{estimateLabel(item,row.unit)}</small>}
             {item.return_number&&<small className="block break-words">Возвратная накладная № {item.return_number}</small>}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
@@ -176,11 +182,70 @@ export function Material({ id, csrf,role='owner' }) {
         <p className="text-muted-foreground">{event.author} · {date(event.created_at,true)}</p>
       </li>)}</ul>
     </details>}
-    {operation?.kind==='hold'?<LotHold material={row} lot={operation.lot} csrf={csrf}
+    {operation?.kind==='blank'?<BlankAllocation material={row} lot={operation.lot} close={()=>setOperation(null)} />:
+      operation?.kind==='hold'?<LotHold material={row} lot={operation.lot} csrf={csrf}
       close={()=>setOperation(null)} refresh={result.refresh} />:operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
       close={()=>setOperation(null)} refresh={result.refresh} />}</>}
     {role!=='storekeeper'&&<MaterialVendors material={row} csrf={csrf} refresh={result.refresh} role={role} />}
   </>}</Result>
+}
+
+const balanceStates={
+  balanced:'Количество и стоимость сходятся',
+  review:'Расхождение в движениях. Проверьте партию.',
+  unpriced:'Количество сходится. Для сверки стоимости не хватает данных.',
+  missing:'Нет записи о приходе. Сверить остаток пока нельзя.',
+}
+
+function BlankAllocation({material,lot,close}) {
+  const [page,setPage]=useState(1)
+  const result=useQuery('blank-allocation',{material:material.id,lot_id:lot.id,page})
+  const amount=entry=>entry.quantity==null?'Нет данных':quantity(entry.quantity)+' '+material.unit
+  const cost=entry=>entry.cost==null?'Цена неизвестна':rub(entry.cost)
+  return <Dialog open onOpenChange={v=>{if(!v)close()}}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto p-4 [overflow-wrap:anywhere] sm:max-w-3xl sm:p-6">
+      <DialogHeader className="pr-6 text-left">
+        <DialogTitle>Заготовка {lot.blank}</DialogTitle>
+        <DialogDescription>{material.name} · Партия {lotName(lot)} · {lotTag(lot.id)}</DialogDescription>
+      </DialogHeader>
+      <Result state={result.data&&result.data.page!==page?{loading:true}:result}>{data=><>
+        <dl className="grid grid-cols-2 gap-4 rounded-lg border bg-muted/40 p-4 text-sm sm:grid-cols-4">
+          {[['received','Приход'],['allocated','На наряды'],['other','Прочий расход'],['remaining','Остаток']].map(([key,label])=>
+            <div key={key} className="space-y-1">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="font-semibold">{amount(data.totals[key])}</dd>
+              <dd>{cost(data.totals[key])}</dd>
+            </div>)}
+        </dl>
+        <div className="space-y-1 text-sm">
+          <p className={data.state==='balanced'?'font-medium text-emerald-800':'font-medium text-amber-800'}>{balanceStates[data.state]}</p>
+          <p className="text-muted-foreground">Расчёт стоимости по количеству и учётной стоимости партии. Возвраты и пополнения вычтены из расхода.</p>
+        </div>
+        <div>
+          <h3 className="pb-3 font-semibold">Движений {data.movements} · Нарядов {data.orders}</h3>
+          <ul className="divide-y border-y text-sm">{data.entries.map(entry=>
+            <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div className="min-w-0 flex-[1_1_15rem] space-y-1">
+                {entry.order_id?<p><a className="table-link" href={'#/orders/'+entry.order_id+'?tab=work'}>Наряд № {entry.order_number}</a>
+                  {entry.item_name&&' · '+entry.item_name}{entry.teeth&&' · FDI '+entry.teeth}</p>:<p>{movementNames[entry.kind]}</p>}
+                {entry.job?<p>{entry.task_name} · {entry.job} / {entry.run} · Модель v{entry.revision} · {entry.outcome==='failed'?'Сбой':'Выполнено'}</p>:
+                  entry.order_id&&<p>{[entry.task_name,movementNames[entry.kind],entry.correction&&'Исправление № '+entry.correction].filter(Boolean).join(' · ')}</p>}
+                <p className="text-muted-foreground">{date(entry.created_at,true)}
+                  {entry.basis&&(entry.basis==='measured'?' · Измерено':' · По отчёту')}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums sm:flex-col sm:items-end">
+                <p className="font-semibold">{amount(entry)}</p><p>{cost(entry)}</p>
+              </div>
+            </li>)}</ul>
+        </div>
+        {data.pages>1&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <Button variant="outline" disabled={page<=1} onClick={()=>setPage(page-1)}>Назад</Button>
+          <span>{page} из {data.pages}</span>
+          <Button variant="outline" disabled={page>=data.pages} onClick={()=>setPage(page+1)}>Далее</Button>
+        </div>}
+      </>}</Result>
+    </DialogContent>
+  </Dialog>
 }
 
 function LotHold({material,lot,csrf,close,refresh}) {

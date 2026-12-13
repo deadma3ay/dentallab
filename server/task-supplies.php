@@ -45,7 +45,7 @@ function attachTaskSupplies(PDO $db,array $user,array &$tasks): void {
     if (!$tasks) return;
     $cost=$user['role']==='owner'?',s.material_cost_unit':'';
     $rows=query($db,"SELECT s.task_id,s.material_id,s.ordinal,s.required_quantity,s.reserved_quantity,s.material_options,
-        s.base_material_quantity,s.actual_quantity,m.name AS material,m.sku AS material_sku,m.unit,
+        s.base_material_quantity,s.actual_quantity,s.usage_origin,m.name AS material,m.sku AS material_sku,m.unit,
         m.stock-".STOCK_UNAVAILABLE_QUANTITY."<s.required_quantity AS expired_short,
         (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,'status',r.status,'decision_note',r.decision_note,
             'allowance_at_request',r.allowance_at_request,'norm_at_request',r.norm_at_request,'required_at_request',r.required_at_request)
@@ -71,6 +71,14 @@ function taskSupply(array $task,string $material): array {
     throw new RequestError('Такого материала нет в задании. Обновите состав.',409);
 }
 
+function materialUsageOrigin(array $line,array $report,int $actual): string {
+    $norm=(int)($line['base_material_quantity']??$line['required_quantity']);
+    $origin=$report['usage_origin']??($actual===$norm?'norm':'declared');
+    requireValue(in_array($origin,['measured','declared'],true)||($origin==='norm'&&$actual===$norm),
+        'Проверьте основание расхода · '.$line['material']);
+    return $origin;
+}
+
 function extraTaskUsage(array $task,array $data): array {
     $given=$data['extra_materials']??[];
     requireValue(is_array($given)&&array_is_list($given)&&count($given)===count($task['extra_materials']),
@@ -84,7 +92,7 @@ function extraTaskUsage(array $task,array $data): array {
         $actual=milliQuantity($report['quantity']??null,true);
         $reserved=(int)$line['reserved_quantity'];
         requireValue($actual<=$reserved,'Расход превышает резерв · '.$line['material'],409);
-        $lines[$mid]=[$actual,$reserved,productionLotUsage($line,$report,$actual)];
+        $lines[$mid]=[$actual,$reserved,productionLotUsage($line,$report,$actual),materialUsageOrigin($line,$report,$actual)];
     }
     return $lines;
 }
@@ -92,9 +100,9 @@ function extraTaskUsage(array $task,array $data): array {
 function applyExtraTaskUsage(PDO $db,array $user,array $task,array $lines): void {
     $lab=$user['lab_id'];
     $order=$task['order_id'];
-    foreach ($lines as $mid=>[$actual,$reserved,$usage]) {
-        query($db,'UPDATE production_task_supplies SET actual_quantity=?,reserved_quantity=0
-            WHERE lab_id=? AND order_id=? AND task_id=? AND material_id=?',[$actual,$lab,$order,$task['id'],$mid]);
+    foreach ($lines as $mid=>[$actual,$reserved,$usage,$origin]) {
+        query($db,'UPDATE production_task_supplies SET actual_quantity=?,usage_origin=?,reserved_quantity=0
+            WHERE lab_id=? AND order_id=? AND task_id=? AND material_id=?',[$actual,$origin,$lab,$order,$task['id'],$mid]);
         if ($actual>0) stockMovement($db,$user,$mid,$order,'consume',$actual,$task['name'],['usage'=>$usage],$task['id']);
         if ($reserved>$actual) stockMovement($db,$user,$mid,$order,'release',$reserved-$actual,'Возврат остатка задания',null,$task['id']);
         allocateProductionMaterial($db,$user,$mid);

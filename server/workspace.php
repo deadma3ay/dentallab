@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
+require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/pilot-observations.php';
 require_once __DIR__.'/accrual.php';
@@ -44,6 +45,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
+    if ($action==='blank-allocation') return blankAllocation($db,$user,$params);
     if ($action==='fittings') return fittingDetail($db,$user,fittingScope($db,$user,$params['order_id']??null));
     if ($action==='trial-import') return trialInfo($db,$user,$params);
     if ($action==='trial-stock') return openingInfo($db,$user,$params);

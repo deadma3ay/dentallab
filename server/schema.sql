@@ -1294,6 +1294,22 @@ CREATE TABLE IF NOT EXISTS manufacturing_outputs (
     UNIQUE(lab_id,task_id,revision), UNIQUE(lab_id,task_id,sha256), UNIQUE(lab_id,task_id,id)
 );
 
+-- Leave provenance empty for estimates saved before sources were recorded.
+ALTER TABLE manufacturing_outputs ADD COLUMN IF NOT EXISTS estimate_basis text
+    CHECK (estimate_basis IS NULL OR (estimate_basis IN ('software','manual') AND estimate IS NOT NULL));
+ALTER TABLE manufacturing_outputs ADD COLUMN IF NOT EXISTS estimate_program text;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='manufacturing_outputs'::regclass
+        AND conname='manufacturing_estimate_program') THEN
+        ALTER TABLE manufacturing_outputs ADD CONSTRAINT manufacturing_estimate_program CHECK (
+            CASE WHEN estimate_basis='software' THEN estimate_program IS NOT NULL
+                AND length(btrim(estimate_program)) BETWEEN 1 AND 100
+            ELSE estimate_program IS NULL END);
+    END IF;
+END $$;
+ALTER TABLE production_task_supplies ADD COLUMN IF NOT EXISTS usage_origin text
+    CHECK (usage_origin IN ('norm','declared','measured'));
+
 -- A milling blank is received as its own stock lot. All allocations and
 -- the remainder use that lot's ledger, including any later corrections.
 CREATE TABLE IF NOT EXISTS manufacturing_blanks (

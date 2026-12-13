@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { ScanTag, lotTag } from './labels'
 import { Choice, Field, date, rub } from './ui'
+import { usageLabel, VersionEstimate } from './consumption-source'
 
 const qty=n=>String(Number(n)/1000).replace('.',',')
 const milli=s=>/^\d{1,7}([.,]\d{1,3})?$/.test(s.trim())?Math.round(Number(s.replace(',','.'))*1000):null
@@ -35,7 +36,7 @@ export function useConsumption(task,correction=false) {
     ready:canFinish,data:{run_id:last?.id},
     input:<div className="min-w-0 basis-full space-y-1 whitespace-normal rounded-lg border p-3 text-sm">
       <p className="font-medium">{task.material} · версия {latest.revision}</p>
-      <p>Норма {qty(task.base_material_quantity)} {task.unit} · оценка {latest.estimate==null?'не указана':qty(latest.estimate)+' '+task.unit}</p>
+      <VersionEstimate model={latest} task={task}/>
       <p>Списано по запускам {qty(task.run_quantity)} {task.unit} · в резерве {qty(task.reserved_quantity)} {task.unit}</p>
       {canFinish?<p className="text-muted-foreground">При завершении остаток резерва освободится.</p>:
         <p className="text-amber-800">Для завершения нужен успешный запуск с этой версией.</p>}
@@ -53,11 +54,12 @@ function consumptionLine(task,correction,state,patch) {
   if (!task.material_id) return {ready:true,data:{}}
   const lots=task.available_lots||[]
   const single=lots.length===1
+  const norm=Number(task.base_material_quantity??task.required_quantity)
   const lines=state.lines??(correction&&task.before.length
     ?task.before.map(row=>({lot_id:row.id,quantity:qty(row.quantity)}))
-    :[{lot_id:single?lots[0].id:'',quantity:qty(correction?0:task.reserved_quantity)}])
+    :[{lot_id:single?lots[0].id:'',quantity:qty(correction?0:Math.min(norm,Number(task.reserved_quantity)))}])
   const {code='',error=''}=state
-  const setLines=lines=>patch({lines})
+  const setLines=lines=>patch({lines,measured:false})
   const setError=error=>patch({error})
   const setCode=code=>patch({code})
   const unit=task.unit
@@ -91,8 +93,8 @@ function consumptionLine(task,correction,state,patch) {
     else {setError('Сначала добавьте строку партии.');return}
     setCode('')
   }
-  const primary=!correction&&!task.ordinal
-  const origin=state.measured?'measured':total===Number(task.base_material_quantity??task.required_quantity)?'norm':'declared'
+  const measured=!!state.measured&&state.measurement===JSON.stringify(lines)
+  const origin=measured?'measured':total===norm?'norm':'declared'
   const input=<div className="w-full min-w-0 space-y-2 whitespace-normal rounded-lg border p-3 text-sm sm:max-w-md">
     <p className="font-medium">{task.material} · {correction?'свободно '+qty(task.available):'резерв '+qty(task.reserved_quantity)} {unit}</p>
     {!lots.length&&<p className="text-amber-800">Нет доступных партий. Обновите задание или укажите нулевой расход, если материал не использовался.</p>}
@@ -134,9 +136,10 @@ function consumptionLine(task,correction,state,patch) {
         </div>
       </details>
     </>}
-    {primary&&<>
-      <Label className="min-h-8 leading-5"><Checkbox checked={!!state.measured} onCheckedChange={v=>patch({measured:v===true})}/>Расход измерен</Label>
-      {!state.measured&&<p className="text-muted-foreground">{origin==='norm'?'По норме':'Указано вручную'}</p>}
+    {!correction&&<>
+      <Label className="min-h-8 leading-5"><Checkbox checked={measured} aria-label={'Расход измерен · '+task.material}
+        onCheckedChange={v=>patch({measured:v===true,measurement:JSON.stringify(lines)})}/>Расход измерен</Label>
+      <p className="text-muted-foreground">{usageLabel(origin)} · норма {qty(norm)} {unit}</p>
     </>}
     {error&&<p role="alert" className="text-destructive">{error}</p>}
     {correction?<p className={left<0?'text-destructive':'text-muted-foreground'}>
@@ -145,5 +148,5 @@ function consumptionLine(task,correction,state,patch) {
       <p className="text-muted-foreground">К списанию {qty(total)} {unit}{left>0?' · Снять резерв '+qty(left)+' '+unit:''}</p>}
   </div>
   return {input,total,ready:valid&&left>=0&&selected.size===lines.length&&!error,
-    data:{quantity:qty(total),lot_usage:total===0?[]:lines,...(primary?{usage_origin:origin}:{})}}
+    data:{quantity:qty(total),lot_usage:total===0?[]:lines,...(correction?{}:{usage_origin:origin})}}
 }

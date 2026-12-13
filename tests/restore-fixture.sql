@@ -230,6 +230,7 @@ INSERT INTO production_task_supplies(lab_id,order_id,task_id,material_id,ordinal
         required_quantity,base_material_quantity,actual_quantity,material_cost_unit)
     SELECT t.lab_id,t.order_id,t.id,m.id,1,CASE WHEN t.lab_id::text LIKE '%001' THEN 1500 ELSE 2500 END,
         1000,0,2000 FROM production_tasks t JOIN materials m ON m.lab_id=t.lab_id AND m.sku='SECOND';
+UPDATE production_task_supplies SET usage_origin='declared' WHERE lab_id::text LIKE '%001';
 INSERT INTO production_reserve_requests(lab_id,order_id,task_id,material_id,quantity,reason,requested_by,
         status,decided_by,decided_at,decision_note)
     SELECT s.lab_id,s.order_id,s.task_id,s.material_id,s.required_quantity-s.base_material_quantity,
@@ -245,6 +246,8 @@ INSERT INTO stock_movement_lots(lab_id,material_id,lot_id,movement_id,quantity,c
     WHERE s.production_task_id IS NOT NULL;
 INSERT INTO manufacturing_outputs(lab_id,order_id,task_id,revision,sha256,format,bytes,estimate,author_id)
     SELECT t.lab_id,t.order_id,t.id,1,repeat('a',64),'stl',134,450,t.technician_id FROM production_tasks t;
+-- One historic estimate without a source must survive next to the named estimate.
+UPDATE manufacturing_outputs SET estimate_basis='software',estimate_program='CAM QA' WHERE lab_id::text LIKE '%001';
 INSERT INTO manufacturing_blanks(lab_id,material_id,lot_id,code)
     SELECT lab_id,material_id,lot_id,'DISK-A' FROM dental_task_lots;
 INSERT INTO manufacturing_runs(lab_id,order_id,task_id,item_id,output_id,material_id,lot_id,movement_id,

@@ -45,6 +45,9 @@ DO $$ BEGIN
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 24550
         OR (SELECT count(*) FROM production_usage_corrections)<>2
         OR (SELECT count(*) FROM manufacturing_outputs)<>2
+        OR (SELECT count(*) FROM manufacturing_outputs WHERE estimate=450 AND estimate_basis='software' AND estimate_program='CAM QA')<>1
+        OR (SELECT count(*) FROM manufacturing_outputs WHERE estimate=450 AND estimate_basis IS NULL AND estimate_program IS NULL)<>1
+        OR (SELECT count(*) FROM production_task_supplies WHERE usage_origin='declared')<>1
         OR (SELECT count(*) FROM manufacturing_runs)<>2
         OR (SELECT count(*) FROM contract_jobs WHERE received_at IS NOT NULL)<>2
         OR (SELECT count(*) FROM operations WHERE contract_job_id IS NOT NULL AND minutes=0)<>2

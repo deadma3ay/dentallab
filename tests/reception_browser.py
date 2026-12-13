@@ -37,13 +37,13 @@ def run(pw,peer,folder):
                     button.getBoundingClientRect().right<=scroller.getBoundingClientRect().right &&
                     button.scrollWidth<=button.clientWidth+1
             }""")
-        for width in (1024,1148,1366,1920):
+        for width in (1024,1148,1224,1366,1920):
             p.set_viewport_size(dict(width=width,height=768))
             verify_grid()
             height=rows.first.evaluate("row=>row.getBoundingClientRect().height")
             print("Normal",width,height,flush=True)
             assert height>=72
-            if width in (1148,1366):
+            if width in (1148,1224,1366):
                 shot("normal-"+str(width))
         p.set_viewport_size(dict(width=1366,height=768))
         button(p,"Вид").click()

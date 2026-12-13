@@ -685,12 +685,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         $billable=$actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;
         requireValue($actual<=$reserved,'Фактический расход превышает резерв задания.',409);
         $usage=productionLotUsage($task,$data,$actual);
-        if ($task['material_id']) {
-            $norm=(int)($task['base_material_quantity']??$task['required_quantity']);
-            $origin=$data['usage_origin']??($actual===$norm?'norm':'declared');
-            requireValue(in_array($origin,['measured','declared'],true)||($origin==='norm'&&$actual===$norm),
-                'Проверьте основание расхода.');
-        }
+        if ($task['material_id']) $origin=materialUsageOrigin($task,$data,$actual);
     }
     $supplies=extraTaskUsage($task,$data);
     $unit=$task['billing_unit'];

@@ -25,7 +25,7 @@ def prepare(f,owner,tech,printing=False):
         branch=f["branch"],shade="A2",due_on=day,handover_mode="self",input_kinds=["digital","digital"]))
     order=created["id"]
     owner.request("production-source",dict(order_id=order,reference="QA-"+tag))
-    return dict(order=order,material=material)
+    return dict(order=order,material=material,catalog=catalog)
 
 
 def fixture():
@@ -36,7 +36,7 @@ def fixture():
 
 def output(work,n=0):
     return dict(work,previous_revision=n,sha256=hashlib.sha256(bytes([n])).hexdigest(),
-        format="stl",bytes=134,estimate="0.85")
+        format="stl",bytes=134,estimate="0.85",estimate_basis="software",estimate_program="CAM QA")
 
 
 def mill(f,owner,tech,admin):
@@ -50,11 +50,24 @@ def mill(f,owner,tech,admin):
     tech.request("production-output",output(a),expect=409)
     tech.request("production-start",a)
     admin.request("production-output",output(a),expect=403)
+    for values in [dict(estimate_basis=None),dict(estimate_basis="manual"),dict(estimate_basis="measured"),
+                   dict(estimate=""),dict(estimate_program=" "),dict(estimate_program="x"*101)]:
+        tech.request("production-output",dict(output(a),**values),expect=422)
+    assert not queue()[0]["outputs"]
     result=tech.request("production-output",output(a))
     again=tech.request("production-output",output(a))
+    assert not again["estimate_conflict"]
+    different=tech.request("production-output",dict(output(a),estimate="1.25",estimate_program="Other"))
+    assert different["estimate_conflict"] and different["id"]==result["id"]
+    first=queue()[0]["outputs"][0]
+    assert first["estimate_basis"]=="software" and first["estimate_program"]=="CAM QA" and first["estimate"]==850
+    assert first["author"]==tech.session()["name"]
     assert again["id"]==result["id"] and again["duplicate"] and len(queue()[0]["outputs"])==1
     tech.request("production-output",dict(output(a,1),previous_revision=0),expect=409)
-    version=tech.request("production-output",output(a,1))
+    version=tech.request("production-output",dict(output(a,1),estimate_basis="manual",estimate_program=""))
+    latest=queue()[0]["outputs"][0]
+    assert latest["estimate"]==850 and latest["estimate_basis"]=="manual" and latest["estimate_program"] is None
+    assert not queue()[0]["runs"] and not any(m["kind"]=="consume" for m in stock()["movements"])
     assert version["revision"]==2
     assert stock()["stock"]==5000 and stock()["reserved"]==2000
     tech.request("production-finish",dict(a,quantity="1"),expect=409)
@@ -103,8 +116,79 @@ def mill(f,owner,tech,admin):
     moves=[m for m in stock()["movements"] if m["kind"]=="consume"]
     assert {m["model_revision"] for m in moves}=={1,2} and all(m["blank"]=="DISK-1" and m["usage_basis"]=="report" for m in moves)
     assert next(l for l in stock()["lots"] if l["blank"]=="DISK-1")["remaining_cost"]==130000
+    assert {m["estimate_basis"] for m in moves}=={"software","manual"}
+    assert all(m["run_reference"]=="CAM-52" and m["estimate"]==850 and m["quantity"]==1000 for m in moves)
+    assert all(m["estimate_author"]==first["author"] and not m["manual_origin"] for m in moves)
     assert len(moves)==2 and {m["item_teeth"] for m in moves}=={"11","12"}
     print("Mill OK. 2 versions, duplicate export, quarantine and concurrent replay, 2 allocations, 1200 / 1300, remaining 1300, billed 9000.")
+
+    blank=dict(material=material,lot_id=lots["Z-A"])
+    ledger=lambda:owner.request("blank-allocation",**blank)
+    tech.request("blank-allocation",**blank,expect=403)
+    admin.request("blank-allocation",**blank,expect=403)
+    owner.request("blank-allocation",material=material,lot_id=lots["PLAN"],expect=404)
+    owner.request("blank-allocation",**blank,page=0,expect=422)
+    view=ledger()
+    assert view["state"]=="balanced" and view["orders"]==1 and view["movements"]==2,view
+    assert {e["teeth"] for e in view["entries"]}=={"11","12"}
+    assert view["totals"]["received"]==dict(quantity=4000,cost=260000)
+    assert view["totals"]["allocated"]==view["totals"]["remaining"]==dict(quantity=2000,cost=130000)
+    scope=dict(clinic=f["clinic"],catalog_id=ids["catalog"],doctor_id=f["doctors"][0])
+    quote=owner.request("journal-quote",**scope)
+    day=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    second=owner.request("journal-create",dict(scope,version=quote["version"],kind="single",teeth=["21"],
+        branch=f["branch"],shade="A2",due_on=day,handover_mode="self",input_kinds=["digital"]))["id"]
+    owner.request("production-source",dict(order_id=second,reference="QA-"+uuid.uuid4().hex[:6]))
+    task=lambda:tech.request("production-queue",order=second)[0]
+    work=dict(id=task()["id"],order_id=second)
+    tech.request("production-start",work)
+    v=tech.request("production-output",output(work))
+    rid=tech.request("production-run",dict(report,**work,job="JOB-B",output_id=v["id"]))["id"]
+    tech.request("production-finish",dict(work,minutes=10,material_revision=task()["material_revision"],run_id=rid))
+    view=ledger()
+    assert view["state"]=="balanced" and view["orders"]==2 and view["movements"]==3,view
+    assert {e["order_id"] for e in view["entries"]}=={order,second} and view["entries"][0]["teeth"]=="21"
+    assert view["totals"]["allocated"]==dict(quantity=3000,cost=195000)
+    base=dict(order_id=second,task_id=work["id"])
+    options=owner.request("usage-options",**base)
+    owner.request("usage-correct",dict(base,version=options["version"],quantity="0.75",reason="Уточнение по отчёту",
+        lot_usage=[dict(lot_id=blank["lot_id"],quantity="0.75")]))
+    view=ledger()
+    assert view["entries"][0]["kind"]=="usage_return" and view["entries"][0]["cost"]==-16250
+    assert view["state"]=="balanced" and view["totals"]["allocated"]==dict(quantity=2750,cost=178750)
+    assert int(owner.request("order",id=second)["total"])==450000
+    for _ in range(4):
+        audit=dict(blank,kind="waste",quantity="0.25",expected_remaining=1250,reason="Брак")
+        waste=owner.request("stock-lot-audit",audit)
+        view=ledger()
+        assert view["state"]=="balanced" and view["totals"]["other"]==dict(quantity=250,cost=16250),view
+        owner.request("stock-lot-audit",dict(audit,kind="reverse",audit_id=waste["id"],expected_remaining=1000,reason="Отмена списания"))
+    view=ledger()
+    tail=owner.request("blank-allocation",**blank,page=2)
+    assert view["state"]==tail["state"]=="balanced" and view["movements"]==12 and view["pages"]==2
+    assert len({e["id"] for e in view["entries"]+tail["entries"]})==12
+    assert view["totals"]==tail["totals"] and view["totals"]["remaining"]==dict(quantity=1250,cost=81250)
+    assert view["totals"]["other"]==dict(quantity=0,cost=0)
+    print("Blank OK. 2 orders, 3 items, return, waste and reversal, 12 entries on 2 pages, 1787.50 + 812.50 = 2600.")
+
+
+def unpriced(f,owner,tech):
+    ids=prepare(f,owner,tech)
+    order,material=ids["order"],ids["material"]
+    receive(owner,material,"NO-PRICE","1","")
+    stock=owner.request("material",id=material)
+    lot=next(l["id"] for l in stock["lots"] if l["label"]=="NO-PRICE")
+    task=tech.request("production-queue",order=order)[0]
+    work=dict(id=task["id"],order_id=order)
+    tech.request("production-start",work)
+    v=tech.request("production-output",output(work))
+    tech.request("production-run",dict(work,job="JOB-C",run="02",method="mill",basis="measured",blank="disk-x",
+        output_id=v["id"],lot_id=lot,confirmed=True,quantity="0.5",outcome="done"))
+    view=owner.request("blank-allocation",material=material,lot_id=lot)
+    assert view["state"]=="unpriced" and view["entries"][0]["cost"] is None,view
+    assert view["totals"]["remaining"]==view["totals"]["allocated"]==dict(quantity=500,cost=None)
+    owner.request("blank-allocation",material=f["clinic"],lot_id=lot,expect=404)
+    print("Blank OK. A missing unit cost remains unknown on both sides.")
 
 
 def printing(f,owner,tech):
@@ -114,7 +198,8 @@ def printing(f,owner,tech):
     task=lambda:tech.request("production-queue",order=order)[0]
     work=dict(id=task()["id"],order_id=order)
     tech.request("production-start",work)
-    model=tech.request("production-output",output(work))
+    model=tech.request("production-output",dict(output(work),estimate="",estimate_basis=None,estimate_program=""))
+    assert task()["outputs"][0]["estimate"] is None and not task()["outputs"][0]["estimate_basis"]
     lot=next(l["id"] for l in stock()["lots"] if l["label"]=="P-A")
     report=dict(work,job="print-a",run="1",method="print",basis="measured",confirmed=True,quantity="1",
         output_id=model["id"],lot_id=lot,product_ml="0.6",supports_ml="0.2",outcome="failed")
@@ -146,6 +231,9 @@ def printing(f,owner,tech):
     assert len(one["runs"])==2 and one["actual_quantity"]==2000 and two["usage_origin"]=="norm"
     assert stock()["stock"]==2000 and stock()["reserved"]==0 and int(card["total"])==900000
     assert len([m for m in stock()["movements"] if m["kind"]=="consume"])==3
+    manual=[m for m in stock()["movements"] if m["kind"]=="consume" and not m["model_revision"]]
+    assert len(manual)==1 and manual[0]["manual_origin"]=="norm"
+    assert all(m["usage_basis"]=="measured" for m in stock()["movements"] if m["model_revision"])
     print("Print OK. Failed attempt and approved repeat, supports, scrap, no phantom shortage, manual norm, 3 withdrawals, 9000 unchanged.")
 
 
@@ -186,6 +274,7 @@ if __name__=="__main__":
         owner,tech,admin=[sign_in(f[k],f["password"]) for k in ("email","technician","administrator")]
         mill(f,owner,tech,admin)
         printing(f,owner,tech)
+        unpriced(f,owner,tech)
         toggle(f["lab"],False)  # Legacy orders can bill a separate operation by volume.
         variable(f,owner,tech)
     finally:

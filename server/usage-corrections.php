@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function usageHistory(PDO $db,array $scope): array {
-    $rows=query($db,"SELECT c.task_id,c.revision,c.reason,c.created_at,c.before_usage,c.after_usage,m.name AS material,m.unit,
+    $rows=query($db,"SELECT c.task_id,c.material_id,c.revision,c.reason,c.created_at,c.before_usage,c.after_usage,m.name AS material,m.unit,
         c.returned,c.consumed,u.name AS author FROM production_usage_corrections c JOIN users u
             ON u.lab_id=c.lab_id AND u.id=c.author_id
         JOIN materials m ON m.lab_id=c.lab_id AND m.id=c.material_id

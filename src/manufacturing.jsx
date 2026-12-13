@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Choice, Field, Problem, date, fields, rub } from './ui'
 import { lotTag } from './labels'
+import { estimateLabel, VersionEstimate } from './consumption-source'
 
 const qty=n=>String(Number(n)/1000).replace('.',',')
 const size=n=>new Intl.NumberFormat('ru-RU').format(n)+' Б'
@@ -29,10 +30,7 @@ async function fingerprint(file) {
 
 export function RunHistory({task}) {
   const versions=task.outputs||[], runs=task.runs||[]
-  if (!versions.length) {
-    const source={norm:'По норме',declared:'Указано вручную',measured:'Измерено'}[task.usage_origin]
-    return source?<p className="text-sm text-muted-foreground">Основание расхода при завершении · {source}</p>:null
-  }
+  if (!versions.length) return null
   return <details className="min-w-0 max-w-3xl whitespace-normal text-sm [overflow-wrap:anywhere]">
     <summary className="cursor-pointer py-2 font-medium text-primary">Версии модели ({versions.length}) и запуски ({runs.length})</summary>
     <ul className="divide-y rounded-lg border px-4">
@@ -49,7 +47,8 @@ export function RunHistory({task}) {
         <p className="text-muted-foreground">{row.author} · {date(row.recorded_at,true)}</p>
       </li>)}
       {versions.map(v=><li key={v.id} className="space-y-1 py-3">
-        <p>{version(v)} · {date(v.created_at,true)}{v.estimate!=null&&' · оценка '+qty(v.estimate)+' '+task.unit}</p>
+        <p>{version(v)} · {date(v.created_at,true)} · {v.author}</p>
+        <p>{estimateLabel(v,task.unit)}</p>
         <p className="text-xs text-muted-foreground">SHA-256 · {v.sha256}</p>
       </li>)}
     </ul>
@@ -58,21 +57,40 @@ export function RunHistory({task}) {
 
 function ModelForm({task,submit,busy}) {
   const latest=task.outputs?.[0]
+  const [value,setValue]=useState('')
+  const [basis,setBasis]=useState('')
+  const [program,setProgram]=useState('')
+  const hasEstimate=value.trim()!==''
+  const incomplete=hasEstimate&&(!basis||(basis==='software'&&!program.trim()))
   return <form className="space-y-5" onSubmit={event=>{
     event.preventDefault()
-    const {file,estimate}=fields(event.currentTarget)
-    submit(async()=>({...await fingerprint(file),estimate,previous_revision:latest?.revision||0}))
+    if (incomplete) return
+    const {file}=fields(event.currentTarget)
+    const estimate=hasEstimate?{estimate:value.trim(),estimate_basis:basis,
+      ...(basis==='software'?{estimate_program:program.trim()}:{})}:{}
+    submit(async()=>({...await fingerprint(file),...estimate,previous_revision:latest?.revision||0}))
   }}>
     {latest&&<p className="text-sm">Текущая модель · {version(latest)}</p>}
     <Field type="file" name="file" label="Результат моделирования" accept=".stl,.ply,.obj" required/>
     <p className="text-sm text-muted-foreground">Файл остаётся на компьютере. Сохраним его контрольную сумму, формат и размер.
       Повторный экспорт того же файла сохранит прежнюю версию и оценку.</p>
-    <Field label={'Оценка расхода, '+task.unit} name="estimate" inputMode="decimal" placeholder="Если есть расчёт программы" />
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={'Оценка расхода, '+task.unit} name="estimate" inputMode="decimal" placeholder="Необязательно"
+          value={value} onChange={event=>setValue(event.target.value)}/>
+        {hasEstimate?<Choice label="Источник оценки" required value={basis} onValueChange={setBasis}
+          options={[[ 'software','Расчёт программы'],['manual','Оценка сотрудника']]}/>:
+          <p className="self-end pb-2 text-sm text-muted-foreground">Норма задания · {qty(task.base_material_quantity??task.required_quantity)} {task.unit}</p>}
+      </div>
+      {hasEstimate&&basis==='software'&&<Field label="Программа расчёта" required maxLength={100} value={program}
+        placeholder="Название программы подготовки" onChange={event=>setProgram(event.target.value)}/>}
+      {hasEstimate&&basis==='manual'&&<p className="text-sm text-muted-foreground">В истории будет видно, кто указал оценку.</p>}
+    </div>
     <p className="rounded-lg border bg-muted/40 p-3 text-sm">Склад и стоимость наряда не изменятся.
       Для завершения операции понадобится успешный запуск с актуальной версией.</p>
     <DialogFooter>
       <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>Отмена</Button></DialogClose>
-      <Button disabled={busy}>{busy?'Проверяем файл…':'Сохранить версию'}</Button>
+      <Button disabled={busy||incomplete}>{busy?'Проверяем файл…':'Сохранить версию'}</Button>
     </DialogFooter>
   </form>
 }
@@ -96,7 +114,7 @@ function ReportForm({task,submit,busy}) {
     <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
       <p className="font-medium">{version(latest)}</p>
       <p>{task.material} · резерв {qty(task.reserved_quantity)} {unit}</p>
-      <p>Норма {qty(task.base_material_quantity)} {unit} · оценка {latest.estimate==null?'не указана':qty(latest.estimate)+' '+unit}</p>
+      <VersionEstimate model={latest} task={task}/>
       {prev&&<p>Предыдущий запуск · {prev.job} / {prev.run} · {prev.outcome==='failed'?'брак':'успешно'}</p>}
     </div>
     <div className="grid gap-4 sm:grid-cols-2">
@@ -155,7 +173,8 @@ export function Manufacturing({task,pending,run,error}) {
       if (!result) {setFailure('Проверьте данные и повторите попытку.');return}
       setDialog(null)
       setNotice(dialog.mode==='output'
-        ?(result.duplicate?'Файл уже зарегистрирован · версия ':'Сохранена версия ')+result.revision+'. Склад не изменился.'
+        ?(result.duplicate?'Файл уже зарегистрирован · версия ':'Сохранена версия ')+result.revision+'. Склад не изменился.'+
+          (result.estimate_conflict?' Новая оценка отличается. Сохранена исходная оценка этой версии.':'')
         :result.duplicate?'Этот запуск уже учтён. Повторного списания нет.':'Запуск учтён. Материал списан.')
     } catch (e) {setFailure(e.message||'Не удалось проверить файл.')}
     finally {setSaving(false)}
