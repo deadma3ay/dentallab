@@ -80,7 +80,7 @@ function trialPlan(PDO $db,string $lab,array $input): array {
     requireValue(in_array($source,['ztl12','expert','manual'],true),'Выберите источник.');
     $org=text($input,'organization','Код организации',80,true);
     $day=optionalDate($input,'as_of','Дата переноса');
-    requireValue($day&&$day<=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d'),
+    requireValue($day&&$day<=(new DateTimeImmutable('now',LabClock::zone()))->format('Y-m-d'),
         'Укажите дату переноса не позднее сегодняшней.');
     [$headers,$sheet,$hash]=trialSheet($input);
     $map=$input['mapping']??null;

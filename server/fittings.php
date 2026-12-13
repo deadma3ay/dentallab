@@ -96,7 +96,7 @@ function fittingTiming(PDO $db,array $order,array $f): bool {
         SELECT sum(planned_minutes) AS load FROM remaining GROUP BY item_id
         UNION ALL SELECT sum(planned_minutes) FROM remaining WHERE technician_id IS NOT NULL GROUP BY technician_id
     ) AS loads",[$f['lab_id'],$f['id']])->fetchColumn();
-    $start=new DateTimeImmutable($f['visit_date'].' '.$f['window_from'],new DateTimeZone('Asia/Yekaterinburg'));
+    $start=new DateTimeImmutable($f['visit_date'].' '.$f['window_from'],LabClock::zone());
     $conflict=$f['visit_date']>$order['due_on']||$start->getTimestamp()<time()+60*$minutes;
     query($db,'UPDATE order_fittings SET conflict=? WHERE lab_id=? AND id=?',[$conflict?'true':'false',$f['lab_id'],$f['id']]);
     return $conflict;

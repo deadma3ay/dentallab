@@ -1,5 +1,8 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>2 OR (SELECT count(*) FROM orders WHERE number=1)<>2
+        OR (SELECT count(*) FROM lab_zone_changes)<>1
+        OR NOT EXISTS(SELECT 1 FROM labs WHERE dental_zone(id)='Asia/Yekaterinburg' AND zone_revision=0)
+        OR NOT EXISTS(SELECT 1 FROM labs WHERE dental_zone(id)='Europe/Moscow' AND zone_revision=1)
         OR (SELECT count(*) FROM catalog_items WHERE tariff_revision=3)<>2
         OR (SELECT count(*) FROM clinic_price_history)<>4
         OR (SELECT count(*) FROM dental_order_leads WHERE revision=1 AND lead_name='Synthetic tech')<>2

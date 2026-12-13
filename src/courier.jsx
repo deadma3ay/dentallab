@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, ExternalLink, Phone, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,7 @@ import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
 import { LoadSummary, StopLoad, manualLoad } from './route-load'
 
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+const today=()=>labDay(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const visitTitle=point=>point.fitting_id?(point.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[point.kind]
 const states={scheduled:'Запланирован',on_way:'В пути',picked_up:'Забрано · ожидает приёмки',

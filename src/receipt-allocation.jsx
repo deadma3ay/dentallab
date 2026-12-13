@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -8,7 +9,7 @@ import { useMutation, useQuery } from './api'
 import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+const today=()=>labDay(new Date())
 const amountText=cents=>(Number(cents)/100).toFixed(2)
 const workTitle=r=>[r.number&&'№ '+r.number,r.clinic_reference,r.name,r.teeth,
   Number(r.adjustment)!==0&&'с учётом корректировки наряда'].filter(Boolean).join(' · ')

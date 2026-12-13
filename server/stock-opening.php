@@ -266,7 +266,7 @@ function applyOpeningLot(PDO $db,array $user,string $material,array $lot,string 
     $details=['label'=>$lot['lot'],'expires_on'=>$lot['expires'],'unit_cost'=>$lot['cost'],'batch_id'=>null];
     $movement=stockMovement($db,$user,$material,null,'opening',$lot['qty'],$tag.' · '.$lot['key'],$details)['movement'];
     $hold=$lot['hold']||($lot['expires']&&$lot['expires']<$today);
-    $id=query($db,"UPDATE stock_lots l SET received_at=?::timestamp AT TIME ZONE 'Asia/Yekaterinburg',
+    $id=query($db,"UPDATE stock_lots l SET received_at=?::timestamp AT TIME ZONE dental_zone(l.lab_id),
         quarantined=?,review_revision=? FROM stock_movement_lots a
         WHERE l.lab_id=a.lab_id AND l.material_id=a.material_id AND l.id=a.lot_id
         AND a.lab_id=? AND a.material_id=? AND a.movement_id=? RETURNING l.id",
@@ -290,8 +290,8 @@ function applyOpeningGroup(PDO $db,array $user,array $batch,int $revision,array 
     foreach ($g['lots'] as $lot) $lots[]=applyOpeningLot($db,$user,$material,$lot,$today,$tag);
     foreach ($g['purchases'] as $p) {
         $id=query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity,received,supplier,status,legacy_reference,created_at)
-            VALUES (?,?,?,?,?,'ordered',?,?::timestamp AT TIME ZONE 'Asia/Yekaterinburg') RETURNING id",
-            [$lab,$material,$p['qty'],$p['received'],$p['supplier'],$p['ref'],$p['day']])->fetchColumn();
+            VALUES (?,?,?,?,?,'ordered',?,?::timestamp AT TIME ZONE dental_zone(?)) RETURNING id",
+            [$lab,$material,$p['qty'],$p['received'],$p['supplier'],$p['ref'],$p['day'],$lab])->fetchColumn();
         $purchases[]=['key'=>$p['key'],'purchase_id'=>$id];
     }
     foreach ($item['allocations'] as $a) if ($a['held']) {

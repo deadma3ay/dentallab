@@ -77,7 +77,7 @@ def session(pw,peer):
                 return route.abort()
             assert req.method in ("GET","POST")
             action=parse_qs(url.query)["action"][0]
-            allowed=("x-request-id","x-csrf-token","x-dental-workspace","content-type")
+            allowed=("x-request-id","x-csrf-token","x-dental-workspace","x-dental-clock","content-type")
             args=dict(user=role,headers={k:v for k,v in req.headers.items() if k in allowed},query=url.query,body=req.post_data)
             print(json.dumps(args),file=peer.stdin,flush=True)
             data=read_peer(peer)

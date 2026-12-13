@@ -71,7 +71,7 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
     $material=id($data['material']??null);
     $row=stockMaterial($db,$lab,$material);
     $scope=[$lab,$material,stockAuditNumber($data['lot_id']??null,1)];
-    $lot=query($db,"SELECT l.*,b.supplier_id,l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired
+    $lot=query($db,"SELECT l.*,b.supplier_id,l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date AS expired
         FROM stock_lots l LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
         WHERE l.lab_id=? AND l.material_id=? AND l.id=?", $scope)->fetch();
     requireValue((bool)$lot,'Партия материала не найдена.',404);

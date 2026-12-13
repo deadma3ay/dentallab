@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -13,7 +14,7 @@ const dispatch={assign:'По назначению',scan:'По бирке'}
 const periods={completed:'По выполнению',closed:'По закрытию в цехе',included:'По включению в ведомость'}
 const stages={pending:'Ожидает закрытия в цехе',review:'Нужно решение владельца',included:'В ведомости',paid:'Выплачено',
   canceled:'Отменено',rejected:'Без начисления'}
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+const today=()=>labDay(new Date())
 const total=rows=>rows.reduce((sum,r)=>sum+Number(r.amount),0)
 const payable=r=>!['canceled','rejected'].includes(r.state)
 const num=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:4}).format(n)

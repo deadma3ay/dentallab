@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { WorkspaceChoices, WorkspaceTitle } from './workspace-help'
 import { api, setActiveWorkspace, useMutation, useQuery } from './api'
+import { selectLabTime } from './lab-time'
 import { Dashboard, NewOrder, Orders } from './orders'
 import { Subscription, SubscriptionNotice } from './subscription'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
@@ -343,7 +344,8 @@ function App() {
     setError('')
     try {
       const current=await api()
-      setActiveWorkspace(current.user?.id??null)
+      selectLabTime(current.user)
+      setActiveWorkspace(current.user?.id??null,current.user?.zone_revision)
       const saved=readOfflineCourierRoute()
       if (saved && (current.user?.role!=='courier' || current.user.id!==saved.userId)) clearOfflineCourierRoute()
       setOfflineRoute(null)
@@ -351,6 +353,7 @@ function App() {
       setRoute(locationState())
     } catch (failure) {
       const saved=failure instanceof TypeError ? readOfflineCourierRoute() : null
+      if (saved) selectLabTime(saved)
       setOfflineRoute(saved)
       if (!saved) setError(failure.message)
     }
@@ -372,9 +375,11 @@ function App() {
       try {
         const next=await api('session',{},{signal:controller.signal})
         if (controller.signal.aborted) return
-        if (next.user?.id!==user.id||next.user?.clinic_doctor_id!==user.clinic_doctor_id||next.csrf!==session.csrf) {
+        if (next.user?.id!==user.id||next.user?.clinic_doctor_id!==user.clinic_doctor_id||
+            next.user?.zone_revision!==user.zone_revision||next.csrf!==session.csrf) {
           window.history.replaceState(null,'','/#/')
-          setActiveWorkspace(next.user?.id??null)
+          selectLabTime(next.user)
+          setActiveWorkspace(next.user?.id??null,next.user?.zone_revision)
           setSession(next)
           setRoute(locationState())
         } else if (JSON.stringify(next.workspaces)!==JSON.stringify(session.workspaces)) {
@@ -402,7 +407,7 @@ function App() {
   if (route.section==='join-clinic'&&route.id) return <Suspense fallback={<Loading />}>
     <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
   </Suspense>
-  return <Workspace key={session.user.id+'/'+(session.user.clinic_doctor_id||'')} session={session} route={route} refresh={refresh} />
+  return <Workspace key={[session.user.id,session.user.clinic_doctor_id,session.user.zone_revision].join('/')} session={session} route={route} refresh={refresh} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

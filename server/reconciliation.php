@@ -7,7 +7,7 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
     $from=optionalDate($params,'from','Начало периода');
     $to=optionalDate($params,'to','Конец периода');
     requireValue($from!==null&&$to!==null&&$from<=$to,'Укажите период сверки.');
-    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $today=(new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
     requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
 
     $page=max(1,min(10000000,(int)($params['page']??1)));
@@ -36,19 +36,19 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
             NULL::timestamptz AS entered_at,NULL::uuid AS author_id,NULL::uuid AS order_id
         FROM charges WHERE revision=1 OR amount<>0
         UNION ALL
-        SELECT NULL,o.number,c.charged_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',c.item_id,c.kind,
+        SELECT NULL,o.number,c.charged_on::timestamp AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope),c.item_id,c.kind,
             concat_ws(' ',i.name,NULLIF(i.teeth,'')),c.amount,0,0,0,c.entered_at,c.author_id,o.id
         FROM dental_charge_events c JOIN orders o ON o.lab_id=c.lab_id AND o.id=c.order_id
         JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
         JOIN order_items i ON i.id=c.item_id AND i.lab_id=c.lab_id AND i.order_id=c.order_id
         UNION ALL
-        SELECT NULL,o.number,p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.id,'order_payment',p.reference,0,p.amount,0,0,
+        SELECT NULL,o.number,p.received_on::timestamp AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope),p.id,'order_payment',p.reference,0,p.amount,0,0,
             p.created_at,p.author_id,o.id
         FROM payments p JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.order_id
         JOIN scope s ON s.lab_id=o.lab_id AND s.clinic_id=o.clinic_id
         WHERE p.document_id IS NULL
         UNION ALL
-        SELECT i.id,i.number,COALESCE(p.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',p.created_at),p.id,'payment',p.reference,0,p.amount,0,0,
+        SELECT i.id,i.number,COALESCE(p.received_on::timestamp AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope),p.created_at),p.id,'payment',p.reference,0,p.amount,0,0,
             p.created_at,p.author_id,p.order_id
         FROM invoices i JOIN payments p ON p.lab_id=i.lab_id AND p.document_id=i.id
         UNION ALL
@@ -66,7 +66,7 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
         FROM invoices i JOIN payment_transfers t ON t.lab_id=i.lab_id AND t.source_id=i.id
         JOIN documents target ON target.lab_id=t.lab_id AND target.id=t.target_id
         UNION ALL
-        SELECT NULL,NULL,COALESCE(a.received_on::timestamp AT TIME ZONE 'Asia/Yekaterinburg',a.created_at),0,
+        SELECT NULL,NULL,COALESCE(a.received_on::timestamp AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope),a.created_at),0,
             CASE WHEN a.received_on IS NULL THEN 'advance_receive' ELSE 'receipt' END,a.reference,0,a.amount,0,0,a.created_at,a.author_id,NULL
         FROM clinic_advances a JOIN scope s ON s.lab_id=a.lab_id AND s.clinic_id=a.clinic_id
         WHERE a.origin_invoice IS NULL
@@ -105,8 +105,8 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
         JOIN clinic_advances a ON a.lab_id=m.lab_id AND a.clinic_id=m.clinic_id AND a.id=m.advance_id
         LEFT JOIN invoices i ON i.id=m.invoice_id
     ), journal AS (
-        SELECT *, (recorded_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS day
-        FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
+        SELECT *, (recorded_at AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope))::date AS day
+        FROM entries WHERE recorded_at<((?::date+1)::timestamp AT TIME ZONE (SELECT dental_zone(lab_id) FROM scope))
     ), totals AS (
         SELECT COALESCE(sum(charged-paid+refunded) FILTER (WHERE day<?::date),0) AS opening,
             COALESCE(sum(charged) FILTER (WHERE day>=?::date),0) AS charged,
@@ -136,8 +136,8 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
                 CASE WHEN l.balance>0 THEN l.balance-COALESCE(sum(x.amount),0) END AS outstanding
                 FROM clinic_opening_lines l LEFT JOIN clinic_opening_allocations x ON x.lab_id=l.lab_id
                     AND x.clinic_id=l.clinic_id AND x.line_id=l.id
-                    AND (x.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date<=?::date
-                    AND (x.reversed_at IS NULL OR (x.reversed_at AT TIME ZONE 'Asia/Yekaterinburg')::date>?::date)
+                    AND (x.created_at AT TIME ZONE dental_zone(x.lab_id))::date<=?::date
+                    AND (x.reversed_at IS NULL OR (x.reversed_at AT TIME ZONE dental_zone(x.lab_id))::date>?::date)
                 WHERE l.lab_id=? AND l.clinic_id=? GROUP BY l.id ORDER BY l.id",[$to,$to,...$scope])->fetchAll();
             $result['seed']=$seed;
         }

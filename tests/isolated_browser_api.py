@@ -20,7 +20,11 @@ def exercise():
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
     waits=sys.argv[2:]==["--journal-waits"]
-    if sys.argv[2:]==["--finance-rights"]:
+    if sys.argv[2:]==["--lab-clock"]:
+        from lab_clock import fixture
+        users=fixture()
+        send({"ready":True})
+    elif sys.argv[2:]==["--finance-rights"]:
         from finance_rights import fixture
         users,context=fixture()
         send(context)
@@ -131,7 +135,7 @@ def exercise():
         user=users[data["user"]]
         body=data.get("body")
         headers={k:v for k,v in data["headers"].items()
-            if k in ("x-request-id","x-csrf-token","x-dental-workspace","content-type")}
+            if k in ("x-request-id","x-csrf-token","x-dental-workspace","x-dental-clock","content-type")}
         url=ORIGIN+"/api.php?"+data["query"]
         req=urllib.request.Request(url,headers=headers,data=body.encode() if body is not None else None)
         try:

@@ -6,7 +6,7 @@ function profitability(PDO $db,array $user,array $params): array {
     $from=optionalDate($params,'from','Начало периода');
     $to=optionalDate($params,'to','Конец периода');
     requireValue($from!==null&&$to!==null&&$from<=$to,'Укажите период отчёта.');
-    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $today=(new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
     requireValue($to<=$today,'Конец периода не может быть позже сегодняшней даты.');
     $scope=[$user['lab_id'],$from,$to];
     $clinicFilter='';
@@ -25,8 +25,8 @@ function profitability(PDO $db,array $user,array $params): array {
         LEFT JOIN LATERAL (SELECT sum(delta) AS delta FROM invoice_corrections
             WHERE lab_id=d.lab_id AND invoice_id=d.id) correction ON true
         WHERE d.lab_id=? AND d.kind='invoice'
-        AND d.created_at>=(?::date::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
-        AND d.created_at<((?::date+1)::timestamp AT TIME ZONE 'Asia/Yekaterinburg') $clinicFilter
+        AND d.created_at>=(?::date::timestamp AT TIME ZONE dental_zone(d.lab_id))
+        AND d.created_at<((?::date+1)::timestamp AT TIME ZONE dental_zone(d.lab_id)) $clinicFilter
     ), billed_orders AS (
         SELECT i.lab_id,i.clinic_id,COALESCE(p.order_id,i.order_id) AS order_id
         FROM invoices i LEFT JOIN dental_current_coverage p ON p.lab_id=i.lab_id AND p.anchor_order_id=i.order_id

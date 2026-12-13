@@ -46,7 +46,7 @@ function receiptPurposePlan(PDO $db,array $scope,string $purpose,array $targets,
     }
     $dated=array_column(array_filter($refs,fn($r)=>$r['date']!==null),'number');
     if ($dated) {
-        $dates=query($db,"SELECT d.number,to_char(COALESCE(d.issued_on,(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date),'DD.MM.YYYY')
+        $dates=query($db,"SELECT d.number,to_char(COALESCE(d.issued_on,(d.created_at AT TIME ZONE dental_zone(d.lab_id))::date),'DD.MM.YYYY')
             FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
             WHERE d.lab_id=? AND o.clinic_id=? AND d.kind='invoice' AND d.number::text=ANY(?::text[])",
             [...$scope,'{'.implode(',',$dated).'}'])->fetchAll(PDO::FETCH_KEY_PAIR);

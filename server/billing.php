@@ -143,7 +143,7 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
     if ($user['role']==='owner'&&$remaining>0) {
         $base=clinicAdvanceScope('AND a.amount>moves.used');
         $funds=query($db,"SELECT a.id,a.reference,a.amount-moves.used AS available $base
-            ORDER BY COALESCE(a.received_on,(a.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date),a.created_at,a.id",
+            ORDER BY COALESCE(a.received_on,(a.created_at AT TIME ZONE dental_zone(a.lab_id))::date),a.created_at,a.id",
             [$lab,$clinic]);
         while ($remaining>0&&($row=$funds->fetch())) {
             $amount=min($remaining,(int)$row['available']-($reserved[$row['id']]??0));

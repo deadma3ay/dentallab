@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
@@ -6,7 +7,7 @@ import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
 
 const route='#/finance/profitability'
 const expenseTypes={material:'Материалы',labor:'Труд',equipment:'Оборудование',contractor:'Подрядчики',other:'Прочие расходы'}
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+const today=()=>labDay(new Date())
 const percentages=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:2})
 const amount=value=>value==null?'—':rub(value)
 const percent=value=>value==null?'—':percentages.format(value/100)

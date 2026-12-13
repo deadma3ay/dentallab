@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 const LAB_EXPORT_TABLES = [
     'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','clinic_price_history','catalog_items',
-    'catalog_tooth_pairs',
+    'catalog_tooth_pairs','lab_zone_changes',
     'piecework_codes','piecework_rates','piecework_sheets','piecework_decisions','piecework_credits',
     'orders','order_items','order_events','order_clarifications','order_pause_events','order_price_events','operations',
     'order_wait_rules','order_waits','order_lead_history',
@@ -158,7 +158,7 @@ function downloadLabExport(PDO $db,array $user): never {
         if ($size===false||$size===0) throw new RuntimeException('Export archive is empty.');
         query($db,'INSERT INTO lab_export_audit(lab_id,author_id,bytes,summary) VALUES (?,?,?,?)',
             [$lab,$user['id'],$size,json_encode($manifest,JSON_THROW_ON_ERROR)]);
-        $day=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+        $day=(new DateTimeImmutable('now',LabClock::zone()))->format('Y-m-d');
         header('Content-Type: application/zip');
         header('Content-Disposition: attachment; filename="dental-export-'.$day.'.zip"');
         header('Content-Length: '.$size);

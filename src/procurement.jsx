@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useState } from 'react'
 import { Bell, Building2, ClipboardCopy, ClipboardList, Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -682,7 +683,7 @@ function SupplierSettlement({ batch,csrf,refresh,returned }) {
   const [open,setOpen]=useState(false)
   const [method,setMethod]=useState('')
   const mutation=useMutation(csrf)
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+  const today=labDay(new Date())
   return <div className="flex justify-end"><Dialog open={open} onOpenChange={value=>{
     setOpen(value)
     if (!value) {
@@ -713,7 +714,7 @@ function SupplierSettlement({ batch,csrf,refresh,returned }) {
           {batch.compensation_limit!=null&&<p className="text-sm text-muted-foreground">Остаток оплаты за вычетом компенсаций · {rub(batch.compensation_limit)}</p>}
         </>}
         <Field label="Дата сверки" name="settled_on" type="date" defaultValue={today} min={returned?
-          new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date(returned.created_at)):batch.paid_on} max={today} required />
+          labDay(new Date(returned.created_at)):batch.paid_on} max={today} required />
         <Field label="Основание" name="reference" placeholder="Например, номер письма или подтверждения возврата" maxLength={150} required />
         <Field label="Комментарий" name="note" maxLength={500} />
         <Problem>{mutation.error}</Problem>

@@ -53,7 +53,7 @@ function portalCollection(array $data,array $order): ?array {
 }
 
 function collectionExpired(array $c): bool {
-    return $c['visit_date'].' '.$c['window_to']<=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d H:i');
+    return $c['visit_date'].' '.$c['window_to']<=(new DateTimeImmutable('now',LabClock::zone()))->format('Y-m-d H:i');
 }
 
 function acceptPortalCollection(PDO $db,array $user,array $order,array $collection,array $data): void {

@@ -151,7 +151,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     details AS (
         SELECT f.*,s.row_no,s.prev_id,s.next_id,o.lab_id AS scope_lab,o.title,o.case_code,o.clinic_reference,
             o.reference_duplicate_of,o.clinic_id,c.name AS clinic,o.doctor,o.doctor_id,o.status,o.source,
-            (o.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS created_on,
+            (o.created_at AT TIME ZONE dental_zone(o.lab_id))::date AS created_on,
             o.due_on,o.handover_mode,o.warranty,o.total,o.branch_snapshot->>'name' AS branch,o.planned_production,
             fit.visit_date AS fitting_date,fit.fitting_time,fit.status AS fitting_status,fit.conflict AS fitting_conflict,
             fit.can_pack AS fitting_ready,o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
@@ -207,7 +207,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             JOIN users aa ON aa.id=COALESCE(a.login_user_id,a.id) AND aa.lab_id=w.lab_id
             JOIN users bb ON bb.id=COALESCE(b.login_user_id,b.id) AND bb.lab_id=w.lab_id
             WHERE w.id=f.wait_id AND w.lab_id=f.scope_lab) AS wait,
-        CASE WHEN f.status='closed' THEN (SELECT (max(e.created_at) AT TIME ZONE 'Asia/Yekaterinburg')::date
+        CASE WHEN f.status='closed' THEN (SELECT (max(e.created_at) AT TIME ZONE dental_zone(f.scope_lab))::date
             FROM order_events e WHERE e.lab_id=f.scope_lab AND e.order_id=f.id AND e.status='closed') END AS closed_on,
         (SELECT string_agg(DISTINCT NULLIF(t.assignee,''),', ' ORDER BY NULLIF(t.assignee,'')) FROM production_tasks t
             WHERE t.lab_id=f.scope_lab AND t.order_id=f.id) AS technicians,

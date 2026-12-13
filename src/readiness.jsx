@@ -1,3 +1,4 @@
+import { labCity } from './lab-time'
 import { quantity } from './work-kinds'
 import { useEffect, useState } from 'react'
 import { CalendarClock, Plus, Trash2 } from 'lucide-react'
@@ -16,7 +17,7 @@ const time=value=>value.slice(8,10)+'.'+value.slice(5,7)+'.'+value.slice(0,4)+' 
 export function ProductionCalendar({csrf}) {
   const result=useQuery('journal-calendar')
   return <>
-    <Heading title="Календарь производства" back="#/settings" description="Екатеринбург · время лаборатории"/>
+    <Heading title="Календарь производства" back="#/settings" description={labCity()+' · время лаборатории'}/>
     <Result state={result}>{data=><CalendarEditor data={data} csrf={csrf} reload={result.refresh}/>}</Result>
   </>
 }
@@ -193,7 +194,7 @@ function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
         {due&&proposed&&due<proposed&&<p role="status" className="font-medium">Согласованный срок раньше расчётной даты. Проверьте очередь и условия передачи.</p>}
         <p className={muted}>{request.available_at===null?'Исходники не требуются. ':'При доступности всех исходников к '+time(result.inputs_at)+'. '}{result.assume_scan&&'Для скана принят расчёт от текущего времени. '}
           {result.delivery_at&&'Прямой рейс при свободном курьере, в пути '+result.road_minutes+' мин. '}
-          Время Екатеринбурга. Бронирования нет.</p>
+          Местное время лаборатории ({labCity()}). Бронирования нет.</p>
         <details>
           <summary className="cursor-pointer font-medium text-primary max-lg:min-h-11">Этапы · {result.minutes} мин с контролем</summary>
           <p className={muted}>В очереди операций — {result.queue}, проверок — {result.checks}. Для незавершённых работ использованы оставшиеся нормативы без ожидания внешних ответов.</p>

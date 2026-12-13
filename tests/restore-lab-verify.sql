@@ -1,5 +1,9 @@
 DO $$ BEGIN
     IF (SELECT count(*) FROM labs)<>1
+        OR NOT EXISTS(SELECT 1 FROM lab_zone_changes c JOIN labs l ON l.id=c.lab_id
+            JOIN users u ON u.id=c.author_id AND u.lab_id=l.id
+            WHERE l.zone_revision=c.revision AND c.previous_zone='Asia/Yekaterinburg'
+            AND dental_zone(l.id)='Europe/Moscow' AND c.time_zone=l.time_zone AND u.role='owner')
         OR (SELECT count(*) FROM catalog_items)<>1 OR (SELECT count(*) FROM clinic_price_history)<>2
         OR NOT EXISTS(SELECT 1 FROM clinic_price_history h JOIN catalog_items i ON i.id=h.catalog_item_id AND i.lab_id=h.lab_id
             JOIN users u ON u.id=h.changed_by AND u.lab_id=h.lab_id

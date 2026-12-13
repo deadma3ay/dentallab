@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/subscription.php';
+require_once __DIR__ . '/lab-time.php';
 
 final class RequestError extends RuntimeException {}
 
@@ -108,7 +109,7 @@ function account(PDO $db,bool $refresh=false): array {
     $userId = $_SESSION['user'] ?? null;
     requireValue(is_string($userId), 'Войдите в кабинет.', 401);
     $user = query($db, "SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.name,u.email,u.auth_revision,
-        (u.disabled_at IS NOT NULL OR NOT ".DOCTOR_WORKSPACE_ACTIVE.") AS unavailable,l.name AS lab_name,
+        (u.disabled_at IS NOT NULL OR NOT ".DOCTOR_WORKSPACE_ACTIVE.") AS unavailable,l.name AS lab_name,l.time_zone,l.zone_revision,
         EXISTS(SELECT 1 FROM support_operators WHERE user_id=u.id AND revoked_at IS NULL) AS support_operator
         FROM users u JOIN labs l ON u.lab_id=l.id WHERE u.id=? AND u.login_user_id IS NULL
         AND (u.role='clinic' OR u.auth_revision=?) AND ".LOGIN_HAS_ACTIVE_ROLE,
@@ -139,6 +140,8 @@ function account(PDO $db,bool $refresh=false): array {
     unset($user['unavailable'],$user['auth_revision']);
     $expected=$_SERVER['HTTP_X_DENTAL_WORKSPACE']??'';
     requireValue($refresh||$expected===''||$expected===$user['id'],'Выбран другой кабинет. Обновите страницу.',409);
+    LabClock::select($user['time_zone']);
+    $user['zone_label']=LAB_ZONES[$user['time_zone']]??$user['time_zone'];
     return $user;
 }
 
@@ -147,7 +150,7 @@ function accountProfile(PDO $db,array $root,?string $selected): array|false {
         "u.lab_id=? AND u.clinic_id IS NULL AND u.role NOT IN ('owner','clinic')";
     $scope=[$root['id'],$selected,$selected];
     if ($root['role']!=='clinic') $scope[]=$root['lab_id'];
-    return query($db,"SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.auth_revision,l.name AS lab_name
+    return query($db,"SELECT u.id,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.role,u.auth_revision,l.name AS lab_name,l.time_zone,l.zone_revision
         FROM users u JOIN labs l ON l.id=u.lab_id
         WHERE u.login_user_id=? AND (?::uuid IS NULL OR u.id=?) AND u.disabled_at IS NULL AND $filter
         ORDER BY u.role,u.id LIMIT 1",$scope)->fetch();

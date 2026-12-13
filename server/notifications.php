@@ -36,7 +36,7 @@ function notifyOrder(PDO $db,array $actor,string $order,string $type,string $key
 function scheduleOrderNotices(PDO $db,string $lab,string $order): void {
     query($db,"INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
         SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
-            ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
+            ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE dental_zone(o.lab_id)
         FROM orders o JOIN users u ON u.lab_id=o.lab_id AND u.disabled_at IS NULL
             AND (u.role IN ('owner','administrator') OR (u.clinic_id=o.clinic_id AND ".DOCTOR_WORKSPACE_ACTIVE."))
         CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
@@ -48,7 +48,7 @@ function notificationsFilter(array $user): array {
         type NOT IN ('due','overdue') OR EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
             AND o.id=notifications.reference_id AND o.status IN ('new','waiting','accepted','modeling','production','quality'))
             AND (type<>'due' OR NOT EXISTS(SELECT 1 FROM orders o WHERE o.lab_id=notifications.lab_id
-                AND o.id=notifications.reference_id AND o.due_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)))";
+                AND o.id=notifications.reference_id AND o.due_on<(now() AT TIME ZONE dental_zone(o.lab_id))::date)))";
     $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
         WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];

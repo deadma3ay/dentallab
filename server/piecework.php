@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function pieceworkDay(): string {
-    return (new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    return (new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
 }
 
 function workCode(PDO $db,string $lab,mixed $id): array {
@@ -140,7 +140,7 @@ function savePiecework(PDO $db,array $user,array $task,array $work): array {
         $saved=query($db,"INSERT INTO piecework_credits(lab_id,order_id,task_id,technician_id,rate_id,units,share_bp,amount,
             completed_at,recorded_by,review_required)
             SELECT t.lab_id,t.order_id,t.id,?,?,?,?,?,t.finished_at,?,? FROM production_tasks t
-            WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND (t.finished_at AT TIME ZONE 'Asia/Yekaterinburg')::date=?
+            WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND (t.finished_at AT TIME ZONE dental_zone(t.lab_id))::date=?
             RETURNING task_id",[$tech,$share['rate']['id'],$work['units'],$share['bp'],$share['amount'],$user['id'],
                 $work['review']?'true':'false',...$scope,$work['day']])->fetchColumn();
         requireValue((bool)$saved,'Сменился день. Проверьте ставку заново.',409);
@@ -168,9 +168,9 @@ function includePiecework(PDO $db,array $scope): void {
     foreach ($rows as $row) {
         $tech=$row['technician_id'];
         $sheets[$tech]??=query($db,"INSERT INTO piecework_sheets(lab_id,technician_id,month_start)
-            VALUES (?,?,date_trunc('month',now() AT TIME ZONE 'Asia/Yekaterinburg')::date)
+            VALUES (?,?,date_trunc('month',now() AT TIME ZONE dental_zone(?))::date)
             ON CONFLICT(lab_id,technician_id,month_start) WHERE paid_at IS NULL
-            DO UPDATE SET month_start=excluded.month_start RETURNING id",[$scope[0],$tech])->fetchColumn();
+            DO UPDATE SET month_start=excluded.month_start RETURNING id",[$scope[0],$tech,$scope[0]])->fetchColumn();
         query($db,'UPDATE piecework_credits SET sheet_id=?,closed_at=?,included_at=clock_timestamp()
             WHERE lab_id=? AND order_id=? AND task_id=? AND technician_id=? AND sheet_id IS NULL',
             [$sheets[$tech],$row['quality_checked_at'],...$scope,$row['task_id'],$tech]);
@@ -194,7 +194,7 @@ function pieceworkReport(PDO $db,array $user,array $params): array {
         $args[]=$user['id'];
     }
     $rows=query($db,"SELECT p.task_id,p.units,p.share_bp,p.amount,p.completed_at,p.included_at,
-        ($dateField AT TIME ZONE 'Asia/Yekaterinburg')::date AS day,COALESCE(p.closed_at,o.quality_checked_at) AS closed_at,
+        ($dateField AT TIME ZONE dental_zone(p.lab_id))::date AS day,COALESCE(p.closed_at,o.quality_checked_at) AS closed_at,
         u.name AS technician,p.technician_id,r.amount AS rate,r.category,r.valid_from,r.id AS rate_id,
         c.code,c.title,c.basis,t.name AS operation,t.rework_of IS NOT NULL AS rework,o.warranty,
         i.teeth,i.name AS item_name,o.number,p.order_id,p.sheet_id,s.paid_at,
@@ -213,8 +213,8 @@ function pieceworkReport(PDO $db,array $user,array $params): array {
         JOIN piecework_codes c ON c.lab_id=p.lab_id AND c.id=r.work_code_id
         LEFT JOIN piecework_decisions d ON d.lab_id=p.lab_id AND d.task_id=p.task_id
         LEFT JOIN piecework_sheets s ON s.lab_id=p.lab_id AND s.id=p.sheet_id
-        WHERE p.lab_id=? AND $dateField>=(?::date::timestamp AT TIME ZONE 'Asia/Yekaterinburg')
-          AND $dateField<((?::date+interval '1 month') AT TIME ZONE 'Asia/Yekaterinburg') $where
+        WHERE p.lab_id=? AND $dateField>=(?::date::timestamp AT TIME ZONE dental_zone(p.lab_id))
+          AND $dateField<((?::date+interval '1 month') AT TIME ZONE dental_zone(p.lab_id)) $where
         ORDER BY p.completed_at DESC,p.task_id,u.name,p.technician_id",$args)->fetchAll();
     $sheets=query($db,"SELECT s.id,s.month_start,u.name AS technician,s.paid_at,s.reference,s.paid_amount,
         sum(p.amount)::bigint AS amount,count(*) AS entries,md5(string_agg(p.task_id::text||':'||p.amount,',' ORDER BY p.task_id)) AS version

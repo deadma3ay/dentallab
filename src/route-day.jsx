@@ -1,3 +1,4 @@
+import { labCity } from './lab-time'
 import { useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -45,7 +46,7 @@ export function RoutingDay({ schedule,csrf,refresh,day }) {
       <span className="text-muted-foreground">{enabled?'По календарю лаборатории':'Вручную'}</span>
     </div>
     <div className="space-y-1">
-      <p>Сегодня, {date(hours.date)}{hours.start?' · '+hours.start+'–'+hours.end+' · Екатеринбург':''}</p>
+      <p>Сегодня, {date(hours.date)}{hours.start?' · '+hours.start+'–'+hours.end+' · '+labCity():''}</p>
       <p role="status">{enabled||!canStart||hours.state==='closed'?notes[state]:
         'Собирайте заявки по расписанию лаборатории. Публикация остаётся за диспетчером.'}</p>
       {enabled&&last&&<p className="text-muted-foreground">

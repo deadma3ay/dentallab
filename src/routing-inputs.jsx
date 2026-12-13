@@ -1,3 +1,4 @@
+import { labTimeZone } from './lab-time'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -303,7 +304,7 @@ function DispatchQueue({ data,staff,onRefresh }) {
     const pending=pendingIds.has(visit.id)
     if (pending&&visit.courier_id&&drivers.has(visit.courier_id)&&!onShift.has(visit.courier_id)) issues.push('Не задана смена')
     if (visit.status==='failed') issues.push('Визит не выполнен')
-    if (visit.status==='on_way'&&meta.delay_until) issues.push('Задержка до '+new Date(meta.delay_until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Yekaterinburg'}))
+    if (visit.status==='on_way'&&meta.delay_until) issues.push('Задержка до '+new Date(meta.delay_until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:labTimeZone()}))
     if (pending&&!visit.courier_id) issues.push('Без курьера')
     return {...visit,issues,code:visit.id.slice(0,8).toUpperCase(),name:[meta.clinic,meta.branch].filter(Boolean).join(' · ')}
   }).sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length)||Number(b.urgent)-Number(a.urgent)||

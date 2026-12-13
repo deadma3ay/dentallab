@@ -4,7 +4,7 @@ declare(strict_types=1);
 function ownerStart(PDO $db,array $user): array {
     owner($user);
     $scope=[$user['lab_id']];
-    $name=query($db,'SELECT name FROM labs WHERE id=?',$scope)->fetchColumn();
+    $profile=query($db,'SELECT name,time_zone AS timezone,zone_revision FROM labs WHERE id=?',$scope)->fetch();
     $clinics=query($db,'SELECT c.id,c.name,c.inn,
         EXISTS(SELECT 1 FROM clinic_branches b WHERE b.lab_id=c.lab_id AND b.clinic_id=c.id AND b.active) AS branch,
         EXISTS(SELECT 1 FROM clinic_doctors d WHERE d.lab_id=c.lab_id AND d.clinic_id=c.id AND d.active) AS doctor
@@ -12,7 +12,7 @@ function ownerStart(PDO $db,array $user): array {
     $item=query($db,"SELECT id FROM catalog_items WHERE lab_id=? AND active
         ORDER BY (price>0 AND production_template<>'[]'::jsonb AND
             NOT production_template @> '[{\"billing_included\":false}]'::jsonb) DESC,price>0 DESC,name,id LIMIT 1",$scope)->fetchColumn();
-    return ['name'=>$name,'timezone'=>'Asia/Yekaterinburg','clinics'=>$clinics,'catalog_id'=>$item?:null];
+    return $profile+['zones'=>labZoneChoices(),'zone_lock'=>labZoneLock($db,$scope[0]),'clinics'=>$clinics,'catalog_id'=>$item?:null];
 }
 
 // No draft, idempotency record, sequence, reservation, message or accounting entry.

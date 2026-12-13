@@ -97,7 +97,7 @@ function recordedCourierAction(PDO $db,array $user,array $data): array {
 }
 
 function dateInLab(int $milliseconds): string {
-    return (new DateTimeImmutable('@'.intdiv($milliseconds,1000)))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'))->format('Y-m-d');
+    return (new DateTimeImmutable('@'.intdiv($milliseconds,1000)))->setTimezone(LabClock::zone())->format('Y-m-d');
 }
 
 function courierReviews(PDO $db,array $user,array $params): array {

@@ -439,7 +439,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($status === 'active') $filter .= " AND o.status NOT IN ('closed','canceled','delivered')";
     if ($status === 'overdue') $filter .= " AND o.status NOT IN ('ready','transferred','delivered','closed','canceled')
-        AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
+        AND o.due_on < (now() AT TIME ZONE dental_zone(o.lab_id))::date";
     if ($status === 'work') $filter .= " AND o.status IN ('accepted','modeling','production','quality')";
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
@@ -460,7 +460,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
 function orderCounts(PDO $db,array $scope,string $filter): array {
     return query($db,"SELECT count(*) FILTER(WHERE o.status NOT IN ('closed','canceled','delivered')) AS active,
         count(*) FILTER(WHERE o.status NOT IN ('ready','transferred','delivered','closed','canceled')
-            AND o.due_on < (now() AT TIME ZONE 'Asia/Yekaterinburg')::date) AS overdue,
+            AND o.due_on < (now() AT TIME ZONE dental_zone(o.lab_id))::date) AS overdue,
         count(*) FILTER(WHERE o.status='ready') AS ready,
         count(*) FILTER(WHERE o.status IN ('accepted','modeling','production','quality')) AS production
         FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
@@ -501,8 +501,8 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         financeAccess($user);
         $filter .= " AND d.kind='invoice'";
     }
-    $today = "(now() AT TIME ZONE 'Asia/Yekaterinburg')::date";
-    $created = "(d.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date";
+    $today = "(now() AT TIME ZONE dental_zone(d.lab_id))::date";
+    $created = "(d.created_at AT TIME ZONE dental_zone(d.lab_id))::date";
     $paid = APPLIED_DOCUMENT_PAYMENTS;
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
     $payState = "CASE WHEN d.cancelled_at IS NOT NULL THEN 'cancelled' WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
@@ -571,7 +571,8 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true))
             lockPickupBotAccount($db,pickupBotRoot($db,$user));
         // The lab row serializes numbering and financial changes in this small pilot.
-        query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$lab]);
+        $clock=query($db,'SELECT time_zone,zone_revision FROM labs WHERE id=? FOR UPDATE',[$lab])->fetch();
+        LabClock::select($clock['time_zone']);
         if (in_array($user['role'],STAFF_ROLES,true)) account($db);
         if ($user['role']==='clinic') {
             if (isset($_SESSION['user'])) account($db);
@@ -592,6 +593,10 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Ссылка уже создана. Если она потеряна, отмените приглашение в подключённых кабинетах и создайте новое.',409);
             $result = json_decode($prior['result'],true,16,JSON_THROW_ON_ERROR);
         } else {
+            $expected=$_SERVER['HTTP_X_DENTAL_CLOCK']??'';
+            requireValue(($expected===''||$expected===(string)$clock['zone_revision'])&&
+                (!isset($user['zone_revision'])||$user['zone_revision']===$clock['zone_revision']),
+                'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
             if (!str_starts_with($action,'notification-')&&$action!=='journal-batch-review') syncOrderWaits($db,$lab);
@@ -724,6 +729,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $doctor=assignedClinicAccess($db,[$lab,$clinic],$data,true);
         return ['token'=>newToken($db,$lab,$clinic,null,$doctor)];
     }
+    if ($action==='settings-start') return saveLabStart($db,$user,$data);
     if ($action==='settings-bank') return saveInvoiceBank($db,$user,$data);
     if ($action === 'settings') {
         $saved=saveParty($db,$user,'lab',$data);

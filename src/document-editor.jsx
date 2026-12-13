@@ -1,3 +1,4 @@
+import { zonedFormatter } from './lab-time'
 import { useRef, useState } from 'react'
 import { Eye, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -16,7 +17,7 @@ import { isClinicActivityPath } from './clinic-sections'
 import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 const editTitles={invoice:'счёта',act:'акта',detail:'детализации'}
-const todayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'})
+const todayFormat=zonedFormatter('sv-SE',{})
 const textMoney=cents=>(Number(cents??0)/100).toFixed(2)
 const cents=raw=>{
   const match=String(raw).trim().match(/^([0-9]{1,8})(?:[.,]([0-9]{1,2}))?$/)

@@ -58,7 +58,7 @@ function postReadyAccrual(PDO $db,array $user,array $order): int {
     $rows=array_filter($rows,fn($item)=>!$item['no_charge']);
     if ($posted===count($rows)) return 0;
     requireValue(!$posted,'Неполное начисление. Проверьте наряд.',409);
-    $day=query($db,"SELECT (now() AT TIME ZONE 'Asia/Yekaterinburg')::date")->fetchColumn();
+    $day=query($db,"SELECT (now() AT TIME ZONE dental_zone(?))::date",[$scope[0]])->fetchColumn();
     requireOpenPostingDay($db,[$scope[0],$live['clinic_id']],$day);
     foreach ($rows as $item)
         query($db,'INSERT INTO order_charges(lab_id,order_id,item_id,amount,ready_at,ready_by) VALUES (?,?,?,?,now(),?)',

@@ -1,3 +1,4 @@
+import { labTimeZone } from './lab-time'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -6,7 +7,7 @@ import { useMutation } from './api'
 import { Choice, Field, Problem, rub } from './ui'
 
 const moment = value => new Date(value).toLocaleString('ru-RU',{
-  timeZone:'Asia/Yekaterinburg',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',
+  timeZone:labTimeZone(),day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',
 })
 
 export function RouteUsage({ usage }) {

@@ -24,7 +24,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
     $driver=$user['role']==='courier';
     if (!$driver) routePlanner($user);
     $courier=$driver?['id'=>$user['id'],'name'=>$user['name']]:courierAccount($db,$lab,$params['courier']??null);
-    $date=optionalDate($params,'date','Дата маршрута')??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $date=optionalDate($params,'date','Дата маршрута')??(new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
     $key=[$lab,$courier['id'],$date];
     $visible=$driver?' AND r.route_position IS NOT NULL':'';
     $queryKey=$key;

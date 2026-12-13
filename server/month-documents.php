@@ -166,7 +166,8 @@ function prepareMonthlyPdfs(PDO $db,array $user,array $data): array {
         $paper=$preview['papers'][$i];
         $kind=$paper['kind'];
         $number=$numbers[$kind]+1+($kind==='invoice'?$i:$i-$preview['invoices']);
-        [$html,$filename]=documentPdfSource($paper+['number'=>$number,'revision'=>1,'created_at'=>$date.'T12:00:00+05:00',
+        [$html,$filename]=documentPdfSource($paper+['number'=>$number,'revision'=>1,
+            'created_at'=>(new DateTimeImmutable($date.' 12:00',LabClock::zone()))->format(DATE_ATOM),
             'issued_on'=>$date,'pay_due_on'=>$kind==='invoice'?$due:null]);
         $key=monthlySourceHash($html,$filename);
         if (query($db,"SELECT 1 FROM monthly_pdf_cache WHERE lab_id=? AND source_hash=?

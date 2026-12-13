@@ -174,8 +174,9 @@ function routeWindowIssues(array $snapshot): array {
 function routingInputSnapshot(PDO $db,array $user,array $params): array {
     routePlanner($user);
     $lab=$user['lab_id'];
+    $zone=LabClock::forLab($db,$lab);
     $day=optionalDate($params,'date','Дата маршрута')
-        ??(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+        ??(new DateTimeImmutable('today',$zone))->format('Y-m-d');
     $courierId=empty($params['courier'])?null:courierAccount($db,$lab,$params['courier'])['id'];
     $profile=query($db,'SELECT latitude,longitude,service_minutes FROM lab_routing_inputs WHERE lab_id=?',[$lab])->fetch()?:null;
     $depot=$profile?storedRoutePoint($profile['latitude'],$profile['longitude']):null;
@@ -260,7 +261,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
     $revisions=query($db,'SELECT courier_id,max(revision) AS revision FROM courier_route_versions
         WHERE lab_id=? AND visit_date=? AND (?::uuid IS NULL OR courier_id=?::uuid) GROUP BY courier_id ORDER BY courier_id',
         [$lab,$day,$courierId,$courierId])->fetchAll();
-    $snapshot=['date'=>$day,'time_zone'=>'Asia/Yekaterinburg','mode'=>$courierId?'svrp':'mvrp','depot'=>$depot,'revisions'=>$revisions,
+    $snapshot=['date'=>$day,'time_zone'=>$zone->getName(),'mode'=>$courierId?'svrp':'mvrp','depot'=>$depot,'revisions'=>$revisions,
         'service_minutes'=>(int)($profile['service_minutes']??10),'vehicles'=>$vehicles,'pending'=>$pending,'fixed'=>$fixed,
         'stops'=>planRoutingStops($pending,$vehicles)];
     $issues=[...$issues,...routeWindowIssues($snapshot)];

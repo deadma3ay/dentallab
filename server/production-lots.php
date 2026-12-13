@@ -16,11 +16,11 @@ function taskLotDetails(PDO $db,array $user,array &$tasks,?string $order): void 
     $options=[];
     if ($materialIds) {
         $lots=query($db,"SELECT l.id::text AS id,l.material_id,l.label,l.opening_balance,l.expires_on,l.remaining,
-            COALESCE(l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date,false) AS expired
+            COALESCE(l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date,false) AS expired
             FROM stock_lots l JOIN materials m ON m.lab_id=l.lab_id AND m.id=l.material_id
             WHERE l.lab_id=? AND l.material_id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))
                 AND l.remaining>0 AND NOT l.quarantined
-                AND (NOT m.block_expired OR l.expires_on IS NULL OR l.expires_on>=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)
+                AND (NOT m.block_expired OR l.expires_on IS NULL OR l.expires_on>=(now() AT TIME ZONE dental_zone(l.lab_id))::date)
             ORDER BY l.expires_on NULLS LAST,l.opening_balance DESC,l.received_at,l.id",
             [$user['lab_id'],json_encode(array_keys($materialIds),JSON_THROW_ON_ERROR)]);
         foreach ($lots as $lot) $options[$lot['material_id']][]=$lot;

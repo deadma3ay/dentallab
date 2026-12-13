@@ -1,3 +1,4 @@
+import { zonedFormatter } from './lab-time'
 import { useEffect, useState } from 'react'
 import { Cpu, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -6,7 +7,7 @@ import { useMutation } from './api'
 import { Problem } from './ui'
 
 const seconds=value=>[Math.floor(value/3600),Math.floor(value/60)%60,value%60].map(n=>String(n).padStart(2,'0')).join(':')
-const local=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Yekaterinburg',dateStyle:'short',timeStyle:'medium'})
+const local=zonedFormatter('ru-RU',{dateStyle:'short',timeStyle:'medium'})
 const moment=value=>local.format(new Date(value))
 const starts={start:'Начало задания',resume:'Возобновление',shift:'Передача смены',manual:'Повторное занятие'}
 const ends={finish:'Завершение',release:'Освобождено вручную',pause:'Пауза задания',cancel:'Заказ отменён'}

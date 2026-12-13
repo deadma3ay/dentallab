@@ -23,7 +23,7 @@ function receivableRowsSql(bool $single): string {
         COALESCE(f.expectation,'none') AS expectation,f.expected_on,f.expected_amount,
         (b.outstanding>0 AND f.expectation IS DISTINCT FROM 'none' AND f.revision IS NOT NULL AND
             (b.outstanding<>f.outstanding OR b.effective<>f.effective)) AS review,
-        (b.outstanding>0 AND b.pay_due_on IS NOT NULL AND b.pay_due_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date) AS overdue
+        (b.outstanding>0 AND b.pay_due_on IS NOT NULL AND b.pay_due_on<(now() AT TIME ZONE dental_zone(b.lab_id))::date) AS overdue
     FROM ($items) b
     LEFT JOIN LATERAL (SELECT revision,disputed,expectation,expected_on,expected_amount,outstanding,effective
         FROM charge_followups n WHERE n.lab_id=b.lab_id AND n.order_id=b.order_id AND n.item_id=b.item_id

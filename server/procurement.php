@@ -53,9 +53,9 @@ function purchaseCoverage(array $row,array $deadlines,array $lines,string $today
 function purchaseAlerts(PDO $db,string $lab): array {
     $rows=query($db,"SELECT m.id,m.name,m.unit,m.minimum,m.target,m.stock-m.reserved
         - ".STOCK_UNAVAILABLE_QUANTITY." AS available,a.opened_at,sm.pack_quantity,
-        (now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS today,
+        (now() AT TIME ZONE dental_zone(m.lab_id))::date AS today,
         (SELECT jsonb_object_agg(d.day,d.amount) FROM (
-            SELECT least(o.due_on,t.agreed_due_on,ft.finish_by::date) AS day,
+            SELECT least(o.due_on,t.agreed_due_on,(ft.finish_by AT TIME ZONE dental_zone(t.lab_id))::date) AS day,
                 sum(t.required_quantity-t.reserved_quantity) AS amount
             FROM dental_production_demands t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
             LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
@@ -443,7 +443,7 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
     if ($action==='purchase-arrival') {
         requireValue(in_array($batch['status'],['sent','invoiced','paid','partial'],true),'Срок можно подтвердить по открытой отправленной закупке.',409);
         $date=optionalDate($data,'expected_on','Дата поставки');
-        $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+        $today=(new DateTimeImmutable('now',LabClock::zone()))->format('Y-m-d');
         requireValue($date===null||$date>=$today,'Подтвердите текущую или будущую дату поставки.');
         $note=text($data,'note','Основание',240,true);
         requireValue(($data['revision']??null)===(int)$batch['arrival_revision'],'Срок уже менялся. Обновите карточку закупки.',409);
@@ -530,7 +530,7 @@ function closePurchaseShortage(PDO $db,array $user,array $batch,array $data): ar
     requireValue(($method==='no_compensation'?$amount===0:$amount>0)&&$amount<=purchaseCompensationLimit($db,$batch),
         'С учётом уже подтверждённых возвратов сумма компенсации не может превышать оплаченный счёт.');
     $settled=optionalDate($data,'settled_on','Дата сверки');
-    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $today=(new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
     requireValue($settled!==null&&$batch['paid_on']!==null&&$settled>=$batch['paid_on']&&$settled<=$today,
         'Укажите дату сверки не раньше оплаты и не позже сегодняшнего дня.');
     $reference=text($data,'reference','Основание сверки',150,true);

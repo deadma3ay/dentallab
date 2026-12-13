@@ -1,3 +1,4 @@
+import { zonedFormatter } from './lab-time'
 import { useId } from 'react'
 import { ArrowLeft, CircleAlert, Ellipsis, Search } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -24,9 +25,10 @@ export const docLabels = { ...billingDocLabels, work_order: 'Заказ-наря
 export const managesClinics = role => ['owner','administrator'].includes(role)
 export const financial = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
 export const rub = cents => financial.format(Number(cents) / 100)
-const localDate = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Yekaterinburg' })
-const localDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Yekaterinburg' })
+const localDate = zonedFormatter('ru-RU')
+const localDateTime = zonedFormatter('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
 export function date(value, time = false) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('.')
   return value ? (time ? localDateTime : localDate).format(new Date(value)) : '—'
 }
 

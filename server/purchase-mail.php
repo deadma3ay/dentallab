@@ -25,9 +25,9 @@ function purchaseDailyCommitted(PDO $db,string $lab,string $supplier,?string $ex
         LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
         WHERE b.lab_id=? AND b.supplier_id=? AND b.automatic AND b.status<>'canceled'
         AND b.id IS DISTINCT FROM ?::uuid
-        AND (clock_timestamp() AT TIME ZONE 'Asia/Yekaterinburg')::date IN (
-          (b.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date,
-          (coalesce(pm.claimed_at,pm.handled_at) AT TIME ZONE 'Asia/Yekaterinburg')::date)",
+        AND (clock_timestamp() AT TIME ZONE dental_zone(b.lab_id))::date IN (
+          (b.created_at AT TIME ZONE dental_zone(b.lab_id))::date,
+          (coalesce(pm.claimed_at,pm.handled_at) AT TIME ZONE dental_zone(b.lab_id))::date)",
         [$lab,$supplier,$exclude])->fetchColumn();
 }
 

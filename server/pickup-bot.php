@@ -48,7 +48,7 @@ function writePickupBotSettings(PDO $db,array $user,string $action,array $data):
 
 function pickupBotWorkspaces(PDO $db,string $root): array {
     return query($db,"SELECT u.id,u.role,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.auth_revision,
-            l.name AS lab_name,c.name AS clinic_name,d.name AS doctor_name
+            l.name AS lab_name,l.time_zone,c.name AS clinic_name,d.name AS doctor_name
         FROM users u JOIN users account ON account.id=COALESCE(u.login_user_id,u.id)
         JOIN labs l ON l.id=u.lab_id JOIN clinics c ON c.lab_id=u.lab_id AND c.id=u.clinic_id
         LEFT JOIN clinic_doctors d ON d.lab_id=u.lab_id AND d.clinic_id=u.clinic_id AND d.id=u.clinic_doctor_id
@@ -146,8 +146,8 @@ function pickupBotSummary(array &$draft,array $workspace): string {
         "\nДля других правок ответьте «Контакт» или «Места».\nЕсли всё верно, ответьте «Подтвердить». Для отмены отправьте /cancel.";
 }
 
-function pickupBotVisitDay(string $value): string {
-    $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg'));
+function pickupBotVisitDay(string $value,?DateTimeZone $zone=null): string {
+    $today=new DateTimeImmutable('today',$zone??LabClock::zone());
     if ($value==='сегодня') return $today->format('Y-m-d');
     if ($value==='завтра') return $today->modify('+1 day')->format('Y-m-d');
     $date=DateTimeImmutable::createFromFormat('!d.m.Y',$value);
@@ -157,8 +157,8 @@ function pickupBotVisitDay(string $value): string {
     return $day;
 }
 
-function pickupWindowOpen(array $draft): bool {
-    return $draft['date'].' '.$draft['to']>(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d H:i');
+function pickupWindowOpen(array $draft,?DateTimeZone $zone=null): bool {
+    return $draft['date'].' '.$draft['to']>(new DateTimeImmutable('now',$zone??LabClock::zone()))->format('Y-m-d H:i');
 }
 
 function pickupBotContactPrompt(array &$draft,?array $branch): string {
@@ -224,21 +224,22 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         $draft['step']='date';
         return 'Введите дату визита в формате ДД.ММ.ГГГГ.';
     }
+    $zone=new DateTimeZone($workspace['time_zone']);
     $branch=selectClinicBranch($db,$workspace['lab_id'],$workspace['clinic_id'],$draft['branch']??null);
     if ($step==='date') {
         if (preg_match('/^(\S+)\s+(\d+)$/uD',$command,$quick)) {
             $contact=branchContact($branch??[]);
             requireValue(!empty($branch['opens_at'])&&!empty($branch['closes_at'])&&$contact!=='',
                 'Нужно уточнить часы или контакт. Сначала укажите только дату.');
-            $draft['date']=pickupBotVisitDay($quick[1]);
+            $draft['date']=pickupBotVisitDay($quick[1],$zone);
             $draft['count']=countValue($quick[2],20);
             $draft['contact']=$contact;
             $draft['from']=substr($branch['opens_at'],0,5);
             $draft['to']=substr($branch['closes_at'],0,5);
-            requireValue(pickupWindowOpen($draft),'Филиал уже закрыт. Введите другую дату или укажите только дату и выберите окно.');
+            requireValue(pickupWindowOpen($draft,$zone),'Филиал уже закрыт. Введите другую дату или укажите только дату и выберите окно.');
             return pickupBotSummary($draft,$workspace);
         }
-        $draft['date']=pickupBotVisitDay($command);
+        $draft['date']=pickupBotVisitDay($command,$zone);
         $draft['step']='window';
         if (($branch['opens_at']??null)&&($branch['closes_at']??null))
             return 'Часы филиала '.substr($branch['opens_at'],0,5).'–'.substr($branch['closes_at'],0,5).
@@ -251,7 +252,7 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         requireValue(preg_match('/^(\d{2}:\d{2})\s*[-–—]\s*(\d{2}:\d{2})$/uD',$value,$window)===1,
             'Укажите окно визита, например 10:00–12:00.');
         [, $draft['from'],$draft['to']]=visitWindow(['visit_date'=>$draft['date'],'window_from'=>$window[1],'window_to'=>$window[2]]);
-        requireValue(pickupWindowOpen($draft),'Окно прошло. Укажите другое время или начните заново через /pickup.');
+        requireValue(pickupWindowOpen($draft,$zone),'Окно прошло. Укажите другое время или начните заново через /pickup.');
         if (isset($draft['count'])) return pickupBotSummary($draft,$workspace);
         return pickupBotContactPrompt($draft,$branch);
     }
@@ -279,7 +280,7 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         }
         if (empty($draft['readiness_shown'])) return pickupBotSummary($draft,$workspace);
         if ($command!=='подтвердить') return 'Ответьте «Подтвердить» или отправьте /cancel.';
-        requireValue(pickupWindowOpen($draft),'Окно забора прошло. Начните заново через /pickup.',409);
+        requireValue(pickupWindowOpen($draft,$zone),'Окно забора прошло. Начните заново через /pickup.',409);
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$workspace['lab_id']]);
         $fresh=array_column(pickupBotWorkspaces($db,$root),null,'id')[$workspace['id']]??null;
         requireValue($fresh&&pickupBotStamp($fresh)===$draft['access'],'Доступ к кабинету изменился. Начните заново через /pickup.',409);

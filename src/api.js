@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 
 let activeWorkspace = null
 
-export function setActiveWorkspace(id) {
+let zoneRevision = 0
+export function setActiveWorkspace(id, revision = 0) {
   activeWorkspace = id
+  zoneRevision = revision
 }
 
 export function transferMesh(data,csrf,signal,progress) {
@@ -15,6 +17,7 @@ export function transferMesh(data,csrf,signal,progress) {
     request.setRequestHeader('X-CSRF-Token',csrf)
     request.setRequestHeader('X-Request-Id',crypto.randomUUID())
     if (activeWorkspace) request.setRequestHeader('X-Dental-Workspace',activeWorkspace)
+    if (activeWorkspace) request.setRequestHeader('X-Dental-Clock',String(zoneRevision))
     request.upload.onprogress=e=>{
       if (e.lengthComputable&&e.total) progress(Math.min(99,Math.floor(100*e.loaded/e.total)))
     }
@@ -42,6 +45,7 @@ export async function api(action = 'session', params = {}, options = {}) {
     method: 'POST',
     headers: {
       ...workspace,
+      ...(activeWorkspace && action!=='session' && {'X-Dental-Clock':String(zoneRevision)}),
       ...(!multipart&&{'Content-Type': 'application/json'}),
       'X-CSRF-Token': csrf,
       'X-Request-Id': requestId ?? crypto.randomUUID(),

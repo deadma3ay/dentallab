@@ -20,7 +20,7 @@ function paymentTransferTargets(PDO $db,array $user,array $params): array {
     $base=documentScopeSql(" AND d.kind='invoice' AND o.clinic_id=? AND d.id<>?
         AND strpos(d.number::text,?)>0 AND ($balance)>0");
     return query($db,"SELECT d.id,d.number,d.created_at,d.issued_on,$balance AS balance $base
-        ORDER BY COALESCE(d.pay_due_on,d.issued_on,d.created_at::date),d.number LIMIT 100",
+        ORDER BY COALESCE(d.pay_due_on,d.issued_on,(d.created_at AT TIME ZONE dental_zone(d.lab_id))::date),d.number LIMIT 100",
         [$user['lab_id'],$source['clinic_id'],$source['id'],$term])->fetchAll();
 }
 

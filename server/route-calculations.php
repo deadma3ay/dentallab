@@ -34,7 +34,7 @@ function supersedeRouteCalculation(PDO $db,string $lab,string $day,?string $cour
 }
 
 function queueRouteReplan(PDO $db,string $lab,string $day,string $reason): void {
-    if ($day<(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d')) return;
+    if ($day<(new DateTimeImmutable('today',LabClock::forLab($db,$lab)))->format('Y-m-d')) return;
     $owner=query($db,"SELECT u.id,u.lab_id,u.role FROM users u WHERE u.lab_id=? AND u.role='owner'
         AND u.disabled_at IS NULL AND dental_subscription_state(u.lab_id)<>'expired'
         AND EXISTS (SELECT 1 FROM courier_route_versions v WHERE v.lab_id=u.lab_id AND v.visit_date=?)

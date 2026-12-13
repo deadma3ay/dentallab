@@ -83,7 +83,7 @@ function stockLotLinks(PDO $db,array $scope,int $movement,string $kind,int $quan
 
     $lots=query($db,"SELECT id,quantity,remaining,unit_cost,remaining_cost FROM stock_lots
         WHERE lab_id=? AND material_id=? AND remaining>0 AND NOT quarantined
-        AND (NOT ?::boolean OR expires_on IS NULL OR expires_on>=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date)
+        AND (NOT ?::boolean OR expires_on IS NULL OR expires_on>=(now() AT TIME ZONE dental_zone(lab_id))::date)
         ORDER BY expires_on NULLS LAST, opening_balance DESC,received_at,id FOR UPDATE",
         [...$scope,$row['block_expired']?'true':'false'])->fetchAll();
     $usage=$details['usage']??null;

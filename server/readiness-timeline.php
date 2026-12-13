@@ -5,7 +5,7 @@ declare(strict_types=1);
 final class ReadinessPending extends RuntimeException {}
 
 function readinessTime(int $stamp): DateTimeImmutable {
-    return (new DateTimeImmutable('@'.$stamp))->setTimezone(new DateTimeZone(PRODUCTION_ZONE));
+    return (new DateTimeImmutable('@'.$stamp))->setTimezone(LabClock::zone());
 }
 
 function readinessLocal(int $stamp): string {

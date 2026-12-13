@@ -48,7 +48,7 @@ export function refreshOfflineRoute(user,plan,until=Date.now()+lifetime) {
     shipments:shipments.map(({id,number,state,incident,custody_revision,in_custody})=>
       ({id,number,state,incident,custody_revision,in_custody})),
   }))
-  const entry={userId:user.id,plan:{date:plan.date,points,published:plan.published,synced_at:plan.synced_at},
+  const entry={userId:user.id,time_zone:user.time_zone,plan:{date:plan.date,points,published:plan.published,synced_at:plan.synced_at},
     expiresAt:Math.min(until,plan.synced_at+lifetime)}
   localStorage.setItem(routeKey,JSON.stringify(entry))
   return entry

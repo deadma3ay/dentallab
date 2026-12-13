@@ -89,7 +89,7 @@ function closePurchaseReturn(PDO $db,array $user,array $batch,array $data): arra
     owner($user);
     $lab=$user['lab_id'];
     $audit=stockAuditNumber($data['audit_id']??null,1);
-    $row=query($db,"SELECT a.material_id,a.lot_id,(a.created_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS returned_on,
+    $row=query($db,"SELECT a.material_id,a.lot_id,(a.created_at AT TIME ZONE dental_zone(a.lab_id))::date AS returned_on,
         r.id IS NOT NULL OR z.audit_id IS NOT NULL AS closed
         FROM stock_lot_audits a JOIN stock_lots l ON l.lab_id=a.lab_id AND l.material_id=a.material_id AND l.id=a.lot_id
         LEFT JOIN stock_lot_audits r ON r.lab_id=a.lab_id AND r.reverses_id=a.id
@@ -106,7 +106,7 @@ function closePurchaseReturn(PDO $db,array $user,array $batch,array $data): arra
     requireValue(($data['expected_limit']??null)===$limit,'Сумма по счёту изменилась. Обновите лист и сверьте компенсации.',409);
     requireValue($amount<=$limit,'Общая сумма компенсаций не может превышать оплаченный счёт.');
     $settled=optionalDate($data,'settled_on','Дата сверки');
-    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    $today=(new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
     requireValue($settled!==null&&$settled>=$row['returned_on']&&$settled<=$today,
         'Укажите дату не раньше регистрации возврата и не позже сегодняшнего дня.');
     $reference=text($data,'reference','Основание сверки',150,true);

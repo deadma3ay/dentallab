@@ -6,6 +6,12 @@ CREATE TABLE IF NOT EXISTS labs (
     bank_details text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS time_zone text NOT NULL DEFAULT 'Asia/Yekaterinburg';
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS zone_revision integer NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION dental_zone(tenant uuid) RETURNS text
+LANGUAGE sql STABLE STRICT AS $$
+    SELECT time_zone FROM labs WHERE id=tenant
+$$;
 CREATE TABLE IF NOT EXISTS clinics (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     lab_id uuid NOT NULL REFERENCES labs(id),
@@ -1313,9 +1319,24 @@ CREATE TABLE IF NOT EXISTS billing_preparations (
     lab_id uuid NOT NULL,
     order_id uuid NOT NULL,
     mode text NOT NULL CHECK (mode IN ('per_order','monthly')),
-    ready_on date NOT NULL DEFAULT ((now() AT TIME ZONE 'Asia/Yekaterinburg')::date),
+    ready_on date NOT NULL,
     FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id),
     PRIMARY KEY (lab_id,order_id)
+);
+ALTER TABLE billing_preparations ALTER COLUMN ready_on DROP DEFAULT;
+CREATE OR REPLACE FUNCTION dental_billing_day() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.ready_on IS NULL THEN NEW.ready_on=(now() AT TIME ZONE dental_zone(NEW.lab_id))::date; END IF;
+    RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS dental_billing_day ON billing_preparations;
+CREATE TRIGGER dental_billing_day BEFORE INSERT ON billing_preparations
+    FOR EACH ROW EXECUTE FUNCTION dental_billing_day();
+CREATE TABLE IF NOT EXISTS lab_zone_changes (
+    lab_id uuid NOT NULL REFERENCES labs(id),revision integer NOT NULL CHECK (revision>0),
+    previous_zone text NOT NULL,time_zone text NOT NULL,author_id uuid NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY (lab_id,revision),
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id)
 );
 CREATE TABLE IF NOT EXISTS clinic_branches (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1962,7 +1983,7 @@ DO $$ BEGIN
 END $$;
 CREATE OR REPLACE VIEW dental_charge_events AS
     SELECT c.lab_id,c.order_id,c.item_id,c.amount,c.handoff_id,
-        COALESCE((c.ready_at AT TIME ZONE 'Asia/Yekaterinburg')::date,h.handed_on) AS charged_on,
+        COALESCE((c.ready_at AT TIME ZONE dental_zone(c.lab_id))::date,h.handed_on) AS charged_on,
         COALESCE(c.ready_at,h.created_at) AS entered_at,COALESCE(c.ready_by,h.author_id) AS author_id,
         CASE WHEN c.ready_at IS NULL THEN 'handoff' ELSE 'readiness' END AS kind
     FROM order_charges c LEFT JOIN order_handoffs h ON h.lab_id=c.lab_id AND h.order_id=c.order_id AND h.id=c.handoff_id;
@@ -3006,7 +3027,7 @@ CREATE TABLE IF NOT EXISTS chat_photos (
 );
 INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deliver_at)
     SELECT o.lab_id,u.id,x.type,x.type || ':' || o.id,'order',o.id,
-        ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE 'Asia/Yekaterinburg'
+        ((o.due_on+x.offset_days)+x.local_time) AT TIME ZONE dental_zone(o.lab_id)
     FROM orders o JOIN users u ON u.lab_id=o.lab_id AND (u.role='owner' OR u.clinic_id=o.clinic_id)
     CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
     WHERE o.status IN ('new','waiting','accepted','modeling','production','quality')

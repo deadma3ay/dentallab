@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -10,7 +11,7 @@ import { Receivables } from './receivables'
 import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
 
 const route='#/finance/reconciliation'
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+const today=()=>labDay(new Date())
 
 export function Reconciliation({ params, csrf, financeOnly=false }) {
   const clinics=useQuery('finance-clinics')

@@ -14,6 +14,9 @@ INSERT INTO users (id,lab_id,clinic_id,name,email,password_hash,role,login_user_
     ('30000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',
      '20000000-0000-4000-8000-000000000001','Linked actor','linked@workspace.invalid','', 'clinic',
      '30000000-0000-4000-8000-000000000002');
+UPDATE labs SET time_zone='Europe/Moscow',zone_revision=1 WHERE id='10000000-0000-4000-8000-000000000001';
+INSERT INTO lab_zone_changes(lab_id,revision,previous_zone,time_zone,author_id)
+    SELECT lab_id,1,'Asia/Yekaterinburg','Europe/Moscow',id FROM users WHERE role='owner';
 INSERT INTO orders (id,lab_id,clinic_id,number,title,due_on,source,priority,status,total) VALUES
     ('40000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '20000000-0000-4000-8000-000000000001',1,'Synthetic order A','2090-02-01','digital','urgent','delivered',25000),

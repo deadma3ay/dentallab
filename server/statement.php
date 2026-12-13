@@ -35,8 +35,8 @@ function documentPdfSource(array $document): array {
     $snapshot = $document['snapshot'];
     $kind = $document['kind'];
     $label = ['invoice'=>'Счёт','act'=>'Акт','detail'=>'Детализация'][$kind];
-    $when = (new DateTimeImmutable($document['created_at']))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'));
-    if (!empty($document['issued_on'])) $when=new DateTimeImmutable($document['issued_on'],new DateTimeZone('Asia/Yekaterinburg'));
+    $when = (new DateTimeImmutable($document['created_at']))->setTimezone(LabClock::zone());
+    if (!empty($document['issued_on'])) $when=new DateTimeImmutable($document['issued_on'],LabClock::zone());
     $title = $label . ' № ' . $document['number'] . ' от ' . $when->format('d.m.Y');
     $escape = static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $money = static fn(int $amount): string => number_format($amount/100,2,',',' ') . ' руб.';
@@ -165,7 +165,7 @@ function workOrderPdfSource(array $document): array {
         $arches.='</tr>';
     }
     if ($arches!=='') $arches='<h2>Схема FDI</h2><table>'.$arches.'</table>';
-    $zone=new DateTimeZone('Asia/Yekaterinburg');
+    $zone=LabClock::zone();
     $when=$document['issued_on']?new DateTimeImmutable($document['issued_on'],$zone):
         (new DateTimeImmutable($document['created_at']))->setTimezone($zone);
     $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -238,7 +238,7 @@ function workOrderPdfSource(array $document): array {
 function purchasePdf(array $batch,array $lines): never {
     $escape=static fn(mixed $value): string => htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $money=static fn(int $amount): string => number_format($amount/100,2,',',' ');
-    $when=(new DateTimeImmutable($batch['created_at']))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'));
+    $when=(new DateTimeImmutable($batch['created_at']))->setTimezone(LabClock::zone());
     $title='Закупочный лист № ' . (int)$batch['number'] . ' от ' . $when->format('d.m.Y');
     $rows='';
     foreach ($lines as $index=>$line) {

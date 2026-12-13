@@ -4,8 +4,8 @@ require_once __DIR__.'/production-calendar.php';
 
 // Use the laboratory's own weekly shifts. A technician's schedule or absence
 // must never open or close dispatch for the whole laboratory.
-function routingDayWindow(array $calendar,DateTimeImmutable $now): array {
-    $clock=$now->setTimezone(new DateTimeZone(PRODUCTION_ZONE));
+function routingDayWindow(array $calendar,DateTimeImmutable $now,?DateTimeZone $zone=null): array {
+    $clock=$now->setTimezone($zone??LabClock::zone());
     $day=$clock->format('Y-m-d');
     $hours=[];
     $configured=false;
@@ -31,7 +31,7 @@ function routingDaySettings(PDO $db,string $lab): array {
 
 function routingDayInfo(PDO $db,string $lab,?DateTimeImmutable $now=null): array {
     $settings=routingDaySettings($db,$lab);
-    $window=routingDayWindow(productionCalendar($db,$lab),$now??new DateTimeImmutable());
+    $window=routingDayWindow(productionCalendar($db,$lab),$now??new DateTimeImmutable(),LabClock::forLab($db,$lab));
     $last=$settings['result']?json_decode($settings['result'],true,16,JSON_THROW_ON_ERROR):null;
     return ['enabled'=>$settings['enabled'],'revision'=>$settings['revision'],'window'=>$window,
         'last'=>($last['date']??null)===$window['date']?$last:null,'journal'=>$settings['journal']];
@@ -71,7 +71,7 @@ function prepareRouteDay(PDO $db,string $lab,DateTimeImmutable $now): ?array {
         WHERE l.id=? AND l.journal_enabled AND l.route_day_enabled AND u.role='owner'
         AND u.disabled_at IS NULL AND dental_subscription_state(l.id)<>'expired' ORDER BY u.id LIMIT 1",[$lab])->fetch();
     if (!$actor) return null;
-    $window=routingDayWindow(productionCalendar($db,$lab),$now);
+    $window=routingDayWindow(productionCalendar($db,$lab),$now,LabClock::forLab($db,$lab));
     $day=$window['date'];
     $open=$window['state']==='open';
     retireMorningDrafts($db,$lab,$open?$day:null);
@@ -165,6 +165,6 @@ function scheduledRoutePermitted(PDO $db,string $id,array $permit,DateTimeImmuta
         AND NOT EXISTS (SELECT 1 FROM courier_route_versions v WHERE v.lab_id=j.lab_id AND v.visit_date=j.route_date)",
         [$id,is_int($permit['request_limit']??null)?$permit['request_limit']:0])->fetch();
     if (!$job||activeIndividualRoute($db,$job['lab_id'],$job['route_date'])) return false;
-    $window=routingDayWindow(productionCalendar($db,$job['lab_id']),$now);
+    $window=routingDayWindow(productionCalendar($db,$job['lab_id']),$now,LabClock::forLab($db,$job['lab_id']));
     return $window['state']==='open'&&$window['date']===$job['route_date'];
 }

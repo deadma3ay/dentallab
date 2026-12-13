@@ -21,10 +21,10 @@ const STOCK_UNITS = [
 ];
 const STOCK_EXPIRED_QUANTITY = "COALESCE((SELECT sum(l.remaining) FROM stock_lots l
     WHERE l.lab_id=m.lab_id AND l.material_id=m.id AND l.remaining>0
-    AND l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date),0)";
+    AND l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date),0)";
 const STOCK_UNAVAILABLE_QUANTITY = "COALESCE((SELECT sum(l.remaining) FROM stock_lots l
     WHERE l.lab_id=m.lab_id AND l.material_id=m.id AND l.remaining>0
-    AND (l.quarantined OR (m.block_expired AND l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date))),0)";
+    AND (l.quarantined OR (m.block_expired AND l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date))),0)";
 
 function milliQuantity(mixed $value, bool $zero = false): int {
     requireValue((is_string($value)||is_int($value)) &&
@@ -210,7 +210,7 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
         l.quarantined,l.review_revision,r.reason AS review_reason,b.number AS batch_number,w.number AS waybill_number,w.issued_on AS waybill_date,
         (SELECT max(x.movement_id) FROM stock_movement_lots x
             WHERE x.lab_id=l.lab_id AND x.material_id=l.material_id AND x.lot_id=l.id) AS last_movement,
-        l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date AS expired,b.supplier_id,s.name AS supplier
+        l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date AS expired,b.supplier_id,s.name AS supplier
         FROM stock_lots l LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
         LEFT JOIN purchase_waybills w ON w.lab_id=l.lab_id AND w.id=l.waybill_id
         LEFT JOIN stock_lot_reviews r ON r.lab_id=l.lab_id AND r.material_id=l.material_id AND r.lot_id=l.id AND r.revision=l.review_revision

@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useId, useState } from 'react'
 import { Eye } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -114,7 +115,7 @@ export function WorkOrderEditor({ current,csrf,back }) {
   const preview=useQuery('document-preview',{id:current.order_id,kind:'work_order'})
   const mutation=useMutation(csrf)
   const [instructions,setInstructions]=useState(current.snapshot.instructions??'')
-  const [issued,setIssued]=useState(current.issued_on??new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date(current.created_at)))
+  const [issued,setIssued]=useState(current.issued_on??labDay(new Date(current.created_at)))
   const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
   return <>
     <Heading title={'Редактирование заказ-наряда № '+current.number}

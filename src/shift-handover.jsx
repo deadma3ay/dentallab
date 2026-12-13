@@ -1,3 +1,4 @@
+import { zonedFormatter } from './lab-time'
 import { useId, useState } from 'react'
 import { ArrowRightLeft, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -11,7 +12,7 @@ const muted='text-sm text-muted-foreground'
 const pct=bp=>(Number(bp)/100).toLocaleString('ru-RU')+' %'
 const span=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')
 const states={accepted:'Принято',pending:'Ожидает ответа',declined:'Отклонено',withdrawn:'Отозвано'}
-const local=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Yekaterinburg',dateStyle:'short',timeStyle:'medium'})
+const local=zonedFormatter('ru-RU',{dateStyle:'short',timeStyle:'medium'})
 const instant=value=>local.format(new Date(value))
 
 function Interval({start,end,seconds}) {

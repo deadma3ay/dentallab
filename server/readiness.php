@@ -29,7 +29,7 @@ function readinessInputs(array $data,array $works,int $now,?array $road): array 
         if ($kind!=='digital') $physical=true;
         if ($kind!=='physical') $scan=true;
     }
-    $zone=new DateTimeZone(PRODUCTION_ZONE);
+    $zone=LabClock::zone();
     $input=text($data,'available_at','Готовность исходников',16);
     $ready=$now;
     if (($physical||$scan)&&$input!=='') {

@@ -44,7 +44,7 @@ function usageOptions(PDO $db,array $user,array $data): array {
         'Складские движения и расход задания расходятся. Сначала сверьте журнал партий.',409);
     $lots=query($db,"SELECT l.id::text AS id,l.label,l.opening_balance,l.expires_on,l.remaining,l.unit_cost,l.remaining_cost,
             l.quantity,l.quarantined,l.review_revision,
-            COALESCE(l.expires_on<(now() AT TIME ZONE 'Asia/Yekaterinburg')::date,false) AS expired
+            COALESCE(l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date,false) AS expired
         FROM stock_lots l WHERE l.lab_id=? AND l.material_id=? AND (l.remaining>0 OR l.id IN
             (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb)))
         ORDER BY l.expires_on NULLS LAST,l.received_at,l.id",[$lab,$id,json_encode(array_column($before,'id'),JSON_THROW_ON_ERROR)])->fetchAll();

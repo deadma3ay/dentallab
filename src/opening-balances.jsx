@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -36,7 +37,7 @@ function PayerSelection({ file,clinics,csrf,refresh }) {
 }
 
 function Posted({ posted,batch }) {
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
+  const today=labDay(new Date())
   const params=new URLSearchParams({clinic:posted.clinic_id,from:posted.as_of,to:today})
   return <div className="space-y-2 border-t pt-4 text-sm">
     <p className="font-medium">Перенесено в расчёты · {posted.clinic} · {rub(posted.balance)}</p>

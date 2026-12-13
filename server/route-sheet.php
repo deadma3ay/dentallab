@@ -47,7 +47,7 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         $db->rollBack();
         throw $failure;
     }
-    $zone=new DateTimeZone('Asia/Yekaterinburg');
+    $zone=LabClock::zone();
     $local=static function(?string $value,string $format='d.m H:i') use ($zone): string {
         return $value?(new DateTimeImmutable($value,$zone))->setTimezone($zone)->format($format):'';
     };

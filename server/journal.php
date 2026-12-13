@@ -99,7 +99,7 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
 }
 
 function journalToday(): string {
-    return (new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d');
+    return (new DateTimeImmutable('today',LabClock::zone()))->format('Y-m-d');
 }
 
 function journalRead(PDO $db,array $user,string $action,array $params): array {
@@ -449,7 +449,7 @@ function recordHandoff(PDO $db,array $user,array $order,array $data): array {
     foreach ($ids as $item) requireValue(is_string($item)&&preg_match('/^[1-9][0-9]{0,18}$/D',$item)===1,'Проверьте изделие.');
     requireValue(count(array_unique($ids))===count($ids),'Изделие указано дважды.');
     $items=query($db,"SELECT i.id::text AS id,i.quantity*i.unit_price+i.price_adjustment AS amount,c.handoff_id,i.no_charge,
-        (i.quality_checked_at AT TIME ZONE 'Asia/Yekaterinburg')::date AS checked_on,
+        (i.quality_checked_at AT TIME ZONE dental_zone(i.lab_id))::date AS checked_on,
         EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id
             AND t.item_id=i.id AND t.finished_at IS NULL) AS pending
         FROM order_items i LEFT JOIN order_handoff_items c ON c.lab_id=i.lab_id AND c.order_id=i.order_id AND c.item_id=i.id

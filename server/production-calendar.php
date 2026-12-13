@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const PRODUCTION_ZONE='Asia/Yekaterinburg';
+require_once __DIR__.'/lab-time.php';
 const READINESS_DAYS=60;
 
 function productionCalendar(PDO $db,string $lab): array {

@@ -68,7 +68,7 @@ function invoiceCorrectionPdf(PDO $db,array $user,array $params): never {
     $snapshot=json_decode($entry['snapshot'],true,16,JSON_THROW_ON_ERROR);
     $escape=static fn(mixed $value): string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $money=static fn(int $amount): string=>number_format($amount/100,2,',',' ').' руб.';
-    $when=(new DateTimeImmutable($entry['created_at']))->setTimezone(new DateTimeZone('Asia/Yekaterinburg'));
+    $when=(new DateTimeImmutable($entry['created_at']))->setTimezone(LabClock::zone());
     $title='Корректировка начисления № '.(int)$entry['number'].' от '.$when->format('d.m.Y');
     $party=static function(array $value) use ($escape): string {
         return $escape($value['legal_name']?:$value['name']).(!empty($value['inn'])?' · ИНН '.$escape($value['inn']):'');

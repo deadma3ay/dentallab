@@ -1,3 +1,4 @@
+import { zonedFormatter } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
 import { Download, Files } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -151,8 +152,7 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
 export function MonthlyDocuments({csrf,owner,params}) {
   const clinics=useQuery('clinics')
   const [clinic,select]=useState(params.get('clinic')||'')
-  const [period,choose]=useState(params.get('period')||new Intl.DateTimeFormat('sv-SE',{
-    timeZone:'Asia/Yekaterinburg',year:'numeric',month:'2-digit'}).format(new Date()))
+  const [period,choose]=useState(params.get('period')||zonedFormatter('sv-SE',{year:'numeric',month:'2-digit'}).format(new Date()))
   const [doctor,filter]=useState('all')
   const [batch,setBatch]=useState(null)
   const [progress,setProgress]=useState(null)

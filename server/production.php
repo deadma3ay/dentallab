@@ -219,7 +219,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             $where.=" OR (t.technician_id IS NULL AND t.started_at IS NULL AND t.finished_at IS NULL AND w.dispatch='scan'
                 AND (SELECT journal_enabled FROM labs WHERE id=t.lab_id)
                 AND (SELECT r.allowed FROM piecework_rates r WHERE r.lab_id=t.lab_id AND r.work_code_id=w.id
-                    AND r.technician_id=? AND r.valid_from<=(now() AT TIME ZONE 'Asia/Yekaterinburg')::date
+                    AND r.technician_id=? AND r.valid_from<=(now() AT TIME ZONE dental_zone(r.lab_id))::date
                     ORDER BY r.valid_from DESC,r.id DESC LIMIT 1))";
             $scope[]=$user['id'];
         }
@@ -288,7 +288,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
           )::text,'UTF8')),'hex') END AS start_version,
         o.number,o.status AS order_status,o.due_on,o.priority,i.shade AS item_shade,i.technical_note,i.work_content,i.implant_system,i.material AS item_material,o.case_code,
         ft.blocked AS fitting_blocked,ft.status AS fitting_status,ft.visit_date AS fitting_date,
-        ft.finish_by AT TIME ZONE 'Asia/Yekaterinburg' AS finish_by,
+        ft.finish_by AT TIME ZONE dental_zone(t.lab_id) AS finish_by,
         o.production_paused_at IS NOT NULL AS order_paused,p.paused_at AS task_paused_at,p.history AS pauses,
         (SELECT journal_enabled FROM labs WHERE id=t.lab_id) AS can_pause_task,o.handover_mode IS NOT NULL AS journal_order,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN floor($elapsed)::bigint END AS elapsed_seconds,

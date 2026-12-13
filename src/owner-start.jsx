@@ -36,7 +36,7 @@ export function OwnerStart({csrf,refreshSession}) {
     <Result state={state}>{data=>{
       const active=data.clinics.find(c=>c.id===clinic)||data.clinics.find(c=>c.branch&&c.doctor)||data.clinics[0]
       return <div className="max-w-4xl space-y-4">
-        <LabName initial={data.name} timezone={data.timezone} csrf={csrf} refreshSession={refreshSession}/>
+        <LabName profile={data} csrf={csrf} refreshSession={refreshSession}/>
         <ClinicSetup rows={data.clinics} active={active} csrf={csrf} choose={setClinic}
           reload={state.refresh} catalog={catalog||data.catalog_id} setCatalog={setCatalog}/>
       </div>
@@ -44,22 +44,31 @@ export function OwnerStart({csrf,refreshSession}) {
   </>
 }
 
-function LabName({initial,timezone,csrf,refreshSession}) {
+function LabName({profile,csrf,refreshSession}) {
+  const {name:initial,timezone,zones,zone_lock,zone_revision}=profile
+  const [zone,setZone]=useState(timezone)
   const [name,setName]=useState(initial)
   const [saved,setSaved]=useState(initial)
   const mutation=useMutation(csrf)
-  return <Step number={1} title="Лаборатория" done={name===saved}>
+  const changed=name!==saved||zone!==timezone
+  return <Step number={1} title="Лаборатория" done={!changed}>
     <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{
       e.preventDefault()
       const next=name.trim()
-      mutation.send('settings',{name:next},async()=>{setName(next);setSaved(next);await refreshSession()})
+      mutation.send('settings-start',{name:next,initial_name:saved,timezone:zone,zone_revision},
+        async()=>{setName(next);setSaved(next);await refreshSession()})
     }}>
       <Field label="Название лаборатории" className="min-w-0 flex-auto" value={name} required maxLength={100}
         onChange={e=>setName(e.target.value)} disabled={mutation.pending}/>
-      <Field label="Часовой пояс пилота" value={timezone==='Asia/Yekaterinburg'?'Екатеринбург (UTC+5)':timezone} readOnly/>
-      {name!==saved&&<Button disabled={!name.trim()||mutation.pending} type="submit">Сохранить название</Button>}
+      <Choice label="Часовой пояс" options={zones} className="min-w-0 max-w-full" value={zone}
+        onValueChange={setZone} disabled={!!zone_lock||mutation.pending}/>
+      {changed&&<Button disabled={!name.trim()||mutation.pending} type="submit">
+        {zone!==timezone?'Сохранить настройки':'Сохранить название'}</Button>}
     </form>
     <Problem>{mutation.error}</Problem>
+    <p className="text-sm text-muted-foreground">{zone_lock
+      ?'Часовой пояс закреплён, так как уже '+zone_lock+'. Даты в истории сохранятся.'
+      :'Выберите местное время лаборатории до первой операции. Оно определяет границы смен и расчётных периодов.'}</p>
     <p className="text-sm text-muted-foreground">Банковские реквизиты понадобятся перед выпуском счёта. <a className="table-link" href="#/settings">Заполнить реквизиты</a></p>
   </Step>
 }

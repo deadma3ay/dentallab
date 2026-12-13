@@ -152,7 +152,7 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     if (isset($body['reference'])) $body['reference']=text($body,'reference','Номер клиники',80);
     if (!empty($raw['available_at'])) {
         $input=text($raw,'available_at','Готовность исходников',16,true);
-        $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,new DateTimeZone(PRODUCTION_ZONE));
+        $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,LabClock::zone());
         requireValue($at&&$at->format('Y-m-d\TH:i')===$input,'Проверьте время готовности исходников.');
         $body['available_at']=$input;
     }
