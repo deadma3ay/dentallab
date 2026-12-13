@@ -36,7 +36,7 @@ def run(pw,peer,folder):
     expect(qty).to_have_value("2")
     for field in [content,note,p.get_by_label("Срок",exact=True)]:
         expect(field).to_have_value("")
-    expect(p.get_by_role("combobox",name="Исходник",exact=True)).to_contain_text("Скан")
+    expect(p.get_by_role("combobox",name="Исходник",exact=True)).to_have_value(re.compile(re.escape("Скан")))
     expect(p.get_by_text(rule,exact=True)).to_have_count(0)
     print("PASS clinic switch: 2 units preserved. No description, note, date or exemption carried forward.")
     choose(p,"Врач","Крылов")

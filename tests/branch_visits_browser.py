@@ -92,6 +92,8 @@ def run(pw,peer,folder):
         p.get_by_role("combobox",name=label,exact=True).click()
         p.get_by_role("option",name=text,exact=True).click()
     def field(name):
+        if name=="visit_date":
+            return p.get_by_label("Дата визита",exact=True)
         return p.locator('[name="'+name+'"]')
     pick("Клиника",a)
     for name,value in [("address","Кабинет А"),("contact","Стойка А"),("comment","Вход А"),
@@ -237,7 +239,7 @@ def run(pw,peer,folder):
     assert changed.value.ok and "pickup=" not in p.url
     expect(saved).to_be_visible()
     p.reload()
-    expect(p.get_by_role("combobox",name="Клиника",exact=True)).to_contain_text(b)
+    expect(p.get_by_role("combobox",name="Клиника",exact=True)).to_have_value(re.compile(re.escape(b)))
     fresh=request("journal-draft")["body"]
     assert fresh["clinic"]==other and not fresh.get("branch") and not fresh.get("pickup")
     assert visit not in json.dumps(fresh) and not request("logistics-item",id=visit)["order_id"]

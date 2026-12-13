@@ -78,6 +78,10 @@ def exercise():
                     assert preview==owner.request("document-preview",**params)
         if sys.argv[2:]==["--order-entry"]:
             users["second"]=sign_in(f["email"],f["password"])
+            job=owner.request("new-order",dict(title="Коронка для техника",clinic=f["clinic"],branch=f["branch"],source="digital",
+                priority="normal",due_on="2030-01-03",doctor_id=f["doctors"][0],
+                items=[dict(catalog_id=f["catalog"],teeth="21",shade="A2",quantity="1")]))
+            owner.request("status",dict(id=job["id"],status="accepted"))
             owner.request("catalog-item",dict(name="Коронка прессованная",sku="TEST-CER",unit="шт.",price="3000",
                 journal_kind="single",material="Керамика из прайса"))
             archived=owner.request("catalog-item",dict(name="Архив",sku="TEST-HIDE",unit="шт.",

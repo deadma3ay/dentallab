@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
     office.get_by_role("button",name="Перенести в черновик").click()
     expect(p.get_by_role("region",name="Импорт DentalCAD")).to_contain_text("Работы из DentalCAD")
     expect(p.get_by_label("Оттенок",exact=True)).to_have_value("A2")
-    expect(p.get_by_label("Срок",exact=True)).to_have_value("2026-12-17")
+    expect(p.get_by_label("Срок",exact=True)).to_have_value("17.12.2026")
     p.wait_for_timeout(650)
     assert actions==["notification-read","dental-project-transfer","notification-read","dental-project-review",
         "notification-read","dental-project-open"] and not errors,(actions,errors)

@@ -1,4 +1,5 @@
 """Create setup records from an empty lab. Exercise practice without a live write."""
+import re
 from urllib.parse import parse_qs,urlsplit
 from isolated_browser_client import button, check, choose, expect, launch, session
 
@@ -34,10 +35,10 @@ def run(pw,peer,folder):
         fill(p,"Адрес филиала","Тестовая, 7")
         fill(p,"Врач","Смирнова")
         button(p,"Добавить филиал").click()
-        expect(p.get_by_role("combobox",name="Филиал")).to_contain_text("Центральный")
+        expect(p.get_by_role("combobox",name="Филиал")).to_have_value(re.compile(re.escape("Центральный")))
         expect(p.get_by_label("Врач",exact=True)).to_have_value("Смирнова")
         button(p,"Добавить врача").click()
-        expect(p.get_by_role("combobox",name="Врач")).to_contain_text("Смирнова")
+        expect(p.get_by_role("combobox",name="Врач")).to_have_value(re.compile(re.escape("Смирнова")))
         fill(p,"Наименование","Коронка ZrO₂")
         fill(p,"Артикул","ZR-CROWN")
         fill(p,"Цена, ₽","4500")

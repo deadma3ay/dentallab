@@ -27,7 +27,7 @@ def run(pw,peer,folder):
     expect(notice).to_have_attribute("href","#/logistics/routes?date="+f["date"]+"&inputs=1")
     notice.click()
     expect(area).to_contain_text("По календарю лаборатории")
-    expect(p.get_by_label("Дата маршрута",exact=True)).to_have_value(f["date"])
+    expect(p.get_by_label("Дата маршрута",exact=True)).to_have_value(".".join(reversed(f["date"].split("-"))))
     choose(p,"Курьер","Курьер смены")
     p.get_by_label("Начало смены",exact=True).fill("08:00")
     p.get_by_label("Конец смены",exact=True).fill("18:00")

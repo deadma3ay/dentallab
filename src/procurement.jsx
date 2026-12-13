@@ -298,7 +298,7 @@ function ReceiptForm({batch,mutation,role,refresh}) {
     if (event.target.name.startsWith('waybill_')) invalidate()
     if (event.target.name==='cost_review') setReviewed(false)
   }}>
-    <WaybillFields />
+    <WaybillFields onDateChange={invalidate} />
     <div className="form-grid items-start">{entries.map(([row,line])=><div key={row.id}
       className={'min-w-0 space-y-2 rounded-lg border p-3'+(entries.length===1||line.parts.length>1?' col-span-full':'')}>
       <h3 className="font-medium">{row.item.name}</h3>

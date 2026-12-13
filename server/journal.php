@@ -659,6 +659,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
+    attachOrderTeam($db,$user,$rows);
     attachIntakeFlags($db,$lab,$rows);
     foreach ($rows as &$row) {
         if (!isset($row['wait'])) unset($row['wait']);

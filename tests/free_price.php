@@ -71,6 +71,20 @@ try {
     blocked(fn()=>$new([$old]),409);
     blocked(fn()=>$new([$line('11')]),409);
     $missing=$new([$free()]);
+    $who=['role'=>'clinic','clinic_id'=>$clinic]+$owner;
+    $list=fn($user,$q='')=>readWorkspace($db,$user,'orders',['q'=>$q])['rows'];
+    foreach ([$admin,$owner] as $operator) {
+        $staffList=$list($operator,'QA');
+        checked(count($staffList)===1&&$staffList[0]['id']===$missing,'assigned technician search');
+        $team=$staffList[0]['team'];
+        checked(count($team)===1&&$team[0]['assignee']==='QA'&&$team[0]['step']==='Каркас'
+            &&$team[0]['state']==='assigned','assigned technician and step');
+        checked(readWorkspace($db,$operator,'order',['id'=>$missing])['team']===$team,'team in card');
+        checked(journalRows($db,$operator,['id'=>$missing])['team']===$team,'team in journal');
+    }
+    checked(!isset($list($who)[0]['team'])&&$list($who,'QA')===[],'clinic cannot search for assignee');
+    checked(!isset(readWorkspace($db,$who,'order',['id'=>$missing])['team']),'clinic has no team');
+    echo "Team OK. Owner and administrator see the technician and step, clinic cannot search or read them.\n";
     checked($history($missing)[0]['previous_price']===0&&$card($missing)['items'][0]['no_charge'],'explicit zero');
     query($db,'UPDATE catalog_items SET price=450000 WHERE lab_id=? AND id=?',[$lab,$item]);
     $orphan=query($db,"INSERT INTO catalog_items(lab_id,name,sku,unit,price) VALUES (?,'Без маршрута','TEMP','шт.',0) RETURNING id",[$lab])->fetchColumn();
@@ -81,6 +95,7 @@ try {
     $policy('ready',1);
     $allFree=$new([$free()]);
     $finishAll($allFree);
+    checked($card($allFree)['team'][0]['state']==='done','completed assignment must not appear active');
     checked(!$count($allFree)&&$card($allFree)['status']==='ready','QC without a financial event');
     $result=$deliver($allFree,[(string)$tasks($allFree)[0]['item_id']]);
     checked($result['complete']&&$card($allFree)['charged']===0&&!$count($allFree)&&$preview($allFree,'act')['total']===0,'free receipt');

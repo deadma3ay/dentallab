@@ -87,7 +87,7 @@ def run(pw,peer,folder):
         expect(button(p,"Открыть 3D")).to_be_visible()
         expect(field("Зубы FDI")).to_have_value("21")
         expect(field("Оттенок")).to_have_value("B3")
-        expect(field("Срок")).to_have_value("2031-02-11")
+        expect(field("Срок")).to_have_value("11.02.2031")
         expect(p.locator("#clinic-reference")).to_have_value("LAB-17")
         assert stable()==original
         print("PASS drop on saved form, compare 21 vs 11 and 12, same draft, date, reference and shade after reload, 320/390/1366",flush=True)
@@ -106,7 +106,7 @@ def run(pw,peer,folder):
         expect(check).not_to_be_checked()
         expect(field("Зубы FDI")).to_have_value("11 12")
         expect(field("Оттенок")).to_have_value("A2")
-        expect(field("Срок")).to_have_value("2031-02-01")
+        expect(field("Срок")).to_have_value("01.02.2031")
         expect(p.locator('[aria-live="polite"] strong.text-xl')).to_have_text(re.compile(r"9\s*000,00"))
         assert stable()!=original
         expect(button(p,"Принять наряд")).to_be_disabled()
@@ -142,7 +142,7 @@ def run(pw,peer,folder):
         button(dialog,"Заменить работы по заданию").click()
         expect(check).not_to_be_checked()
         expect(field("Зубы FDI")).to_have_value("11 12")
-        expect(field("Срок")).to_have_value("2031-02-01")
+        expect(field("Срок")).to_have_value("01.02.2031")
         assert stable()==left and len(saved)==1 and not errors,(saved,errors)
         print("PASS incomplete held for assignment, resume via inbox, explicit replacement, same saved draft, no auto-accept",flush=True)
     except Exception:

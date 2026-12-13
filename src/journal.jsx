@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
+import { OrderTeam } from './order-team'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -213,7 +214,7 @@ function Registry({id,route,user,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} placeholder="Номер, клиника, врач, FDI"
+          <SearchBox label="Найти наряд" value={term} placeholder="Номер, врач, клиника, техник, FDI"
             onChange={event=>{setTerm(event.target.value);navigate()}} />
           {view.menu}
         </div>
@@ -306,7 +307,8 @@ function Stage({row,list=false}) {
     row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
     row.shortage?'Дефицит материала':statusLabels[row.status]
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
-    <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':row.responsible}</span>
+    <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':
+      row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
     {row.next_pickup&&<span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
@@ -368,6 +370,7 @@ function JournalList({rows,view,focus,selection,print}) {
             {!compact&&row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
+            {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row}/></span>}
             {row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>}
           </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
@@ -389,6 +392,7 @@ function JournalList({rows,view,focus,selection,print}) {
         <a {...bind(row)} className="block">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
+        {!!row.team?.length&&<OrderTeam order={row}/>}
         {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
@@ -450,7 +454,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
     </div>}
     <Result state={card}>{order=><div ref={panel} className="space-y-4 p-4 sm:p-5">
       <div tabIndex={-1} data-part="status" className="flex flex-wrap justify-between gap-3">
-        <div><Stage row={order} /></div><div className="text-right"><Amount row={order} /></div>
+        <div><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}</div><div className="text-right"><Amount row={order} /></div>
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>

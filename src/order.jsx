@@ -3,6 +3,7 @@ import { pointLabel } from './delivery-point'
 import { workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
 import { OrderQuestions } from './clarifications'
+import { OrderTeam } from './order-team'
 import { useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, Pause, Play, Plus, Timer } from 'lucide-react'
@@ -56,6 +57,7 @@ export function Order({ id, params, user, csrf }) {
     window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
   }
   const [showCancel, setShowCancel] = useState(false)
+  const [showWait, setShowWait] = useState(false)
   const [showPause, setShowPause] = useState(false)
   const [timeEdit, setTimeEdit] = useState(null)
   const [showPricing, setShowPricing] = useState(false)
@@ -85,12 +87,20 @@ export function Order({ id, params, user, csrf }) {
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
-          onSelect: () => value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.requires_handover?
+          onSelect: () => value==='waiting' ? setShowWait(true) : value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.requires_handover?
             window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version}),
         }))} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
       <IntakeDecision order={order}/>
+      {canManage&&order.status==='waiting'&&!order.clarification_pending&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
+        <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники. Уточнить, чего не хватает, можно в переписке.</p>
+        <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
+      </div>}
+      {canManage&&!!order.team?.length&&<section aria-label="Исполнители" className="mb-4 space-y-2 rounded-xl border bg-card p-4">
+        <h2 className="font-semibold">Исполнители</h2>
+        <OrderTeam order={order} detail/>
+      </section>}
       {order.intake&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
@@ -257,6 +267,20 @@ export function Order({ id, params, user, csrf }) {
         </section>}
       </TabsContent>
     </Tabs>
+    <Dialog open={showWait} onOpenChange={setShowWait}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Запросить исходные данные по заказу № {order.number}?</DialogTitle>
+          <DialogDescription>Заказ перейдёт в статус «Ожидает исходных данных». Сотрудники клиники с доступом к заказу и администраторы лаборатории увидят уведомление в Dental.</DialogDescription>
+        </DialogHeader>
+        <p className="text-sm">Письмо или сообщение с вопросом автоматически не отправляется. Чтобы уточнить, какой {order.source==='digital'?'файл':'образец'} нужен, откройте переписку.</p>
+        <Problem>{update.error}</Problem>
+        <DialogFooter>
+          <Button variant="outline" disabled={update.pending} onClick={()=>{setShowWait(false);setTab('chat')}}>Открыть переписку</Button>
+          <Button disabled={update.pending} onClick={()=>save('status',{status:'waiting'},()=>setShowWait(false))}>Перевести в ожидание</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog open={showCancel} onOpenChange={setShowCancel}>
       <DialogContent>
         <DialogHeader><DialogTitle>Отменить заказ № {order.number}</DialogTitle><DialogDescription>Отмена сохранится в истории заказа.</DialogDescription></DialogHeader>

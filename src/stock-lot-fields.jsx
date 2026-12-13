@@ -2,10 +2,10 @@ import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, rub } from './ui'
 
-export function WaybillFields() {
+export function WaybillFields({onDateChange}) {
   return <div className="form-grid">
     <Field label="Номер накладной" name="waybill_number" maxLength={80} required />
-    <Field label="Дата накладной" name="waybill_date" type="date" required />
+    <Field label="Дата накладной" name="waybill_date" type="date" required onChange={onDateChange} />
   </div>
 }
 

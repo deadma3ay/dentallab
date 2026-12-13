@@ -52,6 +52,10 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth FROM order_items
                 WHERE lab_id=(SELECT lab FROM input) GROUP BY order_id) i ON i.order_id=o.id";
         $searchWhere="AND (o.number::text=inp.term OR strpos($haystack,inp.term)>0
+            OR o.id IN (SELECT t.order_id FROM production_tasks t
+                JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
+                WHERE t.lab_id=(SELECT lab FROM input) AND line.canceled_at IS NULL
+                    AND NOT t.outsourced AND t.batch_task_id IS NULL AND strpos(dental_fold(t.assignee),(SELECT term FROM input))>0)
             OR o.id IN (SELECT t.order_id FROM trial_work_transfers t JOIN trial_archive_orders a
                 ON a.lab_id=t.lab_id AND a.batch_number=t.batch_number AND a.external_key=t.external_key
                 WHERE t.lab_id=(SELECT lab FROM input)

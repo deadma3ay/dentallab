@@ -162,6 +162,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
+        $page=[$order];
+        attachOrderTeam($db,$user,$page);
+        $order=$page[0];
         $scope = [$lab,$order['id']];
         unset($order['production_pause_total']);
         if ($user['role']==='owner') $order['pause_history']=query($db,'SELECT e.id,e.action,e.reason,e.created_at,u.name AS author
@@ -454,8 +457,16 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     $search = text($params,'q','Поиск',100);
     if ($search !== '') {
-        $filter .= " AND strpos(dental_fold(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),dental_fold(?))>0";
+        $filter .= " AND (strpos(dental_fold(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),dental_fold(?))>0";
         $scope[] = $search;
+        if (canManageClinic($user)) {
+            $filter.=" OR EXISTS (SELECT 1 FROM production_tasks t
+                JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+                WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND i.canceled_at IS NULL
+                    AND NOT t.outsourced AND t.batch_task_id IS NULL AND strpos(dental_fold(t.assignee),dental_fold(?))>0)";
+            $scope[]=$search;
+        }
+        $filter.=')';
     }
     $status = text($params,'status','Статус',20);
     if (isset(STAGES[$status])) {
@@ -470,16 +481,51 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $offset = ($page-1)*20;
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
-    return [
-        'rows'=>query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
+    $rows=query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
             o.production_paused_at,c.name AS clinic,
             NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge
-            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll(),
+            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll();
+    attachOrderTeam($db,$user,$rows);
+    return [
+        'rows'=>$rows,
         'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
     ];
+}
+
+// Only fetch the current, already-authorized page. A coordinator or the
+// author of a manual time entry is not necessarily the person doing the work.
+function attachOrderTeam(PDO $db,array $user,array &$rows): void {
+    if (!$rows||!canManageClinic($user)) return;
+    $lab=$user['lab_id'];
+    $scope=[$lab,'{'.implode(',',array_column($rows,'id')).'}'];
+    $tasks=query($db,"SELECT t.order_id,t.name AS step,t.assignee,
+        CASE WHEN t.finished_at IS NOT NULL THEN 'done'
+            WHEN t.assignee='' THEN 'free'
+            WHEN EXISTS(SELECT 1 FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.task_id=t.id AND p.ended_at IS NULL) THEN 'paused'
+            WHEN t.started_at IS NOT NULL THEN 'started' ELSE 'assigned' END AS state
+        FROM production_tasks t
+        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[]) AND t.batch_task_id IS NULL
+            AND NOT t.outsourced AND i.canceled_at IS NULL
+        UNION ALL
+        SELECT t.order_id,'Таймер',u.name,'started' FROM operation_timers t
+        JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
+        WHERE t.lab_id=? AND t.order_id=ANY(?::uuid[]) AND t.ended_at IS NULL
+        ORDER BY order_id,assignee,step",[...$scope,...$scope]);
+    $teams=[];
+    foreach ($tasks as $task) {
+        $id=$task['order_id'];
+        unset($task['order_id']);
+        $teams[$id][]=$task;
+    }
+    foreach ($rows as &$row) {
+        $row['team']=array_values(array_filter($teams[$row['id']]??[],
+            static fn($task)=>$row['status']!=='canceled'||$task['state']==='done'));
+    }
+    unset($row);
 }
 
 function orderCounts(PDO $db,array $scope,string $filter): array {

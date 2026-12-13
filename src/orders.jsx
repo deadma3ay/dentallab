@@ -1,4 +1,5 @@
 import { PrintButton, SinglePrint } from './work-order'
+import { OrderTeam } from './order-team'
 import { PresetField } from './dental-presets'
 import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
@@ -52,28 +53,31 @@ export function Dashboard({office=false,owner=false,journal=false}) {
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
         <Button size="sm" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
       </div>
-      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from={office?'#/dashboard':'#/'} />}</Result>
+      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from={office?'#/dashboard':'#/'} showTeam={office} />}</Result>
     </section>
   </>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className="min-w-[670px]">
     <TableHeader><TableRow>
-      <TableHead>Заказ</TableHead><TableHead>Клиника</TableHead><TableHead>Статус</TableHead>
+      <TableHead>Заказ</TableHead><TableHead>Клиника</TableHead>
+      {showTeam&&<TableHead>Исполнитель</TableHead>}
+      <TableHead>Статус</TableHead>
       <TableHead aria-sort={sort === 'due' ? 'ascending' : undefined}>
         {onSort ? <Button variant="ghost" size="sm" className="-ml-2 text-xs" onClick={onSort}>Срок<ArrowDownUp /></Button> : 'Срок'}
       </TableHead>
       <TableHead className="text-right">Сумма</TableHead><TableHead className={office?'w-28':'w-16'}><span className="sr-only">Действия</span></TableHead>
     </TableRow></TableHeader>
     <TableBody>{rows.map(row => <TableRow key={row.id}>
-      <TableCell>
+      <TableCell className="min-w-36 max-w-64 whitespace-normal [overflow-wrap:anywhere]">
         <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
         <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
-      <TableCell>{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
+      <TableCell className="whitespace-normal">{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
+      {showTeam&&<TableCell className="min-w-36 max-w-56"><OrderTeam order={row}/></TableCell>}
       <TableCell><Status value={row.status} />{row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}</TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}</TableCell>
       <TableCell className="fin-value text-right">{row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)}</TableCell>
@@ -132,7 +136,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
     </Heading>}
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder="Номер, клиника, врач или номер работы" />
+        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, клиника, врач, исполнитель или номер работы':'Номер, клиника, врач или номер работы'} />
         <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort) } }}>
           <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
           <SheetContent side="right" className="w-full sm:max-w-sm">

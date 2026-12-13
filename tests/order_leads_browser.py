@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="lead-",ignore_cleanup_errors=True) as t
     expect(confirm).to_be_enabled()
     assert get("journal-draft")["body"]["lead_id"]==f["lead_id"]
     p.reload()
-    expect(p.get_by_role("combobox",name="Главный техник")).to_contain_text("Соколов Илья")
+    expect(p.get_by_role("combobox",name="Главный техник")).to_have_value(re.compile(re.escape("Соколов Илья")))
     expect(confirm).to_be_enabled()
     confirm.click()
     p.wait_for_url(re.compile(r".*#/journal/[0-9a-f-]{36}"))

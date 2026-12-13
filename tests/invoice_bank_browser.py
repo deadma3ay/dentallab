@@ -49,14 +49,14 @@ def run(pw,peer,folder):
         group.set_viewport_size(dict(width=390,height=844))
         button(editor,"Сохранить реквизиты").click()
         expect(button(group,"Выпустить счёт")).to_be_enabled()
-        expect(group.get_by_label("Оплатить до",exact=True)).to_have_value(f["day"])
+        expect(group.get_by_label("Оплатить до",exact=True)).to_have_value(".".join(reversed(f["day"].split("-"))))
         expect(group.get_by_role("dialog")).to_contain_text("000000001")
         assert actions==["settings-bank"],actions
         for p in (page,admin):
             button(p,"Обновить предпросмотр").click()
             expect(warning(p)).to_have_count(0)
             expect(button(p,"Выпустить документ")).to_be_enabled()
-        expect(page.get_by_label("Оплатить до",exact=True)).to_have_value(f["day"])
+        expect(page.get_by_label("Оплатить до",exact=True)).to_have_value(".".join(reversed(f["day"].split("-"))))
         button(month,"Обновить подборку").click()
         expect(button(section,"Выпустить комплект")).to_be_enabled()
         button(page,"Выпустить документ").click()

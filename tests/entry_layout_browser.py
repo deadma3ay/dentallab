@@ -17,10 +17,10 @@ def run(pw,peer,folder):
         choose(p,"Филиал","Центральный")
         p.get_by_label("Срок",exact=True).fill("2031-02-11")
         add(p,"Коронка ZrO₂","Выбрать")
-        button(p,"Выбрать материал").click()
-        button(p,"Диоксид циркония").click()
+        p.get_by_label("Материал",exact=True).click()
+        p.get_by_role("option",name="Диоксид циркония",exact=True).click()
         button(p,"Выбрать оттенок").click()
-        button(p,"A2").click()
+        p.get_by_role("option",name="A2",exact=True).click()
         grid=p.get_by_role("group",name="Зубная формула",exact=True)
         accept=button(p,"Принять наряд")
         for t in ("11","12"):

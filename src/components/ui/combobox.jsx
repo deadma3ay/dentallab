@@ -1,0 +1,135 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { cn } from '@/lib/utils'
+
+const normalize = text => String(text).toLowerCase().replaceAll('ё','е').trim()
+
+// Reference fields submit only an option key. A preset is editable and submits
+// the typed text even if the laboratory uses a designation outside the list.
+export function Combobox({ id, label, options, value, defaultValue='', name, disabled, required,
+  triggerRef, placeholder, onValueChange, editable=false, swatches=false, onExpand, note, ...inputProps }) {
+  const listId = useId()
+  const anchor = useRef(null)
+  const input = useRef(null)
+  const [local,setLocal] = useState(defaultValue ?? '')
+  const [open,setOpen] = useState(false)
+  const [query,setQuery] = useState(null)
+  const [cursor,setCursor] = useState(null)
+  const current = value ?? local
+  const chosen = editable ? current : options.find(([key])=>key===current)?.[1] ?? ''
+  const fold = text => swatches ? normalize(text).replaceAll('а','a').replaceAll('в','b').replaceAll('с','c').replaceAll(',','.') : normalize(text)
+  const terms = fold(query ?? '').split(/\s+/).filter(Boolean)
+  const results = !open ? [] : terms.length ? options.filter(([,title])=>{
+    const words=fold(title)
+    return terms.every(part=>words.includes(part))
+  }) : options
+  const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
+  const index = active<0 && terms.length && results.length ? 0 : active
+  const optionId = i => listId+'-'+i
+  useEffect(()=>{
+    if (open && index>=0) document.getElementById(listId+'-'+index)?.scrollIntoView({block:'nearest'})
+  },[open,index,listId])
+  useEffect(()=>{
+    if (!open) return
+    const reveal=()=>input.current?.scrollIntoView({block:'nearest',inline:'nearest'})
+    window.addEventListener('resize',reveal)
+    return ()=>window.removeEventListener('resize',reveal)
+  },[open])
+  function show() {
+    if (open || disabled || input.current?.matches(':disabled')) return
+    setOpen(true)
+    onExpand?.()
+  }
+  function close() {
+    setOpen(false)
+    setQuery(null)
+    setCursor(null)
+  }
+  function change(key) {
+    if (value==null) setLocal(key)
+    if (key!==current) onValueChange?.(key)
+  }
+  function pick(key) {
+    close()
+    input.current?.focus({preventScroll:true})
+    change(key)
+  }
+  function navigate(event) {
+    if (event.nativeEvent.isComposing) return
+    const key=event.key
+    if (key==='Tab') { close(); return }
+    if (open && key==='Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+      return
+    }
+    if (key==='Enter' && open) {
+      event.preventDefault()
+      if (index>=0) pick(results[index][0])
+      else if (editable) close()
+      return
+    }
+    if (!['ArrowDown','ArrowUp'].includes(key)) return
+    event.preventDefault()
+    if (!open) { show(); return }
+    if (!results.length) return
+    const next=key==='ArrowDown' ? (index+1)%results.length : index<=0 ? results.length-1 : index-1
+    setCursor(results[next][0])
+  }
+  return <Popover open={open && !disabled} onOpenChange={next=>next?show():close()}>
+    <PopoverAnchor asChild>
+      <div className="relative min-w-0" ref={anchor}>
+        {!editable&&name&&<input type="hidden" name={name} disabled={disabled} value={chosen!==''?current:''}/>}
+        <Input {...inputProps} id={id} ref={node=>{
+          input.current=node
+          if (typeof triggerRef==='function') triggerRef(node)
+          else if (triggerRef) triggerRef.current=node
+        }} name={editable?name:undefined} type="text" role="combobox" aria-expanded={open&&!disabled}
+          aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={index>=0?optionId(index):undefined}
+          className="truncate pr-10" value={editable?current:query??chosen} disabled={disabled} required={required}
+          placeholder={placeholder} autoComplete="off" spellCheck={false}
+          onClick={e=>{if(!open&&!editable)e.currentTarget.select();show()}}
+          onFocus={e=>{if(!editable)e.currentTarget.select()}}
+          onKeyDown={navigate}
+          onChange={event=>{
+            const text=event.target.value
+            show()
+            setQuery(text)
+            setCursor(null)
+            if (editable) change(text)
+          }}/>
+        <button type="button" className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-50"
+          tabIndex={-1} aria-label={'Выбрать '+String(label).toLowerCase()} disabled={disabled}
+          onMouseDown={e=>e.preventDefault()} onClick={()=>{
+            input.current?.focus({preventScroll:true})
+            if (open) close()
+            else show()
+          }}>
+          <ChevronDown className={cn('size-4',open&&'rotate-180')}/>
+        </button>
+      </div>
+    </PopoverAnchor>
+    <PopoverContent align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
+      aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
+      onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
+      className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
+      <div className={cn(swatches&&'grid grid-cols-4 gap-1')}>
+        {results.map(([key,title],i)=><button type="button" role="option" aria-selected={current===key} key={key}
+          id={optionId(i)} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
+          className={cn('flex min-h-9 w-full items-center gap-1 rounded-md py-2 text-left text-sm leading-5 hover:bg-accent hover:text-accent-foreground max-lg:min-h-11',
+            swatches?'justify-center px-1':'justify-between px-2.5',i===index&&'bg-accent text-accent-foreground',
+            key===current&&(swatches?'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground':'font-semibold text-primary'))}>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+          {!swatches&&current===key&&<Check className="size-4 shrink-0"/>}
+        </button>)}
+      </div>
+      {!results.length&&<p role="status" className="px-2.5 py-2 text-sm text-muted-foreground">
+        {editable?'Нет совпадений. Можно оставить свой вариант.':'Нет совпадений'}
+      </p>}
+      {note&&<p className="p-2 text-xs text-muted-foreground">{note}</p>}
+    </PopoverContent>
+  </Popover>
+}

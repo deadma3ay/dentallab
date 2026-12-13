@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Combobox } from '@/components/ui/combobox'
+import { CalendarField } from '@/components/ui/calendar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -44,19 +45,15 @@ export function Heading({ title, description, back, children }) {
 
 export function Field({ label, className, ...props }) {
   const id = useId()
-  return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Input {...props} id={id} /></div>
+  const Control = ['date','month','datetime-local'].includes(props.type) ? CalendarField : Input
+  return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Control {...props} id={id} /></div>
 }
 
 export function Choice({ label, options, triggerRef, className, placeholder='Выберите значение', ...props }) {
   const id = useId()
   return <div className={cn('field', className)}>
     <Label htmlFor={id}>{label}</Label>
-    <Select {...props}>
-      <SelectTrigger ref={triggerRef} id={id} className="w-full"><SelectValue placeholder={placeholder} /></SelectTrigger>
-      <SelectContent position="popper" sideOffset={4}>
-        {options.map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <Combobox {...props} id={id} label={label} triggerRef={triggerRef} options={options} placeholder={placeholder}/>
   </div>
 }
 
