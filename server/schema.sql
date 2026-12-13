@@ -1678,6 +1678,18 @@ JOIN users a ON a.lab_id=p.lab_id AND a.id=p.created_by
 JOIN users creator ON creator.lab_id=a.lab_id AND creator.id=COALESCE(a.login_user_id,a.id)
 WHERE NOT EXISTS (SELECT 1 FROM dental_projects n WHERE n.lab_id=p.lab_id
     AND n.clinic_id=p.clinic_id AND n.guid=p.guid AND n.revision>p.revision);
+-- Unregistered orders in the ordinary office have no production or billing side effects.
+CREATE TABLE IF NOT EXISTS office_drafts (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    draft_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    revision uuid NOT NULL DEFAULT gen_random_uuid(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    body jsonb NOT NULL CHECK (jsonb_typeof(body)='object'),
+    PRIMARY KEY (lab_id,author_id,draft_id)
+);
+CREATE INDEX IF NOT EXISTS office_drafts_recent ON office_drafts(lab_id,author_id,updated_at DESC,draft_id);
+
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

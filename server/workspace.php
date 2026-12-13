@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
+require_once __DIR__.'/office-draft.php';
 require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/pilot-observations.php';
@@ -44,6 +45,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
     }
     if ($action==='dental-projects') return dentalProjectList($db,$user,$params);
+    if ($action==='office-draft') return readOfficeDraft($db,$user,$params);
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
@@ -871,7 +873,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data);
-            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan'],true)) syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;
@@ -1010,7 +1012,14 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         $saved=saveParty($db,$user,'lab',$data);
         return ['ok'=>true,'bank_version'=>$saved['bank_version']];
     }
-    if ($action === 'new-order') return createOrder($db,$user,$data);
+    if ($action==='office-draft-save') return saveOfficeDraft($db,$user,$data);
+    if ($action==='office-draft-clear') return clearOfficeDraft($db,$user,$data);
+    if ($action === 'new-order') {
+        // Consume once in the same transaction. A rejected registration leaves the draft intact.
+        if (isset($data['draft_id'])||isset($data['draft_revision']))
+            clearOfficeDraft($db,$user,['draft_id'=>$data['draft_id']??null,'revision'=>$data['draft_revision']??null],$data);
+        return createOrder($db,$user,$data);
+    }
     if ($action === 'warranty-report') return warrantyReport($db,$user,$data);
     if ($action === 'warranty-decision') return warrantyDecision($db,$user,$data);
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);

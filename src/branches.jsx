@@ -7,11 +7,12 @@ import { ClinicSections } from './clinic-sections'
 import { RouteCoordinates } from './routing-inputs'
 import { Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
-export function BranchChoice({ clinic, value, onChange, autoSingle=false }) {
+export function BranchChoice({ clinic, value, onChange, autoSingle=false, restore }) {
   const result = useQuery(clinic ? 'clinic-branches' : 'session', clinic ? {clinic} : {})
   useEffect(()=>{
-    if (autoSingle&&clinic&&!value&&result.data?.length===1) onChange(result.data[0])
-  },[autoSingle,clinic,result.data,value,onChange])
+    if (value?.restoring&&result.data) restore(result.data.find(row=>row.id===value.id)||null)
+    else if (autoSingle&&clinic&&!value&&result.data?.length===1) onChange(result.data[0])
+  },[autoSingle,clinic,result.data,value,onChange,restore])
   if (!clinic) return null
   return <Result state={result}>{rows=>Array.isArray(rows)&&rows.length>0&&<Choice required label="Филиал" name="branch"
     value={value?.id??''} options={rows.map(branch=>[branch.id,branch.name+' · '+branch.address])}

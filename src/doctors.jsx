@@ -9,7 +9,7 @@ import { useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, statusLabels } from './ui'
 
-export function DoctorChoice({ clinic,onChange,initial }) {
+export function DoctorChoice({ clinic,onChange,initial,initialName='',onName,onMode }) {
   const doctors=useQuery(clinic?'clinic-doctors':'session',clinic?{clinic}:{})
   const [selected,setSelected]=useState(initial||'none')
   if (!clinic) return null
@@ -17,14 +17,15 @@ export function DoctorChoice({ clinic,onChange,initial }) {
     <div className="space-y-2">
       <Choice label="Врач" value={selected} onValueChange={value=>{
         setSelected(value)
+        onMode?.(value==='manual')
         onChange?.(value==='manual'||value==='none'?'':value)
       }} options={[
         ['none','Не указан'],...rows.map(row=>[row.id,[row.name,row.specialty].filter(Boolean).join(' · ')]),
         ['manual','Указать вручную'],
       ]} />
-      {selected==='manual'?<Field label="ФИО врача" name="doctor" maxLength={100} required />:
+      {selected==='manual'?<Field label="ФИО врача" name="doctor" defaultValue={initialName} onChange={e=>onName?.(e.target.value)} maxLength={100} required />:
         selected!=='none'&&<input type="hidden" name="doctor_id" value={selected} />}
-    </div>:<Field label="Врач" name="doctor" maxLength={100} />}</Result>
+    </div>:<Field label="Врач" name="doctor" defaultValue={initialName} onChange={e=>onName?.(e.target.value)} maxLength={100} />}</Result>
 }
 
 function DoctorReview({ clinic,row,csrf,owner,done }) {

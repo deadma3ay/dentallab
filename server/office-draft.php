@@ -1,0 +1,134 @@
+<?php
+declare(strict_types=1);
+
+const OFFICE_CONFLICT='Черновик уже изменили, удалили или оформили в другой вкладке. Ваш ввод остался в форме.';
+
+function officeDraftScope(PDO $db,array $user): array {
+    manageClinic($user);
+    requireValue(!journalPilot($db,$user),'В этой лаборатории черновики открываются из журнала.',403);
+    return [$user['lab_id'],$user['id']];
+}
+
+// Re-read the current clinic tariff and work template. The browser never supplies a trusted price or route.
+function officeDraftCatalog(PDO $db,string $lab,string $clinic,string $id): array {
+    $sql=catalogPriceQuery(false,false,true);
+    $item=query($db,"$sql WHERE i.lab_id=? AND i.id=?",[$clinic,$lab,$id])->fetch();
+    requireValue((bool)$item,'Позиция прайса недоступна.',404);
+    return $item;
+}
+
+function readOfficeDraft(PDO $db,array $user,array $params): array {
+    $scope=officeDraftScope($db,$user);
+    if (!isset($params['draft'])) {
+        $count=(int)query($db,'SELECT count(*) FROM office_drafts WHERE lab_id=? AND author_id=?',$scope)->fetchColumn();
+        $page=max(1,min((int)($params['page']??1),(int)ceil($count/20)));
+        $offset=($page-1)*20;
+        $rows=query($db,"SELECT d.draft_id,d.updated_at,c.name AS clinic,t.name AS doctor,
+            d.body#>>'{rows,0,name}' AS work,jsonb_array_length(d.body->'rows') AS work_count
+            FROM office_drafts d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=(d.body->>'clinic')::uuid
+            LEFT JOIN clinic_doctors t ON t.lab_id=c.lab_id AND t.clinic_id=c.id AND t.id=NULLIF(d.body->>'doctor_id','')::uuid
+            WHERE d.lab_id=? AND d.author_id=? ORDER BY d.updated_at DESC,d.draft_id LIMIT 20 OFFSET $offset",$scope)->fetchAll();
+        return ['page'=>$page,'count'=>$count,'rows'=>$rows];
+    }
+    $row=query($db,'SELECT draft_id,revision,updated_at,body FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=?',
+        [...$scope,id($params['draft'])])->fetch();
+    requireValue((bool)$row,'Черновик недоступен. Возможно, по нему уже создали наряд.',404);
+    $body=json_decode($row['body'],false,12,JSON_THROW_ON_ERROR);
+    $row['body']=$body;
+    foreach ($body->rows as $item) {
+        if (!isset($item->catalog_id)) continue;
+        $item->catalog=officeDraftCatalog($db,$scope[0],$body->clinic,$item->catalog_id);
+    }
+    return $row;
+}
+
+function officeDraftStrings(array $raw,array $keys): array {
+    $out=array_intersect_key($raw,array_flip($keys));
+    foreach ($out as $value) requireValue(is_string($value)&&mb_strlen($value)<=500,'Проверьте поля черновика.');
+    return $out;
+}
+
+function officeDraftBody(PDO $db,array $user,mixed $raw): string {
+    requireValue(is_array($raw),'Проверьте черновик.');
+    $scope=clinicScope($db,$user,id($raw['clinic']??null));
+    $body=officeDraftStrings($raw,['clinic','branch','doctor_id','doctor','due','priority','title','reference','source','pickup']);
+    requireValue(in_array($body['source']??null,['digital','physical'],true)&&
+        in_array($body['priority']??null,['normal','urgent'],true),'Проверьте источник и приоритет.');
+    foreach (['branch'=>'clinic_branches','doctor_id'=>'clinic_doctors','pickup'=>'logistics_requests'] as $field=>$table)
+        if (!empty($body[$field])) requireValue((bool)query($db,"SELECT 1 FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
+            [...$scope,id($body[$field])])->fetchColumn(),'Связь с другой клиникой недопустима.');
+    if (!empty($raw['manual'])) $body['manual']=true;
+    // Files stay in this tab until registration. Never persist file names, paths or model data here.
+    $count=$raw['file_count']??0;
+    requireValue(is_int($count)&&$count>=0,'Проверьте число сканов.');
+    if ($count) {
+        $body['file_count']=$count;
+        $body['selection']=id($raw['selection']??null);
+    }
+    $rows=$raw['rows']??null;
+    requireValue(is_array($rows)&&array_is_list($rows)&&count($rows)<=20,'Проверьте список работ.');
+    $body['rows']=[];
+    $keys=[];
+    foreach ($rows as $row) {
+        requireValue(is_array($row),'Проверьте строку работы.');
+        $key=id($row['key']??null);
+        requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
+        $keys[$key]=true;
+        $line=officeDraftStrings($row,['key','teeth','count','basis','name','price','material','shade','implant_system','work_content']);
+        requireValue(in_array($line['basis']??'',['','single','bridge','set','service'],true),'Проверьте единицу расчёта.');
+        if (isset($row['catalog_id'])) {
+            $line['catalog_id']=id($row['catalog_id']);
+            $catalog=officeDraftCatalog($db,$scope[0],$scope[1],$line['catalog_id']);
+            $line['name']=$catalog['name'];
+            requireValue(is_int($row['shown_price']??null)&&is_string($row['shown_revision']??null),'Проверьте тариф работы.');
+            $line['shown_price']=$row['shown_price'];
+            $line['shown_revision']=$row['shown_revision'];
+        }
+        $body['rows'][]=$line;
+    }
+    $plan=$raw['samples']??[];
+    requireValue(is_array($plan)&&is_array($plan['mapping']??[]),'Проверьте передачу слепков.');
+    $sample=officeDraftStrings($plan,['mode','received_from','contact','window_from','window_to','visit_date','address','branch']);
+    requireValue(in_array($sample['mode']??'',['pending','here','collect','existing'],true),'Выберите способ получения слепков.');
+    if (isset($sample['branch'])) requireValue($sample['branch']===($body['branch']??null),'Проверьте филиал.');
+    if (isset($plan['revision'])) {
+        requireValue(is_int($plan['revision']),'Проверьте версию филиала.');
+        $sample['revision']=$plan['revision'];
+    }
+    if (isset($plan['shipment_count'])) $sample['shipment_count']=countValue($plan['shipment_count'],20);
+    if (isset($plan['shipment_contents'])) $sample['shipment_contents']=draftList($plan['shipment_contents'],20);
+    foreach ($plan['mapping']??[] as $key=>$list) $sample['mapping'][$key]=draftList($list,20);
+    foreach (draftList($plan['shipment_ids']??[],20) as $shipment) {
+        requireValue((bool)query($db,'SELECT 1 FROM logistics_shipments s JOIN logistics_requests r
+            ON r.lab_id=s.lab_id AND r.id=s.request_id WHERE s.lab_id=? AND r.clinic_id=? AND s.id=?',
+            [...$scope,id($shipment)])->fetchColumn(),'Проверьте клинику выбранного образца.');
+        $sample['shipment_ids'][]=$shipment;
+    }
+    // A previous confirmation that the courier can come is never replayed on resume.
+    $body['samples']=$sample;
+    return json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+}
+
+function saveOfficeDraft(PDO $db,array $user,array $data): array {
+    $scope=officeDraftScope($db,$user);
+    $body=officeDraftBody($db,$user,$data['body']??null);
+    if (!isset($data['draft_id'])&&!isset($data['revision']))
+        return query($db,'INSERT INTO office_drafts(body,lab_id,author_id) VALUES (?,?,?)
+            RETURNING draft_id,revision,updated_at',[$body,...$scope])->fetch();
+    $row=query($db,'UPDATE office_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
+        WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? RETURNING draft_id,revision,updated_at',
+        [$body,...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();
+    requireValue((bool)$row,OFFICE_CONFLICT,409);
+    return $row;
+}
+
+function clearOfficeDraft(PDO $db,array $user,array $data,?array $order=null): array {
+    $scope=officeDraftScope($db,$user);
+    $row=query($db,"DELETE FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=?
+        RETURNING body->>'clinic' AS clinic,body->>'pickup' AS pickup",
+        [...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();
+    requireValue((bool)$row,OFFICE_CONFLICT,409);
+    if ($order!==null) requireValue(($row['pickup']??'')===($order['pickup']??'')
+        &&$row['clinic']===($order['clinic']??null),'Черновик относится к другой клинике или заявке на забор.',409);
+    return ['cleared'=>true];
+}

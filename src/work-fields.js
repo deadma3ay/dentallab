@@ -9,10 +9,10 @@ export function workFields(item,kind=item?.journal_kind) {
   }
 }
 
-export function neededFields(item,kind=item?.journal_kind) {
-  const parts=['single','bridge'].includes(kind)?['зубы FDI']:[]
+export function neededFields(item,kind=item?.journal_kind,filled={}) {
+  const parts=['single','bridge'].includes(kind)&&!filled.teeth?['зубы FDI']:[]
   for (const [key,mode] of Object.entries(workFields(item,kind))) {
-    if (mode==='required'&&!(key==='material'&&item?.material)) parts.push(key==='implant_system'?'систему импланта':fieldNames[key].toLowerCase())
+    if (mode==='required'&&!(key==='material'&&item?.material)&&!filled[key]?.trim()) parts.push(key==='implant_system'?'систему импланта':fieldNames[key].toLowerCase())
   }
   return parts
 }

@@ -12,6 +12,7 @@ import { WorkspaceChoices, WorkspaceTitle } from './workspace-help'
 import { api, setActiveWorkspace, useMutation, useQuery } from './api'
 import { selectLabTime } from './lab-time'
 import { Dashboard, NewOrder, Orders } from './orders'
+import { OfficeFiles } from './office-draft'
 import { Subscription, SubscriptionNotice } from './subscription'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
 import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-offline'
@@ -310,12 +311,12 @@ function Workspace({ session, route, refresh }) {
       page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (standardList) {
-    page=<Orders params={params} office owner={owner}/>
+    page=<Orders params={params} office owner={owner} drafts={!user.portal_pricing}/>
   } else if (standard&&section==='journal') {
     page=id==='new'&&[...params.keys()].every(k=>k==='fresh')?<NewOrder user={user} csrf={csrf} params={params}/>:
       <Problem>Для этой ссылки нужен журнал нарядов. <a className="underline" href="#/">Открыть наряды лаборатории</a></Problem>
   } else if (section==='orders') {
-    if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic')].join(':')} user={user} csrf={csrf} params={params} />
+    if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic'),params.get('draft')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
       else page=<Orders params={params} office={clinical} owner={owner} />
   } else if (section==='production' && owner) {
@@ -388,7 +389,7 @@ function Workspace({ session, route, refresh }) {
       await refresh()
     })
   }
-  return <CadTransferProvider key={csrf} csrf={csrf}><SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
+  return <CadTransferProvider key={csrf} csrf={csrf}><OfficeFiles key={[user.lab_id,user.id,user.role].join(':')}><SidebarProvider style={{'--sidebar-width':'224px','--sidebar-width-mobile':'264px'}}>
     <Navigation user={user} route={route} workspaces={session.workspaces} staffWorkspaces={session.staff_workspaces}
       onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
@@ -405,7 +406,7 @@ function Workspace({ session, route, refresh }) {
         <Suspense fallback={<Loading />}>{page}</Suspense>
       </div>
     </SidebarInset>
-  </SidebarProvider></CadTransferProvider>
+  </SidebarProvider></OfficeFiles></CadTransferProvider>
 }
 
 function App() {

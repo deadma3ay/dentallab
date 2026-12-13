@@ -26,6 +26,10 @@ def exercise():
         from office_samples_browser import fixture
         users,context=fixture()
         send(context)
+    elif sys.argv[2:]==["--office-draft"]:
+        from office_draft_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--office-intake"]:
         from office_intake_browser import fixture
         users,context=fixture()

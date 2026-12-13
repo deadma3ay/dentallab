@@ -4,6 +4,7 @@ import { OrderTeam } from './order-team'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeSubmit, entryLine, officeReview } from './office-intake'
+import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft } from './office-draft'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
 import { FdiField, ToothGrid, readFdi } from './fdi'
@@ -137,7 +138,7 @@ const extraFilters = [['active','Активные'],['overdue','Просроче
 
 const officeFilters={...clearedFilters,sample_state:''}
 
-export function Orders({ params, production=false,clinic,office=false,owner=false }) {
+export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false }) {
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -180,6 +181,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+      {drafts&&<OfficeDraftList/>}
       {office&&<TeamLoadButton onSelect={value=>{
         setQuery('')
         change({...value,q:'',doctor_id:'',status:'all',page:1,sort:'due',sample_state:''})
@@ -238,6 +240,7 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
   const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
   const rules=workFields(catalog)
+  const missingFields=neededFields(catalog,catalog?.journal_kind,{...row,teeth:!error&&teeth.length})
   const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
@@ -247,8 +250,9 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
       </strong>
       <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}><Trash2/></Button>
     </div>
+    <PriceReview row={row} update={update}/>
     <div className="order-line-fields">
-      <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={!!catalog}/>
+      <Field label="Конструкция" name={'name'+index} required maxLength={120} value={catalog?.name??row.name??''} onChange={e=>update({name:e.target.value})} readOnly={!!catalog}/>
       {rules.material!=='hidden'&&<PresetField name={'material'+index} value={catalog?.material||row.material||''}
         onValueChange={material=>update({material})} readOnly={!!catalog?.material}/>}
       {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index} value={row.shade||''} onValueChange={shade=>update({shade})}/>}
@@ -279,32 +283,46 @@ function OrderLine({index,row,update,isLabStaff,remove}) {
           {(isLabStaff||catalog)&&<strong className="ml-3">{unitPrice===null?'Проверьте цену':unitPrice>0?
             quantity+' × '+rub(unitPrice)+' = '+rub(unitPrice*quantity):'Нужна оценка'}</strong>}</p>}
     </div>}
-    {!!neededFields(catalog).length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {neededFields(catalog).join(', ')}.</p>}
+    {!!missingFields.length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {missingFields.join(', ')}.</p>}
   </section>
 }
 
-export function NewOrder({ user, csrf, params }) {
+export function NewOrder(props) {
+  const {params,user}=props
+  if (!params.has('draft')) return <OrderForm {...props}/>
+  if (!managesClinics(user.role)||user.journal||user.portal_pricing)
+    return <Problem>Черновик недоступен в этом кабинете.</Problem>
+  return <OfficeResume id={params.get('draft')}>{record=><OrderForm {...props} initial={record}/>}</OfficeResume>
+}
+
+function OrderForm({ user, csrf, params,initial }) {
+  const saved=initial?.body
   const isLabStaff=managesClinics(user.role)
-  const pickupId=params.get('pickup')
+  const pickupId=saved?saved.pickup:params.get('pickup')
   const from=params.get('from')
   const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
   const clinics = useQuery(isLabStaff ? 'clinics' : 'session')
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
-  const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??params.get('clinic')??'')
+  const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??saved?.clinic??params.get('clinic')??'')
   const [nextClinic,setNextClinic]=useState('')
   const [formVersion,resetForm]=useState(0)
-  const [sourceKind,chooseSource]=useState('digital')
-  const [branch,setBranch]=useState(null)
-  const [pickedDoctor,setDoctor]=useState(null)
+  const [sourceKind,chooseSource]=useState(saved?.source||'digital')
+  const [branch,setBranch]=useState(saved?.branch?{id:saved.branch,restoring:true}:null)
+  const [pickedDoctor,setDoctor]=useState(saved?.doctor_id??null)
+  const [manual,setManual]=useState(!!saved?.manual)
+  const [doctorName,setDoctorName]=useState(saved?.doctor||'')
+  const [due,setDue]=useState(saved?.due||'')
+  const [titleText,setTitleText]=useState(saved?.title||'')
+  const [reference,setReference]=useState(saved?.reference||'')
+  const [urgency,setUrgency]=useState(saved?.priority||'normal')
   const portal=!!(user.journal||user.portal_pricing)
   const simple=isLabStaff&&!portal
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
-  const [rows, setRows] = useState(initialRows)
+  const [rows, setRows] = useState(()=>saved?.rows??initialRows())
   const review=simple?officeReview(rows):null
-  const [files,setFiles]=useState([])
-  const [samples,setSamples]=useState({mode:'pending'})
+  const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
   const pieces=physical?rows.flatMap((row,index)=>{
     const {kind,teeth,quantity,error,valid}=entryLine(row)
@@ -319,6 +337,12 @@ export function NewOrder({ user, csrf, params }) {
   const kinds=pieces.map(()=>'physical')
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
+  const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
+  const {draft,files,missing,changeFiles,release}=useOfficeDraft(initial,csrf,simple?{
+    clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
+    reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,
+  }:null)
+  const blocked=simple&&(!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||sourceKind==='digital'&&missing>0)
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
     if (rows.length!==1 || rows[0].catalog || !formElement.current) return false
@@ -343,7 +367,7 @@ export function NewOrder({ user, csrf, params }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (quote.blocked||!rows.length||review?.problem) return
+    if (blocked||quote.blocked||!rows.length||review?.problem) return
     const accept=simple&&event.nativeEvent.submitter?.value==='accept'
     if (accept&&!review.ready) return
     let units=0
@@ -381,7 +405,9 @@ export function NewOrder({ user, csrf, params }) {
       return mutation.setError('Подтвердите готовность слепков к забору или выберите «Укажу позже».')
     const first=rows[0].catalog?.name||form.name0.trim()
     const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
-    mutation.send('new-order', { clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
+    if (simple) draft.lock(true)
+    mutation.send('new-order', { clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
+      ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id, case_code, items,
       ...(accept?{accept_now:true,expected_total:review.total}:{}),
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
@@ -389,8 +415,9 @@ export function NewOrder({ user, csrf, params }) {
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
       ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
       if (simple&&!pickupId&&source==='digital'&&files.length) transfer.sendScans(result.id,files)
+      release()
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
-    })
+    },()=>draft.lock(false))
   }
   return <>
     <Heading title={isLabStaff&&!user.journal?'Новый наряд':'Новый заказ'} description="Данные заказа и позиции для изготовления" back={back} />
@@ -398,6 +425,8 @@ export function NewOrder({ user, csrf, params }) {
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
+        {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back}/>}
+        <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
@@ -406,21 +435,31 @@ export function NewOrder({ user, csrf, params }) {
                 if (!selectedClinic) setSelectedClinic(value)
                 else if (selectedClinic!==value) setNextClinic(value)
               }} options={data.map(clinic => [clinic.id,clinic.name])} />}
-              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} onChange={value=>{
+              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} restore={value=>{
+                setBranch(value)
+                if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
+              }} onChange={value=>{
                 setBranch(value);setSamples({mode:'pending'})
               }} autoSingle={portal||simple}/>
             </>}
             {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
-              initial={pickupId?visit.requested_doctor_id:null} onChange={value=>{
+              initial={manual?'manual':pickedDoctor??(pickupId?visit.requested_doctor_id:null)} initialName={doctorName} onName={setDoctorName}
+              onMode={value=>{setManual(value);setDoctorName('')}} onChange={value=>{
                 setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
               }} />}
-            <Field label="Срок" name="due_on" type="date" required />
+            <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
                 chooseSource(value);setSamples({mode:'pending'})
               }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
-            {simple&&!pickupId&&sourceKind==='digital'&&<EntryScans files={files} change={setFiles} busy={mutation.pending}/>}
+            {simple&&!pickupId&&sourceKind==='digital'&&<>
+              <EntryScans files={files} change={changeFiles} busy={mutation.pending}/>
+              {missing>0?<div className="col-span-full space-y-2 text-sm text-amber-900">
+                <p>Сканы остались в другой вкладке или на другом устройстве. Прикрепите недостающие файлы ({missing}) или добавьте их после регистрации.</p>
+                <Button type="button" variant="outline" onClick={()=>changeFiles(files,0)}>Прикрепить позже</Button>
+              </div>:!!files.length&&<p className="col-span-full text-sm text-muted-foreground">До регистрации сканы доступны только в этой вкладке. После перезагрузки их нужно выбрать снова.</p>}
+            </>}
             {physical&&selectedClinic&&<div className="col-span-full min-w-0">
               <SamplePlan office allowPending clinic={selectedClinic} branch={branch} doctor={doctorId}
                 units={pieces.map(p=>p.label)} unitKeys={keys} kinds={kinds} plan={samples}
@@ -428,13 +467,14 @@ export function NewOrder({ user, csrf, params }) {
             </div>}
             {simple&&sourceKind==='physical'&&files.length>0&&<p className="col-span-full text-sm text-amber-900">
               Выбран слепок. Сканы не загрузятся. Чтобы их приложить, вернитесь к варианту «Скан или файл».</p>}
-            <details className="col-span-full" open={!simple}>
+            <details className="col-span-full" open={!simple||!!(saved?.title||saved?.reference||saved?.priority==='urgent')&&formVersion===0}>
             <summary className="cursor-pointer text-sm font-medium text-primary">Дополнительно</summary>
             <div className="form-grid pt-4">
-            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} />
-            <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
+            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
+            <Choice label="Приоритет" name="priority" value={urgency} onValueChange={setUrgency} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             <div className="space-y-1">
-              <Field label="Номер работы в клинике" name="case_code" placeholder="Например, К-142" maxLength={48} aria-describedby="case-hint"/>
+              <Field label="Номер работы в клинике" name="case_code" placeholder="Например, К-142" maxLength={48} aria-describedby="case-hint"
+                value={reference} onChange={e=>setReference(e.target.value)}/>
               <p id="case-hint" className="text-xs text-muted-foreground">Если клиника присвоила свой номер, укажите его без ФИО пациента. Можно оставить пустым.</p>
             </div>
             </div>
@@ -466,8 +506,9 @@ export function NewOrder({ user, csrf, params }) {
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
         </Card>
+        </fieldset>
         <Problem>{mutation.error}</Problem>
-        {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back}
+        {simple?<OfficeSubmit review={review} busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
           source={pickupId?'physical':sourceKind} hasFiles={!!files.length}/>:<div className="flex justify-end gap-2">
           <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
           <Button type="submit" disabled={mutation.pending||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
@@ -483,7 +524,8 @@ export function NewOrder({ user, csrf, params }) {
           <Button variant="outline" onClick={()=>setNextClinic('')}>Отмена</Button>
           <Button onClick={()=>{
             setSelectedClinic(nextClinic);setNextClinic('');setBranch(null);setRows(initialRows())
-            setDoctor(null);setFiles([]);chooseSource('digital');setSamples({mode:'pending'})
+            setDoctor(null);changeFiles([],0);chooseSource('digital');setSamples({mode:'pending'})
+            setDue('');setDoctorName('');setManual(false);setTitleText('');setUrgency('normal');setReference('')
             resetForm(v=>v+1);mutation.setError('')
           }}>Очистить форму</Button>
         </DialogFooter>

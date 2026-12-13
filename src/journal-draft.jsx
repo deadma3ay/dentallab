@@ -69,7 +69,7 @@ export function DraftSwitcher({active,disabled=false,inline=false}) {
 const encode=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
   ?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v)
 
-function editor(initial,csrf,notify) {
+export function editor(initial,csrf,notify,action='journal-draft-save') {
   let saved=encode(initial.body||{})
   let timer,sending,retry
   const draft={
@@ -91,7 +91,7 @@ function editor(initial,csrf,notify) {
       try {
         while (draft.dirty()) {
           retry??={data:{draft_id:draft.id,revision:draft.revision,separate:!draft.revision,body:draft.current},requestId:crypto.randomUUID()}
-          const result=await api('journal-draft-save',{},{csrf,...retry})
+          const result=await api(action,{},{csrf,...retry})
           draft.id=result.draft_id
           draft.revision=result.revision
           draft.at=result.updated_at

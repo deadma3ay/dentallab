@@ -57,7 +57,7 @@ export function officeReview(rows) {
   return {total,units,priced,problem,reasons,ready:!!rows.length&&!problem&&!reasons.length}
 }
 
-export function OfficeSubmit({review,empty,back,busy,source,hasFiles}) {
+export function OfficeSubmit({review,empty,back,busy,source,hasFiles,draft,blocked}) {
   const {ready,problem,units,priced,total,reasons}=review
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
@@ -72,10 +72,11 @@ export function OfficeSubmit({review,empty,back,busy,source,hasFiles}) {
       </>}
     </div>}
     <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:w-full">
-      <Button variant="ghost" asChild><a href={back}>Отмена</a></Button>
-      <Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||empty||!!problem}>
+      {draft?<Button type="button" variant="ghost" disabled={busy||!draft.ready()}
+        onClick={()=>{window.location.hash=back}}>Отложить</Button>:<Button variant="ghost" asChild><a href={back}>Отмена</a></Button>}
+      <Button key={ready?'secondary':'primary'} type="submit" value="request" variant={ready?'outline':'default'} disabled={busy||blocked||empty||!!problem}>
         {busy&&!ready?'Сохраняю…':'Сохранить заявку'}</Button>
-      {ready&&<Button type="submit" value="accept" disabled={busy}>{busy?'Сохраняю…':'Принять наряд'}</Button>}
+      {ready&&<Button type="submit" value="accept" disabled={busy||blocked}>{busy?'Сохраняю…':'Принять наряд'}</Button>}
     </div>
   </section>
 }
