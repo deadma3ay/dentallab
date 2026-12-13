@@ -261,6 +261,24 @@ INSERT INTO production_usage_corrections(lab_id,order_id,task_id,material_id,rev
         s.id,s.author_id,s.note FROM stock_movements s JOIN stock_lots l USING(lab_id,material_id)
     WHERE s.kind='usage_return';
 
+-- A completed service is linked to both the vendor's cost and the included operation.
+INSERT INTO suppliers(lab_id,name,legal_name,inn,kpp,ogrn,address,mailing_address,delivery_address,bank_name,bik,
+    bank_account,correspondent_account,phone,email,signer_position,signer_name,signer_authority,contact)
+    SELECT lab_id,'Service','QA','','','','','','','','','','','','qa@example.test','','','','' FROM piecework_rates;
+INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,planned_minutes,billing_unit,outsourced,contract_revision,finished_at)
+    SELECT lab_id,order_id,item_id,1,'External',2880,'fixed',true,2,now() FROM production_tasks WHERE position=0;
+INSERT INTO order_cost_entries(lab_id,order_id,category,name,planned,actual,author_id)
+    SELECT t.lab_id,t.order_id,'contractor','External',85000,80000,r.author_id FROM production_tasks t
+    JOIN piecework_rates r ON r.lab_id=t.lab_id WHERE t.outsourced;
+INSERT INTO contract_jobs(lab_id,order_id,task_id,supplier_id,supplier_name,reference,model_ref,due_on,cost_id,
+    previous_assignment,placed_by,received_at,received_by,receipt)
+    SELECT t.lab_id,t.order_id,t.id,s.id,s.name,'TEST-A','Version 1',CURRENT_DATE,e.id,
+        '{"external":true}',e.author_id,now(),e.author_id,'QA receipt'
+    FROM production_tasks t JOIN suppliers s ON s.lab_id=t.lab_id
+    JOIN order_cost_entries e ON e.lab_id=t.lab_id AND e.order_id=t.order_id WHERE t.outsourced;
+INSERT INTO operations(lab_id,order_id,name,minutes,rate,included,author_id,billing_unit,billing_amount,production_task_id,contract_job_id)
+    SELECT lab_id,order_id,'External',0,0,true,received_by,'fixed',0,task_id,id FROM contract_jobs;
+
 -- Delivery and accrual are separate facts on a readiness contract.
 INSERT INTO clinic_accrual_rules(lab_id,clinic_id,revision,basis,author_id)
     SELECT lab_id,clinic_id,1,'ready',approved_by FROM trial_work_transfers;

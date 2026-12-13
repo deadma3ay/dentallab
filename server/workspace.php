@@ -739,7 +739,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     }
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access','staff-discount-access','staff-finance-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
-    if (in_array($action,[...TECH_TASK_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
+    if (in_array($action,[...TECH_TASK_COMMANDS,...CONTRACT_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
     if ($action==='purchase-reply-review') return resolvePurchaseReply($db,$user,$data);
@@ -850,6 +850,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
         if ($next!=='canceled') requireActiveProduction($order);
         elseif ($order['handover_mode']) noOpenFitting($db,[$lab,$order['id']]);
+        if ($next==='canceled') ensureNoPendingContract($db,[$lab,$order['id']]);
         if ($next==='canceled' && $order['handover_mode']) requireValue(!hasReadyAccrual($db,$order)
             && !query($db,'SELECT 1 FROM order_handoffs WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
             'У наряда есть выдача или начисление. Проверьте остаток и расчёты в журнале.',409);

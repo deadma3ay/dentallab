@@ -8,7 +8,8 @@ function workOrderPreview(PDO $db,array $order): array {
     $scope=[$order['lab_id'],$order['id']];
     $branch=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):[];
     $operations=$order['planned_production']
-        ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,t.planned_minutes,t.actual_minutes,t.assignee
+        ? query($db,'SELECT t.name,i.name AS item_name,i.teeth,CASE WHEN NOT t.outsourced THEN t.planned_minutes END AS planned_minutes,t.actual_minutes,
+                CASE WHEN t.outsourced THEN \'Подрядчик\' ELSE t.assignee END AS assignee
             FROM production_tasks t JOIN order_items i ON i.id=t.item_id
             WHERE t.lab_id=? AND t.order_id=? AND i.canceled_at IS NULL ORDER BY t.item_id,t.position',$scope)->fetchAll()
         : query($db,'SELECT name,minutes AS actual_minutes FROM operations WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();

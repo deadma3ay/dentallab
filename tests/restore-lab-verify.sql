@@ -81,6 +81,12 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
         OR (SELECT count(*) FROM production_usage_corrections)<>1
         OR (SELECT count(*) FROM manufacturing_runs)<>1
+        OR (SELECT count(*) FROM contract_jobs)<>1
+        OR NOT EXISTS (SELECT 1 FROM contract_jobs j JOIN production_tasks t ON t.id=j.task_id AND t.lab_id=j.lab_id
+            JOIN suppliers s ON s.lab_id=j.lab_id AND s.id=j.supplier_id
+            JOIN order_cost_entries e ON e.id=j.cost_id AND e.order_id=j.order_id
+            JOIN operations o ON o.contract_job_id=j.id AND o.production_task_id=t.id
+            WHERE t.outsourced AND e.actual=80000 AND j.receipt='QA receipt' AND o.minutes=0 AND o.included)
         OR (SELECT count(*) FROM manufacturing_blanks)<>1
         OR (SELECT count(*) FROM manufacturing_outputs)<>1
         OR NOT EXISTS (SELECT 1 FROM manufacturing_runs r
@@ -89,7 +95,9 @@ DO $$ BEGIN
             JOIN production_tasks t ON t.lab_id=r.lab_id AND t.id=r.task_id
             WHERE b.code='DISK-A' AND v.estimate=450 AND t.usage_origin='runs'
                 AND t.actual_quantity=250 AND r.quantity=500 AND t.run_quantity=500)
-        OR (SELECT count(*) FROM dental_production_demands)<>2
+        OR (SELECT count(*) FROM dental_production_demands WHERE material_id IS NOT NULL)<>2
+        OR (SELECT count(*) FROM dental_production_demands d JOIN production_tasks t ON t.id=d.id
+            WHERE t.outsourced AND d.material_id IS NULL AND d.required_quantity=0)<>1
         OR (SELECT count(*) FROM production_reserve_requests)<>1
         OR NOT EXISTS (SELECT 1 FROM dental_production_demands d
             JOIN production_reserve_requests r ON r.lab_id=d.lab_id AND r.task_id=d.id AND r.material_id=d.material_id

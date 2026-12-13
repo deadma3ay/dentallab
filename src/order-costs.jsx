@@ -88,6 +88,7 @@ export function OrderCosts({ order, csrf, refresh }) {
           <TableCell><p>{entry.name}</p><p className="text-xs text-muted-foreground">{categories[entry.category]} · {entry.author} · {date(entry.created_at)}</p></TableCell>
           <TableCell className="text-right">{cost(entry.planned)}</TableCell><TableCell className="text-right">{cost(entry.actual)}</TableCell>
           <TableCell>{entry.voided_at?<><p>Отменён · {entry.void_author}</p><p className="text-xs text-muted-foreground">{entry.void_reason}</p></>:
+            entry.contract_job?<span className="text-sm">{entry.received_at?'Принято у подрядчика':'Ожидает приёмки'}</span>:
             <Button size="sm" variant="ghost" onClick={()=>open({entry})}>Отменить расход</Button>}</TableCell>
         </TableRow>)}</TableBody>
       </Table></div>}

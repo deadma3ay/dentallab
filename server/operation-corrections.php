@@ -13,7 +13,7 @@ function readOperationTimeCorrections(PDO $db,array $scope): array {
 function taskOperationForCorrection(PDO $db,array $order,string $taskId): array {
     $scope=[$order['lab_id'],$order['id']];
     $task=query($db,'SELECT t.*,i.quantity AS item_quantity FROM production_tasks t JOIN order_items i ON i.id=t.item_id
-        WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND t.finished_at IS NOT NULL',[...$scope,$taskId])->fetch();
+        WHERE t.lab_id=? AND t.order_id=? AND t.id=? AND t.finished_at IS NOT NULL AND NOT t.outsourced',[...$scope,$taskId])->fetch();
     requireValue((bool)$task,'Завершённое задание не найдено.',404);
     $linked=query($db,'SELECT * FROM operations WHERE lab_id=? AND order_id=? AND production_task_id=?',[...$scope,$taskId])->fetch();
     if ($linked) return $linked;

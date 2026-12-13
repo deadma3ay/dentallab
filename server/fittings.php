@@ -89,8 +89,10 @@ function fittingDates(array $data): array {
 function fittingTiming(PDO $db,array $order,array $f): bool {
     // The limit per technician accounts for two constructions assigned to the same person.
     $minutes=(int)query($db,"WITH remaining AS (
-        SELECT t.item_id,t.technician_id,t.planned_minutes
+        SELECT t.item_id,t.technician_id,CASE WHEN j.id IS NULL THEN t.planned_minutes ELSE
+            GREATEST(0,ceil(EXTRACT(EPOCH FROM (((j.due_on+time '23:59') AT TIME ZONE dental_zone(t.lab_id))-now()))/60)) END AS planned_minutes
         FROM dental_fitting_tasks ft JOIN production_tasks t ON t.lab_id=ft.lab_id AND t.id=ft.task_id
+        LEFT JOIN contract_jobs j ON j.lab_id=t.lab_id AND j.task_id=t.id AND j.canceled_at IS NULL
         WHERE ft.lab_id=? AND ft.fitting_id=? AND NOT ft.blocked AND t.finished_at IS NULL
     ) SELECT max(load) FROM (
         SELECT sum(planned_minutes) AS load FROM remaining GROUP BY item_id
@@ -245,7 +247,9 @@ function fittingCorrection(PDO $db,array $user,array $order,array $f,array $step
         VALUES (?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?) RETURNING id",
         [...$scope,$step['position']+1,$step['name'],$tech['name']??'',$tech['id']??null,$step['planned_minutes'],
             $step['labor_cost_hour'],$step['equipment_cost_hour'],$step['rework_of']??$step['id'],$reason])->fetchColumn();
-    query($db,'UPDATE production_tasks t SET work_code_id=prev.work_code_id FROM production_tasks prev
+    if ($step['outsourced']) query($db,"UPDATE production_tasks SET outsourced=true,billing_unit='fixed' WHERE lab_id=? AND id=?",
+        [$lab,$task]);
+    else query($db,'UPDATE production_tasks t SET work_code_id=prev.work_code_id FROM production_tasks prev
         WHERE t.lab_id=? AND t.id=? AND prev.lab_id=t.lab_id AND prev.id=t.rework_of AND prev.work_code_id IS NOT NULL',[$lab,$task]);
     query($db,'UPDATE fitting_items SET repeat_task=? WHERE lab_id=? AND fitting_id=? AND item_id=?',
         [$task,$lab,$f['id'],$step['item_id']]);

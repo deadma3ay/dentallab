@@ -169,7 +169,7 @@ function Template({id,csrf,site,actions}) {
           <CatalogForm csrf={csrf} item={item} onSave={saved}/>:<>
           {!item.price&&<p className="text-sm">Без базовой цены для расчёта нужен отдельный тариф клиники или врача.</p>}
           {!included&&<p className="text-sm">Добавьте операции по порядку. Включите их стоимость в цену работы и сохраните шаблон.</p>}
-          {included&&!edit&&<p className="text-sm">{route.map(step=>step.name+' · '+step.minutes+' мин').join(' → ')}</p>}
+          {included&&!edit&&<p className="text-sm">{route.map(step=>step.name+' · '+(step.outsourced?'подрядчик, '+step.minutes/1440+' дн.':step.minutes+' мин')).join(' → ')}</p>}
           {!edit&&<div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={()=>setEdit('price')}>Изменить цену</Button>
             {included&&<Button variant="outline" onClick={()=>setEdit('steps')}>Изменить шаблон</Button>}
@@ -237,7 +237,7 @@ function PracticeResult({report}) {
     </div>)}
     <div className="space-y-1">
       <h3 className="font-semibold">Операции · {report.minutes} мин по нормативу</h3>
-      {report.tasks.map((t,i)=><p key={i}>{t.position?'Изделие '+t.position:'Общая подготовка'} · {t.name} · {t.minutes} мин</p>)}
+      {report.tasks.map((t,i)=><p key={i}>{t.position?'Изделие '+t.position:'Общая подготовка'} · {t.name} · {t.days?'подрядчик, '+t.days+' дн.':t.minutes+' мин'}</p>)}
     </div>
     <div className="space-y-1">
       <h3 className="font-semibold">Материалы</h3>

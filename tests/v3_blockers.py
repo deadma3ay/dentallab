@@ -88,6 +88,7 @@ CASES = {
     "task_pause.py": "06 (individual pauses)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
+    "contract_work.py": "UX 3.2 (external production)",
     "manufacturing.py": "UX 3.2 (model, run and material cost)",
     "journal_warranty.py": "PR19",
     "claim_work.py": "06 (billable work after a claim)",

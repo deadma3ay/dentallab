@@ -5,6 +5,7 @@ import { ReserveDelta } from './reserve-review'
 import { guided, TechnicianDecision } from './dispatch'
 import { ShiftControl, ShiftInbox } from './shift-handover'
 import { StationControl } from './equipment'
+import { ContractWork, ContractDeadline } from './contract-work'
 import { Manufacturing, RunHistory } from './manufacturing'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
@@ -44,6 +45,7 @@ function taskBlocker(task) {
   if (task.batch_waiting) return 'Общая подготовка ждёт исходники других изделий'
   if (!task.source_ready) return 'Ожидает исходных данных'
   if (task.prior_open) return 'Ожидает предыдущую операцию'
+  if (task.outsourced) return task.contract?(task.contract.overdue?'Подрядчик просрочил сдачу':'Ожидает приёмки'):'Выберите подрядчика'
   if (task.no_admission) return 'Требуется допуск к операции'
   if (!task.assignee&&task.work_dispatch==='scan') return ''
   if (!task.assignee) return 'Нужен исполнитель'
@@ -102,7 +104,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   const work=step=>pay.data?.codes?.find(c=>c.id===step.work_code_id)
   const mutation=useMutation(csrf)
   const [steps,setSteps]=useState(()=>(item.production_template??[]).map(step=>({
-    ...step,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
+    ...step,days:step.outsourced?step.minutes/1440:1,quantity:qty(step.quantity),key:crypto.randomUUID(),billing_rate:(Number(step.billing_rate??0)/100).toFixed(2),
     extra_materials:(step.extra_materials||[]).map(row=>({...row,quantity:qty(row.quantity),key:crypto.randomUUID()})),
     billing_unit:step.billing_unit??'minute',billing_included:step.billing_included??true,
     labor_cost_hour:step.labor_cost_hour==null?'':(step.labor_cost_hour/100).toFixed(2),
@@ -129,8 +131,16 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
       {steps.map((step,index)=><fieldset key={step.key} className="space-y-3 rounded-lg border p-4">
         <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Операция {index+1}</legend>
           <Button type="button" size="icon" variant="ghost" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}><Trash2 /></Button></div>
+        <Label className="gap-2">
+          <Checkbox checked={!!step.outsourced} onCheckedChange={v=>change(index,{outsourced:v===true,days:step.days||1,
+            technician_id:'',assignee:'',work_code_id:'',material_id:'',quantity:'',extra_materials:[],replacement_ids:undefined,
+            billing_included:true,billing_unit:'minute',billing_rate:'0',minutes:'',labor_cost_hour:'',equipment_cost_hour:''})}/>
+          Внешнее производство
+        </Label>
         <div className="form-grid">
           <Field label="Название" name={'name-'+index} required value={step.name} onChange={event=>change(index,{name:event.target.value})} />
+          {step.outsourced?<Field label="Срок, дней" name={'days-'+index} type="number" min={1} max={365} required
+            value={step.days} onChange={event=>change(index,{days:event.target.value})}/>:<>
           {pay.data?.enabled&&<Choice label="Операция для выработки" value={step.work_code_id||'none'} options={[
             ['none','Без сдельного начисления'],...pay.data.codes.map(c=>[c.id,c.code+' · '+c.title])]}
             onValueChange={id=>{
@@ -151,7 +161,9 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
               ...materials.filter(m=>!step.extra_materials?.some(s=>s.material_id===m.id)).map(row=>[row.id,row.name+' · '+row.sku+' ('+row.unit+')'])]} />
           {step.material_id&&<Field label={work(step)?.basis==='order'?'Расход на наряд':'Расход на конструкцию'} name={'quantity-'+index} value={step.quantity} required
             onChange={event=>change(index,{quantity:event.target.value})} inputMode="decimal" />}
+          </>}
         </div>
+        {step.outsourced?<p className="text-sm text-muted-foreground">Подрядчика и стоимость укажите в наряде. Склад и время техников не расходуются.</p>:<>
         <MaterialRule materials={materials} line={step} onChange={replacement_ids=>change(index,{replacement_ids})}/>
         {step.material_id&&<ExtraSupplies step={step} materials={materials} order={work(step)?.basis==='order'}
           update={extra_materials=>change(index,{extra_materials})} />}
@@ -173,6 +185,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
           <Field label="Тариф, ₽" name={'billing-rate-'+index} inputMode="decimal" value={step.billing_rate} required
             onChange={event=>change(index,{billing_rate:event.target.value})} />
         </div>}
+        </>}
       </fieldset>)}
       <CheckEditor rows={checks} manual={Boolean(orderId)} onChange={values=>{setChecks(values);setSaved(false)}} />
       <Problem>{mutation.error}</Problem>
@@ -249,17 +262,18 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
     </div>}
     <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
-      const options=[...new Set(tasks.map(task=>task.assignee).filter(Boolean))].sort()
+      const executor=task=>task.outsourced?task.contract?.supplier_name:task.assignee
+      const options=[...new Set(tasks.map(executor).filter(Boolean))].sort()
       const visible=tasks.filter(task=>lookup===code&&
-        (assignee==='all'||!assignee||task.assignee===assignee)&&
-        (state==='all'||state==='estimate'||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
+        (assignee==='all'||!assignee||executor(task)===assignee)&&
+        (state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       return <section className="panel">
         <div className="flex flex-wrap gap-3 p-4">
           {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={setAssignee} options={[['all','Все'],...options.map(name=>[name,name])]} />}
           <Choice name="state-filter" label="Состояние" value={state} onValueChange={setState} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
-            ['estimate','Уточнить время'],
+            ['estimate','Уточнить время'],...(!technician?[['external','Внешнее производство']]:[]),
           ]} />
         </div>
         {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
@@ -285,10 +299,13 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
-            <TableCell>{task.assignee||(task.work_dispatch==='scan'?'По бирке':'Не назначен')}
+            <TableCell>{executor(task)||(task.outsourced?'Внешний этап':task.work_dispatch==='scan'?'По бирке':'Не назначен')}
+              {task.contract&&<small className="block">№ {task.contract.reference} · до {date(task.contract.due_on)}</small>}
+              {task.contract&&<ContractDeadline task={task}/>}
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
-              {!technician&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
+              {!technician&&!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task)}
+              {task.outsourced?<a className="table-link block text-sm" href={'#/orders/'+task.order_id+'?tab=work'}>Открыть наряд</a>:<>
               {!technician&&task.elapsed_seconds!=null&&<ProductionTimer task={task}/>}
               <EstimateControl task={task} csrf={csrf} refresh={()=>{mutation.setError('');reload()}}
                 onConflict={message=>{mutation.setError(message);reload()}}/>
@@ -296,7 +313,8 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               <ShiftControl task={task} csrf={csrf} refresh={reload}/>
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
-              {technician&&!expanded&&<TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />}</TableCell>
+              {technician&&!expanded&&<TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />}
+              </>}</TableCell>
             </TableRow>
             {expanded&&<TableRow><TableCell colSpan={5}>
               <div className="space-y-3 whitespace-normal font-normal">
@@ -566,7 +584,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           <strong>{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</strong>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{taskState(task)}</span>
-            {active&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&<>
+            {active&&!task.outsourced&&!order.production_paused_at&&!task.started_at&&!task.finished_at&&<>
               {[task,...(task.extra_materials||[])].map(s=><Button key={s.material_id||'none'} size="sm" type="button" variant="outline"
                 onClick={()=>setMaterialTask(asMaterialLine(task,s))}>
                 {task.extra_materials?.length?'Изменить · '+s.material_sku:task.material?'Изменить материал':'Назначить материал'}
@@ -576,7 +594,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
                 <Plus />Ещё материал
               </Button>}
             </>}
-            {task.finished_at&&<Button size="sm" type="button" variant="outline"
+            {task.finished_at&&!task.outsourced&&<Button size="sm" type="button" variant="outline"
               onClick={()=>onCorrectTime({task_id:task.id,minutes:task.actual_minutes,
                 name:[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')})}>
               Исправить время</Button>}
@@ -584,6 +602,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
               <UsageCorrection key={s.material_id} task={{...task,...s}} order={order} csrf={csrf} refresh={refresh} />)}
           </div>
         </div>
+        {task.outsourced?<p className="text-sm text-muted-foreground">Внешнее производство · включено в цену изделия</p>:
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {(!active||task.finished_at||!task.extra_materials?.length)&&supplies(task).map(s=>
@@ -594,7 +613,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
           {task.timer_seconds!=null&&' · По таймеру '+Math.floor(task.timer_seconds/60)+' мин. '+task.timer_seconds%60+' сек.'}
-        </p>
+        </p>}
         {task.pauses?.length>0&&<details className="text-sm" open={!!task.task_paused_at}>
           <summary className="cursor-pointer font-medium">Паузы задания · {task.pauses.length}</summary>
           <ul className="divide-y">{task.pauses.map(p=><li className="break-words py-2" key={p.id}>
@@ -605,6 +624,8 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         </details>}
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
+        <ContractWork task={task} active={active} csrf={csrf} refresh={refresh}/>
+        {!task.outsourced&&<>
         <UsedLots lots={task.used_lots} />
         <RunHistory task={task}/>
         <EstimateControl task={task} csrf={csrf} refresh={refresh}/>
@@ -622,6 +643,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         </form>}
         {active&&<TaskWork task={task} error={mutation.error} pending={mutation.pending} run={(action,selected,data)=>send(action,
           {...data,id:selected.id,shift_id:selected.shift_id,equipment_version:selected.equipment?.version})} />}
+        </>}
       </article>
     })}
     {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">

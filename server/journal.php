@@ -518,6 +518,7 @@ function cancelJournalRemainder(PDO $db,array $user,array $data): array {
     sort($remaining,SORT_STRING);
     requireValue($charged!==null&&$charged!==false&&$remaining===$ids,'Состав изменился. Можно отменить только весь невыданный остаток.',409);
     $charged=(int)$charged;
+    ensureNoPendingContract($db,$scope);
     requireValue(!query($db,'SELECT 1 FROM production_tasks WHERE lab_id=? AND order_id=?
         AND started_at IS NOT NULL AND finished_at IS NULL LIMIT 1',$scope)->fetchColumn(),
         'Завершите активные задания и зафиксируйте фактический расход.',409);

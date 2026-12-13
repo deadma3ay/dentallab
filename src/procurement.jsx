@@ -28,7 +28,7 @@ const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 export function SupplierRegister() {
   const result=useQuery('suppliers')
   return <>
-    <Heading title="Контрагенты лаборатории" description="Поставщики материалов и их реквизиты">
+    <Heading title="Контрагенты лаборатории" description="Поставщики материалов и производственные подрядчики">
       <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить контрагента</a></Button>
     </Heading>
     <section className="panel">

@@ -199,7 +199,7 @@ function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
           <summary className="cursor-pointer font-medium text-primary max-lg:min-h-11">Этапы · {result.minutes} мин с контролем</summary>
           <p className={muted}>В очереди операций — {result.queue}, проверок — {result.checks}. Для незавершённых работ использованы оставшиеся нормативы без ожидания внешних ответов.</p>
           <ol className="mt-2 divide-y">{result.stages.map((s,i)=><li className="flex flex-wrap items-center justify-between gap-1 py-2 [overflow-wrap:anywhere]" key={i}>
-            <span>{s.unit?'Изделие '+s.unit:'Весь наряд'} · {s.name} · {s.minutes} мин</span>
+            <span>{s.unit?'Изделие '+s.unit:'Весь наряд'} · {s.name} · {s.days?s.days+' дн.':s.minutes+' мин'}</span>
             <span className={muted}>{time(s.start)}–{s.end.slice(11,16)}</span>
           </li>)}</ol>
         </details>

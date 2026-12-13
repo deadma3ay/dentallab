@@ -46,6 +46,8 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM production_usage_corrections)<>2
         OR (SELECT count(*) FROM manufacturing_outputs)<>2
         OR (SELECT count(*) FROM manufacturing_runs)<>2
+        OR (SELECT count(*) FROM contract_jobs WHERE received_at IS NOT NULL)<>2
+        OR (SELECT count(*) FROM operations WHERE contract_job_id IS NOT NULL AND minutes=0)<>2
         OR (SELECT count(*) FROM manufacturing_blanks)<>2
         OR (SELECT count(*) FROM dental_production_demands WHERE ordinal=1)<>2
         OR (SELECT sum(quantity) FROM production_reserve_requests) IS DISTINCT FROM 2000
@@ -69,6 +71,7 @@ DO $$ BEGIN
 END $$;
 
 SELECT jsonb_build_object(
+    'services',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM contract_jobs t),
     'models',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM manufacturing_outputs t),
     'runs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM manufacturing_runs t),
     'blanks',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lot_id) FROM manufacturing_blanks t),

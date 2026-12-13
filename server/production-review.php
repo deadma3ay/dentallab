@@ -53,7 +53,7 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
         WHERE s.lab_id=? AND s.order_id=? ORDER BY s.ordinal',$scope) as $s)
         $supplies[$s['task_id']][]=$s;
     $rows=query($db,"SELECT t.item_id,t.id,t.name,t.position,t.finished_at,t.rework_of,t.assignee,
-        t.planned_minutes,t.material_id,COALESCE(t.base_material_quantity,t.required_quantity) AS norm,
+        t.outsourced,t.planned_minutes,t.material_id,COALESCE(t.base_material_quantity,t.required_quantity) AS norm,
         m.name AS material,m.unit,t.source_snapshot,
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
             AND d.item_id=t.item_id AND d.released_at IS NULL)
@@ -63,6 +63,11 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
     foreach ($rows as $row) {
         if ($row['source_snapshot']!==null) $row['source_snapshot']=json_decode($row['source_snapshot'],true,16,JSON_THROW_ON_ERROR);
         $row['extra_materials']=$supplies[$row['id']]??[];
+        if ($row['outsourced']) {
+            $row['material_id']=$row['material']=$row['unit']=null;
+            $row['norm']=0;
+            $row['extra_materials']=[];
+        }
         $steps[$row['item_id']][]=$row;
     }
     $events=query($db,'SELECT e.id,e.item_id,e.created_at,e.author_id,u.name AS author,e.reason,e.checked_task,e.repeat_task,e.source_snapshot,
@@ -155,11 +160,11 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     $source=qualitySources($db,$scope)[$item];
     if ($source['checks']||isset($data['review_version'])) requireValue(($data['review_version']??null)===qualityVersion($step['latest'],$source),
         'Исходники для контроля изменились. Обновите наряд.',409);
-    $material=$step['material_id'];
+    $material=$step['outsourced']?null:$step['material_id'];
     $required=$material?milliQuantity($data['quantity']??null,true):0;
     $options=$material!==null?[$material=>$step['material_options']]:[];
     $extra=[];
-    foreach (query($db,'SELECT material_id,material_options FROM production_task_supplies WHERE lab_id=? AND task_id=? ORDER BY ordinal',
+    if (!$step['outsourced']) foreach (query($db,'SELECT material_id,material_options FROM production_task_supplies WHERE lab_id=? AND task_id=? ORDER BY ordinal',
         [$scope[0],$step['id']]) as $s) {
         $mid=$s['material_id'];
         $options[$mid]=$s['material_options'];
@@ -171,7 +176,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
         $required=$extra[$material];
         unset($extra[$material]);
     }
-    $minutes=countValue($data['minutes']??null,1440);
+    $minutes=$step['outsourced']?$step['planned_minutes']:countValue($data['minutes']??null,1440);
     $new=query($db,"INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
         material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,
         material_cost_unit,rework_of,rework_reason,material_options)
@@ -180,6 +185,8 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
             $minutes,$required?$material:null,$required,$step['labor_cost_hour'],$step['equipment_cost_hour'],
             $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason,
             $required?$options[$material]:null])->fetchColumn();
+    if ($step['outsourced']) query($db,"UPDATE production_tasks SET outsourced=true,billing_unit='fixed' WHERE lab_id=? AND id=?",
+        [$scope[0],$new]);
     if ($step['work_code_id']) query($db,'UPDATE production_tasks SET work_code_id=? WHERE lab_id=? AND id=?',
         [$step['work_code_id'],$scope[0],$new]);
     query($db,'INSERT INTO production_quality_events(lab_id,order_id,item_id,checked_task,repeat_task,reason,

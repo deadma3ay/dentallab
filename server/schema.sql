@@ -1339,18 +1339,57 @@ CREATE TABLE IF NOT EXISTS manufacturing_runs (
 );
 CREATE INDEX IF NOT EXISTS manufacturing_task_history ON manufacturing_runs(lab_id,task_id,recorded_at);
 
+-- The contracted step stays in the item route, including its quality gate.
+-- Its original internal requirements can be restored after cancellation.
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS outsourced boolean NOT NULL DEFAULT false;
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS contract_revision integer NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS order_cost_scope ON order_cost_entries(lab_id,order_id,id);
+CREATE TABLE IF NOT EXISTS contract_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    supplier_id uuid NOT NULL,
+    supplier_name text NOT NULL,
+    reference text NOT NULL CHECK(length(reference) BETWEEN 1 AND 80),
+    model_ref text NOT NULL,
+    input_snapshot jsonb,
+    due_on date NOT NULL,
+    cost_id uuid NOT NULL UNIQUE,
+    previous_assignment jsonb NOT NULL,
+    placed_at timestamptz NOT NULL DEFAULT now(),
+    placed_by uuid NOT NULL REFERENCES users(id),
+    received_at timestamptz,
+    received_by uuid REFERENCES users(id),
+    receipt text,
+    canceled_at timestamptz,
+    canceled_by uuid REFERENCES users(id),
+    reason text,
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,supplier_id) REFERENCES suppliers(lab_id,id),
+    FOREIGN KEY(lab_id,order_id,cost_id) REFERENCES order_cost_entries(lab_id,order_id,id),
+    CHECK (num_nonnulls(received_at,received_by,receipt) IN (0,3)),
+    CHECK (num_nonnulls(canceled_at,canceled_by,reason) IN (0,3)),
+    CHECK (received_at IS NULL OR canceled_at IS NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_contract_step ON contract_jobs(lab_id,task_id) WHERE canceled_at IS NULL;
+CREATE INDEX IF NOT EXISTS contract_history ON contract_jobs(lab_id,order_id,task_id,placed_at);
+CREATE INDEX IF NOT EXISTS contract_due ON contract_jobs(lab_id,due_on) WHERE canceled_at IS NULL AND received_at IS NULL;
+
 CREATE OR REPLACE VIEW dental_production_demands AS
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
-        t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,t.material_id,
-        t.required_quantity-CASE WHEN t.finished_at IS NULL THEN t.run_quantity ELSE 0 END AS required_quantity,
-        t.reserved_quantity,t.base_material_quantity,t.actual_quantity,t.material_cost_unit,t.required_quantity AS authorized_quantity
+        t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,
+        CASE WHEN NOT t.outsourced THEN t.material_id END AS material_id,
+        CASE WHEN t.outsourced THEN 0 WHEN t.finished_at IS NULL THEN t.required_quantity-t.run_quantity ELSE t.required_quantity END AS required_quantity,
+        t.reserved_quantity,t.base_material_quantity,t.actual_quantity,
+        CASE WHEN NOT t.outsourced THEN t.material_cost_unit END AS material_cost_unit,t.required_quantity AS authorized_quantity
     FROM production_tasks t
     UNION ALL
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,s.ordinal,s.material_id,
         s.required_quantity,s.reserved_quantity,s.base_material_quantity,s.actual_quantity,s.material_cost_unit,s.required_quantity
     FROM production_task_supplies s JOIN production_tasks t
-        ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id;
+        ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id WHERE NOT t.outsourced;
 ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS material_id uuid REFERENCES materials(id);
 UPDATE production_reserve_requests r SET material_id=t.material_id FROM production_tasks t
     WHERE t.lab_id=r.lab_id AND t.id=r.task_id AND r.material_id IS NULL AND t.material_id IS NOT NULL;
@@ -1359,6 +1398,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS production_reserve_one_per_material ON product
 CREATE INDEX IF NOT EXISTS production_reserve_by_task ON production_reserve_requests(lab_id,task_id,requested_at DESC,id);
 CREATE INDEX IF NOT EXISTS production_reserve_by_order ON production_reserve_requests(lab_id,order_id,requested_at DESC,id);
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS production_task_id uuid;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS contract_job_id uuid REFERENCES contract_jobs(id);
+CREATE UNIQUE INDEX IF NOT EXISTS operation_contract_job ON operations(contract_job_id) WHERE contract_job_id IS NOT NULL;
+-- An included service has a fixed unit and consumes zero employee minutes.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='operations'::regclass AND conname='operations_service_minutes') THEN
+        ALTER TABLE operations ADD CONSTRAINT operations_service_minutes CHECK (
+            minutes BETWEEN 1 AND 1440 OR (minutes=0 AND included AND billing_unit='fixed' AND rate=0
+                AND billing_amount IS NOT DISTINCT FROM 0 AND production_task_id IS NOT NULL AND contract_job_id IS NOT NULL));
+        ALTER TABLE operations DROP CONSTRAINT IF EXISTS operations_minutes_check;
+    END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS operations_production_task ON operations(production_task_id) WHERE production_task_id IS NOT NULL;
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='operations'::regclass AND conname='operations_production_task_scope') THEN

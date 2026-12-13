@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/manufacturing.php';
+require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/production-shifts.php';
 require_once __DIR__.'/production-equipment.php';
 require_once __DIR__.'/task-supplies.php';
@@ -16,6 +17,16 @@ function normalizeProductionSteps(PDO $db,array $user,mixed $steps): array {
     $template=[];
     foreach($steps as $step) {
         requireValue(is_array($step),'Проверьте данные операции.');
+        if (($step['outsourced']??false)===true) {
+            requireValue(empty($step['technician_id'])&&empty($step['work_code_id'])&&empty($step['material_id'])
+                &&empty($step['extra_materials'])&&($step['billing_included']??true)===true,
+                'Для внешнего этапа уберите назначение техника, складские материалы и отдельный тариф.');
+            $template[]=['name'=>text($step,'name','Операция',120,true),'outsourced'=>true,
+                'assignee'=>'','technician_id'=>null,'material_id'=>null,'extra_materials'=>[],'quantity'=>0,
+                'minutes'=>countValue($step['days']??null,365)*1440,'billing_included'=>true,
+                'billing_unit'=>'fixed','billing_rate'=>0,'labor_cost_hour'=>0,'equipment_cost_hour'=>0];
+            continue;
+        }
         $materialId=text($step,'material_id','Материал',36);
         $material=$materialId!==''?stockMaterial($db,$user['lab_id'],id($materialId)):null;
         $included=($step['billing_included']??true)===true;
@@ -129,13 +140,13 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
             $assignee=$candidate===null||$technician!==null?$step['assignee']:'';
             $task=query($db,'INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
                 material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,material_cost_unit,
-                work_code_id,batch_task_id,material_options)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
-                    $technician,$step['minutes']*$factor,$material,
+                work_code_id,batch_task_id,material_options,outsourced)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[...$scope,$line['id'],$position,$step['name'],$assignee,
+                    $technician,$step['minutes']*(!empty($step['outsourced'])?1:$factor),$material,
                     $step['quantity']*$factor,$step['billing_unit']??'minute',$step['billing_rate']??0,
                     $order['warranty']||($step['billing_included']??true)?'true':'false',
                     $step['labor_cost_hour']??null,$step['equipment_cost_hour']??null,$material?$materials[$material]:null,
-                    $workCode,$batch,materialSnapshot($step)])->fetchColumn();
+                    $workCode,$batch,materialSnapshot($step),!empty($step['outsourced'])?'true':'false'])->fetchColumn();
             $created[$task]=$candidate===null&&$workCode!==null;
             foreach ($step['extra_materials']??[] as $index=>$supply) {
                 $mid=$supply['material_id'];
@@ -362,6 +373,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     attachMaterialOptions($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
     attachManufacturing($db,$user,$tasks);
+    attachContractJobs($db,$user,$tasks);
     return $tasks;
 }
 
@@ -558,6 +570,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         if ($candidate['id']===$taskId) $task=$candidate;
     }
     requireValue($task!==null,'Задание не найдено.',404);
+    if (in_array($action,CONTRACT_COMMANDS,true)) return writeContractJob($db,$user,$order,$task,$action,$data);
+    requireValue(!$task['outsourced'],'Внешний этап завершается при приёмке у подрядчика.',409);
     if ($action==='production-run') {
         $report=manufacturingReport($data);
         if ($prior=priorManufacturingRun($db,$user,$task,$report)) return $prior;
@@ -706,11 +720,16 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         allocateProductionMaterial($db,$user,$task['material_id']);
     }
     applyExtraTaskUsage($db,$user,$task,$supplies);
+    advanceAfterOperation($db,$user,$order);
+    return ['id'=>$taskId]+($credit?['work'=>$credit]:[]);
+}
+
+function advanceAfterOperation(PDO $db,array $user,array $order): void {
+    $scope=[$user['lab_id'],$order['id']];
     if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
     if (!query($db,'SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=?
         AND (NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         OR EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
             AND t.finished_at IS NULL)) LIMIT 1',$scope)->fetchColumn())
         productionStatus($db,$user,$order,'quality');
-    return ['id'=>$taskId]+($credit?['work'=>$credit]:[]);
 }

@@ -43,9 +43,10 @@ function orderCosts(PDO $db,string $lab,array $order): array {
         count(*) FILTER (WHERE finished_at IS NOT NULL AND work_code_id IS NOT NULL AND pay.confirmed_fee IS NULL) AS awaiting_piecework,
         count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
         count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced
-        FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=?",$scope)->fetch();
+        FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=? AND NOT outsourced",$scope)->fetch();
     $manual=query($db,'SELECT e.id,e.category,e.name,e.planned,e.actual,e.created_at,e.voided_at,e.void_reason,
-        u.name AS author,v.name AS void_author FROM order_cost_entries e
+        j.id AS contract_job,j.received_at,u.name AS author,v.name AS void_author FROM order_cost_entries e
+        LEFT JOIN contract_jobs j ON j.lab_id=e.lab_id AND j.cost_id=e.id
         JOIN users u ON e.author_id=u.id LEFT JOIN users v ON e.voided_by=v.id
         WHERE e.lab_id=? AND e.order_id=? ORDER BY e.created_at DESC,e.id', $scope)->fetchAll();
     $totals=[];
@@ -108,7 +109,8 @@ function writeOrderCost(PDO $db,array $user,string $action,array $data): array {
     $scope=[$user['lab_id'],$order['id']];
     if ($action==='order-cost-void') {
         $entry=query($db,'UPDATE order_cost_entries SET voided_at=now(),voided_by=?,void_reason=?
-            WHERE lab_id=? AND order_id=? AND id=? AND voided_at IS NULL RETURNING id',
+            WHERE lab_id=? AND order_id=? AND id=? AND voided_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM contract_jobs j WHERE j.cost_id=order_cost_entries.id) RETURNING id',
             [$user['id'],text($data,'reason','Причина отмены',240,true),...$scope,id($data['entry_id']??null)])->fetchColumn();
         requireValue(is_string($entry),'Расход не найден или уже отменён.',409);
         return ['id'=>$entry];

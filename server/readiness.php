@@ -86,7 +86,8 @@ function readinessWorkload(PDO $db,string $lab): array {
     $elapsed=ACTIVE_TASK_SECONDS;
     $target=TASK_TARGET_SECONDS;
     $estimateJoin=TASK_ESTIMATE_JOIN;
-    $tasks=query($db,"SELECT t.id,t.item_id,t.batch_task_id,t.technician_id,t.work_code_id,t.started_at,
+    $tasks=query($db,"SELECT t.id,t.item_id,t.batch_task_id,t.technician_id,t.work_code_id,t.started_at,t.outsourced,
+        EXTRACT(EPOCH FROM ((j.due_on+time '23:59') AT TIME ZONE dental_zone(t.lab_id)))::bigint AS vendor_due,
         CASE WHEN t.started_at IS NOT NULL THEN CASE WHEN t.equipment_name IS NOT NULL AND
             (SELECT e.end_kind FROM equipment_intervals e WHERE e.lab_id=t.lab_id AND e.task_id=t.id
                 ORDER BY e.started_at DESC,e.id LIMIT 1)='release' THEN '' ELSE COALESCE(t.equipment_name,'') END END AS pinned,
@@ -101,6 +102,7 @@ function readinessWorkload(PDO $db,string $lab): array {
             OVER (PARTITION BY t.order_id) AS deadline
         FROM production_tasks t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
         JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        LEFT JOIN contract_jobs j ON j.lab_id=t.lab_id AND j.task_id=t.id AND j.canceled_at IS NULL
         LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
         LEFT JOIN dental_fitting_tasks f ON f.lab_id=t.lab_id AND f.task_id=t.id
         $estimateJoin
@@ -159,6 +161,14 @@ function projectWorkload(ReadinessTimeline $line,int $now,int $qc,array $tasks,i
         if ($task['minutes']<=0) throw new ReadinessPending('Наряд № '.$task['number'].' · '.$task['name'].'. В разделе «Производство» уточните остаток времени или передайте номер технику.');
         $item=$task['item_id'];
         $after=max($now,$items[$item]??0,$finish[$task['batch_task_id']??'']??0);
+        if (!empty($task['outsourced'])) {
+            // External lead time occupies no bench or technician.
+            $end=$task['vendor_due']??($after+$task['minutes']*60);
+            if ($end<$now) throw new ReadinessPending('Наряд № '.$task['number'].' · уточните просроченную поставку у подрядчика.');
+            $items[$item]=$finish[$task['id']]=max($after,$end);
+            $placements[$task['id']]=[$after,$items[$item],null,0,false];
+            continue;
+        }
         if ($task['id']===$inspect) $options=$line->options(null,$task['work_code_id'],$task['minutes'],$after);
         $slot=$line->place($task['technician_id'],$task['work_code_id'],$task['minutes'],$after,true,$task['pinned']??null);
         $placements[$task['id']]=$slot;
@@ -234,6 +244,13 @@ function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $
                 [$prior,$finished]=$batches[$code];
                 if ($step!=$prior) throw new ReadinessPending('Сверьте норматив общей подготовки в шаблонах.');
                 $after=max($after,$finished);
+                continue;
+            }
+            if (!empty($step['outsourced'])) {
+                $start=$after;
+                $after+=$step['minutes']*60;
+                $stages[]=['unit'=>$unit,'name'=>$step['name'].' · подрядчик','minutes'=>$step['minutes'],'days'=>intdiv($step['minutes'],1440),
+                    'start'=>readinessLocal($start),'end'=>readinessLocal($after)];
                 continue;
             }
             $factor=$shared?1:$work['factor'];

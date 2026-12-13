@@ -52,6 +52,10 @@ function previewPracticeOrder(PDO $db,array $user,array $data): array {
                     $batches[$code]=$step;
                 }
                 $factor=$shared?1:$line[4];
+                if (!empty($step['outsourced'])) {
+                    $tasks[]=['position'=>$i+1,'name'=>$step['name'],'days'=>intdiv($step['minutes'],1440),'minutes'=>0];
+                    continue;
+                }
                 $duration=$step['minutes']*$factor;
                 $tasks[]=['position'=>$shared?0:$i+1,'name'=>$step['name'],'minutes'=>$duration];
                 $minutes+=$duration;

@@ -167,6 +167,7 @@ function ReturnStep({item,order,csrf,refresh}) {
         {choices.length>1?<Choice label="Этап возврата" value={stepId} onValueChange={pick}
           options={choices.map(t=>[t.id,(Number(t.position)+1)+'. '+t.name])} />:<p className="font-semibold">{step.name}</p>}
         {step&&<section key={step.id} className="space-y-3">
+          {step.outsourced?<p className="text-sm text-muted-foreground">Для доработки появится новый внешний этап. Передачу и стоимость нужно подтвердить заново.</p>:<>
           <p className="text-sm text-muted-foreground">Предыдущий исполнитель · {step.assignee||'Не назначен'}</p>
           <div className="form-grid">
             <Field label="План доработки, мин." name="minutes" type="number" min={1} max={1440} required defaultValue={step.planned_minutes} />
@@ -175,6 +176,7 @@ function ReturnStep({item,order,csrf,refresh}) {
               name={'repeat_'+s.material_id} inputMode="decimal" required defaultValue={qty(s.norm)} />)}
           </div>
           {step.material&&<p className="text-sm text-muted-foreground">Зарезервируем указанное количество. Если материал не нужен, укажите 0.</p>}
+          </>}
         </section>}
         <Field label="Причина доработки" name="reason" maxLength={500} required />
         <p className="text-sm text-muted-foreground">Повторится только выбранный этап этого изделия. Потребуется новый контроль качества. Сумма для клиники не изменится.</p>
