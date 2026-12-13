@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
+require_once __DIR__.'/contract-work.php';
 require_once __DIR__.'/pilot-observations.php';
 require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/receivables.php';
