@@ -42,6 +42,9 @@ if (($argv[2]??'')==='yandex') {
                 $mode=str_ends_with($path,'svrp')?'vehicle':'vehicles';
                 if (!isset($body[$mode])) throw new RuntimeException('Wrong solve request type.');
                 $locations=array_column($body['locations'],null,'id');
+                if (isset($step['expected_visit_count'])&&count(array_filter(array_keys($locations),
+                    static fn($key)=>str_starts_with($key,'visit-')))!==$step['expected_visit_count'])
+                    throw new RuntimeException('Unexpected visit in simulation.');
                 foreach($step['expected_locations']??[] as $expected) {
                     $actual=$locations[$expected['id']]??[];
                     if (array_diff_assoc(array_filter($expected,'is_scalar'),array_filter($actual,'is_scalar'))

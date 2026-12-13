@@ -69,13 +69,20 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         ORDER BY revision DESC LIMIT 1',$key)->fetch()?:null;
     $etas=$latest?array_column(json_decode($latest['points'],true,16,JSON_THROW_ON_ERROR),'eta_seconds','id'):[];
     unset($latest['points']);
-    $validator=hash('sha256',json_encode([$key,$latest,$points],JSON_THROW_ON_ERROR));
+    $policy=$driver?null:query($db,'SELECT l.journal_enabled,s.window_from,s.window_to FROM labs l
+        LEFT JOIN courier_shift_inputs s ON s.lab_id=l.id AND s.courier_id=? AND s.route_date=?
+        WHERE l.id=?',[$courier['id'],$date,$lab])->fetch();
+    $validator=hash('sha256',json_encode([$key,$latest,$points,$policy],JSON_THROW_ON_ERROR));
     foreach($points as &$point) {
         $point['actions']=courierActions($point);
         $point['shipments']=json_decode($point['shipments'],true,8,JSON_THROW_ON_ERROR);
         $point['eta_seconds']=$point['route_position']===null?null:($etas[$point['id']]??null);
         unset($point['order_status']);
         $point['point']=resolveRoutingPoint($point)['point'];
+        if ($policy&&$policy['journal_enabled']) {
+            $point['check_stop']=true;
+            if ($policy['window_from']) $point['stop_shift']=[$policy['window_from'],$policy['window_to']];
+        }
         unset($point['route_latitude'],$point['route_longitude'],$point['snapshot_lat'],$point['snapshot_lon'],
             $point['branch_lat'],$point['branch_lon']);
         if ($driver) unset($point['branch_id'],$point['clinic_id'],$point['point'],$point['service_minutes']);

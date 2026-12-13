@@ -19,11 +19,14 @@ foreach (['15:20:00'=>true,'15:40:00'=>true,'15:50:00'=>false] as $at=>$allowed)
     $time=routeSeconds($at);
     $proposal=['routes'=>[['courier_id'=>'driver','stops'=>[['visit_ids'=>['a','b'],
         'arrival_seconds'=>$time,'service_start_seconds'=>$time]]]]];
-    try {
-        validateShiftWindows(['vehicles'=>$vehicles,'pending'=>[$pickup,$delivery]],$proposal);
-        if (!$allowed) throw new RuntimeException('Пропущено опоздание');
-    } catch (RequestError $error) {
-        if ($allowed||$error->getCode()!==409) throw $error;
+    foreach ([true,false] as $strict) {
+        try {
+            $items=[['strict_handoff'=>$strict]+$pickup,['strict_handoff'=>$strict]+$delivery];
+            validateShiftWindows(['vehicles'=>$vehicles,'pending'=>$items],$proposal);
+            if (!$allowed) throw new RuntimeException('Пропущено опоздание');
+        } catch (RequestError $error) {
+            if ($allowed||$error->getCode()!==409) throw $error;
+        }
     }
 }
 echo "OK grouped visits · shared window, 20 minutes, coordinates, branch and clinic\n";

@@ -17,6 +17,7 @@ const reasons={
   courier_unavailable:'Назначенный курьер недоступен',
   stop_coordinates_disagree:'Координаты заявок совмещённого визита различаются',
   outside_shift:'Окно и время обслуживания не помещаются в смену',
+  combined_hold:'Нужно уточнить другую заявку этого визита',
 }
 
 const calculationLabels={
@@ -70,7 +71,25 @@ function RouteComparison({ rows }) {
   if (!rows.length) return null
   return <section className="space-y-2" aria-label="Сравнение маршрутов">
     <h4 className="text-sm font-medium">Сравнение маршрутов</h4>
-    <Table>
+    <div className="space-y-3 lg:hidden">
+      {rows.map(row=><div key={row.courier_id} className="rounded-lg border p-3 text-sm">
+        <strong className="break-words">{row.courier}</strong>
+        <div className="mt-2 grid grid-cols-2 gap-3">
+          {['published','proposed'].map(kind=>{
+            const plan=row[kind]
+            return <div key={kind} className="space-y-2 text-xs">
+              <span className="block font-medium">{kind==='proposed'?'Предложение':'Сейчас'+(plan?' · № '+plan.revision:'')}</span>
+              {plan?<dl className="space-y-2 tabular-nums">
+                <div><dt className="text-muted-foreground">Остановки</dt><dd>{plan.stops}</dd></div>
+                <div><dt className="text-muted-foreground">В пути</dt><dd>{travelTime(plan.travel_seconds)}</dd></div>
+                <div><dt className="text-muted-foreground">Нарушения окон</dt><dd>{windowCount(plan)}</dd></div>
+              </dl>:<p className="text-muted-foreground">Маршрут не опубликован</p>}
+            </div>
+          })}
+        </div>
+      </div>)}
+    </div>
+    <div className="hidden lg:block"><Table>
       <TableHeader><TableRow>
         <TableHead>Курьер</TableHead>
         <TableHead>План</TableHead>
@@ -90,25 +109,77 @@ function RouteComparison({ rows }) {
           <TableCell className="text-right tabular-nums">{plan?windowCount(plan):'—'}</TableCell>
         </TableRow>
       }))}</TableBody>
-    </Table>
+    </Table></div>
     <p className="text-xs text-muted-foreground">Оставшиеся остановки. Для опубликованной версии показан сохранённый прогноз, если он доступен.</p>
   </section>
 }
 
-function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
+function excludedBecause(stop) {
+  if (stop.reason==='input') return stop.issues.map(code=>reasons[code]).join(' · ')
+  return exclusionReasons[stop.reason]||exclusionReasons.unassigned
+}
+
+function PartialRoute({scope,count,disabled,onConfirm}) {
+  return <section className="space-y-3 rounded-lg border p-3 text-sm" aria-label="Частичный расчёт">
+    <h4 className="font-semibold">Готовы к расчёту {scope.included.length} из {count}</h4>
+    <p className="text-muted-foreground">Останутся в очереди до уточнения</p>
+    <ul className="divide-y">
+      {scope.excluded.map(stop=><li key={stop.visit_ids[0]} className="break-words py-2">
+        <CalculationVisit stop={stop}/>
+        <p className="mt-1 text-muted-foreground">{excludedBecause(stop)}</p>
+      </li>)}
+    </ul>
+    <Dialog>
+      <DialogTrigger asChild><Button type="button" className="h-auto whitespace-normal" size="sm" disabled={disabled}>
+        Рассчитать проверенные заявки
+      </Button></DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Рассчитать часть маршрута?</DialogTitle>
+          <DialogDescription>В расчёт войдут {scope.included.length} из {count} заявок.
+            Вне расчёта останется {scope.excluded.length}. Порядок в приложении курьера сохранится до публикации.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="gap-2">
+          <DialogClose asChild><Button type="button" variant="outline">Отмена</Button></DialogClose>
+          <DialogClose asChild><Button type="button" disabled={disabled} onClick={onConfirm}>Поставить в очередь</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </section>
+}
+
+function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshInputs }) {
   const params={date:day,...(courier&&{courier})}
   const state=useQuery('routing-calculation',params,15000)
   const mutation=useMutation(csrf)
   const publish=useMutation(csrf)
   const [confirm,setConfirm]=useState(false)
+  const {partial,ready,fingerprint}=inputs
+  const outdated=state.data?.fingerprint&&state.data.fingerprint!==fingerprint
+  const busy=['queued','running','ready','provider_waiting','submission_unknown'].includes(state.data?.calculation?.state)
+  const disabled=mutation.pending||busy||!!outdated
+  function calculate() {
+    mutation.send('routing-calculate',{...params,fingerprint,...(partial?{partial:true}:{})},state.refresh)
+  }
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
     <Problem>{mutation.error}</Problem>
+    {outdated&&<Problem>Заявки или смены изменились. Обновите данные для расчёта.</Problem>}
     <Result state={state}>{({calculation,day_replan})=><>
       {day_replan&&<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         Есть перерасчёт на весь день. <Button type="button" size="sm" variant="outline" onClick={showDay}>Открыть перерасчёт дня</Button>
       </div>}
       {calculation&&<p className="text-sm text-muted-foreground" role="status">{calculationLabels[calculation.state]}</p>}
+      {!!calculation?.held_count&&calculation.state!=='stale'&&<p className="text-sm">
+        Частичный расчёт · вне расчёта {calculation.held_count}
+      </p>}
+      {partial&&!outdated&&!busy&&<PartialRoute scope={partial} count={inputs.pending.length}
+        disabled={disabled} onConfirm={calculate}/>}
+      {partial&&!outdated&&busy&&!calculation?.result&&<ul className="divide-y text-sm">
+        {partial.excluded.map(stop=><li key={stop.visit_ids[0]} className="break-words py-2">
+          <CalculationVisit stop={stop}/> · {excludedBecause(stop)}
+        </li>)}
+      </ul>}
       {calculation?.replan_reasons?.length>0&&<p className="text-sm text-muted-foreground">
         {'Причины перерасчёта — '+calculation.replan_reasons.map(reason=>replanLabels[reason]??reason).join(', ')+'.'}
       </p>}
@@ -119,8 +190,12 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
           <h4 className="text-sm font-medium">{route.courier}</h4>
           <ol className="list-decimal space-y-1 pl-6 text-sm">
             {route.stops.map(stop=><li key={stop.visit_ids[0]}>
-              <span className="mr-2 tabular-nums">{routeEta(stop.arrival_seconds)}</span>
+              <span className="mr-2 tabular-nums">Прибытие {routeEta(stop.arrival_seconds)}</span>
               <CalculationVisit stop={stop} />
+              {stop.service_start_seconds!=null&&<p className="text-muted-foreground tabular-nums">
+                Обслуживание {routeEta(stop.service_start_seconds)}–{routeEta(stop.service_start_seconds+
+                  60*stop.visits.reduce((sum,v)=>sum+v.service_minutes,0))}
+              </p>}
             </li>)}
           </ol>
         </div>)}
@@ -128,14 +203,15 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
           <h4 className="text-sm font-medium">Точки вне предложения</h4>
           <ul className="space-y-1 text-sm">
             {calculation.result.excluded.map(stop=><li key={stop.visit_ids[0]}>
-              <CalculationVisit stop={stop} /> · {exclusionReasons[stop.reason]}
+              <CalculationVisit stop={stop} /> · {excludedBecause(stop)}
             </li>)}
           </ul>
         </div>}
         {calculation.result.published_exclusions.length>0&&<Problem>
           Вне предложения есть уже опубликованные визиты. Уточните их в действующем маршруте и пересчитайте план.
         </Problem>}
-        {calculation.result.published_exclusions.length===0&&calculation.result.routes.some(route=>route.stops.length>0)&&
+        <Problem>{calculation.result.publication_issue}</Problem>
+        {!outdated&&!calculation.result.publication_issue&&calculation.result.published_exclusions.length===0&&calculation.result.routes.some(route=>route.stops.length>0)&&
           <Dialog open={confirm} onOpenChange={open=>{if (!publish.pending) setConfirm(open)}}>
             <DialogTrigger asChild><Button type="button" size="sm">Опубликовать предложение</Button></DialogTrigger>
             <DialogContent>
@@ -157,11 +233,12 @@ function RouteCalculation({ day,courier,csrf,ready,onPublished,showDay }) {
           </Dialog>}
       </>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={()=>mutation.send('routing-calculate',params,state.refresh)}
-          disabled={!ready||mutation.pending||['queued','running','ready','needs_input','provider_waiting','submission_unknown'].includes(calculation?.state)}>
+        {!partial&&<Button type="button" size="sm" onClick={calculate}
+          disabled={!ready||disabled}>
           Запросить расчёт
-        </Button>
+        </Button>}
         <Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>
+        <Button type="button" variant="outline" size="sm" onClick={refreshInputs}>Обновить данные</Button>
       </div>
     </>}</Result>
   </section>
@@ -175,6 +252,7 @@ function CalculationVisit({ stop }) {
     <span className="ml-2 inline-flex flex-wrap gap-x-2">
       {stop.visits.map(visit=><a key={visit.id} className="table-link" href={'#/logistics/'+visit.id}>
         {visitKinds[visit.kind]}{visit.order_number?' · заказ № '+visit.order_number:''}
+        {visit.window&&' · '+visit.window.map(t=>t.slice(0,5)).join('–')}
       </a>)}
     </span>
   </>
@@ -203,11 +281,11 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
     <Result state={result}>{data=>{
       const shift=data.vehicles.find(row=>row.id===courier)
       const byId=new Map(data.pending.map(visit=>[visit.id,visit]))
-      const combined=data.stops.filter(stop=>stop.visit_ids.length>1)
+      const combined=(data.partial?.stops??data.stops).filter(stop=>stop.visit_ids.length>1)
       return <>
         <p className="text-sm text-muted-foreground" role="status">{data.ready?'Данные заполнены':'Нужно уточнить данные'}
           {' · заявок '+data.pending.length+' · зафиксировано '+data.fixed.length}</p>
-        {Boolean(data.issues.length)&&<ul className="space-y-1 text-sm">
+        {!data.partial&&Boolean(data.issues.length)&&<ul className="space-y-1 text-sm">
           {data.issues.map((issue,index)=><li key={index}>
             {reasons[issue.code]}{issue.courier&&' · '+issue.courier}
             {issue.visit_id&&<> · <a className="table-link" href={'#/logistics/'+issue.visit_id}>{issue.address}</a></>}
@@ -223,7 +301,7 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
           </ul>
         </section>}
         <RouteCalculation key={day+'/'+(courier??'all')+'/'+data.fingerprint} day={day} courier={courier}
-          csrf={csrf} ready={data.ready} onPublished={()=>{result.refresh();onPublished?.()}} showDay={showDay} />
+          csrf={csrf} inputs={data} refreshInputs={result.refresh} onPublished={()=>{result.refresh();onPublished?.()}} showDay={showDay} />
         <div className="grid gap-4 lg:grid-cols-2">
           <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>save('routing-depot',event)}>
             <h3 className="text-sm font-semibold">Лаборатория</h3>

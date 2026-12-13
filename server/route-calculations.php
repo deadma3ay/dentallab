@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/route-scope.php';
 
 const ROUTE_CALCULATION_IN_PROGRESS=['queued','running','ready','provider_waiting','submission_unknown'];
 
@@ -51,12 +52,14 @@ function queueRouteReplan(PDO $db,string $lab,string $day,string $reason): void 
 function routeCalculationSummary(array $row,string $fingerprint,bool $inputReady): array {
     $state=routeCalculationState($row,$fingerprint);
     $reasons=json_decode($row['replan_reasons'],true,16,JSON_THROW_ON_ERROR);
-    if ($state==='queued'&&$reasons!==[]&&!$inputReady) $state='needs_input';
-    return ['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'replan_reasons'=>$reasons];
+    $count=count(json_decode($row['input_exclusions'],true,16,JSON_THROW_ON_ERROR));
+    if ($state==='queued'&&$reasons!==[]&&((!$inputReady&&!$count)||!$row['input_ready'])) $state='needs_input';
+    return ['id'=>$row['id'],'state'=>$state,'at'=>$row['created_at'],'replan_reasons'=>$reasons,'held_count'=>$count];
 }
 
 function describeRoutingStop(array $stop,array $visits): array {
-    $members=array_map(static fn(string $id): array=>array_intersect_key($visits[$id],array_flip(['id','kind','order_number'])),
+    $members=array_map(static fn(string $id): array=>array_intersect_key($visits[$id],
+        array_flip(['id','kind','order_number','window','service_minutes'])),
         $stop['visit_ids']);
     return $stop+['address'=>$visits[$stop['visit_ids'][0]]['address'],'visits'=>$members];
 }
@@ -156,10 +159,15 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $dayJob=latestRouteCalculation($db,$lab,$day,null);
         $dayReplan=$dayJob&&$dayJob['published_revisions']===null&&$dayJob['state']!=='stale'&&$dayJob['replan_reasons']!=='[]';
     }
-    if (!$row) return ['calculation'=>null,'day_replan'=>$dayReplan];
+    if (!$row) return ['calculation'=>null,'day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint']];
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
+        try {
+            validateShiftWindows($snapshot,$result);
+        } catch (RequestError $error) {
+            $result['publication_issue']=$error->getMessage();
+        }
         $result['comparison']=compareCourierForecasts($db,$lab,$snapshot,$result['routes']);
         $visits=array_column($snapshot['pending'],null,'id');
         $positions=array_column($snapshot['pending'],'position','id');
@@ -173,7 +181,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $result['published_exclusions']=array_values(array_filter($result['excluded'],
             static fn(array $stop): bool=>array_filter(array_map(static fn(string $id): ?int=>$positions[$id],$stop['visit_ids']))!==[]));
     }
-    return ['calculation'=>$calculation+['result'=>$result],'day_replan'=>$dayReplan];
+    return ['calculation'=>$calculation+['result'=>$result],'day_replan'=>$dayReplan,'fingerprint'=>$snapshot['fingerprint']];
 }
 
 function queueRouteCalculation(PDO $db,array $user,array $data): array {
@@ -184,13 +192,21 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
     $lab=$user['lab_id'];
     // writeWorkspace serializes mutations for this laboratory.
     $snapshot=routingInputSnapshot($db,$user,$data);
-    requireValue($snapshot['ready'],'Уточните данные для расчёта.',409);
+    $partial=$data['partial']??false;
+    requireValue(is_bool($partial),'Проверьте режим расчёта.');
+    if ($partial||isset($data['fingerprint']))
+        requireValue(($data['fingerprint']??null)===$snapshot['fingerprint'],
+            'Состав заявок или смены изменились. Обновите данные для расчёта.',409);
+    $scope=$partial?splitRouteInputs($snapshot):($snapshot['ready']?$snapshot:null);
+    requireValue((bool)$scope,'Уточните данные для расчёта.',409);
     $last=latestRouteCalculation($db,$lab,$day,$courier);
-    if ($last&&in_array(routeCalculationState($last,$snapshot['fingerprint']),ROUTE_CALCULATION_IN_PROGRESS,true))
+    if ($last&&$last['input_ready']&&in_array(routeCalculationState($last,$snapshot['fingerprint']),ROUTE_CALCULATION_IN_PROGRESS,true))
         return ['ok'=>true,'id'=>$last['id']];
     supersedeRouteCalculation($db,$lab,$day,$courier);
-    $id=query($db,"INSERT INTO route_calculations(lab_id,courier_id,route_date,author_id,fingerprint)
-        VALUES (?,?,?,?,?) RETURNING id",[$lab,$courier,$day,$user['id'],$snapshot['fingerprint']])->fetchColumn();
+    $reasons=$last&&!$last['input_ready']&&$last['fingerprint']===$snapshot['fingerprint']?$last['replan_reasons']:'[]';
+    $id=query($db,"INSERT INTO route_calculations(lab_id,courier_id,route_date,author_id,fingerprint,input_exclusions,replan_reasons)
+        VALUES (?,?,?,?,?,?::jsonb,?::jsonb) RETURNING id",[$lab,$courier,$day,$user['id'],$snapshot['fingerprint'],
+            json_encode($scope['input_exclusions']??[],JSON_THROW_ON_ERROR),$reasons])->fetchColumn();
     return ['ok'=>true,'id'=>$id];
 }
 
@@ -206,7 +222,6 @@ function validateShiftWindows(array $snapshot,array $proposal): void {
                 requireValue(isset($visits[$id]),'Состав маршрута изменился.',409);
                 $members[]=$visits[$id];
             }
-            if (!in_array(true,array_column($members,'strict_handoff'),true)) continue;
             requireValue($shift!==null,'Для курьера не задана смена.',409);
             $start=$stop['service_start_seconds']??null;
             $arrive=$stop['arrival_seconds']??null;
@@ -236,7 +251,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
     $scope=['date'=>$day,'courier'=>$row['courier_id']];
     $snapshot=routingInputSnapshot($db,$user,$scope);
     $latest=latestRouteCalculation($db,$lab,$day,$row['courier_id']);
-    requireValue($latest['id']===$jobId&&$snapshot['ready']&&routeCalculationState($latest,$snapshot['fingerprint'])==='ready',
+    requireValue($latest['id']===$jobId&&routeScopeForJob($snapshot,$latest)&&routeCalculationState($latest,$snapshot['fingerprint'])==='ready',
         'Визиты или маршрут изменились. Запросите новый расчёт перед публикацией.',409);
     $proposal=json_decode($row['result'],true,16,JSON_THROW_ON_ERROR);
     validateShiftWindows($snapshot,$proposal);
@@ -305,7 +320,7 @@ function routeCalculationSnapshot(PDO $db,array $job): ?array {
         if ($e->getCode()===404) return null;
         throw $e;
     }
-    return $snapshot['ready']&&$snapshot['fingerprint']===$job['fingerprint']?$snapshot:null;
+    return routeScopeForJob($snapshot,$job);
 }
 
 function claimRouteCalculation(PDO $db,?string $only=null,bool $resume=false): ?array {
@@ -341,7 +356,7 @@ function normalizeRouteCalculation(array $snapshot,array $solution): array {
     $stops=routeCalculationStops($snapshot);
     $vehicles=array_column($snapshot['vehicles'],null,'id');
     $routes=[];
-    $excluded=[];
+    $excluded=$snapshot['input_exclusions']??[];
     requireValue(is_array($solution['routes']??null)&&is_array($solution['excluded']??null),'Неполный ответ расчёта.');
     foreach($solution['routes'] as $route) {
         $driver=$route['courier_id']??null;

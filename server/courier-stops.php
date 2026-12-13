@@ -13,13 +13,16 @@ function courierStopWindow(array $members): ?array {
         count(array_unique(array_column($members,'address')))>1||count(array_unique(array_column($members,'kind')))<2) return null;
     $from=max(array_column($members,'window_from'));
     $to=min(array_column($members,'window_to'));
-    if (in_array(true,array_column($members,'strict_handoff'),true)) {
+    if (in_array(true,array_column($members,'strict_handoff'),true)||in_array(true,array_column($members,'check_stop'),true)) {
         $first=$members[0];
         if (empty($first['point']) || empty($first['clinic_id'])) return null;
         foreach ($members as $member) {
             if (($member['clinic_id']??null)!==$first['clinic_id']||($member['point']??null)!==$first['point']) return null;
         }
-        if (routeSeconds($to)-routeSeconds($from)<60*array_sum(array_column($members,'service_minutes'))) return null;
+        $shift=$first['stop_shift']??null;
+        $start=$shift?max($from,$shift[0]):$from;
+        $end=$shift?min($to,$shift[1]):$to;
+        if (routeSeconds($end)-routeSeconds($start)<60*array_sum(array_column($members,'service_minutes'))) return null;
     }
     return $from<$to?[$from,$to]:null;
 }

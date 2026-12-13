@@ -142,6 +142,14 @@ def main():
     owner.request("clinic-branch", dict(point, **geocoded, address="Другой адрес", latitude="56.84", longitude="60.63"))
     assert owner.request("clinic-branches", clinic=clinic)[0]["latitude"] is None
     assert next(item for item in owner.request("routing-inputs", date=date)["pending"] if item["id"] == later)["point_source"] == "snapshot"
+    # A branch move now requires a recorded decision for each affected visit.
+    owner.request("routing-calculate",dict(date=date),expect=409)
+    review=owner.request("routing-inputs",date=date)
+    changed=[issue["visit_id"] for issue in review["issues"] if issue["code"]=="branch_check"]
+    assert later in changed
+    for visit in changed:
+        version=owner.request("logistics-item",id=visit)["branch_change"]["version"]
+        owner.request("logistics-branch-review",dict(id=visit,decision="keep",version=version,reason="Подтверждён прежний адрес"))
     plan = owner.request("courier-route", **scope)
     day_scope = dict(date=date)
     job = owner.request("routing-calculate", day_scope)["id"]
@@ -187,9 +195,12 @@ def main():
     late = owner.request("routing-calculate", scope)["id"]
     assert late != uncertain
     calculation_fixture(late, "claim")
+    owner.request("courier-publish", dict(scope, validator=plan["validator"], points=[pickup]), expect=409)
+    plan = owner.request("courier-route", **scope)
     owner.request("courier-publish", dict(scope, validator=plan["validator"], points=[pickup]))
-    courier.request("courier-action", dict(id=pickup, step="depart"))
-    courier.request("courier-action", dict(id=pickup, step="arrive"))
+    courier.request("courier-action", dict(id=pickup, step="depart"), expect=409)
+    courier.request("courier-action", dict(id=pickup, step="depart",route_revision=1))
+    courier.request("courier-action", dict(id=pickup, step="arrive",route_revision=1))
     calculation_fixture(late, "finish", dict(answer, excluded=[]))
     status = owner.request("routing-calculation", **scope)
     assert status["calculation"]["state"] == "stale" and status["calculation"]["result"] is None
@@ -199,7 +210,7 @@ def main():
     assert set(auto["replan_reasons"]) == {"on_way", "arrived"}
     delay_key = str(uuid.uuid4())
     for _ in range(2):
-        courier.request("courier-action", dict(id=pickup, step="delay", minutes=20), key=delay_key)
+        courier.request("courier-action", dict(id=pickup, step="delay", minutes=20,route_revision=1), key=delay_key)
     events = owner.request("logistics-item", id=pickup)["events"]
     assert [event["status"] for event in events].count("routing_delay") == 1
     underway = owner.request("routing-inputs", date=date)
@@ -271,7 +282,7 @@ def main():
     owner.request("routing-publish", dict(id=conflicting), expect=409)
     assert courier.request("courier-route", **day_scope)["published"]["revision"] == 2
     assert second.request("courier-route", **day_scope)["published"]["revision"] == 1
-    courier.request("courier-action", dict(id=pickup, step="collect"))
+    courier.request("courier-action", dict(id=pickup, step="collect",route_revision=2))
     owner.request("logistics-shipment-accept", dict(id=pickup))
     owner.request("logistics-reschedule", dict(id=excluded, visit_date=date, window_from="16:00", window_to="17:00", note="QA перенос"))
     owner.request("logistics-status", dict(id=excluded, status="canceled"))

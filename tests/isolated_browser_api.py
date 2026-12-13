@@ -18,14 +18,25 @@ def exercise():
     from portal_pricing import configure
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
-    f=configure(setup())
-    users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","doctor")}
-    send({k:f[k] for k in ("P-ZR","P-BR","due","clinic","branch","doctors")})
+    routing=sys.argv[2:]==["--routing-scope"]
+    if routing:
+        from routing_scope import setup_day, simulate
+        owner,courier,f=setup_day()
+        users={"email":owner,"courier":courier}
+        send(f)
+    else:
+        f=configure(setup())
+        users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","doctor")}
+        send({k:f[k] for k in ("P-ZR","P-BR","due","clinic","branch","doctors")})
     for line in sys.stdin:
         if line.strip()=="exit":
             return
         signal.alarm(150)
         data=json.loads(line)
+        if routing and data.get("simulation")=="valid":
+            simulate(owner,f)
+            send({"ready":True})
+            continue
         user=users[data["user"]]
         body=data.get("body")
         headers={k:v for k,v in data["headers"].items()

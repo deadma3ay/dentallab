@@ -1981,6 +1981,8 @@ ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS published_revisions json
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS replan_reasons jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS input_ready boolean NOT NULL DEFAULT true;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS input_exclusions jsonb NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(input_exclusions)='array');
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_delay_until timestamptz;
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name)
 SELECT r.lab_id,r.id,1,CASE r.kind WHEN 'pickup' THEN 'Слепок или модель' WHEN 'return' THEN 'Образцы' ELSE 'Изделия' END,

@@ -112,7 +112,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='courier-route') return courierRoute($db,$user,$params);
     if ($action==='courier-receipt') return courierReceipt($db,$user,$params);
     if ($action==='courier-reviews') return courierReviews($db,$user,$params);
-    if ($action==='routing-inputs') return routingInputSnapshot($db,$user,$params);
+    if ($action==='routing-inputs') return readRoutingInputs($db,$user,$params);
     if ($action==='routing-calculation') return readRouteCalculation($db,$user,$params);
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
