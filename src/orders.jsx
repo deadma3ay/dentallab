@@ -33,7 +33,7 @@ export function Dashboard({office=false}) {
     <Heading title={office?'Сводка':'Главная'} description="Заказы и сроки вашей лаборатории" back={office?'#/':undefined}>
       {office?<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
         <Button asChild variant="outline"><a href="#/production">Загрузка производства</a></Button>
-        <Button asChild><a href="#/journal/new"><Plus/>Новый наряд</a></Button></>:
+        <Button asChild><a href="#/journal/new?fresh=1"><Plus/>Новый наряд</a></Button></>:
         <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
     </Heading>
     <Result state={counts}>{data => <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">

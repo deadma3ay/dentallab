@@ -151,6 +151,7 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
     row["draft"]["mode"]="busy"
     follow("administrator","project_approved","Техник подтвердил")
     expect(office.get_by_role("link",name="Продолжить черновик")).to_be_visible()
+    expect(office.get_by_role("button",name="В отдельный черновик")).to_be_enabled()
     expect(office.get_by_role("button",name="Перенести в черновик")).not_to_be_visible()
     row["draft"]["mode"]="compatible"
     p.reload()

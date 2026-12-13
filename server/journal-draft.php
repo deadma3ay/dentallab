@@ -3,10 +3,44 @@ declare(strict_types=1);
 
 const DRAFT_CONFLICT='Черновик изменён или уже принят в другой вкладке. Ваш ввод остался в этой форме.';
 
-function readJournalDraft(PDO $db,array $user): array {
-    $row=query($db,'SELECT revision,updated_at,body FROM journal_drafts WHERE lab_id=? AND author_id=?',
-        [$user['lab_id'],$user['id']])->fetch();
-    if (!$row) return ['revision'=>null,'body'=>null];
+function listJournalDrafts(PDO $db,array $user,array $params): array {
+    $scope=[$user['lab_id'],$user['id']];
+    $count=(int)query($db,'SELECT count(*) FROM journal_drafts WHERE lab_id=? AND author_id=?',$scope)->fetchColumn();
+    $page=max(1,min((int)($params['page']??1),(int)ceil($count/20)));
+    $offset=($page-1)*20;
+    // Keep case notes, attachments, contact details and pricing out of the switcher.
+    $rows=query($db,"SELECT d.draft_id,d.updated_at,c.name AS clinic,t.name AS doctor,b.name AS branch,
+        COALESCE(d.body#>'{works,0,teeth}',d.body->'teeth','[]'::jsonb) AS teeth,
+        d.body->>'incoming_id' AS incoming,d.body->>'pickup' AS pickup,d.body->>'project_id' AS project,
+        COALESCE(d.body#>>'{works,0,item,name}',d.body#>>'{item,name}') AS work,
+        COALESCE(jsonb_array_length(d.body->'works'),1) AS work_count
+        FROM journal_drafts d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=(d.body->>'clinic')::uuid
+        LEFT JOIN clinic_doctors t ON t.lab_id=d.lab_id AND t.clinic_id=c.id AND t.id=NULLIF(d.body->>'doctor','')::uuid
+        LEFT JOIN clinic_branches b ON b.lab_id=d.lab_id AND b.clinic_id=c.id AND b.id=NULLIF(d.body->>'branch','')::uuid
+        WHERE d.lab_id=? AND d.author_id=? ORDER BY d.updated_at DESC,d.draft_id LIMIT 20 OFFSET $offset",$scope)->fetchAll();
+    foreach ($rows as $index=>$row) $rows[$index]['teeth']=json_decode($row['teeth'],true,4,JSON_THROW_ON_ERROR);
+    return ['rows'=>$rows,'page'=>$page,'count'=>$count];
+}
+
+function readJournalDraft(PDO $db,array $user,array $params=[]): array {
+    $scope=[$user['lab_id'],$user['id']];
+    $filters=['draft'=>'draft_id','revision'=>'revision','incoming'=>"body->>'incoming_id'",
+        'pickup'=>"body->>'pickup'",'project'=>"body->>'project_id'"];
+    $keys=array_keys(array_intersect_key($params,$filters+['fresh'=>true]));
+    requireValue(count($keys)<=1,'Укажите один черновик.');
+    $empty=['draft_id'=>null,'revision'=>null,'body'=>null];
+    if (isset($params['fresh'])) return $empty;
+    $where='';
+    if ($keys) {
+        $key=$keys[0];
+        $where=' AND '.$filters[$key].'=?';
+        $scope[]=id($params[$key]);
+    }
+    // Unscoped reads resume the latest personal draft for older clients.
+    $row=query($db,'SELECT draft_id,revision,updated_at,body FROM journal_drafts WHERE lab_id=? AND author_id=?'.$where.
+        ' ORDER BY updated_at DESC,draft_id LIMIT 1',$scope)->fetch();
+    if (isset($params['draft'])) requireValue((bool)$row,'Черновик недоступен. Возможно, он уже принят или удалён.',404);
+    if (!$row) return $empty;
     $row['body']=json_decode($row['body'],false,12,JSON_THROW_ON_ERROR);
     return $row;
 }
@@ -51,7 +85,8 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
     $review=journalRepeatReview($db,$user,$data);
     $ids=draftList($data['item_ids']??null,20);
     requireValue($ids&&count(array_unique($ids))===count($ids),'Выберите изделия без повторов.');
-    requireValue(!readJournalDraft($db,$user)['revision'],'У вас уже есть черновик. Завершите его или удалите перед повтором.',409);
+    $separate=($data['separate']??false)===true;
+    requireValue($separate||!readJournalDraft($db,$user)['revision'],'У вас уже есть черновик. Обновите страницу для отдельного повтора.',409);
     $explicit=(bool)array_intersect(['version','parameters','keep_doctor'],array_keys($data));
     if ($explicit) {
         requireValue(is_string($data['version']??null)&&hash_equals($review['version'],$data['version']),
@@ -91,7 +126,7 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
     $body=['clinic'=>$review['clinic'],'works'=>array_values($works)];
     if (!empty($review['branch']['active'])) $body['branch']=$review['branch']['id'];
     if (!empty($review['doctor']['active'])&&(!$explicit||$data['keep_doctor'])) $body['doctor']=$review['doctor']['id'];
-    return saveJournalDraft($db,$user,['body'=>$body]);
+    return saveJournalDraft($db,$user,['body'=>$body,'separate'=>$separate]);
 }
 
 function draftList(mixed $value,int $limit): array {
@@ -203,24 +238,42 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
 function saveJournalDraft(PDO $db,array $user,array $data): array {
     $body=journalDraftBody($db,$user,$data['body']??null);
     $args=[$body,$user['lab_id'],$user['id']];
-    $row=($data['revision']??null)===null
-        ?query($db,'INSERT INTO journal_drafts(body,lab_id,author_id) VALUES (?,?,?)
-            ON CONFLICT DO NOTHING RETURNING revision,updated_at',$args)->fetch()
-        :query($db,'UPDATE journal_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
-            WHERE lab_id=? AND author_id=? AND revision=? RETURNING revision,updated_at',
-            [...$args,id($data['revision'])])->fetch();
+    $draftId=isset($data['draft_id'])?id($data['draft_id']):null;
+    if (!isset($data['revision'])) {
+        // Legacy null revisions must still fail closed if another tab already saved.
+        requireValue(!$draftId&&(($data['separate']??false)===true||!readJournalDraft($db,$user)['revision']),DRAFT_CONFLICT,409);
+        $row=query($db,'INSERT INTO journal_drafts(body,lab_id,author_id) VALUES (?,?,?)
+            ON CONFLICT DO NOTHING RETURNING draft_id,revision,updated_at',$args)->fetch();
+    } else {
+        $revision=id($data['revision']);
+        $prior=readJournalDraft($db,$user,['revision'=>$revision]);
+        requireValue($prior['body']&&(!$draftId||$prior['draft_id']===$draftId),DRAFT_CONFLICT,409);
+        $fields=json_decode($body,true,16,JSON_THROW_ON_ERROR);
+        requireValue(($prior['body']->incoming_id??null)===($fields['incoming_id']??null),DRAFT_CONFLICT,409);
+        foreach (['project_id'=>'project','pickup'=>'pickup'] as $field=>$filter) {
+            if (empty($fields[$field])||$fields[$field]===($prior['body']->$field??null)) continue;
+            $other=readJournalDraft($db,$user,[$filter=>$fields[$field]]);
+            requireValue(!$other['draft_id'],'Источник уже открыт в другом черновике. Откройте его из списка черновиков.',409);
+        }
+        $row=query($db,'UPDATE journal_drafts SET body=?,revision=gen_random_uuid(),updated_at=now()
+            WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? RETURNING draft_id,revision,updated_at',
+            [...$args,$prior['draft_id'],$revision])->fetch();
+    }
     requireValue((bool)$row,DRAFT_CONFLICT,409);
     return $row;
 }
 
-function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=false,?string $incoming=null): array {
-    $deleted=query($db,'DELETE FROM journal_drafts WHERE lab_id=? AND author_id=? AND revision=? RETURNING body',
-        [$user['lab_id'],$user['id'],id($revision)])->fetchColumn();
+function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=false,?string $incoming=null,
+        mixed $draftId=null,mixed $clinic=null): array {
+    $deleted=query($db,'DELETE FROM journal_drafts WHERE lab_id=? AND author_id=? AND revision=?
+        AND draft_id=COALESCE(?::uuid,draft_id) RETURNING body',
+        [$user['lab_id'],$user['id'],id($revision),$draftId===null?null:id($draftId)])->fetchColumn();
     requireValue((bool)$deleted,DRAFT_CONFLICT,409);
     if ($accepting) {
         // Within the acceptance transaction. Reject stale clients trying to
         // submit the previous selection while the author is editing a number.
         $draft=json_decode($deleted,true,32,JSON_THROW_ON_ERROR);
+        requireValue(($draft['clinic']??null)===$clinic,'Клиника черновика изменилась. Откройте его заново.',409);
         requireValue(($draft['incoming_id']??null)===$incoming,'Исходник черновика изменился. Откройте его заново.',409);
         if ($incoming) {
             $current=query($db,'SELECT revision FROM scan_messages WHERE lab_id=? AND id=? AND order_id IS NULL',

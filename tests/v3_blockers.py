@@ -35,6 +35,7 @@ CASES = {
     "clinic_access.py": "02 (clinic access and restoration)",
     "incoming_scans.py": "UX 3.2 (scan receipt to order)",
     "journal_draft.py": "UX17 (draft and pickup)",
+    "journal_multi_draft.py": "UX17 (private parallel drafts, version and source)",
     "journal_works.py": "04 (multiple works and sources)",
     "tariff_items.py": "04 (tariff quantities and composition for repairs and kits)",
     "input_rules.py": "04 (catalog permission and per-item source checks)",

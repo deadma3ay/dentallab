@@ -271,17 +271,26 @@ function Transfer({row,technicians,csrf,refresh}) {
 
 function LoadProject({row,csrf}) {
   const open=useMutation(csrf)
-  const {revision,mode}=row.draft
-  if (mode==='busy'||mode==='same') return <div className="space-y-3">
-    <p>{mode==='same'?'Проект уже в вашем черновике.':'В форме остался другой незавершённый наряд. Его данные сохранены. Завершите его и вернитесь к этой сверке.'}</p>
-    <Button asChild variant="outline"><a href="#/journal/new">Продолжить черновик</a></Button>
+  const {revision,mode,draft_id}=row.draft
+  const link=id=>id?'#/journal/new?draft='+id:'#/journal/new'
+  const transfer=separate=>open.send('dental-project-open',
+    {id:row.id,draft_revision:separate?null:revision,...(separate&&{separate:true})},
+    result=>{window.location.hash=link(result.draft_id)})
+  if (mode==='same') return <div className="space-y-3">
+    <p>Проект уже в вашем черновике.</p>
+    <Button asChild variant="outline"><a href={link(draft_id)}>Продолжить черновик</a></Button>
   </div>
   return <div className="space-y-3">
-    <p className="text-muted-foreground">{mode==='compatible'?'Заполним только работы. Данные приёмки этой клиники сохранятся.':
+    <p className="text-muted-foreground">{mode==='busy'?'Для проекта можно начать отдельный наряд. Другой черновик сохранится.':
+      mode==='compatible'?'Заполним только работы. Данные приёмки этой клиники сохранятся.':
       'После переноса выберите врача и проверьте параметры. Резерв появится при приёмке наряда.'}</p>
     <Problem>{open.error}</Problem>
-    <Button type="button" disabled={open.pending} onClick={()=>open.send('dental-project-open',
-      {id:row.id,draft_revision:revision},()=>{window.location.hash='#/journal/new'})}>Перенести в черновик</Button>
+    <div className="flex flex-wrap gap-2">
+      {mode!=='busy'&&<Button type="button" disabled={open.pending} onClick={()=>transfer(false)}>Перенести в черновик</Button>}
+      {mode!=='free'&&<Button type="button" variant={mode==='busy'?'default':'outline'} disabled={open.pending}
+        onClick={()=>transfer(true)}>В отдельный черновик</Button>}
+      {mode==='busy'&&<Button asChild variant="outline"><a href={link(draft_id)}>Продолжить черновик</a></Button>}
+    </div>
   </div>
 }
 

@@ -152,6 +152,11 @@ def verify(users,f):
     admin.request("journal-draft-save",dict(body=body),expect=409)
     body["incoming_revision"]=read()["revision"]
     drafts=[client.request("journal-draft-save",dict(body=body))["revision"] for client in (admin,owner)]
+    admin.request("journal-draft-save",dict(body=body,separate=True),expect=409)
+    assert admin.request("journal-draft",incoming=mid)["revision"]==drafts[0]
+    saved_other=owner.request("journal-draft-save",dict(body=dict(clinic=f["clinic"]),separate=True))
+    assert owner.request("journal-draft",incoming=mid)["revision"]==drafts[1]
+    assert owner.request("journal-draft",list=1)["count"]==2
     order.update(draft_revision=drafts[0])
     admin.request("journal-create",order,expect=409)
     order.update(incoming_id=mid)
@@ -171,6 +176,8 @@ def verify(users,f):
     assert created==admin.request("journal-create",order,key=key)
     owner.request("journal-create",dict(order,draft_revision=drafts[1]),expect=409)
     owner.request("journal-draft-clear",dict(revision=drafts[1]))
+    assert owner.request("journal-draft")["revision"]==saved_other["revision"]
+    owner.request("journal-draft-clear",dict(revision=saved_other["revision"]))
     assert owner.request(create,link)["order_id"]==read()["order_id"]==created["id"]
     upload(a,status=409)
     prior,=lookup("SENDER@example.test")

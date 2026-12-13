@@ -81,17 +81,19 @@ function dentalTransferHistory(PDO $db,string $lab,array $projects): array {
 }
 
 function projectDraftState(PDO $db,array $user,array $project): array {
-    $saved=readJournalDraft($db,$user);
+    $saved=readJournalDraft($db,$user,['project'=>$project['id']]);
+    if (!$saved['draft_id']) $saved=readJournalDraft($db,$user);
     $body=json_decode(json_encode($saved['body']??[],JSON_THROW_ON_ERROR),true,16,JSON_THROW_ON_ERROR);
-    $state=['revision'=>$saved['revision'],'mode'=>'free'];
+    $state=['revision'=>$saved['revision'],'draft_id'=>$saved['draft_id'],'mode'=>'free'];
     if (!$body) return [$state,[]];
     if (($body['project_id']??null)===$project['id']) return [['mode'=>'same']+$state,$body];
-    $busy=($body['clinic']??null)!==$project['clinic_id']||!empty($body['project_id'])||!empty($body['pickup'])||
+    $busy=($body['clinic']??null)!==$project['clinic_id']||!empty($body['project_id'])||!empty($body['pickup'])||!empty($body['incoming_id'])||
         !empty($body['plan'])||!isset($body['works']);
     foreach ($body['works']??[] as $work) {
         if (!empty($work['item'])||!empty($work['teeth'])||!empty($work['custom'])||
             ($work['input']??'digital')!=='digital'||($work['kind']??'single')!=='single') $busy=true;
-        foreach (['note','shade','implant_system','material'] as $name) if (($work[$name]??'')!=='') $busy=true;
+        foreach (['note','shade','implant_system','material','work_content','fdi_entry','no_input_reason'] as $name)
+            if (($work[$name]??'')!=='') $busy=true;
     }
     return [['mode'=>$busy?'busy':'compatible']+$state,$body];
 }
@@ -107,8 +109,13 @@ function openDentalProject(PDO $db,array $user,array $data): array {
                 AND d.guid=p.guid AND d.order_id IS NOT NULL)",[$lab,$project])->fetch();
     requireValue((bool)$row,'Наряд уже принят или версия изменилась. Обновите сверку.',409);
     [$state,$body]=projectDraftState($db,$user,$row);
+    if ($state['mode']==='same') return ['revision'=>$state['revision'],'draft_id'=>$state['draft_id']];
+    $separate=($data['separate']??false)===true;
+    if ($separate) {
+        $state=['mode'=>'free','revision'=>null];
+        $body=[];
+    }
     requireValue($state['mode']!=='busy','У вас есть незавершённый черновик. Продолжите его перед переносом проекта.',409);
-    if ($state['mode']==='same') return ['revision'=>$state['revision']];
     requireValue(array_key_exists('draft_revision',$data)&&$data['draft_revision']===$state['revision'],
         'Черновик изменился. Проверьте его перед заполнением.',409);
     $items=array_column(dentalProjectItems($db,$lab),null,'id');
@@ -122,5 +129,5 @@ function openDentalProject(PDO $db,array $user,array $data): array {
     $body['clinic']=$row['clinic_id'];
     $body['project_id']=$project;
     $body['works']=$works;
-    return saveJournalDraft($db,$user,['body'=>$body,'revision'=>$state['revision']]);
+    return saveJournalDraft($db,$user,['body'=>$body,'revision'=>$state['revision'],'separate'=>$separate]);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Files, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, useQuery } from './api'
@@ -6,6 +7,62 @@ import { Problem, Result, date } from './ui'
 import { catalogWork, makeWork } from './journal-works'
 import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
+
+export const draftLink=id=>id?'#/journal/new?draft='+id:'#/journal/new'
+const startAnother=()=>{window.location.hash='#/journal/new?fresh='+crypto.randomUUID()}
+
+function DraftRows({active}) {
+  const [page,setPage]=useState(1)
+  const list=useQuery('journal-draft',{list:1,page})
+  return <Result state={list}>{data=><>
+    {!data.count?<p className="py-5 text-sm text-muted-foreground">Нет сохранённых черновиков.</p>:
+      <div className="divide-y rounded-lg border">
+        {data.rows.map(row=>{
+          const current=row.draft_id===active
+          const source=row.incoming?['Входящие сканы','#/messages/incoming?scan='+row.incoming]:
+            row.pickup?['Заявка на забор','#/logistics/'+row.pickup]:row.project?['DentalCAD','#/journal/dental?project='+row.project]:null
+          return <div key={row.draft_id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+            <div className="min-w-0 flex-1 basis-52 space-y-1 [overflow-wrap:anywhere]">
+              <p className="font-semibold">{[row.clinic,row.branch].filter(Boolean).join(' · ')}</p>
+              <p>{[row.doctor,row.work||'Работа не выбрана',row.teeth?.join(', ')].filter(Boolean).join(' · ')}{row.work_count>1?' и ещё '+(row.work_count-1):''}</p>
+              <div className="flex flex-wrap items-center gap-x-3 text-muted-foreground">
+                <time dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
+                {source&&<a href={source[1]} className="table-link inline-flex items-center max-lg:min-h-11">{source[0]}</a>}
+              </div>
+            </div>
+            {current?<span className="text-primary">Открыт сейчас</span>:
+              <Button asChild size="sm" variant="outline" className="max-lg:min-h-11">
+                <a href={draftLink(row.draft_id)}>Продолжить</a>
+              </Button>}
+          </div>
+        })}
+      </div>}
+    {data.count>20&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <Button type="button" variant="outline" disabled={data.page===1} onClick={()=>setPage(data.page-1)}>Назад</Button>
+      {data.page} из {Math.ceil(data.count/20)}
+      <Button type="button" variant="outline" disabled={data.page*20>=data.count} onClick={()=>setPage(data.page+1)}>Далее</Button>
+    </div>}
+  </>}</Result>
+}
+
+export function DraftSwitcher({active,disabled=false,inline=false}) {
+  const [open,setOpen]=useState(false)
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild>
+      <Button type="button" variant="outline" size={inline?'sm':'default'} className="max-lg:min-h-11" disabled={disabled}>
+        <Files/>Мои черновики
+      </Button>
+    </DialogTrigger>
+    <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
+      <DialogHeader className="pr-6 text-left">
+        <DialogTitle>Мои черновики</DialogTitle>
+        <DialogDescription>Видны только вам в этой лаборатории. Сначала показаны последние изменения.</DialogDescription>
+      </DialogHeader>
+      {open&&<DraftRows active={active}/>}
+      <DialogFooter><Button type="button" onClick={startAnother}><Plus/>Новый наряд</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
 
 // Keep the editable body out of browser storage. Serialize saves and replay a lost
 // response with the same request ID before sending a newer revision.
@@ -16,7 +73,7 @@ function editor(initial,csrf,notify) {
   let saved=encode(initial.body||{})
   let timer,sending,retry
   const draft={
-    current:initial.body||{},revision:initial.revision,at:initial.updated_at,error:'',conflict:false,busy:false,
+    current:initial.body||{},id:initial.draft_id,revision:initial.revision,at:initial.updated_at,error:'',conflict:false,busy:false,
     dirty:()=>!!retry||encode(draft.current)!==saved,
     update(value) {
       if (draft.busy) return
@@ -33,8 +90,9 @@ function editor(initial,csrf,notify) {
       notify()
       try {
         while (draft.dirty()) {
-          retry??={data:{revision:draft.revision,body:draft.current},requestId:crypto.randomUUID()}
+          retry??={data:{draft_id:draft.id,revision:draft.revision,separate:!draft.revision,body:draft.current},requestId:crypto.randomUUID()}
           const result=await api('journal-draft-save',{},{csrf,...retry})
+          draft.id=result.draft_id
           draft.revision=result.revision
           draft.at=result.updated_at
           saved=encode(retry.data.body)
@@ -64,7 +122,11 @@ function SavedForm({initial,params,owner,csrf,reload}) {
   const scan=params.get('incoming')
   const incoming=scan||initial.body?.incoming_id
   const work=!requested&&params.get('work')
-  const mismatch=initial.body&&(work||scan&&scan!==initial.body.incoming_id||requested&&(requested!==initial.body.pickup||params.get('clinic')!==initial.body.clinic))
+  useEffect(()=>{
+    // Replace the source shortcut only after saving, without remounting an edited form.
+    if (draft.id&&window.location.hash.split('?')[0]==='#/journal/new')
+      window.history.replaceState(window.history.state,'',draftLink(draft.id))
+  },[draft.id])
   useEffect(()=>{
     function warn(e) {
       if (!draft.dirty()&&!draft.busy) return
@@ -84,8 +146,8 @@ function SavedForm({initial,params,owner,csrf,reload}) {
     if (!draft.ready()) return
     draft.lock(true)
     try {
-      await api('journal-draft-clear',{},{csrf,data:{revision:draft.revision}})
-      reload()
+      await api('journal-draft-clear',{},{csrf,data:{draft_id:draft.id,revision:draft.revision}})
+      startAnother()
     } catch (error) {
       draft.error=error.message
       draft.conflict=true
@@ -94,7 +156,10 @@ function SavedForm({initial,params,owner,csrf,reload}) {
   }
   const controls=<div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
     <span role="status">{draft.status()}</span>
-    {draft.conflict?<Button className="h-auto whitespace-normal" variant="outline" type="button" onClick={reload}>Отбросить мой ввод и загрузить сохранённое</Button>:
+    <DraftSwitcher inline active={draft.id} disabled={draft.busy||draft.dirty()||!!draft.error}/>
+    {(draft.revision||draft.dirty())&&<Button type="button" size="sm" variant="outline" className="max-lg:min-h-11"
+      disabled={!draft.ready()} onClick={startAnother}>Отложить и начать новый</Button>}
+    {draft.conflict?<Button className="h-auto whitespace-normal" variant="outline" type="button" onClick={()=>reload(draft.id)}>Отбросить мой ввод и загрузить сохранённое</Button>:
       draft.error?<Button variant="outline" type="button" onClick={draft.flush}>Повторить сохранение</Button>:
       draft.revision&&<Dialog>
         <DialogTrigger asChild><Button disabled={!draft.ready()} type="button" variant="ghost" size="sm">Удалить черновик</Button></DialogTrigger>
@@ -107,12 +172,6 @@ function SavedForm({initial,params,owner,csrf,reload}) {
       </Dialog>}
     <Problem>{draft.error}</Problem>
   </div>
-  if (mismatch) return <section className="panel space-y-4 p-5">
-    <h2 className="font-semibold">Есть незавершённый наряд</h2>
-    <p>Продолжите его или удалите черновик перед оформлением другой заявки.</p>
-    <Button asChild><a href="#/journal/new">Продолжить черновик</a></Button>
-    {controls}
-  </section>
   if (incoming) return <FromIncoming id={incoming} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>
   if (work) return <FromPrice work={work} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>
   return <NewJournalOrder owner={owner} csrf={csrf} params={params} draft={draft} controls={controls} />
@@ -167,6 +226,13 @@ function FromPrice({work,...props}) {
 }
 
 export function JournalDraft(props) {
-  const saved=useQuery('journal-draft')
-  return <Result state={saved}>{initial=><SavedForm initial={initial} reload={saved.refresh} {...props} />}</Result>
+  const {params}=props
+  const [selected,select]=useState(params.get('draft'))
+  const query=selected?{draft:selected}:params.has('incoming')?{incoming:params.get('incoming')}:
+    params.has('pickup')?{pickup:params.get('pickup')}:params.has('work')||params.has('fresh')?{fresh:1}:{}
+  const saved=useQuery('journal-draft',query)
+  if (saved.status===404) return <section className="panel space-y-4 p-5"><Problem>{saved.error}</Problem><DraftSwitcher/></section>
+  return <Result state={saved}>{initial=><SavedForm key={initial.draft_id} {...props} initial={initial}
+    params={initial.body?new URLSearchParams():params}
+    reload={id=>id&&id!==selected?select(id):saved.refresh()}/>}</Result>
 }

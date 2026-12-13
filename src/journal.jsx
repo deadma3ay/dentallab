@@ -19,7 +19,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLab
 import { IssueWorkOrder } from './work-order'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
-import { JournalDraft } from './journal-draft'
+import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
 import { ProjectDecision } from './dental-projects'
 import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
@@ -43,7 +43,7 @@ const muted='block text-sm text-muted-foreground'
 export function Journal({id,params,user,csrf}) {
   if (id==='dental') return <ProjectDecision key={params.get('project')} focus={params.get('project')} csrf={csrf}/>
   if (id==='packing') return <PackingPage key={params.get('list')} list={params.get('list')} csrf={csrf}/>
-  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.get('incoming'),params.get('pickup'),params.get('work'),params.get('clinic')].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
+  if (id==='new') return <JournalDraft key={[user.lab_id,user.id,params.toString()].join(':')} params={params} owner={user.role==='owner'} csrf={csrf} />
   return <Registry id={id} route={params} user={user} csrf={csrf} storage={'journal:'+user.lab_id+':'+user.id+':'+user.role} />
 }
 
@@ -132,8 +132,8 @@ function RepeatSelection({review,mutation,refresh,selection,setSelection}) {
         onClick={()=>select(all?{}:Object.fromEntries(allowed.map(i=>[i.id,selected[i.id]||[]])))}>
         {all&&allowed.length?'Снять выбор':'Выбрать все'}</Button>
       <Button type="button" disabled={!ids.length||mutation.pending} onClick={()=>{
-        mutation.send('journal-repeat',{id:review.id,item_ids:ids,version:review.version,parameters:selected,keep_doctor:keepDoctor},
-          ()=>{window.location.hash='#/journal/new'})
+        mutation.send('journal-repeat',{id:review.id,item_ids:ids,version:review.version,parameters:selected,keep_doctor:keepDoctor,separate:true},
+          result=>{window.location.hash=draftLink(result.draft_id)})
       }}>В новый наряд · {ids.length}</Button>
     </DialogFooter>
   </>
@@ -191,7 +191,8 @@ function Registry({id,route,user,csrf,storage}) {
   return <>
     <Heading title="Наряды">
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
-      <Button asChild><a href="#/journal/new"><Plus />Новый наряд</a></Button>
+      <DraftSwitcher/>
+      <Button asChild><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
     </Heading>
     {!!current?.incoming&&<div className="mb-3">
       <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>

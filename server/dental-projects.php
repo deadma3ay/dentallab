@@ -238,7 +238,7 @@ function reviewDentalProject(PDO $db,array $user,array $data): array {
 function projectForAcceptance(PDO $db,array $user,array $data): ?string {
     $project=$data['project_id']??null;
     if (isset($data['draft_revision'])) {
-        $draft=readJournalDraft($db,$user)['body'];
+        $draft=readJournalDraft($db,$user,['revision'=>$data['draft_revision']])['body'];
         requireValue(($draft->project_id??null)===$project,'Черновик изменился. Проверьте проект.',409);
     }
     if ($project===null) return null;

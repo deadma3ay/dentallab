@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="repeat-",ignore_cleanup_errors=True) as
         p.set_viewport_size(dict(width=w,height=h))
         panel.screenshot(path=folder/("Dental-repeat"+name+".png"),animations="disabled")
     button(panel,"В новый наряд · 2").click()
-    p.wait_for_url("**/#/journal/new")
+    p.wait_for_url("**/#/journal/new?draft=*")
     expect(button(p,"Принять наряд")).to_be_disabled()
     expect(p.locator("body")).to_contain_text(re.compile(r"10\s*400"))
     expect(button(p,"Удалить черновик")).to_be_enabled()
@@ -110,9 +110,12 @@ with tempfile.TemporaryDirectory(prefix="repeat-",ignore_cleanup_errors=True) as
     trigger.click()
     button(panel,"Выбрать все").click()
     button(panel,"В новый наряд · 2").click()
-    expect(panel).to_contain_text("У вас уже есть черновик")
+    p.wait_for_url("**/#/journal/new?draft=*")
+    expect(button(p,"Удалить черновик")).to_be_enabled()
+    assert get("journal-draft&list=1")["count"]==2
+    clear()
     assert get("journal-draft")["body"]==body
     clear()
     assert not errors,errors
     browser.close()
-    print("PASS Edge, 1440 1024 768 844x390 360 390, 44px targets, recent clinic without doctor, separate fields on 11 and 12, Esc, 10400, reload, draft conflict")
+    print("PASS Edge, 1440 1024 768 844x390 360 390, 44px targets, recent clinic without doctor, separate fields on 11 and 12, Esc, 10400, reload, independent repeat")

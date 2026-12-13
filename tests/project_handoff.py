@@ -72,6 +72,11 @@ def exercise(f,other):
     draft=admin.request("journal-draft-save",dict(body=body,revision=draft["revision"]))
     assert detail(admin,project)[0]["draft"]["mode"]=="busy"
     admin.request("dental-project-open",dict(data,draft_revision=draft["revision"]),expect=409)
+    separate=admin.request("dental-project-open",dict(data,separate=True))
+    assert separate["draft_id"]!=draft["draft_id"]
+    assert admin.request("journal-draft",draft=draft["draft_id"])["revision"]==draft["revision"]
+    assert admin.request("dental-project-open",dict(data,separate=True))["draft_id"]==separate["draft_id"]
+    admin.request("journal-draft-clear",separate)
     body.update(works=[blank])
     current=admin.request("journal-draft-save",dict(body=body,revision=draft["revision"]))
     assert detail(admin,project)[0]["draft"]["mode"]=="compatible"
@@ -85,9 +90,13 @@ def exercise(f,other):
     assert draft["project_id"]==project and draft["reference"]=="X01" and draft["works"][0]["shade"]=="A2"
     assert draft["doctor"]==f["doctors"][0] and draft["branch"]==f["branch"] and draft["due"]==f["today"]
     assert not admin.request("journal")["rows"] and detail(admin,project)[0]["draft"]["mode"]=="same"
+    manual=admin.request("journal-draft-save",dict(body=dict(clinic=other_clinic),separate=True))
+    assert detail(admin,project)[0]["draft"]["draft_id"]==current["draft_id"]
     work=dict(catalog_id=f["catalog"],teeth=["11"],version=base["version"],kind="single",input_kinds=["digital"],shade="A2",material="Zr")
     order=admin.request("journal-create",dict(base,reference="X01",works=[work],draft_revision=rev,project_id=project))["id"]
     assert detail(admin,project)[0]["order_id"]==order
+    assert admin.request("journal-draft")["revision"]==manual["revision"]
+    admin.request("journal-draft-clear",manual)
     admin.request("dental-project-open",data,expect=409)
     print("PASS disabled pilot, decision to author only, competing draft protected, preserved intake, replay, one bound order")
     changed=dict(record,source_hash="b"*64,previous=project,state="approved",confirmed=True)

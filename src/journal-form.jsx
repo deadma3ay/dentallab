@@ -95,7 +95,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
   function changeClinic(value,keep=false) {
     if (pickup&&clinic&&value!==clinic) {
       setPickup(null)
-      window.history.replaceState(window.history.state,'','#/journal/new')
+      if (!draft.id) window.history.replaceState(window.history.state,'','#/journal/new?fresh=1')
     }
     const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth,quantity})=>makeWork({item,kind,teeth,quantity}))
     draft.current=keep&&works.length?{clinic:value,works}:{clinic:value}
@@ -441,7 +441,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
             draft.lock(true)
             const works=details.works.map((w,i)=>({...w,version:rates[w.catalog_id].version,
               ...(free(i)?{no_charge_reason:waivers[i]}:{})}))
-            save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_revision:draft.revision,
+            save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_id:draft.id,draft_revision:draft.revision,
               expected_changes:calc.units.map(unit=>unit.change),
               ...(manual?{adjustment:{direction,percent,reason,revision:q.discount_revision}}:{})},created=>{
               window.location.hash='#/journal/'+created.id

@@ -117,7 +117,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
             countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),
-        'journal-draft'=>readJournalDraft($db,$user),
+        'journal-draft'=>isset($params['list'])?listJournalDrafts($db,$user,$params):readJournalDraft($db,$user,$params),
         'journal-calendar'=>readProductionCalendar($db,$user),
         'journal-repeat-preview'=>journalRepeatReview($db,$user,$params),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
@@ -147,7 +147,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-unpack'=>unpackPickupPlace($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
         'journal-calendar-save'=>saveProductionCalendar($db,$user,$data),
-        'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
+        'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null,false,null,$data['draft_id']??null),
         'journal-repeat'=>repeatJournalComposition($db,$user,$data),
         'journal-sample-link'=>linkPendingSamples($db,$user,$data),
         'journal-sample-distribute'=>distributeSamples($db,$user,$data),
@@ -399,7 +399,9 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
     $incoming=isset($data['incoming_id'])?id($data['incoming_id']):null;
     if ($incoming) requireValue(isset($data['draft_revision'])&&!$project,'Откройте черновик из входящих.',409);
-    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true,$incoming);
+    if (isset($data['draft_id'])) requireValue(isset($data['draft_revision']),DRAFT_CONFLICT,409);
+    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true,$incoming,
+        $data['draft_id']??null,$data['clinic']??null);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);

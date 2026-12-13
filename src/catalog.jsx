@@ -56,7 +56,7 @@ export function Catalog({csrf,office=false,owner=true}) {
   const target=clinic==='base'?undefined:clinic
   return <>
     <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'}>
-      {office&&<Button variant="outline" asChild><a href="#/journal/new"><Plus/>Новый наряд</a></Button>}
+      {office&&<Button variant="outline" asChild><a href="#/journal/new?fresh=1"><Plus/>Новый наряд</a></Button>}
       {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />Добавить позицию</a></Button>}
     </Heading>
     {office&&<div className="mb-4 flex flex-wrap items-end gap-3">

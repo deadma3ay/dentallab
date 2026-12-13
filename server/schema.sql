@@ -1681,11 +1681,25 @@ WHERE NOT EXISTS (SELECT 1 FROM dental_projects n WHERE n.lab_id=p.lab_id
 CREATE TABLE IF NOT EXISTS journal_drafts (
     lab_id uuid NOT NULL REFERENCES labs(id),
     author_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    draft_id uuid NOT NULL DEFAULT gen_random_uuid(),
     revision uuid NOT NULL DEFAULT gen_random_uuid(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     body jsonb NOT NULL CHECK (jsonb_typeof(body)='object'),
-    PRIMARY KEY (lab_id,author_id)
+    PRIMARY KEY (lab_id,author_id,draft_id)
 );
+-- Give existing personal drafts a stable address without changing their revision or contents.
+ALTER TABLE journal_drafts ADD COLUMN IF NOT EXISTS draft_id uuid NOT NULL DEFAULT gen_random_uuid();
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='journal_drafts'::regclass
+            AND conname='journal_drafts_pkey' AND array_length(conkey,1)=2) THEN
+        ALTER TABLE journal_drafts DROP CONSTRAINT journal_drafts_pkey, ADD PRIMARY KEY (lab_id,author_id,draft_id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS journal_drafts_recent ON journal_drafts(lab_id,author_id,updated_at DESC,draft_id);
+CREATE UNIQUE INDEX IF NOT EXISTS journal_drafts_revision ON journal_drafts(lab_id,author_id,revision);
+CREATE UNIQUE INDEX IF NOT EXISTS journal_drafts_scan ON journal_drafts(lab_id,author_id,(body->>'incoming_id'));
+CREATE UNIQUE INDEX IF NOT EXISTS journal_drafts_project ON journal_drafts(lab_id,author_id,(body->>'project_id'));
+CREATE UNIQUE INDEX IF NOT EXISTS journal_drafts_pickup ON journal_drafts(lab_id,author_id,(NULLIF(body->>'pickup','')));
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS viewer_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode text CHECK (handover_mode='self');
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS result_destination jsonb CHECK (result_destination IS NULL OR
