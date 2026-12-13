@@ -24,6 +24,10 @@ def exercise():
         from incoming_scans import fixture
         users,context=fixture()
         send({"ready":True})
+    elif sys.argv[2:]==["--receipt-selection"]:
+        from receipt_selection_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--contract-work"]:
         from contract_work import fixture
         users,context=fixture()

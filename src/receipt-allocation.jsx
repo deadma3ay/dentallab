@@ -11,6 +11,13 @@ import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, r
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
 const today=()=>labDay(new Date())
 const amountText=cents=>(Number(cents)/100).toFixed(2)
+// Same precision and limit as money() on the server. Never round a typed payment.
+function paymentCents(value) {
+  const m=value.trim().match(/^(\d{1,8})(?:[.,](\d{1,2}))?$/)
+  if (!m) return 0
+  const n=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0'))
+  return n<=1000000000?n:0
+}
 const workTitle=r=>[r.number&&'№ '+r.number,r.clinic_reference,r.name,r.teeth,
   Number(r.adjustment)!==0&&'с учётом корректировки наряда'].filter(Boolean).join(' · ')
 
@@ -91,23 +98,46 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
     setAuto(false)
     mutation.setError('')
   }
-  const [amount,setAmount]=useState(charge?amountText(charge.outstanding):order?amountText(order.balance):'')
+  // An untouched order total follows the selection. Only a typed payment is a limit.
+  const [entered,setEntered]=useState(null)
+  const picking=Boolean(order&&showPicker)
+  const selected=Object.values(lines)
+  const parts=selected.map(({value})=>paymentCents(value))
+  const allocated=parts.reduce((sum,n)=>sum+n,0)
+  const bySelection=picking&&entered===null
+  const amount=entered??(picking?(allocated&&!parts.includes(0)?amountText(allocated):''):
+    order?amountText(order.balance):charge?amountText(charge.outstanding):'')
+  const paid=paymentCents(amount)
+  const remainder=paid-allocated
+  const otherDue=picking?order.balance-selected.reduce((sum,{row})=>sum+Number(row.outstanding),0):0
+  function selectionProblem() {
+    if (!picking) return ''
+    if (!selected.length) return 'Выберите работу или вернитесь к оплате всего наряда.'
+    if (parts.includes(0)) return 'Укажите по каждой работе положительную сумму с точностью до копейки.'
+    const excess=selected.findIndex(({row},i)=>parts[i]>row.outstanding)
+    if (excess>=0) return 'По работе '+workTitle(selected[excess].row)+' можно зачесть до '+rub(selected[excess].row.outstanding)+'.'
+    if (!paid) return 'Проверьте сумму оплаты. Укажите от 0,01 до 10 000 000 ₽ с точностью до копейки.'
+    if (remainder<0) return 'Распределено на '+rub(-remainder)+' больше суммы оплаты.'
+    if (order.receipt_revision&&paid>order.balance) return 'Сумма превышает долг по наряду. Аванс оформляет бухгалтер.'
+    if (remainder>otherDue) return 'Остаток платежа больше долга по остальным работам. Сверьте суммы.'
+    if (remainder>0&&!auto) return 'Осталось распределить '+rub(remainder)+'.'
+    return ''
+  }
+  const problem=selectionProblem()
   const changeLine=(row,value)=>{
     const next={...lines}
     if (value===null) delete next[row.item_id]
     else next[row.item_id]={row,value}
     setLines(next)
+    mutation.setError('')
   }
   const choose=(row,on)=>{
-    if (order&&on&&!Object.keys(lines).length) {
-      setAuto(false)
-      if (amount===amountText(order.balance)) setAmount(amountText(row.outstanding))
-    }
-    const limit=Number(amount.replace(',','.'))
-    changeLine(row,on?(order&&limit>0?Math.min(limit,row.outstanding/100).toFixed(2):amountText(row.outstanding)):null)
+    const next=picking&&!bySelection?Math.min(remainder,row.outstanding):row.outstanding
+    changeLine(row,on?(next>0?amountText(next):''):null)
   }
   const review=event=>{
     event.preventDefault()
+    if (problem) return
     const body={clinic,...(credit?{advance:credit.id}:fields(event.currentTarget)),auto,
       ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),
       ...(order?{order:order.id}:{}),lines:matching?[]:Object.values(lines).map(({row,value})=>({item_id:row.item_id,amount:value}))}
@@ -133,7 +163,8 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           </p>}
           {charge&&<p className="text-sm text-muted-foreground">По работе осталось {rub(charge.outstanding)}. Излишек останется на балансе клиники.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />
+            <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount}
+              onChange={e=>{setEntered(e.target.value);mutation.setError('')}} />
             <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today()} max={today()} required />
             <Choice label="Способ оплаты" name="method" value={method} options={Object.entries(paymentMethods)}
               onValueChange={value=>{setMethod(value);if (matching) chooseMode('manual')}} />
@@ -142,7 +173,9 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
           <Field label="Комментарий" name="note" maxLength={400} />
         </>}
         {order&&<Button type="button" variant="outline" onClick={()=>{
-          if (showPicker) { setLines({});setAuto(true);setAmount(amountText(order.balance)) }
+          if (showPicker) { setLines({});setEntered(null) }
+          setAuto(showPicker)
+          mutation.setError('')
           setShowPicker(!showPicker)
         }}>{showPicker?'Оплатить весь наряд':'Выбрать работы'}</Button>}
         {showPicker&&<>
@@ -160,13 +193,25 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave }) {
               onChange={e=>changeLine(row,e.target.value)} />
             <Button type="button" variant="outline" onClick={()=>changeLine(row,null)}>Убрать</Button>
           </div>)}
-          <Label className="items-start leading-normal">
+          {picking&&!bySelection&&selected.length>0&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span>Распределено вручную · <strong>{rub(allocated)}</strong></span>
+            <Button type="button" size="sm" variant="outline" onClick={()=>{setEntered(null);setAuto(false);mutation.setError('')}}>
+              Взять сумму работ
+            </Button>
+          </div>}
+          {(!picking||(!bySelection&&otherDue>0&&selected.length>0))&&<Label className="items-start leading-normal">
             <Checkbox className="mt-0.5" checked={auto} onCheckedChange={v=>setAuto(v===true)} />
             {order?'Остаток распределить по другим работам этого наряда':'Остаток распределить по другим работам в порядке срока оплаты'}
-          </Label>
+          </Label>}
           {!auto&&!order&&<p className="text-sm text-muted-foreground">Неназначенная сумма останется на балансе клиники.</p>}
         </>}
-        <div className="sticky bottom-0 bg-background py-1"><Button type="submit" disabled={mutation.pending}>Проверить распределение</Button></div>
+        <div className="sticky bottom-0 bg-background py-2">
+          {picking&&<div role="status" className="mb-2 text-sm">
+            {problem?<span className="text-amber-900">{problem}</span>:<>Сумма оплаты · <strong>{rub(paid)}</strong>
+              {remainder>0&&' · распределить автоматически '+rub(remainder)}</>}
+          </div>}
+          <Button type="submit" disabled={mutation.pending||Boolean(problem)}>Проверить распределение</Button>
+        </div>
       </fieldset>
     </form>
     {plan&&<div className="space-y-4 text-sm">

@@ -115,6 +115,17 @@ try {
     checked(query($db,'SELECT author_id FROM clinic_advances WHERE lab_id=? AND id=?',[$lab,$receipt['id']])->fetchColumn()===$admin['id'],'Receiver');
     $deliver($order,[$second]);
     checked($view($order)['command']==='payment'&&$view($order)['balance']===750000,'Second handoff');
+    $split=['reference'=>'R-split','auto'=>false,'amount'=>'7500','lines'=>[
+        ['item_id'=>$first,'amount'=>'3000'],['item_id'=>$second,'amount'=>'4500']]]+$input;
+    $preview=$plan($split);
+    checked($preview['free']===0&&count($preview['rows'])===2,'Exact allocation across both crowns');
+    foreach (['4500','7499.99'] as $amount) {
+        $wrong=['amount'=>$amount]+$split;
+        blocked(fn()=>$plan($wrong),409);
+        blocked(fn()=>$pay($wrong+['version'=>$preview['version']]),409);
+    }
+    checked($view($order)['balance']===750000&&!query($db,'SELECT 1 FROM clinic_advances WHERE lab_id=? AND reference=?',
+        [$lab,'R-split'])->fetchColumn(),'Rejected receipt left the ledger unchanged');
     $policy('ready',0);
     $ready=$new([$line('13')]);
     $finishAll($ready);
@@ -159,5 +170,5 @@ try {
     checked((int)query($db,"SELECT count(*) FROM documents WHERE lab_id=? AND order_id=? AND revision=4 AND total=415000
         AND snapshot->'billing'->>'discount_rate'='1000' AND snapshot->'billing'->>'delivery'='10000'
         AND snapshot->>'conditions'='Новые условия'",[$lab,$old['id']])->fetchColumn()===2,'Discount preserved on invoice and act');
-    echo "Receipt grant OK. Roles, tenant scope, partial and ready, 1500 + 4500 received, 7500 due. Stale, replay, revocation and suspension checked.\n";
+    echo "Receipt grant OK. Roles, tenant scope, partial and ready, 1500 + 4500 received, 7500 due. Split overpayment rejected at plan and confirm. Stale, replay, revocation and suspension checked.\n";
 } finally { $db->rollBack(); }

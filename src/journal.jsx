@@ -566,6 +566,11 @@ function NextAction({row,csrf,refresh}) {
   const [defer,setDefer]=useState(false)
   const selected=choose?available.filter(i=>picked.includes(i.id)):available
   const [verified,verify]=useState([])
+  function pickForHandoff(ids) {
+    setPicked(ids)
+    setChecked(false)
+    verify([])
+  }
   const places=selected.filter(i=>i.pickup_place)
   const [checkId,setCheckId]=useState(row.items.find(i=>i.needs_check)?.id||'')
   const [answers,setAnswers]=useState({})
@@ -634,17 +639,22 @@ function NextAction({row,csrf,refresh}) {
       [i.id,workTitle(i)])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
     {inspection&&<ReviewFields items={inspecting} answers={answers} onChange={values=>{setAnswers(values);setChecked(false)}}/>}
     {row.command==='handoff'&&<>
-      <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold">{choose?'Выберите изделия для выдачи':'К выдаче'}</p>
+        {choose&&<Button type="button" size="sm" variant="outline" disabled={action.pending}
+          onClick={()=>pickForHandoff(selected.length===available.length?[]:available.map(i=>i.id))}>
+          {selected.length===available.length?'Снять выбор':'Выбрать все готовые · '+available.length}
+        </Button>}
+      </div>
       {available.map(i=><Label key={i.id} className="min-w-0 break-words leading-normal [overflow-wrap:anywhere]">
-        {choose&&<Checkbox checked={picked.includes(i.id)} onCheckedChange={v=>{
-          setPicked(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id));setChecked(false);verify([])
-        }} />}
+        {choose&&<Checkbox checked={picked.includes(i.id)} disabled={action.pending} onCheckedChange={v=>
+          pickForHandoff(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id))} />}
         {[workTitle(i),i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
       </Label>)}
       {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>}
       <PickupChecks key={places.map(i=>i.pickup_place.id).join()} items={places} verified={verified} onChange={values=>{verify(values);setChecked(false)}}/>
-      <Field name="recipient" required label="Получатель" maxLength={140} />
-      <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required />
+      <Field name="recipient" required label="Получатель" maxLength={140} onChange={()=>setChecked(false)} />
+      <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required onChange={()=>setChecked(false)} />
     </>}
     <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked&&ready} onCheckedChange={v=>setChecked(v===true)} />{confirm}</Label>
     <Problem>{action.error}</Problem>
