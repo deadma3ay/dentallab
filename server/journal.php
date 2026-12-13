@@ -389,7 +389,7 @@ function journalReference(PDO $db,array $user,array $params): array {
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $project=projectForAcceptance($db,$user,$data);
     // Same transaction as order, stock and pickup. A failed acceptance restores the draft.
-    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision']);
+    if (array_key_exists('draft_revision',$data)) clearJournalDraft($db,$user,$data['draft_revision'],true);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
     [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);

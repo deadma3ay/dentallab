@@ -5,32 +5,28 @@ import { Button } from '@/components/ui/button'
 import { CatalogPicker } from './catalog'
 import { Choice, Field, Problem } from './ui'
 import { inputLabels } from './samples'
+import { ToothGrid, FdiField, readFdi } from './fdi'
 
-const arches=['18 17 16 15 14 13 12 11 21 22 23 24 25 26 27 28','48 47 46 45 44 43 42 41 31 32 33 34 35 36 37 38']
-const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов',repair:'Ремонт',kit:'Комплект'}
-
-export function ToothGrid({teeth,toggle}) {
-  return <>
-      {arches.map((arch,index)=><div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4" key={arch}
-        role="group" aria-label={index?'Нижняя челюсть':'Верхняя челюсть'}>
-        {[0,8].map(start=><div className="grid grid-cols-8 gap-1" key={start}>
-          {arch.split(' ').slice(start,start+8).map(n=><Button type="button" className="min-w-0 px-0" key={n}
-            aria-pressed={teeth.includes(n)} variant={teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}>{n}</Button>)}
-        </div>)}
-      </div>)}
-  </>
+// Save only unfinished text alongside the last complete selection.
+// The ordinary draft and the order use the same canonical array.
+export function draftWork(w) {
+  if (w.fdi_entry===undefined||readFdi(w.fdi_entry,w.kind).error) return w
+  return {...w,fdi_entry:undefined}
 }
+
+const types={single:'Отдельные изделия',bridge:'Мост',model:'Модель без зубов',repair:'Ремонт',kit:'Комплект'}
 
 export function makeWork(saved={},pickup=false) {
   const item=saved.item||null
   return {key:saved.key||crypto.randomUUID(),item,kind:saved.kind||(item?.journal_kind!=='ask'&&item?.journal_kind)||'single',
     no_input_reason:saved.no_input_reason||'',quantity:String(saved.quantity??1),work_content:saved.work_content||'',
+    fdi_entry:readFdi(saved.fdi_entry,saved.kind).error?saved.fdi_entry:undefined,
     teeth:saved.teeth||[],shade:saved.shade||'',note:saved.note||'',material:saved.material||'',
     implant_system:saved.implant_system||'',input:saved.input||(pickup?'physical':'digital'),custom:saved.custom||{},
     ...(saved.requires_implant&&{requires_implant:true})}
 }
 
-export const hasWork=w=>!!(w.item||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
+export const hasWork=w=>!!(w.item||w.fdi_entry||w.teeth.length||w.shade.trim()||w.note.trim()||w.material.trim()||w.implant_system.trim()||w.kind!=='single')
 export { quantity }
 const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='model'?'Модель':types[w.kind]]
 const withoutInput=w=>w.input==='none'||(w.input==='custom'&&labels(w).some(u=>w.custom[u]==='none'))
@@ -43,11 +39,17 @@ export function toothWarning(value,id,other,allowed) {
 export function checkWorks(works,rates) {
   const used=new Map()
   const issues={}
+  let invalidFdi=false
   const units=[]
   const rows=[]
   for (const w of works) {
     if (!hasWork(w)) continue
     const warn=message=>{issues[w.key]??=message}
+    const error=readFdi(w.fdi_entry,w.kind).error
+    if (error) {
+      invalidFdi=true
+      warn(error)
+    }
     if (!w.item) warn('Выберите работу в каталоге или уберите строку.')
     if (explicitQuantity(w.kind)) {
       if (!/^[1-9]\d{0,2}$/.test(w.quantity)||quantity(w)>100) warn('Укажите целое количество по тарифу от 1 до 100.')
@@ -66,6 +68,7 @@ export function checkWorks(works,rates) {
         const problem=w.kind==='model'?'Эта модель уже добавлена.':
           toothWarning(value,w.item?.id,other.item?.id,rates?.[w.item?.id]?.together)
         if (problem) {
+          invalidFdi=true
           issues[w.key]=problem
           issues[other.key]=problem
         }
@@ -80,13 +83,16 @@ export function checkWorks(works,rates) {
     })
     if (input_kinds.includes('none')&&(!w.no_input_reason||w.no_input_reason!==rates?.[w.item?.id]?.no_input_reason))
       warn('Проверьте основание работы без исходника или выберите другой вариант.')
-    if (units.length>20) warn('В наряде может быть до 20 выдаваемых изделий.')
+    if (units.length>20) {
+      invalidFdi=true
+      warn('В наряде может быть до 20 выдаваемых изделий.')
+    }
     if (w.item) rows.push({catalog_id:w.item.id,kind:w.kind,teeth:w.teeth,shade:w.shade,material:w.material,
       ...(explicitQuantity(w.kind)&&{quantity:quantity(w),work_content:w.work_content}),
       ...(input_kinds.includes('none')&&{no_input_reason:w.no_input_reason}),
       implant_system:w.implant_system,note:w.note,input_kinds})
   }
-  return {rows,issues,units}
+  return {rows,issues,units,invalidFdi}
 }
 
 export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
@@ -96,8 +102,13 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
   const incomplete=checked.issues[w.key]
   const fixed=item?.journal_kind&&item.journal_kind!=='ask'
   const patch=data=>update(works.map(work=>work===w?{...work,...data}:work))
+  const entryError=readFdi(w.fdi_entry,kind).error
+  function typeNumbers(text) {
+    const {values}=readFdi(text,kind)
+    patch({fdi_entry:text,...(values&&{teeth:values})})
+  }
   function toggle(value) {
-    patch({teeth:teeth.includes(value)?teeth.filter(x=>x!==value):[...teeth,value]})
+    patch({fdi_entry:undefined,teeth:teeth.includes(value)?teeth.filter(x=>x!==value):[...teeth,value]})
   }
   function addBlank() {
     const next=makeWork({},!!pickup)
@@ -116,7 +127,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     const [first,...rest]=selected
     const replace=!item||first.item.id===item.id
     const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first
-    if (next.kind!==w.kind) {next.teeth=[];next.custom={};next.quantity='1';next.work_content='';next.shade='';if (next.input==='custom') next.input='digital'}
+    if (next.kind!==w.kind) {next.teeth=[];next.fdi_entry=undefined;next.custom={};next.quantity='1';next.work_content='';next.shade='';if (next.input==='custom') next.input='digital'}
     update([...works.map(work=>work===w?next:work),...rest])
     select(next.key)
   }
@@ -156,7 +167,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     </div>}
     <div className="grid gap-4 sm:grid-cols-2">
       {fixed||locked?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}{locked&&' · '+teeth.join(', ')}</div>:
-        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,quantity:'1',work_content:'',teeth:[],shade:'',custom:{},input:input==='custom'?'digital':input})}
+        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,quantity:'1',work_content:'',teeth:[],fdi_entry:undefined,shade:'',custom:{},input:input==='custom'?'digital':input})}
           options={Object.entries(types)} />}
       {explicitQuantity(kind)&&<>
         <Field label={quantityLabel(item?.unit)} type="number" min={1} max={100} step={1} required value={w.quantity}
@@ -178,8 +189,10 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
       </Button>
     </div>}
     {!locked&&kind!=='model'&&<fieldset className="min-w-0 space-y-2">
-      <legend className="mb-1 text-sm font-semibold">Зубы FDI</legend>
-      <ToothGrid teeth={teeth} toggle={toggle}/>
+      <legend className="sr-only">Выбор зубов</legend>
+      <FdiField value={w.fdi_entry??teeth.join(' ')} change={typeNumbers} error={entryError}
+        undo={()=>patch({fdi_entry:undefined})}/>
+      <ToothGrid key={w.key} teeth={teeth} toggle={toggle} disabled={!!entryError}/>
       <p className="text-sm text-muted-foreground">{explicitQuantity(kind)?groupHint:kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
         {teeth.length>0&&' Выбрано '+teeth.length}</p>
     </fieldset>}
@@ -194,7 +207,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
           Подтвердить основание</Button>}</>:<p>Проверьте врача и шаблон. Разрешение на работу без исходника не подтверждено.</p>}
     </div>}
     <Field label="Комментарий для техника" maxLength={500} value={note} onChange={event=>patch({note:event.target.value})} />
-    {works.length===1&&<Problem>{incomplete}</Problem>}
+    {works.length===1&&!entryError&&<Problem>{incomplete}</Problem>}
     {!locked&&<div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={addBlank}
         disabled={!item||!!incomplete||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>

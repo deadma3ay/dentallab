@@ -48,6 +48,10 @@ def exercise(f):
         rows=list(works)
         rows[index]=dict(rows[index],**values)
         admin.request("journal-create",dict(create,works=rows),expect=expect)
+    invalid(0,teeth=["11","11"])
+    invalid(0,teeth=["11","1"])
+    invalid(0,teeth=["11","49"])
+    invalid(1,teeth=["14","14","16"])
     invalid(1,implant_system="")
     invalid(1,teeth=["11","14","15"])
     invalid(1,kind="single")
@@ -67,7 +71,16 @@ def exercise(f):
     works[2]["version"]=restored["version"]
     saved=[dict(item=dict(id=w["catalog_id"]),key=str(uuid.uuid4()),kind=w["kind"],teeth=w["teeth"],
                 note=w["note"],implant_system=w.get("implant_system","")) for w in works]
-    draft=admin.request("journal-draft-save",dict(body=dict(clinic=clinic,works=saved)))
+    unfinished=dict(clinic=clinic,works=[dict(saved[0],fdi_entry="11, 1"),*saved[1:]])
+    edit=admin.request("journal-draft-save",dict(body=unfinished))
+    admin.request("journal-create",dict(create,draft_revision=edit["revision"]),expect=409)
+    private=admin.request("journal-draft")
+    assert private["revision"]==edit["revision"]
+    assert private["body"]["works"][0]["fdi_entry"]=="11, 1"
+    assert private["body"]["works"][0]["teeth"]==["11","12"]
+    assert not owner.request("journal-draft")["body"]
+    print("FDI draft OK. Duplicate, incomplete, out-of-range and stale acceptance refused. Previous selection retained.")
+    draft=admin.request("journal-draft-save",dict(body=dict(clinic=clinic,works=saved),revision=edit["revision"]))
     read=admin.request("journal-draft")["body"]["works"]
     assert [w["item"]["id"] for w in read]==ids and read[1]["implant_system"]=="QA 01"
     create["draft_revision"]=draft["revision"]

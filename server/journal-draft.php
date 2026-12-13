@@ -102,7 +102,10 @@ function draftList(mixed $value,int $limit): array {
 
 function journalDraftWork(PDO $db,string $lab,array $work): array {
     $requiresImplant=($work['requires_implant']??false)===true;
-    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','shade','material','implant_system','note','input','custom','quantity','work_content','no_input_reason']));
+    $work=array_intersect_key($work,array_flip(['key','item','kind','teeth','fdi_entry','shade','material','implant_system','note','input','custom','quantity','work_content','no_input_reason']));
+    // Keep an unfinished edit private to the draft. Only the validated list
+    // of individual numbers can become part of a production order.
+    if (isset($work['fdi_entry'])) $work['fdi_entry']=text($work,'fdi_entry','Номера FDI',129);
     if (array_key_exists('quantity',$work)) {
         $qty=$work['quantity'];
         requireValue((is_int($qty)||is_string($qty))&&preg_match('/^[0-9]{0,3}$/D',(string)$qty),'Проверьте количество по тарифу.');
@@ -204,9 +207,16 @@ function saveJournalDraft(PDO $db,array $user,array $data): array {
     return $row;
 }
 
-function clearJournalDraft(PDO $db,array $user,mixed $revision): array {
-    $deleted=query($db,'DELETE FROM journal_drafts WHERE lab_id=? AND author_id=? AND revision=? RETURNING revision',
+function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=false): array {
+    $deleted=query($db,'DELETE FROM journal_drafts WHERE lab_id=? AND author_id=? AND revision=? RETURNING body',
         [$user['lab_id'],$user['id'],id($revision)])->fetchColumn();
     requireValue((bool)$deleted,DRAFT_CONFLICT,409);
+    if ($accepting) {
+        // Within the acceptance transaction. Reject stale clients trying to
+        // submit the previous selection while the author is editing a number.
+        $draft=json_decode($deleted,true,32,JSON_THROW_ON_ERROR);
+        foreach ($draft['works']??[$draft] as $work)
+            requireValue(!isset($work['fdi_entry']),'Сначала исправьте номера FDI в черновике.',409);
+    }
     return ['cleared'=>true];
 }

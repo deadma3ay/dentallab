@@ -34,6 +34,13 @@ def exercise():
         f=browser_fixture()
         users={k:sign_in(f[k],f["password"]) for k in ("email","administrator")}
         send({k:f[k] for k in ("kit","due")})
+    elif sys.argv[2:]==["--fdi-entry"]:
+        f=configure(setup())
+        owner=sign_in(f["email"],f["password"])
+        owner.request("journal-rate",dict(clinic=f["clinic"],doctor_id=f["doctors"][1],catalog_id=f["catalog"],
+            valid_from=f["day"],price="4200",revision=0))
+        users={k:sign_in(f[k],f["password"]) for k in ("administrator","doctor")}
+        send({"due":f["due"]})
     elif sys.argv[2:]==["--tariff-items"]:
         from tariff_items import setup_tariff
         f=setup_tariff()

@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from './api'
 import { Field, Problem, fields, rub } from './ui'
-import { ToothGrid, toothWarning } from './journal-works'
+import { toothWarning } from './journal-works'
+import { ToothGrid, FdiField, readFdi } from './fdi'
 import { ruleText } from './journal-amounts'
 import { CatalogPicker } from './catalog'
 
 const sources={doctor:'Тариф врача',contract:'Прайс клиники',catalog:'Общий прайс'}
-const numbers=row=>(row.teeth||'').trim().split(/[ ,]+/).filter(Boolean)
+const numbers=row=>readFdi(row.teeth||'').values||[]
 const byTeeth=kind=>kind==='single'||kind==='bridge'
 const amount=row=>byTeeth(row.catalog.journal_kind)&&numbers(row).length||Number(row.count??(row.catalog.journal_kind==='bridge'?'':1))
 
@@ -22,12 +23,13 @@ function check(rows,existing,together=null) {
   let units=existing.length
   for (const [i,row] of rows.entries()) {
     const kind=row.catalog.journal_kind
+    const {error}=readFdi(row.teeth,kind)
+    if (error) return 'Позиция '+(i+1)+'. '+error
     const count=amount(row)
     if (!Number.isInteger(count)||count<1||count>100) return kind==='bridge'?'Укажите зубы или количество звеньев моста.':'Проверьте количество.'
     if (kind==='bridge'&&count<2) return 'Для моста нужны минимум два звена.'
     if (kind!=='model') {
       for (const n of numbers(row)) {
-        if (!/^[1-4][1-8]$/.test(n)) return 'Позиция '+(i+1)+'. Проверьте номера FDI.'
         const id=row.catalog.id
         for (const other of used.get(n)||[]) {
           if (!together&&other&&other!==id) continue
@@ -113,7 +115,7 @@ export function PortalLine({row,index,quote,update,remove}) {
   const kind=c.journal_kind
   const rules=workFields(c)
   const needed=neededFields(c)
-  const teeth=numbers(row)
+  const {values:teeth=[],error}=readFdi(row.teeth,kind)
   const counted=byTeeth(kind)&&teeth.length>0
   const title=explicitQuantity(kind)?quantityLabel(c.unit):kind==='bridge'?'Звеньев в мосте':'Количество'
   return <section className="space-y-3" aria-label={'Работа '+(index+1)}>
@@ -127,8 +129,7 @@ export function PortalLine({row,index,quote,update,remove}) {
       </div>
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {kind!=='model'&&<Field label="Зубы FDI" name={'teeth'+index} placeholder="11, 12" maxLength={100}
-        value={row.teeth} onChange={event=>update({teeth:event.target.value})}/>}
+      {kind!=='model'&&<FdiField name={'teeth'+index} value={row.teeth} error={error} change={text=>update({teeth:text})}/>}
       <Field label={title} name={'quantity'+index} type="number" value={counted?teeth.length:row.count}
         readOnly={counted} min={kind==='bridge'?2:1} max={kind==='single'?20:100} required onChange={event=>update({count:event.target.value})}/>
       {rules.material!=='hidden'&&<Field label="Материал" name={'material'+index} maxLength={80} defaultValue={c.material} readOnly={Boolean(c.material)}/>}
@@ -142,7 +143,7 @@ export function PortalLine({row,index,quote,update,remove}) {
     {(byTeeth(kind)||explicitQuantity(kind))&&<details className="text-sm">
       <summary className="cursor-pointer font-medium text-primary">Зубная формула</summary>
       <div className="mt-2 space-y-2">
-        <ToothGrid teeth={teeth} toggle={n=>update({teeth:(teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' ')})}/>
+        <ToothGrid teeth={teeth} disabled={!!error} toggle={n=>update({teeth:(teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' ')})}/>
       </div>
     </details>}
     {!!needed.length&&<p className="text-sm text-muted-foreground">
@@ -154,7 +155,7 @@ export function PortalLine({row,index,quote,update,remove}) {
 
 export function portalFields(row,index,form,quote) {
   return {catalog_id:row.catalog.id,catalog_price:quote.lines[row.key].price,quantity:amount(row),
-    teeth:row.teeth,work_content:form['work_content'+index],shade:form['shade'+index],implant_system:form['implant_system'+index],material:form['material'+index]}
+    teeth:numbers(row).join(' '),work_content:form['work_content'+index],shade:form['shade'+index],implant_system:form['implant_system'+index],material:form['material'+index]}
 }
 
 export function AppendWorks({order,csrf,owner,disabled,save,error,onRefresh}) {

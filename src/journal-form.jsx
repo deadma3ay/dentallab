@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { WorkFields, checkWorks, hasWork, makeWork, quantity } from './journal-works'
+import { WorkFields, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
 import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
@@ -97,7 +97,7 @@ export function NewJournalOrder({owner,csrf,draft,params,controls}) {
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
-            {!draft.current.project_id&&draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить состав без описаний</Button>}
+            {!draft.current.project_id&&!draft.current.works?.some(w=>w.fdi_entry)&&draft.current.works?.some(w=>w.item)&&<Button variant="outline" onClick={()=>changeClinic(next,true)}>Оставить состав без описаний</Button>}
             <Button onClick={()=>changeClinic(next)}>Очистить форму</Button>
           </DialogFooter>
         </DialogContent>
@@ -197,7 +197,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works,due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
+    draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
       ...(project&&{project_id:project})})
   },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
@@ -242,9 +242,9 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
       branch={branches.data.find(b=>b.id===site)} plan={plan} change={setPlan} units={units.map(u=>u.title)} unitKeys={unitKeys} kinds={kinds}
       pickup={pickup&&site===presetBranch?pickup:null} />}
-    {ids&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
+    {ids&&!checked.invalidFdi&&branches.data&&!unavailable&&<Readiness owner={owner} csrf={csrf} clinic={clinic} branch={site} rows={rows}
       plan={plan} mode={mode} to={to} due={due} setDue={setDue} available={available} setAvailable={setAvailable}/>}
-    {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
+    {ids&&doctor&&!archived?<Quote key={doctor+ids} owner={owner} csrf={csrf} invalidFdi={checked.invalidFdi} ready={ready&&check.ready} draft={draft} lastQuote={lastQuote} onQuote={setQuoted}
       recheck={check.retry}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
       details={{branch:site,...delivery.payload,works:rows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
@@ -253,7 +253,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck,onQuote}) {
+function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote}) {
   const quote=useQuery('journal-quote',scope)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
@@ -293,6 +293,12 @@ function Quote({owner,csrf,scope,details,ready,draft,lastQuote,recheck,onQuote})
   }
   return <section className="space-y-3 border-t pt-4">
     <Result state={quote}>{rates=>{
+      if (invalidFdi) return <div className="flex flex-wrap items-center justify-between gap-3">
+        <p role="status" className="text-sm text-muted-foreground">Для расчёта проверьте состав работ.</p>
+        {details.works.length>1&&<Button type="button" size="sm" variant="ghost"
+          onClick={quote.refresh}>Сверить работы с каталогом</Button>}
+        <Button type="button" disabled>Принять наряд</Button>
+      </div>
       const q=rates[selected]
       const free=index=>owner&&rates[details.works[index].catalog_id].can_waive&&waivers[index]!==undefined
       const manual=direction!=='default'
