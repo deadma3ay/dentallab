@@ -30,7 +30,11 @@ function routeSheetData(PDO $db,array $user,array $params): array {
         $version=$plan['published'];
     }
     requireValue((bool)$version&&$points!==[],'На эту дату нет опубликованных точек.',404);
-    return ['courier'=>$name,'date'=>$plan['date'],'version'=>$version,'archive'=>isset($params['version']),'points'=>$points];
+    $load=query($db,'SELECT load_plan FROM courier_route_versions
+        WHERE lab_id=? AND courier_id=? AND visit_date=? AND revision=?',
+        [$user['lab_id'],$plan['courier']['id'],$plan['date'],$version['revision']])->fetchColumn();
+    return ['courier'=>$name,'date'=>$plan['date'],'version'=>$version,'archive'=>isset($params['version']),
+        'points'=>$points,'load'=>$load?json_decode($load,true,16,JSON_THROW_ON_ERROR):null];
 }
 
 function courierRoutePdf(PDO $db,array $user,array $params): never {
@@ -53,6 +57,14 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         'completed'=>'Выполнен','failed'=>'Проблема на точке','canceled'=>'Отменён'];
     $title='Маршрутный лист от '.$local($sheet['date'],'d.m.Y');
     $rows='';
+    $load=$sheet['load'];
+    $summary='';
+    $loads=[];
+    if ($load&&$load['capacity']!==null) {
+        $summary='<p>'.$escape('Загрузка при публикации, мест · на выезде '.$load['start'].
+            ' · максимум '.$load['peak'].' из '.$load['capacity'].' · на возврате '.$load['finish']).'</p>';
+        $loads=array_column($load['stops'],null,'id');
+    }
     $stops=[];
     $sizes=array_count_values(array_filter(array_column($sheet['points'],'route_stop_id')));
     foreach($sheet['points'] as $point) {
@@ -61,6 +73,11 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         $stops[$stop]??=count($stops)+1;
         $status=$point['status']==='on_way'&&!empty($point['arrived_at'])?'На месте':($states[$point['status']]??'—');
         $fact='<strong>'.$escape($status).'</strong>';
+        if ($first&&isset($loads[$point['id']])) {
+            $after=$loads[$point['id']];
+            if ($after['in']&&$after['out']) $fact.='<br>Сначала передать, затем забрать';
+            $fact.='<br>'.$escape('По плану после визита · '.$after['after'].' из '.$load['capacity']);
+        }
         $labels=['departed_at'=>'Выехал','arrived_at'=>'Прибыл','handed_at'=>$point['kind']==='pickup'?'Забрал':'Передал'];
         foreach($labels as $key=>$label) {
             if (!empty($point[$key])) $fact.='<br>'.$escape($label.' '.$local($point[$key]));
@@ -93,7 +110,7 @@ function courierRoutePdf(PDO $db,array $user,array $params): never {
         td, th { text-align: left; vertical-align: top; padding: 6pt; border-bottom: 1px solid #dce4f0; }
         th { background: #f2f5fa; color: #42516b; }
         </style><body><h1>'.$escape($title).'</h1><p><strong>Курьер:</strong> '.$escape($sheet['courier']).'</p>
-        <p class="muted">'.$escape($published).' · '.$escape($facts).'</p>
+        <p class="muted">'.$escape($published).' · '.$escape($facts).'</p>'.$summary.'
         <table><thead><tr><th style="width:7%">№</th><th style="width:22%">Визит и окно</th>
         <th style="width:45%">Точка и контакт</th><th style="width:26%">Факт</th>
         </tr></thead><tbody>'.$rows.'</tbody></table></body></html>';

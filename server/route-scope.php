@@ -17,7 +17,7 @@ function splitRouteInputs(array $day): ?array {
         // A conflict on a fixed visit, or an unknown, global issue blocks the day.
         $id=$issue['visit_id']??null;
         if (!isset($visits[$id])||!in_array($code,['coordinates_missing','courier_unavailable',
-            'branch_check','stop_coordinates_disagree','outside_shift'],true)) return null;
+            'branch_check','stop_coordinates_disagree','outside_shift','capacity'],true)) return null;
         $held[$id][]=$code;
     }
     if (!$held) return null;

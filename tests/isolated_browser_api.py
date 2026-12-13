@@ -19,7 +19,12 @@ def exercise():
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
-    if routing:
+    if sys.argv[2:]==["--routing-load"]:
+        from routing_load import setup_load
+        owner,courier,f=setup_load()
+        users={"email":owner,"courier":courier}
+        send(f)
+    elif routing:
         from routing_scope import setup_day, simulate
         owner,courier,f=setup_day()
         users={"email":owner,"courier":courier}

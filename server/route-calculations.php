@@ -167,8 +167,10 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
     $calculation=routeCalculationSummary($row,$snapshot['fingerprint'],$snapshot['ready']);
     $result=$calculation['state']==='ready'?json_decode($row['result'],true,512,JSON_THROW_ON_ERROR):null;
     if ($result) {
+        $loads=proposalLoads($snapshot,$result);
         try {
             validateShiftWindows($snapshot,$result);
+            checkProposalLoads($loads);
         } catch (RequestError $error) {
             $result['publication_issue']=$error->getMessage();
         }
@@ -178,6 +180,7 @@ function readRouteCalculation(PDO $db,array $user,array $params): array {
         $couriers=array_column($snapshot['vehicles'],'name','id');
         foreach($result['routes'] as &$route) {
             $route['courier']=$couriers[$route['courier_id']];
+            if (isset($loads[$route['courier_id']])) $route['load']=$loads[$route['courier_id']];
             $route['stops']=array_map(static fn(array $stop): array=>describeRoutingStop($stop,$visits),$route['stops']);
         }
         unset($route);
@@ -261,6 +264,7 @@ function publishRouteCalculation(PDO $db,array $user,array $data): array {
         'Визиты или маршрут изменились. Запросите новый расчёт перед публикацией.',409);
     $proposal=json_decode($row['result'],true,16,JSON_THROW_ON_ERROR);
     validateShiftWindows($snapshot,$proposal);
+    checkProposalLoads(proposalLoads($snapshot,$proposal));
     $positions=array_column($snapshot['pending'],'position','id');
     foreach($proposal['excluded'] as $stop) foreach($stop['visit_ids'] as $visit)
         requireValue($positions[$visit]===null,'Вне предложения остались опубликованные визиты. Уточните их в действующем маршруте.',409);

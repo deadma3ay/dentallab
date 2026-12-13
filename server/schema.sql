@@ -1959,6 +1959,9 @@ CREATE TABLE IF NOT EXISTS courier_shift_inputs (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (lab_id,courier_id,route_date)
 );
+ALTER TABLE courier_shift_inputs ADD COLUMN IF NOT EXISTS capacity_units integer
+    CHECK (capacity_units BETWEEN 1 AND 999999);
+CREATE INDEX IF NOT EXISTS shipments_courier_load ON logistics_shipments(lab_id,holder_id) WHERE state='courier';
 CREATE TABLE IF NOT EXISTS route_calculations (
     sequence bigserial PRIMARY KEY,
     id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
@@ -2038,6 +2041,7 @@ CREATE TABLE IF NOT EXISTS courier_route_versions (
 );
 ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS courier_name text NOT NULL DEFAULT '';
 ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS forecast jsonb;
+ALTER TABLE courier_route_versions ADD COLUMN IF NOT EXISTS load_plan jsonb;
 CREATE TABLE IF NOT EXISTS courier_marks (
     lab_id uuid NOT NULL,
     courier_id uuid NOT NULL,

@@ -10,6 +10,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
+import { LoadSummary, StopLoad, manualLoad } from './route-load'
 
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -87,6 +88,7 @@ function PlannerRows({ plan,csrf,refresh }) {
   const planned=persisted.filter(group=>group.every(point=>point.status==='scheduled')).map(group=>group.map(point=>point.id))
   const [groups,setGroups]=useState(planned)
   const routeStops=courierStops(points,[...frozen,...groups])
+  const load=plan.load?manualLoad(plan.load,routeStops):null
   function canMove(index,offset) {
     return routeStops[index]?.every(point=>point.status==='scheduled')&&
       routeStops[index+offset]?.every(point=>point.status==='scheduled')
@@ -111,13 +113,14 @@ function PlannerRows({ plan,csrf,refresh }) {
         <Button type="button" variant="outline" onClick={refresh}><RefreshCw />Обновить</Button>
         {plan.published&&plan.points.some(point=>point.route_position)&&<Button asChild variant="outline">
           <a href={routeSheet(plan,{courier:plan.courier.id})}><Download />PDF маршрута</a></Button>}
-        <Button type="button" disabled={!points.length||points.length>100||mutation.pending||(!unpublished&&!edited)} onClick={()=>{
+        <Button type="button" disabled={!points.length||points.length>100||mutation.pending||!!load?.issue||(!unpublished&&!edited)} onClick={()=>{
           mutation.send('courier-publish',{courier:plan.courier.id,date:plan.date,validator:plan.validator,
             points:points.map(point=>point.id),groups},refresh)
         }}>Опубликовать маршрут</Button>
       </div>
     </div>
     <Problem>{mutation.error}</Problem>
+    {!!points.length&&load&&<div className="px-4 pt-3"><LoadSummary profile={load} showIssue/></div>}
     {(plan.stop_suggestions?.length>0||groups.length>0)&&<div className="space-y-2 border-b px-4 py-3 text-sm">
       {plan.stop_suggestions?.length>0&&<ul className="space-y-1">
         {plan.stop_suggestions.map(suggestion=><li key={suggestion.ids[0]}>
@@ -148,6 +151,7 @@ function PlannerRows({ plan,csrf,refresh }) {
             <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.contact} · {pointStatus(point)}</p>
             {point.last_event_at&&<p className="text-xs text-muted-foreground">Последняя отметка {date(point.last_event_at,true)}</p>}
           </div>)}
+          <StopLoad row={load?.stops[index]} capacity={load?.capacity}/>
         </div>
         <div className="flex gap-2 no-print">
           {[-1,1].map(offset=><Button type="button" variant="outline" size="icon-sm" key={offset}
@@ -328,6 +332,7 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     {offlineEntry?.plan.date===day&&<SavedAt entry={offlineEntry}/>}
     {result.error&&plan&&<p role="status" className="mb-3 text-sm text-muted-foreground">Показан последний сохранённый маршрут.</p>}
     {queue.banner}
+    {plan?.load?.capacity&&<p className="mb-3 text-sm font-medium">Мест у вас · {plan.load.carrying} из {plan.load.capacity}</p>}
     {plan?<CourierStopList points={localPoints(plan,queue.rows)} disabled={queue.busy||result.loading}
       submit={data=>queue.submit(plan,data)} />:<Result state={result}>{()=>null}</Result>}
   </>

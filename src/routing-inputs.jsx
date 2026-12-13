@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { Field, Problem, Result, fields } from './ui'
 import { RoutingReconciliation, RouteUsage } from './routing-reconciliation'
+import { LoadSummary, StopLoad } from './route-load'
 
 const reasons={
   depot_missing:'Укажите координаты лаборатории.',
@@ -19,6 +20,7 @@ const reasons={
   stop_coordinates_disagree:'Координаты заявок совмещённого визита различаются',
   outside_shift:'Окно и время обслуживания не помещаются в смену',
   combined_hold:'Нужно уточнить другую заявку этого визита',
+  capacity:'Курьеру не хватит мест для заявки',
 }
 
 const calculationLabels={
@@ -196,10 +198,12 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
         <RouteComparison rows={calculation.result.comparison??[]} />
         {calculation.result.routes.map(route=><div key={route.courier_id}>
           <h4 className="text-sm font-medium">{route.courier}</h4>
+          <LoadSummary profile={route.load}/>
           <ol className="list-decimal space-y-1 pl-6 text-sm">
             {route.stops.map(stop=><li key={stop.visit_ids[0]}>
               <span className="mr-2 tabular-nums">Прибытие {routeEta(stop.arrival_seconds)}</span>
               <CalculationVisit stop={stop} />
+              <StopLoad row={route.load?.stops.find(row=>row.id===stop.visit_ids[0])} capacity={route.load?.capacity}/>
               {stop.service_start_seconds!=null&&<p className="text-muted-foreground tabular-nums">
                 Обслуживание {routeEta(stop.service_start_seconds)}–{routeEta(stop.service_start_seconds+
                   60*stop.visits.reduce((sum,v)=>sum+v.service_minutes,0))}
@@ -281,7 +285,7 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
   const mutation=useMutation(csrf)
   function save(action,event,extra={}) {
     event.preventDefault()
-    mutation.send(action,{...fields(event.currentTarget),...extra},result.refresh)
+    mutation.send(action,{...fields(event.currentTarget),...extra},()=>{result.refresh();onPublished?.()})
   }
   return <section className="panel mb-4 space-y-4 p-4" aria-label="Данные для расчёта">
     <h2 className="font-semibold">Данные для расчёта</h2>
@@ -325,7 +329,10 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
               <Field label="Начало смены" name="from" type="time" defaultValue={shift?.window[0].slice(0,5)} required />
               <Field label="Конец смены" name="to" type="time" defaultValue={shift?.window[1].slice(0,5)} required />
             </div>
-            <p className="text-sm text-muted-foreground">Пустые координаты означают старт и финиш в лаборатории.</p>
+            <Field label="Вместимость, мест" name="capacity" type="number" min={1} max={999999}
+              placeholder="Без ограничения" defaultValue={shift?.capacity??''}/>
+            <p className="text-sm text-muted-foreground">В совмещённом визите сначала передайте изделия, затем заберите слепки.
+              Пустые координаты означают старт и финиш в лаборатории.</p>
             <RouteCoordinates point={shift?.shift_start} prefix="start_" label="старт" />
             <RouteCoordinates point={shift?.shift_finish} prefix="finish_" label="финиш" />
             {shift?.last_confirmed&&<p className="text-sm text-muted-foreground">

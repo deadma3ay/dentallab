@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/shipment-incidents.php';
+require_once __DIR__.'/route-load.php';
 
 function createLogisticsShipments(PDO $db,string $lab,string $request,string $kind,array $data): void {
     $count=countValue($data['shipment_count']??1,20);
@@ -46,6 +47,7 @@ function moveLogisticsShipments(PDO $db,array $user,array $visit,string $action,
     }
     requireValue($move!==[]||$action==='dispatch','Нет отправлений для этого действия.',409);
     $holder=$to==='courier'?($visit['courier_id']??null):null;
+    if ($holder&&$move) checkCourierSpace(courierLoad($db,$lab,$holder,$visit['visit_date']),count($move));
     $holderName=$to==='courier'?$visit['courier']:'';
     foreach($move as $shipment) {
         requireValue(!$shipment['incident'],'Место № '.$shipment['number'].' заблокировано. Сначала разберите инцидент в заявке.',409);

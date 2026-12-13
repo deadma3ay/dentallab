@@ -8,6 +8,17 @@ function yandexRoutingPlan(array $snapshot,?string $token=null): array {
     $vehicles=[];
     $garages=[];
     $returnToLab=[];
+    $bounded=(bool)array_filter(array_column($snapshot['vehicles'],'capacity'));
+    if ($bounded) {
+        $usable=[];
+        foreach ($snapshot['vehicles'] as $vehicle) {
+            $available=availableRouteCapacity($vehicle,$snapshot);
+            if ($available!==0) $usable[]=$vehicle+['available'=>$available];
+        }
+        requireValue((bool)$usable,'Нет свободных мест. Сверьте фактическую загрузку курьеров.',409);
+        $snapshot['vehicles']=$usable;
+    }
+    $totalUnits=0;
     foreach($snapshot['vehicles'] as $vehicle) {
         $code='courier-'.(count($couriers)+1);
         $couriers[$vehicle['id']]=$code;
@@ -25,6 +36,14 @@ function yandexRoutingPlan(array $snapshot,?string $token=null): array {
             'time_window'=>implode('-',$first['stop_window']),'hard_window'=>true,'can_be_merged'=>false,
             'service_duration_s'=>60*array_sum(array_column($visits,'service_minutes'))];
         if ($assigned) $location['required_tags']=[$couriers[$assigned]];
+        if ($bounded) {
+            $cargo=array_column($visits,'cargo');
+            // A mixed location is one delivery in the external model. Dental checks
+            // the collection after unloading and every downstream stop independently.
+            $units=array_sum(array_column($cargo,$onlyPickup?'in':'out'));
+            if ($units>0) $location['shipment_size']=['units'=>$units];
+            $totalUnits+=$units;
+        }
         if (in_array(true,array_column($visits,'urgent'),true)) $location['penalty']=['drop'=>2000000];
         if ($onlyPickup) $location['pickup_must_reach_depot']=true;
         else $location['depot_id']='lab';
@@ -55,6 +74,7 @@ function yandexRoutingPlan(array $snapshot,?string $token=null): array {
             $entry[$edge.'_at']=$id;
         }
         if (!$entry['visit_depot_at_start']) $entry['can_visit_depot_at_start']=true;
+        if ($bounded) $entry['capacity']=['units'=>$vehicle['available']??max(1,$totalUnits)];
         $vehicles[]=$entry;
     }
     $body=['depot'=>['id'=>'lab','point'=>$snapshot['depot'],'time_window'=>'00:00:00-23:59:59'],

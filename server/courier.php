@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/courier-marks.php';
+require_once __DIR__.'/route-load.php';
 
 function courierAccount(PDO $db,string $lab,mixed $courier,bool $active=false): array {
     $account=query($db,"SELECT id,name FROM users WHERE lab_id=? AND id=? AND role='courier'".
@@ -72,10 +73,12 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
     $policy=$driver?null:query($db,'SELECT l.journal_enabled,s.window_from,s.window_to FROM labs l
         LEFT JOIN courier_shift_inputs s ON s.lab_id=l.id AND s.courier_id=? AND s.route_date=?
         WHERE l.id=?',[$courier['id'],$date,$lab])->fetch();
-    $validator=hash('sha256',json_encode([$key,$latest,$points,$policy],JSON_THROW_ON_ERROR));
+    $load=courierLoad($db,$lab,$courier['id'],$date);
+    $validator=hash('sha256',json_encode([$key,$latest,$points,$policy,$load],JSON_THROW_ON_ERROR));
     foreach($points as &$point) {
         $point['actions']=courierActions($point);
         $point['shipments']=json_decode($point['shipments'],true,8,JSON_THROW_ON_ERROR);
+        if (!$driver) $point['cargo']=routeCargo($point['kind'],$point['shipments']);
         $point['eta_seconds']=$point['route_position']===null?null:($etas[$point['id']]??null);
         unset($point['order_status']);
         $point['point']=resolveRoutingPoint($point)['point'];
@@ -88,6 +91,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         if ($driver) unset($point['branch_id'],$point['clinic_id'],$point['point'],$point['service_minutes']);
     }
     $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];
+    $result['load']=['capacity'=>$load['capacity'],'carrying'=>$load['carrying']];
     if ($driver) $result['synced_at']=(int)floor(microtime(true)*1000);
     if (!$driver) {
         $result['versions']=query($db,'SELECT revision,created_at FROM courier_route_versions
@@ -125,6 +129,8 @@ function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,a
     $courier=$plan['courier']['id'];
     courierAccount($db,$lab,$courier,true);
     $date=$plan['date'];
+    $profile=routeLoadProfile($plan['load'],routeLoadGroups($points,$stops));
+    checkProposalLoads([$profile]);
     $snapshot=[];
     foreach($points as $row) {
         $point=$row['id'];
@@ -137,9 +143,10 @@ function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,a
         $snapshot[]=$row;
     }
     $revision=($plan['published']['revision']??0)+1;
-    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name,forecast)
-        VALUES (?,?,?,?,?,?,?,?::jsonb)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],
-            $plan['courier']['name'],$forecast===null?null:json_encode($forecast,JSON_THROW_ON_ERROR)]);
+    query($db,'INSERT INTO courier_route_versions(lab_id,courier_id,visit_date,revision,points,author_id,courier_name,forecast,load_plan)
+        VALUES (?,?,?,?,?,?,?,?::jsonb,?::jsonb)',[$lab,$courier,$date,$revision,json_encode($snapshot,JSON_THROW_ON_ERROR),$user['id'],
+            $plan['courier']['name'],$forecast===null?null:json_encode($forecast,JSON_THROW_ON_ERROR),
+            json_encode($profile,JSON_THROW_ON_ERROR)]);
     notify($db,$lab,'route','route:'.$date.':'.$revision,'route',$courier,'account',$courier,null,$date);
     return $revision;
 }

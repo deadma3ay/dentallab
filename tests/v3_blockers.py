@@ -57,6 +57,7 @@ CASES = {
     "shift_windows.php": "05 (service duration and windows)",
     "routing_regression.py": "05 (whole day, assigned driver, simulated provider, replan and manual publishing)",
     "routing_scope.py": "05 (partial plan, held visits, stale proposal and full window)",
+    "routing_load.py": "05 (vehicle capacity, custody, manual sequence, handoff and calculated plans)",
     "routing_reconciliation.py": "05 (missing receipt, retry protection, spending ledger and stale results)",
     "partial_delivery.py": "LG03",
     "quality_rework.py": "PR02",

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/route-load.php';
 
 function routeCoordinatePair(array $data,string $prefix='',bool $required=false): ?array {
     $lat=str_replace(',','.',text($data,$prefix.'latitude','Широта',16));
@@ -30,14 +31,21 @@ function writeRouteInputs(PDO $db,array $user,string $action,array $data): array
         [$day,$from,$to]=visitWindow(['visit_date'=>$data['date']??'','window_from'=>$data['from']??'','window_to'=>$data['to']??'']);
         $start=routeCoordinatePair($data,'start_');
         $finish=routeCoordinatePair($data,'finish_');
+        $load=courierLoad($db,$lab,$courier['id'],$day);
+        $capacity=$load['capacity'];
+        if (array_key_exists('capacity',$data)) {
+            $capacity=$data['capacity']===''||$data['capacity']===null?null:countValue($data['capacity'],999999);
+            requireValue($capacity===null||$capacity>=$load['carrying'],
+                'У курьера уже больше мест. Сначала подтвердите их передачу.',409);
+        }
         query($db,'INSERT INTO courier_shift_inputs(lab_id,courier_id,route_date,window_from,window_to,
-            start_latitude,start_longitude,finish_latitude,finish_longitude,author_id) VALUES (?,?,?,?,?,?,?,?,?,?)
+            start_latitude,start_longitude,finish_latitude,finish_longitude,author_id,capacity_units) VALUES (?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(lab_id,courier_id,route_date) DO UPDATE SET window_from=excluded.window_from,window_to=excluded.window_to,
             start_latitude=excluded.start_latitude,start_longitude=excluded.start_longitude,
             finish_latitude=excluded.finish_latitude,finish_longitude=excluded.finish_longitude,
-            author_id=excluded.author_id,updated_at=now()',
+            capacity_units=excluded.capacity_units,author_id=excluded.author_id,updated_at=now()',
             [$lab,$courier['id'],$day,$from,$to,$start['lat']??null,$start['lon']??null,
-                $finish['lat']??null,$finish['lon']??null,$user['id']]);
+                $finish['lat']??null,$finish['lon']??null,$user['id'],$capacity]);
         queueRouteReplan($db,$lab,$day,'shift_changed');
     } else {
         $visit=logisticsRecord($db,$user,id($data['id']??null));
@@ -137,6 +145,7 @@ function planRoutingStops(array $pending,array $vehicles): array {
 
 function routeWindowIssues(array $snapshot): array {
     $vehicles=$snapshot['vehicles'];
+    foreach ($vehicles as $index=>$vehicle) $vehicles[$index]['available']=availableRouteCapacity($vehicle,$snapshot);
     $issues=[];
     foreach(routeCalculationStops($snapshot) as $items) {
         $head=$items[0];
@@ -147,6 +156,13 @@ function routeWindowIssues(array $snapshot): array {
         if ($vehicles===[]||($assigned&&!in_array($assigned,array_column($vehicles,'id'),true))) continue;
         if (!routeVisitFitsShift($head['stop_window'],array_sum(array_column($items,'service_minutes')),$vehicles,$assigned))
             $issues[]=['code'=>'outside_shift','visit_id'=>$head['id'],'address'=>$head['address']];
+        foreach ($items as $item) {
+            if (!isset($item['cargo'])) continue;
+            $units=max($item['cargo']['in'],$item['cargo']['out']);
+            if (!array_filter($vehicles,static fn($v)=> (!$assigned||$v['id']===$assigned)
+                &&(!isset($v['available'])||($v['available']>0&&$v['available']>=$units))))
+                $issues[]=['code'=>'capacity','visit_id'=>$item['id'],'address'=>$item['address']];
+        }
     }
     return $issues;
 }
@@ -163,6 +179,10 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
         (SELECT journal_enabled FROM labs WHERE id=r.lab_id) AS pilot,
         EXISTS(SELECT 1 FROM dental_branch_visit_checks v WHERE v.lab_id=r.lab_id AND v.request_id=r.id) AS branch_check,
         r.strict_handoff,r.clinic_id,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'rev',s.custody_revision,
+            'in_custody',COALESCE(s.state='courier' AND s.holder_id=r.courier_id,false)) ORDER BY s.number),'[]'::jsonb)
+            FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id AND NOT EXISTS
+            (SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL)) AS cargo,
         CASE WHEN r.strict_handoff THEN (SELECT max(e.id) FROM logistics_shipment_events e
             WHERE e.lab_id=r.lab_id AND e.request_id=r.id) END AS shipment_revision,
         r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
@@ -195,6 +215,8 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
             'stop_id'=>$visit['route_stop_id'],'stop_window'=>[$visit['route_stop_from'],$visit['route_stop_to']],
             'service_minutes'=>(int)($visit['route_service_minutes']??$profile['service_minutes']??10),'urgent'=>$visit['urgent']]
             +resolveRoutingPoint($visit);
+        $item['cargo']=routeCargo($item['kind'],json_decode($visit['cargo'],true,16,JSON_THROW_ON_ERROR));
+        $item['cargo_revision']=hash('sha256',$visit['cargo']);
         if ($visit['strict_handoff']) $item+=['strict_handoff'=>true,'clinic_id'=>$visit['clinic_id'],
             'shipment_revision'=>$visit['shipment_revision']];
         if ($visit['pilot']) $item+=['check_stop'=>true,'clinic_id'=>$visit['clinic_id']];
@@ -225,7 +247,7 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
         $last=$lastConfirmed[$identity]??null;
         $vehicles[]=['id'=>$identity,'name'=>$shift['name'],'window'=>[$shift['window_from'],$shift['window_to']],
             'shift_start'=>$start,'shift_finish'=>$finish,'start'=>$last['point']??$start??$depot,'finish'=>$finish??$depot,
-            'last_confirmed'=>$last,'delay_until'=>$delayUntil[$identity]??null];
+            'last_confirmed'=>$last,'delay_until'=>$delayUntil[$identity]??null]+courierLoad($db,$lab,$identity,$day);
     }
     if ($vehicles===[]) $issues[]=['code'=>'no_active_shift'];
     if ($pending===[]) $issues[]=['code'=>'no_pending_visits'];

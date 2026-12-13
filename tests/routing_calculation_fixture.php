@@ -47,6 +47,14 @@ if (($argv[2]??'')==='yandex') {
                     throw new RuntimeException('Unexpected payload or identifying data.');
                 $mode=str_ends_with($path,'svrp')?'vehicle':'vehicles';
                 if (!isset($body[$mode])) throw new RuntimeException('Wrong solve request type.');
+                if (isset($step['expected_capacity'])&&($body['vehicle']['capacity']['units']??null)!==$step['expected_capacity'])
+                    throw new RuntimeException('Missing or incorrect courier capacity.');
+                if (isset($step['expected_units'])) {
+                    $sent=[];
+                    foreach ($body['locations'] as $location) if ($location['type']!=='garage')
+                        $sent[]=$location['shipment_size']['units']??null;
+                    if ($sent!==$step['expected_units']) throw new RuntimeException('Mismatch in shipment units.');
+                }
                 $locations=array_column($body['locations'],null,'id');
                 foreach (array_keys($locations) as $code)
                     if (str_starts_with($code,'visit-')&&!str_ends_with($code,'-'.$token))
