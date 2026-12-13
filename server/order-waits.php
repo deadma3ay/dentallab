@@ -58,6 +58,19 @@ function revokeWaitRules(PDO $db,array $user,string $member): void {
 
 // Called under the same lab lock as intake, CAD upload, allocation and
 // acceptance. Observe the final allocation only, never a transient shortage.
+// The episode stores its opening snapshot. Reuse the same demand calculation
+// to show the current shortage without changing its deadline or audit trail.
+function waitStockSql(bool $oneOrder=false): string {
+    $scope=$oneOrder?' AND t.order_id=?':'';
+    return "SELECT t.lab_id,t.order_id,'stock' AS kind,t.material_id AS source_id,m.name||' · не хватает '||
+        replace(trim_scale(sum(t.required_quantity-t.reserved_quantity)/1000)::text,'.',',')||' '||m.unit AS detail
+        FROM dental_production_demands t JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
+        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        WHERE t.lab_id=?$scope AND t.finished_at IS NULL AND t.reserved_quantity<t.required_quantity
+            AND i.canceled_at IS NULL AND i.quality_checked_at IS NULL
+        GROUP BY t.lab_id,t.order_id,t.material_id,m.name,m.unit";
+}
+
 function syncOrderWaits(PDO $db,string $lab): void {
     if (!query($db,'SELECT 1 FROM order_wait_rules WHERE lab_id=? LIMIT 1',[$lab])->fetchColumn()) return;
     $sources=[
@@ -67,13 +80,7 @@ function syncOrderWaits(PDO $db,string $lab): void {
         'cad'=>"SELECT s.lab_id,s.order_id,'cad',v.id,'Версия '||v.version||' · '||s.title
             FROM cad_versions v JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id
             AND s.current_version=v.version WHERE v.lab_id=? AND v.decision='pending'",
-        'stock'=>"SELECT t.lab_id,t.order_id,'stock',t.material_id,m.name||' · не хватает '||
-            replace(trim_scale(sum(t.required_quantity-t.reserved_quantity)/1000)::text,'.',',')||' '||m.unit
-            FROM dental_production_demands t JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
-            JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
-            WHERE t.lab_id=? AND t.finished_at IS NULL AND t.reserved_quantity<t.required_quantity
-                AND i.canceled_at IS NULL AND i.quality_checked_at IS NULL
-            GROUP BY t.lab_id,t.order_id,t.material_id,m.name,m.unit",
+        'stock'=>waitStockSql(),
     ];
     $enabled=[];
     foreach (waitRules($db,$lab) as $rule) if ($rule['lead_id']) $enabled[]=$rule['kind'];
@@ -117,13 +124,21 @@ function syncOrderWaits(PDO $db,string $lab): void {
 function orderWaitHistory(PDO $db,array $scope,bool $owner=true): array {
     $item=$owner?'w.source_id,w.detail':"CASE WHEN w.kind<>'stock' THEN w.source_id END AS source_id,
         CASE WHEN w.kind<>'stock' THEN w.detail END AS detail";
-    return query($db,"SELECT w.id,w.kind,$item,w.revision,w.opened_at,w.deadline,
+    $history=query($db,"SELECT w.id,w.kind,$item,w.revision,w.opened_at,w.deadline,
         w.closed_at,w.closed_reason,r.minutes,aa.name AS lead,bb.name AS backup,
-        floor(extract(epoch FROM COALESCE(w.closed_at,now())-w.opened_at)/60)::int AS elapsed,
-        COALESCE(w.closed_at,now())>=w.deadline AS overdue
+        greatest(0,floor(extract(epoch FROM COALESCE(w.closed_at,statement_timestamp())-w.opened_at)/60))::int AS elapsed,
+        COALESCE(w.closed_at,statement_timestamp())>=w.deadline AS overdue
         FROM order_waits w JOIN order_wait_rules r USING(lab_id,kind,revision)
         JOIN users a ON a.id=r.lead_id AND a.lab_id=w.lab_id JOIN users b ON b.id=r.backup_id AND b.lab_id=w.lab_id
         JOIN users aa ON aa.id=COALESCE(a.login_user_id,a.id) AND aa.lab_id=w.lab_id
         JOIN users bb ON bb.id=COALESCE(b.login_user_id,b.id) AND bb.lab_id=w.lab_id
-        WHERE w.lab_id=? AND w.order_id=? ORDER BY (w.closed_at IS NULL) DESC,w.opened_at DESC,w.id",$scope)->fetchAll();
+        WHERE w.lab_id=? AND w.order_id=? ORDER BY (w.closed_at IS NULL) DESC,
+        CASE WHEN w.closed_at IS NULL THEN w.deadline END,
+        CASE WHEN w.closed_at IS NULL THEN w.opened_at END,w.opened_at DESC,w.id",$scope)->fetchAll();
+    if ($owner) foreach ($history as $key=>$wait) {
+        if ($wait['closed_at']||$wait['kind']!=='stock') continue;
+        $current??=array_column(query($db,waitStockSql(true),$scope)->fetchAll(),'detail','source_id');
+        $history[$key]['current_detail']=$current[$wait['source_id']]??null;
+    }
+    return $history;
 }

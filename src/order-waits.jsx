@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
+import { ChevronDown, Clock3 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+} from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation } from './api'
 import { Choice, Field, Problem, date, staffRoleLabels } from './ui'
@@ -13,6 +17,48 @@ const actions={
   question:'Связаться с врачом или проверить запрос',
   cad:'Проверить актуальную версию с врачом',
   stock:'Проверить поставку и резерв'
+}
+
+export const waitOptions={
+  none:'Без отбора по ожиданию',active:'Все ожидания',mine:'Моя ответственность',overdue:'Срок истёк',
+  question:'Ответ врача',cad:'Согласование CAD',stock:'Нехватка материала'
+}
+
+export function WaitFilter({value,onChange}) {
+  const label=value?waitOptions[value]:'Ожидания'
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button type="button" size="sm" variant={value?'secondary':'outline'} className="max-lg:min-h-11"
+        aria-label={'Ожидания · '+waitOptions[value||'none']}>
+        <Clock3/>{label}<ChevronDown/>
+      </Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className="min-w-52 max-lg:[&_[role=menuitemradio]]:min-h-11">
+      <DropdownMenuRadioGroup value={value||'none'} onValueChange={key=>onChange(key==='none'?'':key)}>
+        {Object.entries(waitOptions).map(([key,title])=>
+          <DropdownMenuRadioItem key={key} value={key}>{title}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
+
+function duration(minutes) {
+  if (!minutes) return 'Меньше минуты'
+  if (minutes<60) return minutes+' мин'
+  if (minutes>=1440) return Math.floor(minutes/1440)+' д '+Math.floor(minutes%1440/60)+' ч'
+  return Math.floor(minutes/60)+' ч '+minutes%60+' мин'
+}
+
+export function WaitSummary({wait}) {
+  const title=reasons[wait.kind]+(wait.total>1?' · ещё '+(wait.total-1):'')
+  const names=wait.overdue?wait.lead+' · замещает '+wait.backup:wait.lead
+  const state=wait.overdue?'Срок истёк':'До '+date(wait.deadline,true)
+  return <div title={[title,names,duration(wait.elapsed),state].join(' · ')}
+    className="max-w-60 whitespace-normal [overflow-wrap:anywhere]">
+    <strong className={'font-medium '+(wait.overdue?'text-destructive':'')}>{title}</strong>
+    <span className="block text-sm text-muted-foreground">{duration(wait.elapsed)} · {names}</span>
+    <span className={'block text-xs '+(wait.overdue?'text-destructive':'text-muted-foreground')}>{state}</span>
+  </div>
 }
 
 export function WaitRules({rules,accounts,csrf,refresh}) {
@@ -92,15 +138,16 @@ export function WaitHistory({order,owner}) {
   return <div className="space-y-2 text-sm">
     {active.map(w=><div key={w.id} className="space-y-1 break-words rounded-lg border bg-card p-3">
       <p className="font-medium">{reasons[w.kind]} · {w.lead}</p>
-      <p className="text-muted-foreground">{w.elapsed} мин · {w.overdue?'Срок истёк':'До '+date(w.deadline,true)} · замещает {w.backup}</p>
+      <p className="text-muted-foreground">{duration(w.elapsed)} · {w.overdue?'Срок истёк':'До '+date(w.deadline,true)} · замещает {w.backup}</p>
+      {w.kind==='stock'&&owner&&w.current_detail&&<p>{w.current_detail}</p>}
       {w.kind==='question'?<p>{actions.question}</p>:w.kind==='stock'&&!owner?<p>{actions.stock}</p>:
         <a className="table-link" href={w.kind==='cad'?'#/orders/'+order.id+'?tab=files':'#/stock/'+w.source_id}>
-          {w.kind==='stock'?w.detail.split(' · ')[0]+' · ':''}{actions[w.kind]}</a>}
+          {actions[w.kind]}</a>}
     </div>)}
     <details className="rounded-lg border bg-card px-3 py-2">
       <summary className="cursor-pointer font-medium">История ожидания · {order.waits.length}</summary>
       <ul className="mt-2 divide-y">{waits.map(w=><li key={w.id} className="space-y-1 break-words py-2">
-        <p>{w.kind==='stock'&&!owner?reasons.stock:w.detail} · {date(w.opened_at,true)}</p>
+        <p>{w.kind==='stock'&&!owner?reasons.stock:(w.kind==='stock'?'При открытии · ':'')+w.detail} · {date(w.opened_at,true)}</p>
         <p className="text-muted-foreground">Правило № {w.revision} · {w.lead} · {w.minutes} мин · {w.backup}</p>
         <p>{w.overdue?'Напоминание стало доступно '+date(w.deadline,true):w.closed_at?'До напоминания':'Напоминание '+date(w.deadline,true)}</p>
         {w.closed_at&&<p>{{access:'Доступ приостановлен',disabled:'Правило выключено',ended:'Ожидание завершено'}[w.closed_reason]} · {date(w.closed_at,true)}</p>}

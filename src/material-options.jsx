@@ -49,7 +49,7 @@ function eligible(row) {
   return (row.material_options||[]).filter(m=>m.id!==row.material_id&&!used.includes(m.id))
 }
 
-export function MaterialShortages({orderId,csrf,onSaved}) {
+export function MaterialShortages({orderId,csrf,onSaved,grouped=false}) {
   const queue=useQuery('production-queue',{order:orderId})
   const [editing,edit]=useState(null)
   return <Result state={queue}>{tasks=>{
@@ -57,8 +57,10 @@ export function MaterialShortages({orderId,csrf,onSaved}) {
       .flatMap(task=>lines(task).filter(s=>s.material_id&&Number(s.required_quantity)>Number(s.reserved_quantity))
         .map(s=>asMaterialLine(task,s)))
     if (!missing.length) return null
-    return <section className="panel space-y-3 p-3 text-sm [overflow-wrap:anywhere]" aria-label="Дефицит материалов">
-      <h3 className="font-semibold">Дефицит материалов</h3>
+    const Block=grouped?'details':'section'
+    return <Block className="panel space-y-3 p-3 text-sm [overflow-wrap:anywhere]" aria-label="Дефицит материалов">
+      {grouped?<summary className="cursor-pointer font-semibold">Резерв и замены по заданиям</summary>:
+        <h3 className="font-semibold">Дефицит материалов</h3>}
       {missing.map(row=>{
         const ready=eligible(row).filter(m=>Number(m.available)>=Number(row.required_quantity))
         return <div key={row.id+row.material_id} className="space-y-1.5 border-t pt-2">
@@ -76,7 +78,7 @@ export function MaterialShortages({orderId,csrf,onSaved}) {
         {editing&&<ProductionMaterialForm orderId={orderId} task={editing} csrf={csrf}
           onSaved={()=>{edit(null);queue.refresh();onSaved()}} />}
       </Dialog>
-    </section>
+    </Block>
   }}</Result>
 }
 

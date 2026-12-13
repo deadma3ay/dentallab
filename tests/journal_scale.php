@@ -73,6 +73,19 @@ INSERT INTO logistics_requests(lab_id,order_id,clinic_id,kind,address,contact,vi
 SELECT o.lab_id,o.id,o.clinic_id,'delivery','Тестовая','Тест',current_date,'09:00','12:00','',u.name,u.id,'scheduled'
 FROM orders o JOIN users u ON u.lab_id=o.lab_id AND u.role='courier' AND u.name='QA '||(3+o.number%2) WHERE o.number>9900;
 SQL);
+    if (getenv('DENTAL_SCALE_WAITS')) {
+        // Only the journal read model is timed. The notification and source
+        // transitions are exercised separately in order_waits.php.
+        $db->exec("INSERT INTO order_wait_rules(lab_id,kind,revision,lead_id,backup_id,minutes,changed_by)
+            SELECT a.lab_id,'cad',1,a.id,b.id,60,a.id FROM users a JOIN users b ON a.lab_id=b.lab_id
+            WHERE a.email='qa1-1@example.test' AND b.email='qa1-5@example.test';
+            INSERT INTO order_waits(lab_id,order_id,kind,source_id,revision,detail,opened_at,deadline)
+            SELECT o.lab_id,o.id,'cad',gen_random_uuid(),1,'Тест',d.deadline-interval '60 minutes',d.deadline
+            FROM orders o JOIN order_wait_rules r ON r.lab_id=o.lab_id
+            CROSS JOIN LATERAL (SELECT now()+CASE WHEN o.number%3=0 THEN interval '-30 minutes'
+                ELSE interval '30 minutes' END AS deadline) d WHERE o.number>8500");
+        checked((int)$db->query('SELECT count(*) FROM order_waits')->fetchColumn()===1500,'Wait volume');
+    }
     if ($secret=getenv('DENTAL_SCALE_SESSION')) {
         query($db,"UPDATE users SET password_hash=? WHERE email IN ('qa1-1@example.test','qa1-5@example.test')",
             [password_hash($secret,PASSWORD_DEFAULT)]);
@@ -105,6 +118,12 @@ $tests=[
     'all'=>[$owner,['filter'=>'all','page'=>320],10000],
 ];
 
+if (getenv('DENTAL_SCALE_WAITS')) {
+    $backup=query($db,"SELECT * FROM users WHERE email='qa1-5@example.test'")->fetch();
+    $tests['wait_lead']=[$owner,['wait'=>'mine'],1500];
+    $tests['wait_backup']=[$backup,['wait'=>'mine'],500];
+    $tests['wait_late']=[$owner,['wait'=>'overdue','page'=>17],500];
+}
 if ($mode==='read') {
     // Independent workers read as 30 different fixture accounts. No web listener.
     $who=(int)$argv[2];
@@ -177,6 +196,11 @@ foreach ($tests as $name=>[$who,$params,$count]) {
         else {
             checked($data['count']===$count,"$name count ".$data['count']);
             if ($name==='staff') checked(!isset($data['debt'])&&!isset($data['rows'][0]['balance']),'Hidden balance');
+            elseif (str_starts_with($name,'wait_')) {
+                checked(count($data['rows'])===($name==='wait_late'?20:30),'Wait page size');
+                foreach ($data['rows'] as $row) checked($row['wait']['overdue']&&$row['wait']['mine'],'Wait priority');
+                if ($name==='wait_backup') checked(!isset($data['debt'])&&!isset($data['rows'][0]['balance']),'Backup rights');
+            }
             elseif (in_array($name,['journal','debt','all'],true)) checked($data['debt']===480000000,"$name debt ".$data['debt']);
             elseif ($name==='code') checked($data['rows'][0]['number']===9999,'Search');
         }

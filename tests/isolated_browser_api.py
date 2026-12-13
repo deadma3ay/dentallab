@@ -19,7 +19,12 @@ def exercise():
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
-    if sys.argv[2:]==["--pickup-reply"]:
+    waits=sys.argv[2:]==["--journal-waits"]
+    if waits:
+        from journal_waits_fixture import prepare,resolve_stock
+        users,context=prepare()
+        send({"stock":context["order"],"question":context["question"]})
+    elif sys.argv[2:]==["--pickup-reply"]:
         from pickup_receipts import browser_fixture
         users=browser_fixture()
         send({"ok":True})
@@ -85,6 +90,10 @@ def exercise():
             return
         signal.alarm(150)
         data=json.loads(line)
+        if waits and data.get("simulation")=="receive":
+            resolve_stock(users["email"],context)
+            send({"ready":True})
+            continue
         if routing and data.get("simulation")=="valid":
             simulate(owner,f)
             send({"ready":True})

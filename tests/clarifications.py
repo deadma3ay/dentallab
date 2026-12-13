@@ -87,6 +87,13 @@ def exercise(f):
     assert len(notices(doctor,"clarification_question"))==1
     wait,=details()["waits"]
     assert wait["kind"]=="question" and not wait["closed_at"] and not wait["overdue"]
+    own=admin.request("journal",wait="mine",filter="attention")
+    assert own["count"]==1 and own["has_waits"] and own["rows"][0]["command"]=="await-answer"
+    assert own["rows"][0]["wait"]["kind"]=="question" and own["rows"][0]["wait"]["mine"]
+    assert not owner.request("journal",wait="mine")["count"] and not owner.request("journal",wait="stock")["count"]
+    assert admin.request("journal",wait="question",q="Смирнова")["count"]==1
+    doctor.request("journal",wait="mine",expect=403)
+    tech.request("journal",wait="active",expect=403)
     assert len(notices(admin,"wait_lead_question"))==1 and not notices(owner,"wait_backup_question")
     assert not notices(doctor,"wait_lead_question") and not notices(doctor,"wait_backup_question")
     assert not notices(another,"clarification_question") and not notices(shared,"clarification_question")
@@ -111,6 +118,7 @@ def exercise(f):
     key=str(uuid.uuid4())
     sent=doctor.request("order-clarification-answer",reply,key=key)
     assert details()["waits"][0]["closed_reason"]=="ended" and not notices(admin,"wait_lead_question")
+    assert not admin.request("journal",wait="mine")["count"]
     assert admin.request("journal-question-state",id=oid)=={"request_id":None}
     assert admin.request("journal-question-state",id=oid,watch=asked["id"])["answer"]["comment"]==reply["comment"]
     assert admin.request("journal-question-state",id=oid,watch=str(uuid.uuid4()))=={"request_id":None}

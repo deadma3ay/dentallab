@@ -3,7 +3,7 @@ import { workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
 import { IntakeDecision, CollectionReview } from './auto-intake'
-import { WaitHistory } from './order-waits'
+import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
@@ -155,6 +155,11 @@ function Registry({id,route,user,csrf,storage}) {
     return options.find(([key])=>(sessionStorage.getItem(storage)||saved)===key)?.[0]||'open'
   })
   const [term,setTerm]=useState(()=>sessionStorage.getItem(storage+'-term')||'')
+  const [wait,setWait]=useState(()=>{
+    let saved
+    try { saved=localStorage.getItem(storage+'-wait') } catch { /* Optional preference */ }
+    return saved&&saved!=='none'&&Object.hasOwn(waitOptions,saved)?saved:''
+  })
   const shortcut=journalShortcut(user,term)
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
@@ -168,10 +173,13 @@ function Registry({id,route,user,csrf,storage}) {
     sessionStorage.setItem(storage,filter)
     sessionStorage.setItem(storage+'-term',term)
     sessionStorage.setItem(storage+'-page',String(page))
-    try { localStorage.setItem(storage+'-filter',filter) } catch { /* Session only */ }
-  },[filter,page,term,storage])
+    try {
+      localStorage.setItem(storage+'-filter',filter)
+      localStorage.setItem(storage+'-wait',wait)
+    } catch { /* Session only */ }
+  },[filter,page,term,storage,wait])
   const target=id||anchor
-  const params={filter,page,q:query,...(target?{anchor:target}:{})}
+  const params={filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{})}
   const reg=useQuery('journal',params,30000)
   const current=reg.dataKey===JSON.stringify(params)?reg.data:null
   const cursor=current?.rows.find(row=>row.id===target)
@@ -211,12 +219,13 @@ function Registry({id,route,user,csrf,storage}) {
         <div className="registry-results" aria-live="polite">
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>
           {owner&&<span>Долг {rub(data.debt)}</span>}
-          {term&&filter!=='all'&&<Button variant="link" size="sm" onClick={()=>{setFilter('all');navigate()}}>Искать во всём архиве</Button>}
-          {(filter!=='open'||term)&&<Button size="sm" variant="ghost" onClick={()=>{navigate();setFilter('open');setTerm('')}}>Сбросить</Button>}
+          {(wait||data.has_waits)&&<WaitFilter value={wait} onChange={value=>{setWait(value);navigate()}}/>}
+          {term&&(filter!=='all'||wait)&&<Button variant="link" size="sm" onClick={()=>{setWait('');setFilter('all');navigate()}}>Искать во всём архиве</Button>}
+          {(filter!=='open'||term||wait)&&<Button size="sm" variant="ghost" onClick={()=>{navigate();setFilter('open');setTerm('');setWait('')}}>Сбросить</Button>}
           <AssemblyTools selection={selection} rows={data.rows} csrf={csrf}/>
         </div>
         {!id&&anchor&&current&&!cursor&&<p role="status" className="border-t bg-muted px-5 py-3 text-sm">
-          Наряд не подходит под {query?'текущий поиск и ':''}фильтр «{options.find(([key])=>key===filter)[1]}».{' '}
+          Наряд не подходит под {query?'текущий поиск и ':''}фильтр «{options.find(([key])=>key===filter)[1]}»{wait&&' · '+waitOptions[wait]}.{' '}
           <a data-missing-order className="table-link text-primary" href={link(anchor)}>Открыть наряд</a>
         </p>}
         {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
@@ -263,7 +272,12 @@ function ControlDate({row}) {
   </span>
 }
 
-function Stage({row}) {
+function Stage({row,list=false}) {
+  if (list&&row.wait) return <WaitSummary wait={row.wait}/>
+  if (!list&&row.wait?.kind==='stock'&&row.command==='open'&&row.shortage&&!row.paused&&!row.missing_source&&
+      !row.missing_sample&&!row.cad_blocked_count&&!row.fitting_status) return <>
+    {statusLabels[row.status]}<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>
+  </>
   if(row.waiting_since) return <>Ждём ответ врача<span className={muted}>{elapsed(row.waiting_since)}</span></>
   if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
   if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
@@ -310,7 +324,7 @@ function JournalList({rows,view,focus,selection}) {
             {row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>}
           </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
-          <TableCell><Stage row={row} /></TableCell>
+          <TableCell><Stage row={row} list /></TableCell>
           <TableCell>
             <a className="block hover:text-primary" href={link(row.id)} onClick={event=>focus.remember(event,row)}
               aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
@@ -330,7 +344,7 @@ function JournalList({rows,view,focus,selection}) {
         {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
         {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
-        <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} /></div><ControlDate row={row}/></div>
+        <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
         <div className="flex flex-wrap items-center justify-between gap-2"><div><Amount row={row} /></div>
           <span className="font-semibold text-primary">{row.next_action} →</span></div>
       </a>
@@ -365,7 +379,8 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
       <IntakeDecision order={order}/>
       <WaitHistory order={order} owner={owner}/>
       {owner&&order.active&&order.shortage&&!order.paused&&
-        <MaterialShortages orderId={id} csrf={csrf} onSaved={()=>{card.refresh();onUpdate()}}/>}
+        <MaterialShortages orderId={id} csrf={csrf} grouped={order.waits?.some(w=>w.kind==='stock'&&!w.closed_at)}
+          onSaved={()=>{card.refresh();onUpdate()}}/>}
       <LeadAssignment order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}}/>
       {order.transfer&&<section aria-label="История до переноса" className="space-y-1 break-words rounded-lg border bg-muted/40 p-3 text-sm">
         <h3 className="font-semibold">До переноса · № {order.transfer.legacy_number} · {order.transfer.prior_case}</h3>

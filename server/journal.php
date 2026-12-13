@@ -618,10 +618,11 @@ function journalRows(PDO $db,array $user,array $params): array {
         $where='true';
         $offset=0;
     }
-    $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params);
+    $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachIntakeFlags($db,$lab,$rows);
     foreach ($rows as &$row) {
+        if (!isset($row['wait'])) unset($row['wait']);
         if (!$finance) unset($row['balance'],$row['charged']);
         [$row['command'],$row['next_action'],$row['responsible']]=journalAction($row,$owner);
         if ($row['active']&&!$row['paused']&&$row['cad_blocked_count']>0&&$row['handover_mode']) {
@@ -687,7 +688,8 @@ function journalRows(PDO $db,array $user,array $params): array {
     }
     $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;
     $list=['rows'=>$rows,'page'=>$current,'count'=>(int)$result['count']]+($owner?['debt'=>(int)$result['debt']]:[]);
-    if ($term!==''&&$current===1) $list+=trialSearchPage($db,$user,$term);
+    if ($result['has_waits']??false) $list['has_waits']=true;
+    if ($term!==''&&$current===1&&($params['wait']??'')==='') $list+=trialSearchPage($db,$user,$term);
     return $list;
 }
 

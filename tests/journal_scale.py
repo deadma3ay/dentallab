@@ -81,6 +81,7 @@ def main():
     parser.add_argument("--explain", action="store_true")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--api", action="store_true", help="Check authenticated API Server-Timing on private CGI")
+    parser.add_argument("--waits", action="store_true", help="Seed 1500 waiting orders with 500 overdue reminders")
     parser.add_argument("--burst", action="store_true", help="One simultaneous burst of 30 synthetic clients, four workers")
     args = parser.parse_args()
     plan = args.plan.resolve() if args.plan else None
@@ -88,6 +89,8 @@ def main():
         run("createdb", "--template=baseline", "test_journal_scale")
         configure("test_journal_scale")
         os.environ["PGDATABASE"] = "test_journal_scale"
+        if args.waits:
+            os.environ["DENTAL_SCALE_WAITS"] = "1"
         os.environ["PGOPTIONS"] = "-c statement_timeout=12000 -c max_parallel_workers_per_gather=0"
         secret = secrets.token_urlsafe(34)
         run("php8.5", "tests/journal_scale.php", "seed", timeout=100,
