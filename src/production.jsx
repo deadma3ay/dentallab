@@ -289,7 +289,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
             const expanded=technician&&task.started_at&&Boolean(task.material_id||task.extra_materials?.length)
             const preparation=technician&&task.prior_open&&byId.get(task.batch_task_id)
             return <Fragment key={task.id}><TableRow>
-            <TableCell>{task.name}<small className="block text-muted-foreground">
+            <TableCell>{task.name}
+              {technician&&!task.started_at&&<small className="block text-primary">
+                {task.technician_id?'Назначено мне':'Свободно · по бирке'}
+              </small>}
+              <small className="block text-muted-foreground">
               {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade,task.item_quantity&&task.item_quantity+' '+task.item_unit].filter(Boolean).join(' · ')}</small>
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
@@ -472,6 +476,20 @@ function TaskPause({task,pending,run}) {
   </Dialog>
 }
 
+function FinishTime({automatic,started}) {
+  const [manual,setManual]=useState(false)
+  if (!automatic) return <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!started}/>
+  return <div className="flex flex-wrap items-end gap-x-3 gap-y-1 text-sm">
+    {manual?<Field label="Фактическое время, мин" autoFocus required name="minutes" type="number"
+      className="w-full min-w-0 sm:w-44" min={1} max={1440} inputMode="numeric"
+      onKeyDown={event=>{if (event.key==='Enter') event.preventDefault()}}/>:
+      <span className="self-center text-muted-foreground">Время по таймеру</span>}
+    <Button type="button" className="px-0" variant="link" size="sm" onClick={()=>setManual(!manual)}>
+      {manual?'Вернуть время по таймеру':'Указать время вручную'}
+    </Button>
+  </div>
+}
+
 function TaskWork({ task,pending,run,error,technician=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
@@ -501,7 +519,7 @@ function TaskWork({ task,pending,run,error,technician=false }) {
     {!task.started_at&&<Button type="button" variant={quick?'default':'outline'} disabled={pending||task.expired_short||task.equipment?.busy}
       onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
     {!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&<>
-    <Field label="Факт, мин." name="minutes" type="number" min={1} max={1440} required={!task.started_at} />
+    <FinishTime automatic={quick&&!!task.started_at} started={!!task.started_at}/>
     {usage.input}
     <Button type="submit" disabled={pending||!usage.ready}>{quick?'Готово':'Завершить операцию'}</Button>
     {task.crew?.length>0&&<details className="basis-full text-sm"><summary className="cursor-pointer">Разделить работу</summary>

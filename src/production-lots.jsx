@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -50,6 +50,26 @@ export function useConsumption(task,correction=false) {
     data:{...primary.data,extra_materials:extra.map(row=>({material_id:row.material_id,...row.data}))}}
 }
 
+function LotLookup({scan,code,setCode,children}) {
+  const field=useRef(null)
+  return <>
+    <div className="flex flex-wrap gap-2">
+      {children}
+      <ScanTag lot onRead={scan} manualRef={field} fallback="Ввести код партии"/>
+    </div>
+    <details>
+      <summary className="cursor-pointer text-primary">Ввести код партии</summary>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <Field ref={field} label="Код бирки или партии" className="min-w-0 flex-auto sm:flex-1" autoComplete="off" maxLength={80}
+          value={code} onChange={event=>setCode(event.target.value)} onKeyDown={event=>{
+            if(event.key==='Enter'){event.preventDefault();scan(code)}
+          }} />
+        <Button type="button" variant="outline" disabled={!code.trim()} onClick={()=>scan(code)}>Выбрать</Button>
+      </div>
+    </details>
+  </>
+}
+
 function consumptionLine(task,correction,state,patch) {
   if (!task.material_id) return {ready:true,data:{}}
   const lots=task.available_lots||[]
@@ -87,7 +107,11 @@ function consumptionLine(task,correction,state,patch) {
     }
     const lot_id=candidates[0].id
     const index=lines.findIndex(row=>!row.lot_id)
-    if (selected.has(lot_id)) {setError('Эта партия уже выбрана.');return}
+    if (selected.has(lot_id)) {
+      if (index!==-1) setError('Эта партия уже выбрана. Для пустой строки выберите другую партию.')
+      else {setError('');setCode('')}
+      return
+    }
     if (index!==-1) update(index,{lot_id})
     else if (lines.length===1) update(0,{lot_id})
     else {setError('Сначала добавьте строку партии.');return}
@@ -119,23 +143,10 @@ function consumptionLine(task,correction,state,patch) {
         {lot&&amount>Number(lot.remaining)&&<p className="text-destructive">В партии осталось {qty(lot.remaining)} {unit}.</p>}
       </div>
     })}
-    {lots.length>1&&<>
-      <div className="flex flex-wrap gap-2">
-        {lines.length<lots.length&&<Button variant="outline" type="button" size="sm" disabled={selected.has('')}
-          onClick={()=>{setLines([...lines,{lot_id:'',quantity:left>0?qty(left):''}]);setError('')}}><Plus />Ещё партия</Button>}
-        <ScanTag lot onRead={scan} />
-      </div>
-      <details>
-        <summary className="cursor-pointer text-primary">Ввести код партии</summary>
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <Field label="Код бирки или партии" className="min-w-0 flex-1" autoComplete="off" maxLength={80}
-            value={code} onChange={event=>setCode(event.target.value)} onKeyDown={event=>{
-              if(event.key==='Enter'){event.preventDefault();scan(code)}
-            }} />
-          <Button type="button" variant="outline" disabled={!code.trim()} onClick={()=>scan(code)}>Выбрать</Button>
-        </div>
-      </details>
-    </>}
+    {lots.length>1&&<LotLookup scan={scan} code={code} setCode={setCode}>
+      {lines.length<lots.length&&<Button variant="outline" type="button" size="sm" disabled={selected.has('')}
+        onClick={()=>{setLines([...lines,{lot_id:'',quantity:left>0?qty(left):''}]);setError('')}}><Plus />Ещё партия</Button>}
+    </LotLookup>}
     {!correction&&<>
       <Label className="min-h-8 leading-5"><Checkbox checked={measured} aria-label={'Расход измерен · '+task.material}
         onCheckedChange={v=>patch({measured:v===true,measurement:JSON.stringify(lines)})}/>Расход измерен</Label>

@@ -157,6 +157,8 @@ export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести н
     <DialogContent onCloseAutoFocus={event=>{
       if (manual.current&&manualRef?.current) {
         event.preventDefault()
+        const group=manualRef.current.closest('details')
+        if (group) group.open=true
         manualRef.current.focus()
         manualRef.current.select()
       }
