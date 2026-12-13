@@ -284,7 +284,8 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='suppliers' && owner) {
     page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
   } else if (section==='logistics') {
-    page=id==='routes'?(owner?<CourierPlanner csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
+    page=id==='routes'?(owner?<CourierPlanner key={params.toString()} csrf={csrf} initialDay={params.get('date')}
+      showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />

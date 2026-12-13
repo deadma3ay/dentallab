@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/route-scope.php';
 require_once __DIR__.'/route-reconciliation.php';
+require_once __DIR__.'/route-day.php';
 
 const ROUTE_CALCULATION_IN_PROGRESS=['queued','running','ready','provider_waiting','submission_unknown'];
 

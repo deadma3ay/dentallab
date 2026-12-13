@@ -30,6 +30,14 @@ const APPLIED_DOCUMENT_PAYMENTS = '('.APPLIED_DOCUMENT_CASH.'+COALESCE(advances.
 const REFUNDABLE_DOCUMENT_PAYMENTS = 'GREATEST(0,LEAST(COALESCE(paid.sum,0)-COALESCE(refunded.sum,0),'.APPLIED_DOCUMENT_CASH.'))';
 
 function readWorkspace(PDO $db, array $user, string $action, array $params): array {
+    if ($user['role']==='owner'&&(($action==='notifications'&&($params['summary']??null)==='1')||$action==='routing-inputs')) {
+        try {
+            checkRoutingDay($db,$user['lab_id'],$action==='routing-inputs');
+        } catch (Throwable $e) {
+            if ($action==='routing-inputs') throw $e;
+            error_log('Dental automatic route preparation failed: '.get_class($e).' '.$e->getCode());
+        }
+    }
     if ($action==='dental-projects') return dentalProjectList($db,$user,$params);
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
@@ -112,7 +120,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='courier-route') return courierRoute($db,$user,$params);
     if ($action==='courier-receipt') return courierReceipt($db,$user,$params);
     if ($action==='courier-reviews') return courierReviews($db,$user,$params);
-    if ($action==='routing-inputs') return readRoutingInputs($db,$user,$params);
+    if ($action==='routing-inputs') return readRoutingInputs($db,$user,$params)+['morning'=>routingDayInfo($db,$user['lab_id'])];
     if ($action==='routing-calculation') return readRouteCalculation($db,$user,$params);
     if ($action==='cad-files') return readCadFiles($db,$user,$params);
     if (in_array($action,['suppliers','supplier','purchase-workspace','purchase-batch'],true)) return procurementRead($db,$user,$action,$params);
@@ -643,6 +651,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);
+    if ($action==='routing-day-save') return saveRoutingDay($db,$user,$data);
     if ($action==='routing-reconcile') return reconcileRoutingSubmission($db,$user,$data);
     if ($action==='routing-publish') return publishRouteCalculation($db,$user,$data);
     if ($action==='order-wait-rule') return setWaitRule($db,$user,$data);

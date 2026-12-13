@@ -1991,6 +1991,13 @@ ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS published_revisions json
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS replan_reasons jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS input_ready boolean NOT NULL DEFAULT true;
+ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS morning boolean NOT NULL DEFAULT false;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS route_day_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS route_day_revision integer NOT NULL DEFAULT 0;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS route_day_changed_by uuid;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS route_day_changed_at timestamptz;
+ALTER TABLE labs ADD COLUMN IF NOT EXISTS route_day_result jsonb;
+CREATE INDEX IF NOT EXISTS route_auto_days ON labs(id) WHERE route_day_enabled;
 ALTER TABLE route_calculations ADD COLUMN IF NOT EXISTS input_exclusions jsonb NOT NULL DEFAULT '[]'
     CHECK (jsonb_typeof(input_exclusions)='array');
 ALTER TABLE logistics_requests ADD COLUMN IF NOT EXISTS route_delay_until timestamptz;

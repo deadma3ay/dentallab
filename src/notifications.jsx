@@ -14,6 +14,7 @@ const descriptions={
   wait_lead_stock:'Проверить дефицит по наряду',wait_backup_stock:'Материал всё ещё в дефиците',
   wait_lead_cad:'Проконтролировать согласование CAD',wait_backup_cad:'Истёк срок согласования CAD',
   courier_review:'Нужно сверить отметку курьера',
+  route_morning:'Проверьте заявки на рейс',
   fitting_planned:'Назначена примерка',fitting_moved:'Примерка перенесена',fitting_canceled:'Примерка отменена',
   fitting_location:'Изменилась точка примерки',
   fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
@@ -56,6 +57,7 @@ const descriptions={
 }
 
 function target(row) {
+  if (row.type==='route_morning') return '#/logistics/routes?date='+row.route_date+'&inputs=1'
   if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
   if (row.target==='dental_project')

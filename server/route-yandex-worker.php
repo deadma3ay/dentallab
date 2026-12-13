@@ -22,6 +22,10 @@ function reserveRoutingAttempt(PDO $db,array $job,string $token,array $permit,bo
     try {
         // Serialize only the reservation with the laboratory's dispatcher. Never hold a lock during I/O.
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$job['lab_id']]);
+        if (!empty($permit['scheduled'])&&!scheduledRoutePermitted($db,$job['id'],$permit,new DateTimeImmutable())) {
+            $db->commit();
+            return 'waiting';
+        }
         if (!$poll&&routingSubmissionHeld($db,$job['lab_id'],$job['route_date'],$job['courier_id'])) {
             query($db,"UPDATE route_calculations SET state='queued',lease_until=NULL
                 WHERE id=? AND state='running' AND lease_until=? AND provider_dispatches=0",[$job['id'],$job['lease_until']]);

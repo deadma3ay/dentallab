@@ -8,6 +8,7 @@ import { useMutation, useQuery } from './api'
 import { Field, Problem, Result, fields } from './ui'
 import { RoutingReconciliation, RouteUsage } from './routing-reconciliation'
 import { LoadSummary, StopLoad } from './route-load'
+import { RoutingDay } from './route-day'
 
 const reasons={
   depot_missing:'Укажите координаты лаборатории.',
@@ -37,6 +38,7 @@ const calculationLabels={
 }
 
 const replanLabels={
+  morning:'подготовка к открытию лаборатории',
   new:'новый визит', canceled:'отмена визита', rescheduled:'перенос визита', on_way:'выезд',
   arrived:'прибытие', picked_up:'забор', completed:'завершение визита', failed:'проблема на точке',
   routing_delay:'задержка', shift_changed:'изменение смены', urgent:'срочная заявка',
@@ -295,6 +297,7 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay }) {
       const byId=new Map(data.pending.map(visit=>[visit.id,visit]))
       const combined=(data.partial?.stops??data.stops).filter(stop=>stop.visit_ids.length>1)
       return <>
+        {!courier&&<RoutingDay schedule={data.morning} day={day} csrf={csrf} refresh={result.refresh}/>}
         <p className="text-sm text-muted-foreground" role="status">{data.ready?'Данные заполнены':'Нужно уточнить данные'}
           {' · заявок '+data.pending.length+' · зафиксировано '+data.fixed.length}</p>
         {!data.partial&&Boolean(data.issues.length)&&<ul className="space-y-1 text-sm">

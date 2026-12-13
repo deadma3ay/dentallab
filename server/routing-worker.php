@@ -13,6 +13,7 @@ require __DIR__.'/route-inputs.php';
 require __DIR__.'/route-calculations.php';
 require __DIR__.'/route-yandex.php';
 require __DIR__.'/route-yandex-worker.php';
+require_once __DIR__.'/notifications.php';
 
 $path=__DIR__.'/private/routing-yandex.json';
 $curlReady=function_exists('curl_init');
@@ -21,10 +22,27 @@ if ($argc===2&&$argv[1]==='--check') {
     exit;
 }
 try {
-    if ($argc!==3||$argv[1]!=='--dispatch'||!$curlReady||!is_readable($path))
+    if ($argc===2&&$argv[1]==='--prepare') {
+        $db=db();
+        $counts=['checked'=>0,'errors'=>0];
+        foreach (dueRoutingLabs($db) as $lab) {
+            try {
+                if (checkRoutingDay($db,$lab)) $counts['checked']++;
+            } catch (Throwable) { $counts['errors']++; }
+        }
+        echo json_encode($counts,JSON_THROW_ON_ERROR).PHP_EOL;
+        exit($counts['errors']?1:0);
+    }
+    $scheduled=$argc===2&&$argv[1]==='--scheduled';
+    if ((!$scheduled&&($argc!==3||$argv[1]!=='--dispatch'))||!$curlReady||!is_readable($path))
         throw new RuntimeException('A configured CLI dispatch with a specific job ID is required.');
-    $id=id($argv[2]);
     $config=json_decode(file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
+    $id=id($scheduled?($config['job_id']??null):$argv[2]);
+    $config['scheduled']=$scheduled;
+    if ($scheduled&&!scheduledRoutePermitted(db(),$id,$config,new DateTimeImmutable())) {
+        echo json_encode(['outcome'=>'disabled','requests'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
+        exit;
+    }
     $key=$config['key']??null;
     if (!is_string($key)||trim($key)==='') throw new RuntimeException('Missing API key.');
     $result=processYandexRouting(db(),$id,$config,

@@ -51,11 +51,11 @@ export function CourierStaff({ csrf }) {
   </>
 }
 
-export function CourierPlanner({ csrf }) {
+export function CourierPlanner({ csrf,initialDay,showInputs=false }) {
   const people=useQuery('couriers')
   const [courier,setCourier]=useState('')
-  const [day,setDay]=useState(today)
-  const [inputs,setInputs]=useState(false)
+  const [day,setDay]=useState(()=>/^\d{4}-\d{2}-\d{2}$/.test(initialDay)?initialDay:today())
+  const [inputs,setInputs]=useState(showInputs)
   const [publication,setPublication]=useState(0)
   return <><Heading title="Маршруты курьеров" back="#/logistics">
     <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
