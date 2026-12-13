@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Choice, Field, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
@@ -14,7 +13,24 @@ const time=s=>s.local_intake?'Принято без курьера':date(s.visit
 const toggle=(list,v)=>list.includes(v)?list.filter(x=>x!==v):[...list,v]
 const contents=plan=>Array.from({length:Number(plan.shipment_count||1)},(_,i)=>plan.shipment_contents?.[i]||'')
 const places=plan=>plan.mode==='existing'?plan.shipment_ids||[]:contents(plan).map((_,i)=>String(i))
-const assigned=(plan,unit)=>plan.mapping?.[unit]??places(plan)
+// Only a single eligible place or a single unit has an unambiguous mapping.
+const assigned=(plan,unit)=>places(plan).length===1?places(plan):plan.mapping?.[unit]||[]
+
+export function mappedSamples(plan,keys,kinds) {
+  if (!plan.mode) return false
+  if (plan.mode==='pending') return true
+  const boxes=places(plan)
+  if (!boxes.length) return false
+  if (boxes.length===1||kinds.filter(needsSample).length<=1) return true
+  const used=new Set()
+  for (const [i,key] of keys.entries()) {
+    if (!needsSample(kinds[i])) continue
+    const here=assigned(plan,key).filter(box=>boxes.includes(box))
+    if (!here.length) return false
+    for (const box of here) used.add(box)
+  }
+  return boxes.every(box=>used.has(box))
+}
 
 export function samplePayload(plan,units,kinds) {
   if (plan.mode==='pending') return {mode:'pending'}
@@ -27,7 +43,7 @@ export function samplePayload(plan,units,kinds) {
     window_from:plan.window_from,window_to:plan.window_to}
 }
 
-export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=units,kinds=[],pickup,allowPending=false,fixed=false}) {
+export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=units,kinds=[],pickup,allowPending=false}) {
   const options=useQuery('journal-sample-options',{clinic,...(doctor?{doctor_id:doctor}:{}),
     ...(branch?.id?{branch:branch.id}:{}),...(pickup?{pickup}:{})})
   const update=patch=>change({...plan,...patch})
@@ -40,12 +56,12 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
     <strong>Образцы для работы</strong>
     <Result state={options}>{rows=><>
       <p className="text-muted-foreground">{rows.length?'Доступных мест в заявках · '+rows.length:'Нет подходящих свободных мест. Проверьте филиал и врача.'}</p>
-      {!fixed&&<Choice label="Получение образцов" value={mode} options={labels} onValueChange={value=>{
+      <Choice label="Получение образцов" value={mode} options={labels} onValueChange={value=>{
         change({mode:value,...(value==='collect'?{
           contact:[branch?.contact,branch?.phone].filter(Boolean).join(' · '),
           window_from:branch?.opens_at?.slice(0,5)||'',window_to:branch?.closes_at?.slice(0,5)||'',
         }:{})})
-      }} />}
+      }} />
       {mode==='pending'&&<p>Забор не будет создан. Зависимые задания останутся в ожидании до привязки и проверки образцов.</p>}
       {mode==='existing'&&<div className="max-h-60 space-y-2 overflow-auto">
         {rows.map(s=><Label key={s.id} className="items-start leading-normal">
@@ -77,6 +93,9 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
       </>}
       {mode&&ids.length>1&&kinds.filter(needsSample).length>1&&<div className="space-y-3 border-t pt-3">
         <p>Отметьте все места, необходимые для каждого изделия.</p>
+        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal" onClick={()=>update({
+          mapping:Object.fromEntries(unitKeys.flatMap((key,i)=>needsSample(kinds[i])?[[key,ids]]:[]))
+        })}>Все места для каждого изделия</Button>
         {units.map((unit,i)=>needsSample(kinds[i])&&<fieldset key={unitKeys[i]} className="space-y-2">
           <legend className="font-semibold">{unit}</legend>
           {ids.map((id,n)=><Label key={id} className="leading-normal">
@@ -86,56 +105,28 @@ export function SamplePlan({clinic,doctor,branch,plan,change,units=[],unitKeys=u
               'Место '+(n+1)+' · '+(contents(plan)[n]||'Слепок или модель')}
           </Label>)}
         </fieldset>)}
+        {!mappedSamples(plan,unitKeys,kinds)&&<p role="status" className="text-muted-foreground">
+          Свяжите каждое изделие хотя бы с одним местом и проверьте, что использовали все выбранные места.
+        </p>}
       </div>}
     </>}</Result>
   </section>
 }
 
-function BindSamples({order,csrf,refresh,pickup}) {
-  const [plan,setPlan]=useState(pickup?{mode:'existing'}:{})
+function BindSamples({order,csrf,refresh}) {
+  const [plan,setPlan]=useState({})
   const action=useMutation(csrf)
   const branches=useQuery('clinic-branches',{clinic:order.clinic_id})
-  const units=order.items.map((item,i)=>item.teeth?'Зубы '+item.teeth:item.name+' · '+(i+1))
-  const kinds=order.items.map(i=>i.input_kind)
-  const samples=samplePayload(plan,units,kinds)
+  const units=order.items.map((item,i)=>[i+1,item.teeth,item.name].filter(Boolean).join(' · '))
+  const keys=order.items.map(i=>i.id)
+  const kinds=order.items.map(i=>i.canceled_at?'none':i.input_kind)
   return <Result state={branches}>{rows=><div className="space-y-3">
     <SamplePlan clinic={order.clinic_id} doctor={order.doctor_id} branch={rows.find(b=>b.id===order.branch_id)}
-      units={units} kinds={kinds} plan={plan} change={setPlan} pickup={pickup} fixed={!!pickup} />
+      units={units} unitKeys={keys} kinds={kinds} plan={plan} change={setPlan}/>
     <Problem>{action.error}</Problem>
-    <Button size="sm" disabled={action.pending||!plan.mode||(plan.mode==='existing'&&!samples.shipment_ids.length)}
-      onClick={()=>action.send('journal-sample-link',{id:order.id,samples},refresh)}>Подтвердить привязку</Button>
+    <Button size="sm" disabled={action.pending||!mappedSamples(plan,keys,kinds)}
+      onClick={()=>action.send('journal-sample-link',{id:order.id,samples:samplePayload(plan,keys,kinds)},refresh)}>Подтвердить привязку</Button>
   </div>}</Result>
-}
-
-function LinkToOrder({pickup,csrf,done}) {
-  const orders=useQuery('journal-sample-orders',{pickup})
-  const [id,setId]=useState('')
-  return <Result state={orders}>{rows=>rows.length?<div className="space-y-3">
-    <Choice label="Наряд" value={id} onValueChange={setId} options={rows.map(o=>[o.id,
-      ['№ '+o.number,o.doctor,o.title,date(o.due_on)].filter(Boolean).join(' · ')])} />
-    {id&&<OrderForPickup key={id} id={id} pickup={pickup} csrf={csrf} done={done} />}
-  </div>:<p className="text-sm">Нет нарядов, ожидающих привязки. Можно создать наряд по заявке.</p>}</Result>
-}
-
-function OrderForPickup({id,pickup,csrf,done}) {
-  const order=useQuery('journal',{id})
-  return <Result state={order}>{row=><>
-    <p className="mb-2 text-sm">{row.case_code} · {row.items.map(i=>i.teeth||i.name).join(', ')}</p>
-    <BindSamples order={row} pickup={pickup} csrf={csrf} refresh={done} />
-  </>}</Result>
-}
-
-export function LinkPickup({row,csrf,refresh}) {
-  const [open,setOpen]=useState(false)
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="outline">Связать с нарядом</Button></DialogTrigger>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
-      <DialogHeader><DialogTitle>Связать с нарядом</DialogTitle>
-        <DialogDescription>{[row.clinic,row.branch?.name,'Заявка '+short(row.id)].filter(Boolean).join(' · ')}</DialogDescription>
-      </DialogHeader>
-      {open&&<LinkToOrder pickup={row.id} csrf={csrf} done={()=>{setOpen(false);refresh()}} />}
-    </DialogContent>
-  </Dialog>
 }
 
 function SampleRow({order,sample:s,csrf,refresh}) {

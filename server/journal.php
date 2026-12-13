@@ -123,6 +123,7 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal-quote'=>journalQuotes($db,$user,$params),
         'journal-sample-options'=>sampleOptions($db,$user,$params),
         'journal-sample-orders'=>awaitingSampleOrders($db,$user,$params),
+        'journal-sample-distribution'=>sampleDistribution($db,$user,$params),
         default=>throw new RequestError('Раздел не найден.',404),
     };
 }
@@ -145,6 +146,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null),
         'journal-repeat'=>repeatJournalComposition($db,$user,$data),
         'journal-sample-link'=>linkPendingSamples($db,$user,$data),
+        'journal-sample-distribute'=>distributeSamples($db,$user,$data),
         'journal-sample-accept','journal-sample-review','journal-sample-replace'=>sampleAction($db,$user,$action,$data),
         'journal-handoff'=>journalHandoff($db,$user,$data),
         'journal-cancel-remainder'=>cancelJournalRemainder($db,$user,$data),

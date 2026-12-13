@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/sample-distribution.php';
 
 // A box belongs to one order and can be needed by several of its units.
 // An unassigned pickup may supply distinct boxes to several orders.
@@ -14,24 +15,18 @@ function sampleOptions(PDO $db,array $user,array $params): array {
         AND p.kind='pickup' AND p.order_id IS NULL AND p.status<>'canceled' AND NOT p.local_intake
         AND (p.requested_doctor_id IS NULL OR p.requested_doctor_id=?)
         AND (?::uuid IS NULL OR p.id=?::uuid) AND s.state<>'unknown'
+        AND NOT EXISTS(SELECT 1 FROM shipment_incidents e WHERE e.lab_id=s.lab_id AND e.shipment_id=s.id AND e.closed_at IS NULL)
         AND NOT EXISTS(SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id)
         ORDER BY p.status='completed',p.visit_date DESC,p.id,s.number LIMIT 200",
         [$lab,$clinic,$branch['id']??null,$doctor,$request,$request])->fetchAll();
 }
 
 function awaitingSampleOrders(PDO $db,array $user,array $params): array {
-    $pickup=logisticsRecord($db,$user,id($params['pickup']??null));
-    requireValue($pickup['kind']==='pickup'&&!$pickup['order_id']&&!$pickup['local_intake']&&$pickup['status']!=='canceled',
-        'Заявка недоступна для привязки.',409);
-    return query($db,"SELECT o.id,o.number,o.doctor,o.title,o.case_code,o.due_on
-        FROM orders o WHERE o.lab_id=? AND o.clinic_id=? AND o.branch_snapshot->>'id' IS NOT DISTINCT FROM ?::text
-        AND (?::uuid IS NULL OR o.doctor_id=?::uuid) AND o.handover_mode IS NOT NULL
-        AND o.status IN ('accepted','production','quality')
-        AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
-            AND i.input_kind IN ('physical','both') AND i.canceled_at IS NULL)
-        AND NOT EXISTS(SELECT 1 FROM sample_assignments a WHERE a.lab_id=o.lab_id AND a.order_id=o.id)
-        ORDER BY o.due_on,o.number LIMIT 100",
-        [$user['lab_id'],$pickup['clinic_id'],$pickup['branch']['id']??null,$pickup['requested_doctor_id'],$pickup['requested_doctor_id']])->fetchAll();
+    $pickup=distributionPickup($db,$user,$params);
+    $rows=sampleCandidates($db,$pickup,'',null,100);
+    // Keep the original API response for existing clients.
+    foreach ($rows as &$row) unset($row['items'],$row['version']);
+    return $rows;
 }
 
 function linkPendingSamples(PDO $db,array $user,array $data): array {
@@ -111,6 +106,7 @@ function linkSamplePackages(PDO $db,array $user,array $order,mixed $plan): array
             SELECT s.lab_id,?,s.request_id,s.id,? FROM logistics_shipments s
             JOIN logistics_requests p ON p.lab_id=s.lab_id AND p.id=s.request_id
             WHERE s.lab_id=? AND s.id=? AND s.state<>'unknown' AND p.kind='pickup' AND p.status<>'canceled'
+            AND NOT EXISTS(SELECT 1 FROM shipment_incidents e WHERE e.lab_id=s.lab_id AND e.shipment_id=s.id AND e.closed_at IS NULL)
             AND p.order_id IS NULL AND p.clinic_id=? AND p.branch_snapshot->>'id' IS NOT DISTINCT FROM ?::text
             AND (p.requested_doctor_id IS NULL OR p.requested_doctor_id=?)
             ON CONFLICT DO NOTHING RETURNING shipment_id",
@@ -120,18 +116,29 @@ function linkSamplePackages(PDO $db,array $user,array $order,mixed $plan): array
     return $ids;
 }
 
+function attachSampleItem(PDO $db,string $lab,string $order,string $item,string $shipment): void {
+    query($db,'INSERT INTO sample_items(lab_id,order_id,item_id,shipment_id) VALUES (?,?,?,?)',[$lab,$order,$item,$shipment]);
+}
+
 function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds,mixed $plan): void {
     $scope=[$user['lab_id'],$orderId];
-    $items=query($db,'SELECT id FROM order_items WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll(PDO::FETCH_COLUMN);
+    $rows=query($db,'SELECT i.id::text AS id,i.canceled_at FROM order_items i WHERE i.lab_id=? AND i.order_id=? ORDER BY i.id',$scope)->fetchAll();
+    $items=array_column($rows,'id');
     requireValue(count($items)===count($kinds),'Состав наряда изменился.',409);
     $physical=in_array('physical',$kinds,true)||in_array('both',$kinds,true);
     $pending=$physical&&($plan['mode']??null)==='pending';
     if ($pending) requireValue(count($plan)===1,'При отложенной привязке не указывайте места.');
     $places=$physical&&!$pending?linkSamplePackages($db,$user,visibleOrder($db,$user,$orderId),$plan):[];
     $map=$plan['positions']??null;
+    if (($plan['mode']??null)==='existing'&&count($places)>1&&count(array_intersect($kinds,['physical','both']))>1)
+        requireValue($map!==null,'Распределите выбранные места по изделиям.');
     if ($map!==null) requireValue(is_array($map)&&array_is_list($map)&&count($map)===count($items),'Проверьте распределение мест.');
     $used=[];
     foreach ($items as $index=>$item) {
+        if ($rows[$index]['canceled_at']!==null) {
+            requireValue(!isset($map[$index])||$map[$index]===[],'К отменённому изделию нельзя привязать образцы.');
+            continue;
+        }
         $kind=$kinds[$index];
         if ($kind==='none') {
             // Delayed assignment on a mixed order preserves the original authorization.
@@ -146,7 +153,10 @@ function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds
             continue;
         }
         query($db,'UPDATE order_items SET input_kind=? WHERE lab_id=? AND order_id=? AND id=?',[$kind,...$scope,$item]);
-        if ($kind==='digital'||$pending) continue;
+        if ($kind==='digital'||$pending) {
+            requireValue(!isset($map[$index])||$map[$index]===[],'Проверьте образцы у цифровой работы.');
+            continue;
+        }
         $indices=$map===null?array_keys($places):$map[$index];
         requireValue(is_array($indices)&&array_is_list($indices)&&$indices!==[]&&count($indices)<=count($places),
             'Укажите нужные места для каждого изделия.');
@@ -154,7 +164,7 @@ function configureJournalInputs(PDO $db,array $user,string $orderId,array $kinds
         foreach ($indices as $i) {
             requireValue(is_int($i)&&isset($places[$i])&&!isset($seen[$i]),'Проверьте номера мест у изделия.');
             $used[$i]=$seen[$i]=true;
-            query($db,'INSERT INTO sample_items(lab_id,order_id,item_id,shipment_id) VALUES (?,?,?,?)',[...$scope,$item,$places[$i]]);
+            attachSampleItem($db,$scope[0],$orderId,$item,$places[$i]);
         }
     }
     requireValue(count($used)===count($places),'Каждое выбранное место должно быть связано хотя бы с одним изделием.');

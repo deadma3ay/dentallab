@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
-import { LinkPickup } from './samples'
+import { LinkPickup } from './sample-distribution'
 import { PickupReceipts } from './pickup-receipts'
 import { PickupReview } from './pickup-review'
 import { PrintLabels, placeTag } from './labels'
@@ -224,7 +224,7 @@ export function LogisticsItem({ id, csrf, user }) {
         code:placeTag(s.id), title:visitTitle(row)+' · место '+s.number,
         subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
       }))} />}
-      {available&&user.journal&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
+      {available&&user.journal&&!row.branch_check&&<LinkPickup row={row} csrf={csrf} refresh={result.refresh} />}
       {available&&<Button asChild>
         {user.journal?<a href={'#/journal/new?'+new URLSearchParams({pickup:row.id,clinic:row.clinic_id,
           branch:row.branch?.id||'',doctor:row.requested_doctor_id||''})}>
@@ -243,8 +243,9 @@ export function LogisticsItem({ id, csrf, user }) {
         </dl>
         <ShipmentList items={row.shipments} kind={row.kind} />
         <ShipmentIncidents row={row} user={user} csrf={csrf} refresh={result.refresh} />
-        {row.linked_samples?.map(s=><a key={s.shipment_id} className="table-link block text-sm"
-          href={(user.journal?'#/journal/':'#/orders/')+s.id}>Место {s.shipment_id.slice(0,8).toUpperCase()} · Наряд № {s.number}</a>)}
+        {row.linked_samples?.map(s=><a key={s.shipment_id} className="table-link block text-sm [overflow-wrap:anywhere]"
+          href={(user.journal?'#/journal/':'#/orders/')+s.id}>Место {s.place} · {s.shipment_id.slice(0,8).toUpperCase()} · Наряд № {s.number}
+          {s.units&&<span className="block text-muted-foreground">{s.units}</span>}</a>)}
         {Boolean(row.positions?.length)&&<div className="space-y-2 border-t pt-4">
           <h2 className="text-sm font-semibold">Позиции в доставке</h2>
           <ul className="space-y-1 text-sm">{row.positions.map((item,index)=><li key={index}>

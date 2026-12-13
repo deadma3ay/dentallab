@@ -11,7 +11,7 @@ import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
-import { SamplePlan, samplePayload } from './samples'
+import { SamplePlan, samplePayload, mappedSamples } from './samples'
 import { estimate, percentText, percentValue, ruleText } from './journal-amounts'
 
 export const priceSources={doctor:'Тариф врача',contract:'Договор клиники',discount:'Скидка клиники',catalog:'Каталог',manual:'Вручную',override:'Особая цена'}
@@ -239,7 +239,7 @@ function ClinicFields({clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,
   const kinds=units.map(u=>u.kind)
   const unitKeys=units.map(u=>u.key)
   const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
-  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||plan.mode)&&
+  const ready=!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>

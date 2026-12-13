@@ -64,6 +64,7 @@ CASES = {
     "branch_revision.py": "CR04",
     "branch_visits.php": "CR04 (route)",
     "physical_inputs.py": "LG01 LG04",
+    "sample_split.py": "05 LG04 (atomic distribution from a pickup to multiple orders and individual units)",
     "shift_dispatch.py": "LG02",
     "pickup_receipts.py": "05 L1 (doctor pickup, bot delivery and verification)",
     "shift_windows.php": "05 (service duration and windows)",

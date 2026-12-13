@@ -162,9 +162,14 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
                 [$lab,$record['id']])->fetchColumn();
         }
         if ($record['kind']==='pickup'&&canManageClinic($user)) {
-            $record['linked_samples']=query($db,"SELECT a.shipment_id,o.id,o.number FROM sample_assignments a
+            $record['linked_samples']=query($db,"SELECT a.shipment_id,o.id,o.number,s.number AS place,
+                    (SELECT string_agg(concat_ws(' · ',i.name,NULLIF(i.teeth,'')),', ' ORDER BY i.id)
+                     FROM sample_items b JOIN order_items i ON i.lab_id=b.lab_id AND i.order_id=b.order_id AND i.id=b.item_id
+                     WHERE b.lab_id=a.lab_id AND b.order_id=a.order_id AND b.shipment_id=a.shipment_id AND b.replaced_at IS NULL) AS units
+                FROM sample_assignments a
                 JOIN orders o ON o.lab_id=a.lab_id AND o.id=a.order_id
-                WHERE a.lab_id=? AND a.request_id=? AND a.withdrawn_at IS NULL ORDER BY o.number",[$lab,$record['id']])->fetchAll();
+                JOIN logistics_shipments s ON s.lab_id=a.lab_id AND s.id=a.shipment_id
+                WHERE a.lab_id=? AND a.request_id=? AND a.withdrawn_at IS NULL ORDER BY s.number",[$lab,$record['id']])->fetchAll();
         }
         $record['shipment_events']=query($db,'SELECT e.id,e.action,e.created_at,e.holder_name,s.number,u.name AS author
             FROM logistics_shipment_events e JOIN logistics_shipments s
