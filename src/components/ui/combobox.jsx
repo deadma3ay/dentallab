@@ -4,7 +4,31 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
-const normalize = text => String(text).toLowerCase().replaceAll('ё','е').trim()
+const normalize = text => String(text).toLowerCase().replaceAll('ё','е')
+
+// Keep the full label as the accessible name, including when a match only
+// covers part of a word. Never render catalogue text as markup.
+function matchedTitle(title,terms,fold) {
+  if (!terms.length) return title
+  const text=String(title)
+  const key=fold(text)
+  const spans=[]
+  for (const term of terms) {
+    const start=key.indexOf(term)
+    if (start>=0) spans.push([start,start+term.length])
+  }
+  if (!spans.length) return title
+  const content=[]
+  let at=0
+  for (const [start,end] of spans.sort((a,b)=>a[0]-b[0])) {
+    if (end<=at) continue
+    if (start>at) content.push(text.slice(at,start))
+    content.push(<strong className="font-semibold" key={end}>{text.slice(Math.max(start,at),end)}</strong>)
+    at=end
+  }
+  content.push(text.slice(at))
+  return content
+}
 
 // Reference fields submit only an option key. A preset is editable and submits
 // the typed text even if the laboratory uses a designation outside the list.
@@ -26,22 +50,24 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   // changes. A completed option opens the whole list for replacement.
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
   const search = query ?? partial
-  const terms = fold(search).split(/\s+/).filter(Boolean)
+  const phrase = fold(search).trim()
+  const terms = phrase.split(/\s+/).filter(Boolean)
   const filtered = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
   // Keep the catalogue's order within each group. A short exact name must
   // win over a longer material that merely contains it (also Cyrillic А2).
-  const rank = title => fold(title)===fold(search)?0:fold(title).startsWith(terms[0])?1:2
-  const results = editable && terms.length && !onSearchChange ?
+  const rank = title => fold(title).trim()===phrase?0:fold(title).trimStart().startsWith(terms[0])?1:2
+  const results = terms.length && !onSearchChange ?
     [...filtered].sort((a,b)=>rank(a[1])-rank(b[1])) : filtered
   const completeOnTab = open && editable && query!==null && terms.length>0 &&
     results.length===1 && results[0][0]!==current && !pending
   const replaceSelection = query===null && !partial && !!chosen
   const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
   const canClear = !disabled && !!(editable ? partial : query)
-  const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
+  const highlighted = cursor ?? (query===null ? current : null)
+  const active = highlighted===null ? -1 : results.findIndex(([key])=>key===highlighted)
   const index = active<0 && terms.length && results.length && !(confirmMultiple&&results.length>1) ? 0 : active
   const optionId = i => listId+'-'+i
   // Keep the search and results together above a phone keyboard. Let Radix
@@ -65,9 +91,22 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     window.visualViewport?.addEventListener('resize',reveal)
     return ()=>window.visualViewport?.removeEventListener('resize',reveal)
   },[searching])
-  useEffect(()=>{
-    if (open && index>=0) document.getElementById(listId+'-'+index)?.scrollIntoView({block:'nearest'})
-  },[open,index,listId,cursor])
+  // The portal mounts after the input. Wait for the list before revealing
+  // a previous choice and keep scrolling local to the menu.
+  const [list,setList]=useState(null)
+  useLayoutEffect(()=>{
+    if (!open||!list) return
+    if (index<=0) { list.scrollTop=0; return }
+    const frame=requestAnimationFrame(()=>{
+      const option=document.getElementById(listId+'-'+index)
+      if (!option||!list.contains(option)) return
+      const top=option.offsetTop
+      const bottom=top+option.offsetHeight
+      if (top<list.scrollTop) list.scrollTop=top
+      else if (bottom>list.scrollTop+list.clientHeight) list.scrollTop=bottom-list.clientHeight
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[open,index,listId,list,search])
   useEffect(()=>{
     if (!open) return
     const reveal=()=>input.current?.scrollIntoView({block:'nearest',inline:'nearest'})
@@ -185,23 +224,26 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     {/* Keep the same space when focus leaves. A button under the pointer
         must not move between pointerdown and click. */}
     {suggestions.length>0&&<div className={cn("space-y-1",open&&'invisible')}>
-      {suggestions.map(([key,title])=><button key={key} type="button" onClick={()=>pick(key)}
+      {suggestions.map(([key,title])=><button key={key} type="button" aria-label={title} onClick={()=>pick(key)}
         className="flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11">
         <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
-        <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{matchedTitle(title,terms,fold)}</span>
       </button>)}
     </div>}
-    <PopoverContent align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
+    {/* A portalled menu is outside the dialog's scroll lock. Keep wheel
+        and touch events local without cancelling the browser's own scroll. */}
+    <PopoverContent ref={setList} align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
+      onWheel={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()}
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
-      className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
+      className="relative max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
       <div className={cn('@container',swatches&&'grid grid-cols-4 gap-1')}>
-        {results.map(([key,title],i)=><button type="button" role="option" aria-selected={current===key} key={key}
+        {results.map(([key,title],i)=><button type="button" role="option" aria-label={title} aria-selected={current===key} key={key}
           id={optionId(i)} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
           className={cn('flex min-h-9 w-full items-center gap-1 rounded-md py-2 text-left text-sm leading-5 hover:bg-accent hover:text-accent-foreground max-lg:min-h-11',
             swatches?'justify-center px-1':'justify-between px-2.5',i===index&&'bg-accent text-accent-foreground',
             key===current&&(swatches?'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground':'font-semibold text-primary'))}>
-          <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{matchedTitle(title,terms,fold)}</span>
           {completeOnTab&&!swatches&&<kbd aria-hidden="true" className="hidden shrink-0 rounded border bg-card px-1 text-xs text-muted-foreground lg:@min-[212px]:block">Tab</kbd>}
           {!swatches&&current===key&&<Check className="size-4 shrink-0"/>}
         </button>)}
