@@ -22,7 +22,11 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if branch_visits:
+    if sys.argv[2:]==["--ordinary-inquiry"]:
+        from ordinary_inquiry import browser_fixture
+        users,context=browser_fixture()
+        send(context)
+    elif branch_visits:
         from branch_visits_browser import fixture,support
         users,context=fixture()
         send(context)

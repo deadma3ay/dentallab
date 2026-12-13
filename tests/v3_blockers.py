@@ -59,6 +59,7 @@ CASES = {
     "portal_pricing.py": "04 U02 OR13 (portal prices and units)",
     "tooth_pairs.py": "04 U02 (explicit catalogue pairs on the same FDI number)",
     "clarifications.py": "U02 (doctor clarification)",
+    "ordinary_inquiry.py": "U02 (ordinary orders, recipient and answers)",
     "order_notes.py": "03 (separate lab notes and clinic messages)",
     "order_waits.php": "03 (order waits)",
     "order_leads.py": "08 (lead technician)",

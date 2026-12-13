@@ -79,6 +79,11 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office }
       <TableCell className="whitespace-normal">{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
       {showTeam&&<TableCell className="min-w-36 max-w-56"><OrderTeam order={row}/></TableCell>}
       <TableCell><Status value={row.status} />
+        {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
+        {showTeam&&(row.waiting_since||row.missing_fields||row.answer_received)&&<a href={route(row.id,from)}
+          className="mt-1 block text-xs font-medium text-primary hover:underline">
+          {row.waiting_since?'Ждём ответ врача':row.missing_fields?'Уточнить данные':'Ответ получен'}
+        </a>}
         {showTeam&&row.needs_plan&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>}
         {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
       </TableCell>

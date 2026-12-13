@@ -57,13 +57,14 @@ const descriptions={
   subscription_payment:'Оплата подписки подтверждена',subscription_renewal_failed:'Продление подписки не удалось',
 }
 
-function target(row) {
+function target(row,journal) {
   if (row.type==='route_morning') return '#/logistics/routes?date='+row.route_date+'&inputs=1'
   if (row.type==='courier_review') return '#/logistics/routes'
   const ref=row.reference_id
   if (row.target==='dental_project')
     return (row.type==='project_review'?'#/production?project=':'#/journal/dental?project=')+ref
-  if (row.type==='clarification_answer'||row.type.startsWith('wait_')&&row.type.endsWith('_question')) return '#/journal/'+ref
+  if (row.type==='clarification_answer'||row.type.startsWith('wait_')&&row.type.endsWith('_question'))
+    return (journal?'#/journal/':'#/orders/')+ref
   if (row.type.startsWith('wait_')&&row.type.endsWith('_cad')) return '#/orders/'+ref+'?tab=files'
   if (row.target==='order') {
     const tab=row.type==='message'?'chat':row.type==='warranty'?'warranty':row.type.startsWith('cad_')?'files':
@@ -91,7 +92,7 @@ export function NotificationLink({ unread }) {
   </Button>
 }
 
-export function Notifications({ csrf,refreshCount }) {
+export function Notifications({ csrf,refreshCount,journal }) {
   const [unread,setUnread]=useState(false)
   const [page,setPage]=useState(1)
   const result=useQuery('notifications',{unread:unread?'1':'0',page},15000)
@@ -113,11 +114,11 @@ export function Notifications({ csrf,refreshCount }) {
         }} />Уведомлять о сообщениях</Label>
       </div>
       {list.rows.length?<ul className="divide-y">{list.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
-        <div><a className="table-link" href={target(row)} onClick={async event=>{
+        <div><a className="table-link" href={target(row,journal)} onClick={async event=>{
           if (row.read_at||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return
           event.preventDefault()
           await mutation.send('notification-read',{id:row.id},refreshCount)
-          window.location.hash=target(row)
+          window.location.hash=target(row,journal)
         }}>{descriptions[row.type]??'Обновление в Dental'}</a>
           <p className="text-sm text-muted-foreground">{[row.wait_label,row.wait_label&&row.target==='order'?null:row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')}</p></div>
         {!row.read_at&&<Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>{

@@ -4,6 +4,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
+import { PresetField } from './dental-presets'
+import { FdiField, ToothGrid, readFdi } from './fdi'
 import { Choice, Field, Problem, date, fields } from './ui'
 
 const labels={teeth:'Зубы FDI',shade:'Оттенок',material:'Материал',implant_system:'Система импланта'}
@@ -62,6 +64,21 @@ function Retry({ mutation, refresh }) {
   </div>
 }
 
+function Parameter({field,row}) {
+  const [text,setText]=useState('')
+  const name=field+'-'+row.item_id
+  if (field==='shade'||field==='material') return <PresetField shade={field==='shade'} name={name} required/>
+  if (field!=='teeth') return <Field name={name} label={labels[field]} maxLength={100} required/>
+  const {values:teeth=[],error}=readFdi(text,row.kind)
+  const toggle=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
+  return <div className="space-y-2">
+    <FdiField name={name} value={text} change={setText} error={error}/>
+    <p className={caption}>{row.kind==='bridge'?'Для моста укажите минимум два номера.':
+      'Нужно выбрать '+row.quantity+'.'} Выбрано {teeth.length}</p>
+    <ToothGrid teeth={teeth} toggle={toggle} disabled={!!error}/>
+  </div>
+}
+
 function Answers({ order, rows, csrf, refresh, request }) {
   const mutation=useMutation(csrf)
   const [verified,setVerified]=useState(false)
@@ -69,22 +86,19 @@ function Answers({ order, rows, csrf, refresh, request }) {
     event.preventDefault()
     const input=fields(event.currentTarget)
     const answers=rows.map(({item_id,fields})=>({item_id,...Object.fromEntries(
-      fields.map(f=>[f,input[f+'-'+item_id]]))}))
+      fields.map(f=>{
+        const value=input[f+'-'+item_id]
+        return [f,f==='teeth'?readFdi(value).values?.join(' ')??value:value]
+      }))}))
     if(request) mutation.send('order-clarification-answer',{id:order.id,request_id:request.id,answers,comment:input.comment},refresh)
-    else mutation.send('order-clarification-record',{id:order.id,intake_version:order.intake.version,
+    else mutation.send('order-clarification-record',{id:order.id,intake_version:(order.intake??order.inquiry).version,
       source:input.source,confirmed:verified,answers},refresh)
   }
   return <form className="space-y-3" onSubmit={submit}>
     {rows.map(row=><fieldset className="min-w-0 space-y-3 rounded-lg border bg-background p-3" key={row.item_id}>
       <legend className="max-w-full break-words px-1 text-sm font-medium">№ {row.position} · {row.name}</legend>
       <Known row={row} items={order.items}/>
-      {row.fields.map(f=><div key={f}>
-        <Field name={f+'-'+row.item_id} label={labels[f]} maxLength={f==='shade'?40:f==='material'?80:100} required />
-        {f==='teeth'&&<p className="mt-1 text-xs text-muted-foreground">
-          {row.kind==='bridge'?'Для моста укажите минимум два номера через пробел.':
-            'Количество номеров — '+row.quantity+'. Перечислите их через пробел.'}
-        </p>}
-      </div>)}
+      {row.fields.map(field=><Parameter key={field} field={field} row={row}/>)}
     </fieldset>)}
     {request?<Comment name="comment" label={rows.length?'Комментарий к ответу':'Ответ лаборатории'} required={!rows.length}/>:
       <><Field label="Кто и как передал ответ" name="source" placeholder="Например, врач по телефону" required maxLength={200}/>
@@ -97,9 +111,9 @@ function Answers({ order, rows, csrf, refresh, request }) {
   </form>
 }
 
-function Ask({ order, csrf, refresh }) {
+export function Ask({ order, csrf, refresh }) {
   const mutation=useMutation(csrf)
-  const { missing,recipients,version }=order.intake
+  const { missing,recipients,version }=order.intake??order.inquiry
   const [recipient,setRecipient]=useState(recipients.length===1?recipients[0].id:'')
   const options=recipients.map(r=>[r.id,r.name+(r.personal?' · врач':' · кабинет клиники')+
     (recipients.some(o=>o.id!==r.id&&o.name===r.name)?' · '+r.id.slice(0,6):'')])
@@ -108,12 +122,14 @@ function Ask({ order, csrf, refresh }) {
     mutation.send('order-clarify',{id:order.id,intake_version:version,recipient_id:recipient,
       question:fields(event.currentTarget).question},refresh)
   }
-  return <div className="space-y-3">
+  const subject=order.source==='digital'?'скан или файл':'слепок или модель'
+  const question=missing.length?'Уточните, пожалуйста, параметры изделий по заказу № '+order.number+'.':
+    order.inquiry?'Подскажите, пожалуйста, когда сможете передать '+subject+' по заказу № '+order.number+'?':''
+  return <div className="min-w-0 space-y-3">
     <Details rows={missing} items={order.items}/>
     {recipients.length?<form className="space-y-3" onSubmit={submit}>
       <Choice label="Получатель в Dental" value={recipient} onValueChange={setRecipient} options={options} placeholder="Выберите получателя"/>
-      <Comment name="question" label="Вопрос врачу" required defaultValue={missing.length?
-        'Уточните, пожалуйста, параметры изделий по заказу № '+order.number+'.':''}/>
+      <Comment name="question" label="Вопрос врачу" required defaultValue={question}/>
       <Retry mutation={mutation} refresh={refresh}/>
       <Button type="submit" className="max-sm:min-h-11" disabled={mutation.pending||!recipient}>Отправить запрос</Button>
     </form>:<p className={caption}>У заявки нет доступного получателя в Dental. Свяжитесь с врачом через клинику.</p>}
@@ -146,9 +162,9 @@ export function LatestAnswer({ question }) {
 
 export function IntakeQuestion({ order,csrf,refresh,onAnswer }) {
   const mutation=useMutation(csrf)
-  const { question,pending,missing,recipients }=order.intake
+  const { question,pending,missing,recipients }=order.intake??order.inquiry
   if (pending) return <section aria-label="Запрос врачу" className="panel space-y-3 p-4 text-sm">
-    <AwaitAnswer id={order.id} requestId={question.id} refresh={onAnswer}/>
+    <AwaitAnswer key={question.id} id={order.id} requestId={question.id} refresh={onAnswer}/>
     <Question data={question}/>
     <Button type="button" variant="outline" onClick={refresh}>Проверить ответ</Button>
     <details>
@@ -176,11 +192,19 @@ export function IntakeQuestion({ order,csrf,refresh,onAnswer }) {
   </>
 }
 
-export function OrderQuestions({ order,csrf,refresh,office }) {
+export function OrderQuestions({ order,csrf,refresh,office,ask }) {
   const history=order.clarifications||[]
   const current=history[0]
-  if (!current&&!order.intake) return null
+  const missing=order.inquiry?.missing
+  if (!current&&!order.intake&&!missing?.length) return null
   return <div className="mx-4 mt-4 max-w-2xl space-y-3 sm:mx-5">
+    {order.inquiry?.pending&&<IntakeQuestion order={order} csrf={csrf} refresh={refresh} onAnswer={refresh}/>}
+    {order.inquiry&&!order.inquiry.pending&&current&&<LatestAnswer question={current}/>}
+    {!!missing?.length&&!order.inquiry.pending&&<section aria-label="Уточнение данных" className="space-y-3">
+      <h3 className="font-semibold">Нужно уточнить до приёмки</h3>
+      <Details rows={missing} items={order.items}/>
+      <Button size="sm" onClick={ask}>Уточнить у врача</Button>
+    </section>}
     {office&&order.intake&&<Button asChild size="sm" variant="outline">
       <a href={'#/journal/'+order.id}>{order.intake.pending?'Открыть запрос в журнале':
         order.intake.missing.length?'Уточнить данные в журнале':'Открыть заявку в журнале'}</a>
@@ -189,6 +213,7 @@ export function OrderQuestions({ order,csrf,refresh,office }) {
       <p className="font-semibold">Лаборатория просит уточнить данные</p>
       <p className={caption}>{current.author} · {date(current.requested_at,true)}</p>
       <p className="whitespace-pre-line break-words text-sm">{current.question}</p>
+      {order.source==='digital'&&<p className={caption}>Скан можно загрузить на вкладке «Файлы». Ответ и загрузка сохраняются отдельно.</p>}
       <Answers order={order} rows={current.required_fields} csrf={csrf} refresh={refresh} request={current}/>
     </section>}
     {!office&&current?.state==='answered'&&<p className="text-sm" role="status">Ответ отправлен в лабораторию</p>}

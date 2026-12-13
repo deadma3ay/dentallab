@@ -2,7 +2,7 @@ import { OrderPrices } from './order-prices'
 import { pointLabel } from './delivery-point'
 import { workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
-import { OrderQuestions } from './clarifications'
+import { Ask, OrderQuestions } from './clarifications'
 import { OrderTeam } from './order-team'
 import { useState } from 'react'
 import { Fittings } from './fittings'
@@ -108,21 +108,23 @@ export function Order({ id, params, user, csrf }) {
         items={order.next.map(value => ({
           text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
           onSelect: () => value==='waiting' ? setShowWait(true) : value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.requires_handover?
-            window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version}),
+            window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version,
+              inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
         }))} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
       <IntakeDecision order={order}/>
       {canManage&&(!isOwner||tab!=='work')&&<MissingPlan order={order} owner={isOwner} open={()=>setTab('work')}/>}
-      {canManage&&order.status==='waiting'&&!order.clarification_pending&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
-        <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники. Уточнить, чего не хватает, можно в переписке.</p>
+      {canManage&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
+        <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники.</p>
+        {!!order.inquiry?.recipients.length&&<Button size="sm" onClick={()=>setShowWait(true)}>Уточнить у врача</Button>}
         <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
       </div>}
       {canManage&&!!order.team?.length&&<section aria-label="Исполнители" className="mb-4 space-y-2 rounded-xl border bg-card p-4">
         <h2 className="font-semibold">Исполнители</h2>
         <OrderTeam order={order} detail/>
       </section>}
-      {order.intake&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
+      {(order.intake||order.inquiry)&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
       <TabsList className="line-tabs" aria-label="Разделы заказа">
@@ -138,7 +140,7 @@ export function Order({ id, params, user, csrf }) {
         {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
       </TabsList>
       <TabsContent value="main">
-        <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage}/>
+        <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage} ask={()=>setShowWait(true)}/>
         {order.intake?.tooth_conflict&&<div className="mx-5 mt-4"><Problem>{order.intake.tooth_conflict}</Problem></div>}
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
           {!order.intake.priced&&<p>В разделе «Скорректировать цены» владелец назначает цену или согласует бесплатную работу.</p>}
@@ -293,16 +295,21 @@ export function Order({ id, params, user, csrf }) {
       </TabsContent>
     </Tabs>
     <Dialog open={showWait} onOpenChange={setShowWait}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Запросить исходные данные по заказу № {order.number}?</DialogTitle>
-          <DialogDescription>Заказ перейдёт в статус «Ожидает исходных данных». Сотрудники клиники с доступом к заказу и администраторы лаборатории увидят уведомление в Dental.</DialogDescription>
+          <DialogDescription>{order.inquiry?.recipients.length?
+            'В клинике запрос увидит только выбранный получатель. После отправки заказ перейдёт в ожидание ответа в Dental.':
+            'При переводе в ожидание сотрудники клиники с доступом к заказу и администраторы лаборатории увидят уведомление в Dental.'}</DialogDescription>
         </DialogHeader>
-        <p className="text-sm">Письмо или сообщение с вопросом автоматически не отправляется. Чтобы уточнить, какой {order.source==='digital'?'файл':'образец'} нужен, откройте переписку.</p>
+        {order.inquiry&&!order.inquiry.pending&&<Ask key={order.inquiry.version} order={order} csrf={csrf}
+          refresh={()=>{setShowWait(false);setTab('main');result.refresh()}}/>}
+        {!order.inquiry&&<p className="text-sm">Вопрос клинике можно написать в переписке.</p>}
         <Problem>{update.error}</Problem>
-        <DialogFooter>
+        <DialogFooter className="border-t pt-4">
           <Button variant="outline" disabled={update.pending} onClick={()=>{setShowWait(false);setTab('chat')}}>Открыть переписку</Button>
-          <Button disabled={update.pending} onClick={()=>save('status',{status:'waiting'},()=>setShowWait(false))}>Перевести в ожидание</Button>
+          {order.status==='new'&&!order.inquiry?.recipients.length&&<Button disabled={update.pending}
+            onClick={()=>save('status',{status:'waiting'},()=>setShowWait(false))}>Перевести в ожидание</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

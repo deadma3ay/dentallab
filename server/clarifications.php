@@ -79,6 +79,21 @@ function intakeCheck(PDO $db,array $order,array $scope): array {
         'recipients'=>intakeRecipients($db,$scope[0],$order)];
 }
 
+// Ordinary orders can ask the same doctor without opting in to journal
+// pricing, accrual or handover rules. Bind a reviewed question to this
+// recipient list and the exact constructions/parameters the office saw.
+function ordinaryInquiry(PDO $db,array $user,array $order): ?array {
+    if (!canManageClinic($user)||$order['handover_mode']||$order['warranty']||
+        !in_array($order['status'],['new','waiting'],true)) return null;
+    $scope=[$user['lab_id'],$order['id']];
+    $check=intakeCheck($db,$order,$scope);
+    $items=query($db,'SELECT id,catalog_item_id,name,quantity,teeth,shade,material,implant_system
+        FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY id',$scope)->fetchAll();
+    $check['version']=hash('sha256',json_encode(['ordinary',$scope,$order['clinic_id'],$order['doctor_id'],
+        $order['source'],$order['status'],$items,$check],JSON_THROW_ON_ERROR));
+    return $check;
+}
+
 function openClarification(PDO $db,array $scope): ?array {
     return query($db,"SELECT id,recipient_id,required_fields,requested_by FROM order_clarifications
         WHERE lab_id=? AND order_id=? AND state='waiting'",$scope)->fetch()?:null;
@@ -177,7 +192,7 @@ function writeClarification(PDO $db,array $user,array $order,string $action,arra
     $answer=$action==='order-clarification-answer';
     if ($answer) requireValue($user['role']==='clinic'&&$user['clinic_id']===$order['clinic_id'],'Нет доступа к запросу.',403);
     else manageClinic($user);
-    requireValue(journalPilot($db,$user)&&!$order['handover_mode']&&!$order['warranty']
+    requireValue(!$order['handover_mode']&&!$order['warranty']
         &&in_array($order['status'],['new','waiting'],true),'Эта заявка уже недоступна для уточнения.',409);
     $pending=openClarification($db,$scope);
     if ($answer||$action==='order-clarification-withdraw') {
@@ -207,7 +222,7 @@ function writeClarification(PDO $db,array $user,array $order,string $action,arra
         return ['ok'=>true];
     }
 
-    $intake=portalIntake($db,$user,$order);
+    $intake=portalIntake($db,$user,$order)??ordinaryInquiry($db,$user,$order);
     requireValue($intake&&!$pending&&($data['intake_version']??null)===$intake['version'],
         'Изменились параметры заявки, получатели или состояние запроса. Обновите заявку.',409);
     $required=$intake['missing'];

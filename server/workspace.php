@@ -297,6 +297,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['next']=array_values(array_intersect($order['next'],ADMIN_ORDER_STAGES[$order['status']]??[]));
         }
         $order['intake']=portalIntake($db,$user,$order);
+        if (!$order['intake']&&($inquiry=ordinaryInquiry($db,$user,$order))) {
+            $order['inquiry']=$inquiry;
+            if ($inquiry['pending']||$inquiry['missing'])
+                $order['next']=array_values(array_diff($order['next'],['accepted']));
+        }
         if ($user['role']==='owner'&&!$order['intake']&&!$order['handover_mode']&&!$order['warranty']&&
             in_array($order['status'],['new','waiting'],true)) {
             $order['price_version']=orderPriceVersion($order,$order['items'],
@@ -496,7 +501,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         manageClinic($user);
         $filter.=" AND ($missingPlan)";
     }
-    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,":'';
+    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,o.handover_mode,o.warranty,":'';
+    if ($clinic) $planField="EXISTS(SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id
+        AND q.recipient_id=? AND q.state='waiting') AS reply_requested,";
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
@@ -507,7 +514,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge
-            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$scope)->fetchAll();
+            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$clinic?[$user['id'],...$scope]:$scope)->fetchAll();
+    if (canManageClinic($user)) {
+        attachIntakeFlags($db,$user['lab_id'],$rows);
+        foreach ($rows as &$row) unset($row['handover_mode'],$row['warranty']);
+        unset($row);
+    }
     attachOrderTeam($db,$user,$rows);
     return [
         'rows'=>$rows,
@@ -954,6 +966,14 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
             if ($order['warranty']) prepareDeliveryDraft($db,$order);
         }
         $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
+        if ($next==='accepted'&&!$portal&&!$order['warranty']&&!$order['handover_mode']) {
+            $review=ordinaryInquiry($db,$user,$order);
+            requireValue(!$review['missing'],'Сначала уточните обязательные параметры изделий.',409);
+            if ($review['question']||isset($data['inquiry_version'])) {
+                requireValue(($data['inquiry_version']??null)===$review['version'],
+                    'Данные заказа изменились. Обновите заявку и проверьте ответ перед приёмкой.',409);
+            }
+        }
         if ($portal) $order=visibleOrder($db,$user,$order['id']);
         query($db,'UPDATE orders SET status=? WHERE lab_id=? AND id=?',[$next,$lab,$order['id']]);
         if ($next==='accepted') {

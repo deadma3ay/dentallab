@@ -104,6 +104,10 @@ function journalToday(): string {
 }
 
 function journalRead(PDO $db,array $user,string $action,array $params): array {
+    if ($action==='journal-question-state') {
+        manageClinic($user);
+        return clarificationState($db,$user['lab_id'],$params);
+    }
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal'=>journalRows($db,$user,$params),
@@ -113,7 +117,6 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal-leads'=>journalLeadOptions($db,$user['lab_id']),
         'journal-batch'=>journalBatch($db,$user,explode(',',(string)($params['orders']??'')),($params['papers']??'')==='1'),
         'journal-packing'=>readPacking($db,$user,$params),
-        'journal-question-state'=>clarificationState($db,$user['lab_id'],$params),
         'journal-archive'=>trialOrderCard($db,$user,$params),
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
             countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),

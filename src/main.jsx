@@ -279,7 +279,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='piecework'&&user.piecework) {
     page=<Piecework csrf={csrf} owner={owner} id={id} />
   } else if (section==='notifications') {
-    page=<Notifications csrf={csrf} refreshCount={summary.refresh} />
+    page=<Notifications csrf={csrf} refreshCount={summary.refresh} journal={user.journal} />
   } else if (operations) {
     page=<SupportOperations params={params} />
   } else if (supportSection) {
