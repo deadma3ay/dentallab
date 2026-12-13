@@ -749,6 +749,12 @@ function journalRows(PDO $db,array $user,array $params): array {
     foreach ($rows as &$row) {
         if (isset($requests[$row['id']])) $row['request']=$requests[$row['id']];
         if (!isset($row['wait'])) unset($row['wait']);
+        if ($owner&&$row['handover_mode']&&!$row['warranty']) {
+            $period=orderInvoiceMonth($row);
+            if ($period!==null) $row['invoice_month']=$period;
+        }
+        unset($row['last_charged_on'],$row['billing_mode']);
+        if (!$row['invoice_id']||!$row['handover_mode']||$row['warranty']) unset($row['invoice_id'],$row['invoice_number']);
         if (!$finance) unset($row['balance'],$row['charged']);
         // A tag claim is not a vacancy. Use the same live steps as the
         // worker filter, excluding contractors, cancelled items and timers.
@@ -828,10 +834,6 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['documents']=query($db,"SELECT id,kind,number,handoff_id FROM dental_current_documents
             WHERE lab_id=? AND (order_id=? OR (order_id=? AND kind='invoice')) ORDER BY id",
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();
-        if ($owner&&$showDebt&&!in_array('invoice',array_column($rows[0]['documents'],'kind'),true)) {
-            $period=orderInvoiceMonth($db,$scope,$rows[0]);
-            if ($period!==null) $rows[0]['invoice_month']=$period;
-        }
         return $rows[0];
     }
     $current=$rows?intdiv($rows[0]['row_no']-1,30)+1:$page;
@@ -848,12 +850,15 @@ function journalRows(PDO $db,array $user,array $params): array {
 function journalAction(array $row,bool $owner): array {
     $self=$row['handover_mode']==='self';
     $open=['open','Открыть',''];
+    $needsAct=!$row['warranty']&&$row['handoff_count']>$row['act_count'];
     $responsible=['open','Открыть','Владелец'];
     $replace=($row['scan_state']??null)==='replace';
     $replacement=['files','Заменить скан','Клиника'];
     return match (true) {
         !$row['active']&&$row['awaiting_receipt']=>['samples','Принять место','Администратор'],
         $row['need_return']=>['sample-return','Оформить возврат','Администратор'],
+        !$row['active']&&$needsAct&&($row['balance']??0)<=0=>
+            [isset($row['balance'])?'documents':'open','Оформить акт','Администратор'],
         !$row['active']&&$row['handed_count']>0&&isset($row['balance'])&&$row['balance']===0=>['documents','Документы',''],
         !$row['active']=>$row['handover_mode'] && ($row['balance']??0)>0?['payment','Оплата',$owner?'Владелец':'Администратор']:$open,
         $row['paused']=>['open','Открыть','Приостановлен'],

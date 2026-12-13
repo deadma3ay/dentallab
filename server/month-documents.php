@@ -37,14 +37,11 @@ function monthlyDocumentOrders(PDO $db,array $scope,string $first,?string $docto
 
 // A single order must follow the same inclusion rule as the whole statement.
 // The last charge determines its month, even across several partial handoffs.
-function orderInvoiceMonth(PDO $db,array $scope,array $order): ?string {
-    $charge=query($db,"SELECT max(e.charged_on) AS last_charge,sum(e.amount) AS amount
-        FROM dental_charge_events e JOIN orders o ON o.lab_id=e.lab_id AND o.id=e.order_id
-        JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id AND c.billing_mode='monthly'
-        WHERE e.lab_id=? AND e.order_id=?", $scope)->fetch();
-    if (!$charge['last_charge']) return null;
-    $period=substr($charge['last_charge'],0,7);
-    return monthlyInvoiceState(['invoice_id'=>null,'in_month'=>true]+$charge+$order,$period)==='included'?$period:null;
+function orderInvoiceMonth(array $order): ?string {
+    if (!$order['last_charged_on']||$order['billing_mode']!=='monthly') return null;
+    $period=substr($order['last_charged_on'],0,7);
+    $charge=['in_month'=>true,'last_charge'=>$order['last_charged_on'],'amount'=>$order['charged']];
+    return monthlyInvoiceState($charge+$order,$period)==='included'?$period:null;
 }
 
 function monthlyInvoiceState(array $row,string $period): string {

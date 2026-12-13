@@ -17,7 +17,7 @@ import { CadHealth } from './cad-health'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, managesClinics, rub } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, journalReturn, managesClinics, rub } from './ui'
 
 function ExistingClinicEditor({id,mutation,onSave}) {
   const info=useQuery('clinic-overview',{clinic:id})
@@ -202,7 +202,7 @@ export function Document({ id, user, csrf, params }) {
   const version=params.get('version')
   const result = useQuery('document',version?{id,version}:{id})
   const from=params.get('from')??''
-  const back=user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
+  const back=user.journal&&journalReturn(from)?from:user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
     isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{

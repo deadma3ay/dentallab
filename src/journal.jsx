@@ -229,8 +229,8 @@ function Registry({id,route,user,csrf,storage}) {
     </section>}
     <section className="panel journal-list" aria-label="Журнал нарядов" ref={focus.root}>
       <div className="registry-toolbar">
-        <Tabs className="min-w-0 overflow-x-auto" value={filter} onValueChange={value=>{setFilter(value);navigate()}}>
-          <TabsList className="line-tabs !max-w-none" aria-label="Фильтр нарядов">
+        <Tabs className="min-w-0 max-sm:w-full" value={filter} onValueChange={value=>{setFilter(value);navigate()}}>
+          <TabsList className="line-tabs" aria-label="Фильтр нарядов">
             {options.map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
         </Tabs>
@@ -314,19 +314,48 @@ function Amount({row}) {
       row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
 }
 
-function HandoffStatus({order}) {
-  if (!order.handover_mode||order.warranty||!order.handoffs.length&&!order.invoice_month) return null
-  const acts=new Set(order.documents.filter(d=>d.kind==='act').map(d=>d.handoff_id))
-  const issued=order.handoffs.filter(h=>acts.has(h.id)).length
-  const invoice=order.documents.find(d=>d.kind==='invoice')
-  const period=order.invoice_month
+function monthPath(row,detail) {
+  return '#/documents/preparation?'+new URLSearchParams({mode:'month',clinic:row.clinic_id,period:row.invoice_month,
+    from:detail?link(row.id):'#/journal'})
+}
+
+function documentPath(doc,order) {
+  return '#/documents/'+doc+'?from='+encodeURIComponent(order?link(order):'#/journal')
+}
+
+const paperLink='inline-flex items-center text-left text-primary font-medium hover:underline underline-offset-4 max-lg:min-h-11'
+
+function InvoiceLink({row,detail=false}) {
+  if (row.invoice_id) return <a className={paperLink} href={documentPath(row.invoice_id,detail&&row.id)}>Счёт № {row.invoice_number}</a>
+  if (row.invoice_month) {
+    const month=new Date(row.invoice_month+'-01T00:00:00Z').toLocaleDateString('ru-RU',{month:'long',timeZone:'UTC'})
+    return <a className={paperLink} href={monthPath(row,detail)}>В счёт за {month}{detail&&' '+row.invoice_month.slice(0,4)}</a>
+  }
+  if (detail&&row.total>0&&Object.hasOwn(row,'balance')) return <span>
+    {row.active&&row.accrual_basis!=='ready'?'Счёт после полной выдачи':'Счёт ещё не выставлен'}
+  </span>
+  return null
+}
+
+function actCaption(row) {
+  if (row.handoff_count===1) return row.act_count?'Акт готов':'Нужен акт'
+  return 'Актов готово '+row.act_count+' из '+row.handoff_count
+}
+
+function ActLink({row,focus}) {
+  if (!row.handoff_count||row.warranty) return null
+  const missing=row.act_count<row.handoff_count
+  return <a className={paperLink} href={link(row.id)+'?focus='+(missing?'act':'acts')}
+    onClick={event=>focus.remember(event,row)}>{actCaption(row)}</a>
+}
+
+function HandoffStatus({order,panel}) {
+  if (!order.handover_mode||order.warranty||!order.handoff_count&&!order.invoice_month&&!order.invoice_id) return null
   return <section aria-label="Выдача и документы" className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
     <strong>Выдано {order.handed_count} из {order.item_count}</strong>
-    {!!order.handoffs.length&&<span>Актов готово {issued} из {order.handoffs.length}</span>}
-    {invoice?<span>Счёт № {invoice.number}</span>:period?
-      <a className="table-link" href={'#/documents/preparation?'+new URLSearchParams({mode:'month',clinic:order.clinic_id,period})}>
-        В подборке за {period.slice(5)}.{period.slice(0,4)}</a>:
-      order.total>0&&Object.hasOwn(order,'balance')?<span>Счёт ещё не выставлен</span>:null}
+    {!!order.handoff_count&&<button type="button" className={paperLink} onClick={()=>focusCardPart(panel.current,'act')}>
+      {actCaption(order)}</button>}
+    <InvoiceLink row={order} detail/>
   </section>
 }
 
@@ -349,6 +378,10 @@ function ownerStep(row) {
 
 function Stage({row,list=false}) {
   if (list&&row.wait) return <WaitSummary wait={row.wait}/>
+  if (list&&!row.active&&row.handed_count>0&&!row.need_return&&!row.awaiting_receipt) return <>
+    Выдано {row.handed_count} из {row.item_count}
+    {row.canceled_count>0&&<span className={muted}>Отменено {row.canceled_count}</span>}
+  </>
   if (!list&&row.wait?.kind==='stock'&&row.command==='open'&&row.shortage&&!row.paused&&!row.missing_source&&
       !row.missing_sample&&!row.cad_blocked_count&&!row.fitting_status) return <>
     {executionSummary(row)||statusLabels[row.status]}<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>
@@ -437,15 +470,16 @@ function JournalList({rows,view,focus,selection,print}) {
             <span>{description(row)}</span>
             {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
             {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row}/></span>}
-            {row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count} · сдано {row.handed_count}</span>}
+            {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
           </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
-          <TableCell><Stage row={row} list /></TableCell>
+          <TableCell><div><Stage row={row} list /></div><ActLink row={row} focus={focus}/></TableCell>
           <TableCell>
             <a className="block hover:text-primary" href={link(row.id)+'?focus=amount'} onClick={event=>focus.remember(event,row)}
               aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
               <Amount row={row} />
             </a>
+            <InvoiceLink row={row}/>
           </TableCell>
           {columns.map(col=><TableCell key={col.key}><span title={col.format(row)}>{col.format(row)}</span></TableCell>)}
           <TableCell><RowCommands row={row} focus={focus} print={print}/></TableCell>
@@ -464,6 +498,9 @@ function JournalList({rows,view,focus,selection,print}) {
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
         </a>
+        {(row.handoff_count>0&&!row.warranty||row.invoice_id||row.invoice_month)&&<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ActLink row={row} focus={focus}/><InvoiceLink row={row}/>
+        </div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row}/></a>
           <RowCommands row={row} focus={focus} print={print}/>
@@ -473,29 +510,33 @@ function JournalList({rows,view,focus,selection,print}) {
   </>
 }
 
+function focusCardPart(panel,name) {
+  if (!panel) return false
+  const part=key=>panel.querySelector('[data-part="'+key+'"]')
+  const node=(name==='act'?part('act')||part('acts'):part(name))||part('status')
+  const sheet=panel.closest('[role="dialog"]')
+  if (!node||!sheet) return false
+  if (node.tagName==='DETAILS') node.open=true
+  sheet.scrollTop+=node.getBoundingClientRect().top-sheet.getBoundingClientRect().top-16
+  node.focus({preventScroll:true})
+  return true
+}
+
 // Resolve the target against fresh server state. Never perform a mutation from a link.
 function useCardTarget(target,row) {
   const panel=useRef(null)
   const visited=useRef('')
   useEffect(()=>{
-    if (!row||!panel.current||!['amount','action','acts','payment','documents'].includes(target)) return
+    if (!row||!panel.current||!['amount','action','act','acts','payment','documents'].includes(target)) return
     const key=row.id+':'+target
     if (visited.current===key) return
     const destinations={clarify:'question','await-answer':'question',documents:'documents',
       samples:'samples','sample-return':'samples',fitting:'fitting',open:'status'}
+    if (!row.active&&!row.warranty&&row.act_count<row.handoff_count) destinations.open=destinations.documents='act'
     const name=target==='action'?(destinations[row.command]||'action'):
       target==='payment'&&row.command==='payment'?'action':target
     const frame=requestAnimationFrame(()=>{
-      if (!panel.current) return
-      const node=panel.current.querySelector('[data-part="'+name+'"]')||panel.current.querySelector('[data-part="status"]')
-      if (!node) return
-      if (node.tagName==='DETAILS') node.open=true
-      const sheet=panel.current.closest('[role="dialog"]')
-      if (sheet) {
-        sheet.scrollTop+=node.getBoundingClientRect().top-sheet.getBoundingClientRect().top-16
-        node.focus({preventScroll:true})
-        visited.current=key
-      }
+      if (focusCardPart(panel.current,name)) visited.current=key
     })
     return ()=>cancelAnimationFrame(frame)
   },[row,target])
@@ -524,7 +565,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>
-      <HandoffStatus order={order}/>
+      <HandoffStatus order={order} panel={panel}/>
       {order.handover_mode==='delivery'&&order.delivery_point&&<p className="text-sm [overflow-wrap:anywhere]">
         <strong>{order.alternate_delivery?'Выдача':'Доставка в филиал'}</strong> · {pointLabel(order.delivery_point)}
       </p>}
@@ -594,10 +635,10 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       {order.handoffs.map(receipt=>{
         const items=order.items.filter(i=>i.handoff_id===receipt.id)
         const act=order.documents.find(d=>d.kind==='act'&&d.handoff_id===receipt.id)
-        return <section key={receipt.id} className="panel space-y-2 p-3 text-sm">
+        return <section key={receipt.id} data-part={!act&&!order.warranty?'act':undefined} tabIndex={-1} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
           <p>{items.map(i=>workTitle(i)).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
-          {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={'#/documents/'+act.id}>Акт № {act.number}</a>:
+          {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={documentPath(act.id,id)}>Акт № {act.number}</a>:
             <IssueDocuments orderId={id} handoffId={receipt.id} csrf={csrf} initialKind="act" from={link(id)} />}
         </section>
       })}
@@ -638,13 +679,19 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       <div data-part="documents" tabIndex={-1} className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Документы</h3>
         {order.documents.map(doc=><div key={doc.id} className="flex flex-wrap items-center justify-between gap-2">
-          <a className="table-link" href={'#/documents/'+doc.id}>{docLabels[doc.kind]} № {doc.number}</a>
+          <a className="table-link" href={documentPath(doc.id,id)}>{docLabels[doc.kind]} № {doc.number}</a>
           <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />PDF</a></Button>
         </div>)}
         {canPrint(order)&&!order.documents.some(d=>d.kind==='work_order')&&
           <IssueWorkOrder orderId={id} csrf={csrf} from={link(id)} />}
         {!order.warranty&&order.first_charged_on&&(!order.active||order.accrual_basis==='ready'&&['ready','transferred'].includes(order.status))&&!order.documents.some(d=>d.kind==='invoice')&&
-          <IssueDocuments orderId={id} csrf={csrf} from={link(id)} separateAct={order.active||order.handoffs.length!==1} />}
+          (order.invoice_month?<div className="space-y-3">
+            <Button asChild size="sm"><a href={monthPath(order,true)}>Открыть документы за месяц</a></Button>
+            <details><summary className="cursor-pointer text-sm font-medium">Оформить отдельный документ</summary>
+              <p className="my-2 text-sm text-muted-foreground">Если выставить отдельный счёт, наряд выйдет из месячной подборки.</p>
+              <IssueDocuments orderId={id} csrf={csrf} from={link(id)} separateAct/>
+            </details>
+          </div>:<IssueDocuments orderId={id} csrf={csrf} from={link(id)} separateAct={order.active||order.handoffs.length!==1||order.act_count>0} />)}
       </div>
       {owner&&order.active&&order.handed_count>0&&order.allow_partial_handoff&&!(order.accrual_basis==='ready'&&order.first_charged_on)&&
         <CancelRemainder key={order.handed_count} row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />}
@@ -747,6 +794,7 @@ function NextAction({row,owner,csrf,refresh}) {
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
   if (row.command==='assign') return <Assign id={id} csrf={csrf} refresh={refresh} />
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
+  if (!row.active&&row.handoff_count>0&&!row.warranty&&row.command==='open') return null
   if (row.command==='documents') return <Button asChild><a href={'#/orders/'+id+'?tab=docs'}>Открыть документы</a></Button>
   if (row.command==='open') return <div className="flex flex-wrap gap-2">
     {ownerStep(row)&&<p className="w-full text-sm">Ждём владельца · {ownerStep(row)}</p>}

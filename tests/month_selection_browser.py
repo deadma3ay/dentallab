@@ -9,9 +9,17 @@ def run(pw,peer,folder):
     add="Добавить детализации к новым счетам"
     credit="Зачесть свободный аванс клиники"
     try:
-        p=visit("email",path)
+        p=visit("email","journal")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         p.set_viewport_size(dict(width=1440,height=950))
+        p.get_by_role("tab",name="Нужно действие").click()
+        month_links=p.get_by_role("link",name=re.compile("^В счёт за "))
+        expect(month_links).to_have_count(3)
+        expect(p.get_by_role("link",name="Нужен акт",exact=True)).to_have_count(3)
+        expect(month_links.first).to_have_attribute("href","#/"+path+"&from=%23%2Fjournal")
+        month_links.first.click()
+        expect(p.get_by_role("heading",name="Документы за месяц")).to_be_visible()
+        expect(p.get_by_role("link",name="Назад",exact=True)).to_have_attribute("href","#/journal")
         rows=p.get_by_role("region",name="Наряды за месяц")
         preview=p.get_by_role("region",name="Предпросмотр комплекта")
         totals=p.get_by_role("region",name="Состав комплекта")
@@ -111,6 +119,30 @@ def run(pw,peer,folder):
         expect(rows.get_by_role("checkbox")).to_have_count(1)
         expect(checkbox(2)).to_be_checked()
         expect(rows.get_by_role("link",name=re.compile("Детализация №"))).to_have_count(2)
+        p.goto(p.url.split("#")[0]+"#/journal")
+        p.get_by_role("tab",name="Все",exact=True).click()
+        document=p.get_by_role("link",name=re.compile("^Счёт № "))
+        for w,h in [(1440,950),(1024,810),(390,844),(320,780)]:
+            p.set_viewport_size(dict(width=w,height=h))
+            expect(document).to_have_count(2)
+            assert document.first.get_attribute("href")==document.last.get_attribute("href")
+            expect(month_links).to_have_count(1)
+            expect(p.get_by_role("link",name="Акт готов",exact=True)).to_have_count(2)
+            expect(p.get_by_role("link",name="Нужен акт",exact=True)).to_have_count(1)
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),w
+            tabs=p.get_by_role("tablist",name="Фильтр нарядов")
+            assert tabs.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && el.parentNode.scrollWidth<=el.parentNode.clientWidth+1"),w
+            if w<1024:
+                for item in (month_links.first,document.first,p.get_by_role("link",name="Нужен акт")):
+                    assert item.bounding_box()["height"]>=44
+            if w in (1440,390):
+                p.get_by_role("region",name="Журнал нарядов").screenshot(path=folder/("Dental-journal-month-"+str(w)+".png"),animations="disabled")
+        document.last.click()
+        expect(p.get_by_role("heading",level=1,name=re.compile("Счёт №"))).to_be_visible()
+        p.get_by_role("link",name="Назад",exact=True).click()
+        expect(p.get_by_role("tab",name="Все",exact=True)).to_have_attribute("aria-selected","true")
+        expect(document).to_have_count(2)
+        print("PASS journal opens the correct clinic and month, issued orders link to one invoice, deferred one remains selectable",flush=True)
         print("PASS 3 selected, 1 held. Repriced credit, 18000 - 11000.25 = 6999.75. 5 files, only #2 remains; filter reset and six sizes.",flush=True)
         admin=visit("administrator",path)
         expect(admin.get_by_role("checkbox",name=add)).to_be_visible()

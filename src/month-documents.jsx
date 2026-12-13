@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
+import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, journalReturn, rub } from './ui'
 import { DocumentPaper } from './document-preview'
 import { InvoiceBank } from './invoice-bank'
 
@@ -237,7 +237,8 @@ export function MonthlyDocuments({csrf,owner,params}) {
   const busy=mutation.pending||progress!==null
   const reset=()=>{mutation.setError('');setBatch(null)}
   return <>
-    <Heading title="Документы за месяц" description="Счета по дате начисления и акты по дате выдачи" back="#/documents/preparation" />
+    <Heading title="Документы за месяц" description="Счета по дате начисления и акты по дате выдачи"
+      back={journalReturn(params.get('from'))||'#/documents/preparation'} />
     <Result state={clinics}>{rows=>rows.length?<div className="space-y-4">
       <section className="panel grid gap-4 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[1.25fr_0.8fr_1fr]">
         <Choice label="Клиника" value={clinic} disabled={busy} options={rows.map(c=>[c.id,c.name])}

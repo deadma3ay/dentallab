@@ -33,6 +33,10 @@ export function date(value, time = false) {
   return value ? (time ? localDateTime : localDate).format(new Date(value)) : '—'
 }
 
+export function journalReturn(path) {
+  return /^#\/journal(?:\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?$/.test(path||'')?path:null
+}
+
 export function Heading({ title, description, back, children }) {
   return <div className="page-heading no-print">
     <div className="flex items-start gap-3">

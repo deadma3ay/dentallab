@@ -17,6 +17,7 @@ def fixture(count):
     owner,admin,tech=[sign_in(f[k],f["password"]) for k in ("email","administrator","technician")]
     day=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
     ids=[delivered(dict(f,doctors=[f["doctors"][i%2]]),owner,tech,day) for i in range(count)]
+    owner.request("clinic-billing",dict(id=f["clinic"],mode="monthly"))
     owner.request("advance-receive",dict(clinic=f["clinic"],reference="Аванс 77",amount="11000.25"))
     book,_=invite(owner,"accountant",uuid.uuid4().hex,uuid.uuid4().hex[:8])
     grant_finance(owner,book,"issue")
@@ -88,6 +89,17 @@ def exercise():
     files=result["files"]
     assert len(files)==11 and all(item["current"] for item in files)
     invoice=files[0]["id"]
+    register={r["id"]:r for r in owner.request("journal",filter="all")["rows"]}
+    assert set(register)==set(ids)
+    for oid in kept:
+        assert register[oid]["invoice_id"]==invoice and "invoice_month" not in register[oid]
+        assert register[oid]["act_count"]==register[oid]["handoff_count"]==1
+    held=register[ids[-1]]
+    assert held["invoice_month"]==f["period"] and held["act_count"]==0 and "invoice_id" not in held
+    due=admin.request("journal",filter="attention")["rows"]
+    assert [r["id"] for r in due]==ids[-1:] and due[0]["next_action"]=="Оформить акт"
+    assert not set(due[0]).intersection({"balance","charged","invoice_month","billing_mode","last_charged_on"})
+    print("PASS five linked rows and one deferred order, no new monthly invoice for covered rows, administrator sees only pending act")
     details=files[6:]
     assert [p["number"] for p in details]==list(range(1,6))
     with owner.http.open(ORIGIN+"/api.php?action=journal-month-zip&id="+result["id"],timeout=20) as res:

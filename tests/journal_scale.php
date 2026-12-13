@@ -123,6 +123,10 @@ if (getenv('DENTAL_SCALE_WAITS')) {
     $tests['wait_lead']=[$owner,['wait'=>'mine'],1500];
     $tests['wait_backup']=[$backup,['wait'=>'mine'],500];
     $tests['wait_late']=[$owner,['wait'=>'overdue','page'=>17],500];
+} else {
+    // 8000 handoffs without acts, 500 ready for pickup, 500 scans for the owner.
+    $tests['acts_owner']=[$owner,['filter'=>'attention','page'=>240],9000];
+    $tests['acts_staff']=[$admin,['filter'=>'attention','page'=>240],8500];
 }
 if ($mode==='read') {
     // Independent workers read as 30 different fixture accounts. No web listener.
@@ -196,6 +200,14 @@ foreach ($tests as $name=>[$who,$params,$count]) {
         else {
             checked($data['count']===$count,"$name count ".$data['count']);
             if ($name==='staff') checked(!isset($data['debt'])&&!isset($data['rows'][0]['balance']),'Hidden balance');
+            elseif (str_starts_with($name,'acts_')) {
+                checked(count($data['rows'])===30,'Pending acts page size');
+                foreach ($data['rows'] as $row) {
+                    checked($row['handoff_count']===1&&$row['act_count']===0,'Actual outstanding handoff');
+                    if ($name==='acts_staff') checked(!isset($row['balance'])&&$row['next_action']==='Оформить акт','Staff act only');
+                }
+                if ($name==='acts_owner') checked($data['debt']===480000000,'Outstanding act cannot duplicate debt');
+            }
             elseif (str_starts_with($name,'wait_')) {
                 checked(count($data['rows'])===($name==='wait_late'?20:30),'Wait page size');
                 foreach ($data['rows'] as $row) checked($row['wait']['overdue']&&$row['wait']['mine'],'Wait priority');

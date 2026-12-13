@@ -94,8 +94,21 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     $workFilter='true';
     if ($personal) {
         $manager=$owner?'true':'false';
+        // A payment does not close an outstanding handoff act. Check this
+        // before paging, independently of access to the payment ledger.
+        $papers="EXISTS (SELECT 1 FROM order_handoffs h
+            WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND NOT EXISTS (
+                SELECT 1 FROM dental_current_documents a WHERE a.lab_id=h.lab_id AND a.order_id=h.order_id
+                    AND a.handoff_id=h.id AND a.kind='act'))";
+        if ($owner) $papers.=" OR (o.status IN ('delivered','closed') AND o.total>0
+            AND charges.amount=o.total AND EXISTS (SELECT 1 FROM clinics c WHERE c.lab_id=o.lab_id
+                AND c.id=o.clinic_id AND c.billing_mode IN ('per_order','monthly'))
+            AND NOT EXISTS (SELECT 1 FROM dental_current_documents d
+                WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
+            AND NOT EXISTS (SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id))";
         $workFilter="CASE
             WHEN sp.awaiting_receipt OR sp.need_return THEN true
+            WHEN o.handover_mode IS NOT NULL AND NOT o.warranty AND ($papers) THEN true
             WHEN NOT o.active THEN o.handover_mode IS NOT NULL AND ($money)>0
             WHEN w.id IS NOT NULL THEN COALESCE(w.mine,false)
             WHEN o.paused THEN false
@@ -124,7 +137,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     return journalPage($db,"WITH input AS (SELECT ?::date AS today,dental_fold(?::text) AS term,?::uuid AS lab,?::uuid AS viewer),
     candidates AS MATERIALIZED (
         SELECT o.lab_id,o.id,o.number,o.status,o.due_on,o.planned_production,o.allow_partial_handoff,
-            o.handover_mode,o.delivery_draft IS NOT NULL AS draft_ready,
+            o.handover_mode,o.clinic_id,o.warranty,o.total,o.delivery_draft IS NOT NULL AS draft_ready,
             o.source,o.digital_source_ref,o.production_paused_at IS NOT NULL AS paused,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN inp.term='' THEN 0 WHEN o.number::text=inp.term THEN 3
@@ -203,7 +216,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             fit.visit_date AS fitting_date,fit.fitting_time,fit.status AS fitting_status,fit.conflict AS fitting_conflict,
             fit.can_pack AS fitting_ready,o.production_paused_at IS NOT NULL AS paused,o.delivery_draft IS NOT NULL AS draft_ready,
             o.allow_partial_handoff,o.accrual_basis,o.accrual_revision,h.handed_on,h.first_handed_on,
-            charges.first_charged_on,
+            charges.first_charged_on,charges.last_charged_on,c.billing_mode,h.handoff_count,h.act_count,
+            inv.id AS invoice_id,inv.number AS invoice_number,
             COALESCE(charges.amount,CASE WHEN charges.handed_count>0 THEN 0 END) AS charged,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
             i.cad_blocked_count,i.available_count,
@@ -220,9 +234,15 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
         JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         LEFT JOIN fittings fit ON fit.order_id=o.id LEFT JOIN samples sp ON sp.order_id=o.id
-        LEFT JOIN LATERAL (SELECT min(handed_on) AS first_handed_on,max(handed_on) AS handed_on
-            FROM order_handoffs WHERE lab_id=o.lab_id AND order_id=o.id) h ON true
-        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,min(charged_on) AS first_charged_on,
+        LEFT JOIN dental_current_coverage cov ON cov.lab_id=o.lab_id AND cov.order_id=o.id
+        LEFT JOIN dental_current_documents inv ON inv.lab_id=o.lab_id AND inv.order_id=COALESCE(cov.anchor_order_id,o.id)
+            AND inv.kind='invoice' AND inv.handoff_id IS NULL
+        LEFT JOIN LATERAL (SELECT min(r.handed_on) AS first_handed_on,max(r.handed_on) AS handed_on,
+            count(*) AS handoff_count,count(a.id) AS act_count
+            FROM order_handoffs r LEFT JOIN dental_current_documents a ON a.lab_id=r.lab_id AND a.order_id=r.order_id
+                AND a.kind='act' AND a.handoff_id=r.id
+            WHERE r.lab_id=o.lab_id AND r.order_id=o.id) h ON true
+        LEFT JOIN LATERAL (SELECT sum(amount) AS amount,min(charged_on) AS first_charged_on,max(charged_on) AS last_charged_on,
             (SELECT count(*) FROM order_handoff_items handed WHERE handed.lab_id=o.lab_id AND handed.order_id=o.id) AS handed_count
             FROM dental_charge_events WHERE lab_id=o.lab_id AND order_id=o.id) charges ON true
         LEFT JOIN LATERAL (SELECT string_agg(DISTINCT name,', ') AS works,string_agg(sku,' ') AS codes,

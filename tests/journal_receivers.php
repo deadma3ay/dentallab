@@ -140,6 +140,17 @@ try {
     blocked(fn()=>$plan(['lines'=>[['item_id'=>$first,'amount'=>'50']]]+$other),409);
     $pay($other+['version'=>$plan($other)['version']]);
     checked($view($ready)['balance']===0&&$view($ready)['command']==='handoff'&&$card($order)['balance']===750000,'Ready contract');
+    $deliver($ready,[$card($ready)['items'][0]['id']]);
+    $needs=fn($who)=>in_array($ready,array_column(journalRows($db,$who,['filter'=>'attention'])['rows'],'id'),true);
+    checked($needs($owner)&&$needs($admin)&&$view($ready)['next_action']==='Оформить акт','Paid order still needs act');
+    issueDocument($db,$read($ready),['kind'=>'act']);
+    checked(!$needs($admin)&&$needs($owner)&&isset($card($ready)['invoice_month']),'Only owner prepares monthly bill');
+    saveBillingMode($db,$owner,['id'=>$clinic,'mode'=>'per_order']);
+    checked($needs($owner)&&!isset($card($ready)['invoice_month']),'Per-order preparation');
+    $preview=readWorkspace($db,$owner,'document-preview',['id'=>$ready,'kind'=>'invoice']);
+    $issued=issueDocument($db,$read($ready),['kind'=>'invoice','preview_hash'=>$preview['preview_hash']]);
+    checked(!$needs($owner)&&$card($ready)['invoice_id']===$issued['id']&&$card($ready)['balance']===0,'No double charge after issuing');
+    echo "PASS paid before handoff, missing act by role, monthly and per-order preparation, cleared after invoicing.\n";
     $pause=fn($member,$enabled)=>officeAccessWrite($db,$owner,'staff-access',['id'=>$member,'enabled'=>$enabled]);
     $pause($admin['id'],false);
     $pause($admin['id'],true);

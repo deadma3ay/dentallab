@@ -41,6 +41,7 @@ def exercise(f):
     owner.request(preview,expect=403,**dict(query,doctor=f["doctors"][0]))
     owner.request(preview,expect=404,**dict(query,doctor=str(uuid.uuid4())))
     owner.request(preview,expect=422,**dict(query,period="2026-13"))
+    owner.request("clinic-billing",dict(id=clinic,mode="monthly"))
     first=delivered(f,owner,tech,day)
     old=inspect()
     assert old["invoices"]==old["acts"]==1 and old["total"]==900000
@@ -63,6 +64,8 @@ def exercise(f):
     give(items[0])
     owner.request("journal-accrual",dict(clinic=clinic,revision=0,basis="ready",confirmed=True))
     qc=ready(f["doctors"][0])
+    assert "invoice_month" not in owner.request("journal",id=partial)
+    assert owner.request("journal",id=qc)["invoice_month"]==day[:7]
     before=inspect()
     assert (before["invoices"],before["acts"],before["total"])==(2,1,1800000)
     rows={r["id"]:r for r in before["rows"]}
@@ -115,10 +118,14 @@ def exercise(f):
     second=owner.request(issue,dict(query,preview_hash=more["preview_hash"]))
     assert len(second["files"])==2
     inv=second["files"][0]["id"]
+    assert owner.request("journal",id=partial)["invoice_id"]==inv
     cancellation=owner.request("invoice-cancellation-preview",id=inv)
     owner.request("invoice-cancel",dict(id=inv,version=cancellation["version"],reason="Повторная сверка"))
     owner.request(archive,id=second["id"],expect=409)
     reopened=inspect()
+    restored=owner.request("journal",id=partial)
+    assert restored["invoice_month"]==day[:7] and "invoice_id" not in restored
+    assert restored["act_count"]==restored["handoff_count"]==2
     assert reopened["invoices"]==1 and reopened["acts"]==0 and reopened["balance"]==900000
     assert any(not item["current"] for batch in reopened["sets"] for item in batch["files"])
     with owner.http.open(ORIGIN+"/api.php?action=lab-export",timeout=30) as res:

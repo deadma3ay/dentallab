@@ -27,7 +27,9 @@ def simulate(owner,f,step):
     if step=="finish":
         owner.request("journal-handoff",dict(id=order,item_ids=[f["last"]],recipient="Представитель Б",handed_on=f["day"]))
     if step=="issue":
-        handoff=owner.request("journal",id=order)["handoffs"][0]
+        card=owner.request("journal",id=order)
+        done={d["handoff_id"] for d in card["documents"] if d["kind"]=="act"}
+        handoff=next(h for h in card["handoffs"] if h["id"] not in done)
         params=dict(id=order,kind="act",handoff_id=handoff["id"])
         preview=owner.request("document-preview",**params)
         owner.request("issue",dict(params,preview_hash=preview["preview_hash"]))
@@ -177,6 +179,12 @@ def run(pw,peer,folder):
         summary=p.get_by_role("region",name="Выдача и документы")
         expect(summary).to_contain_text("Выдано 2 из 2")
         expect(summary).to_contain_text("Актов готово 1 из 2")
+        acts.get_by_role("link",name=re.compile("Акт №")).click()
+        back=p.get_by_role("link",name="Назад",exact=True)
+        expect(back).to_have_attribute("href","#/journal/"+f["order"])
+        back.click()
+        button(summary,"Актов готово 1 из 2").click()
+        expect(p.locator('[data-part="act"]')).to_be_focused()
         expect(button(acts,"Предпросмотр акта")).to_have_count(1)
         p.screenshot(path=folder/"Dental-row-issued.png",animations="disabled")
         leave()
@@ -196,6 +204,41 @@ def run(pw,peer,folder):
         expect(p.get_by_role("menuitem",name="Учесть оплату")).to_have_count(0)
         expect(p.get_by_role("menuitem",name="Акты сдачи")).to_be_visible()
         expect(p.get_by_role("link",name="Оплата",exact=True)).to_have_count(0)
+        p.keyboard.press("Escape")
+        p.get_by_role("tab",name="Нужно действие").click()
+        issue=p.get_by_role("link",name="Оформить акт",exact=True)
+        expect(issue).to_be_visible()
+        expect(p.get_by_role("region",name="Журнал нарядов")).not_to_contain_text("Долг")
+        issue.click()
+        missing=p.locator('[data-part="act"]')
+        expect(missing).to_be_focused()
+        expect(missing).to_contain_text("Представитель Б")
+        expect(button(missing,"Предпросмотр акта")).to_be_in_viewport()
+        p.keyboard.press("Escape")
+        # Settle the debt separately. No document is silently issued by a payment.
+        owner=visit("email","journal/"+f["order"]+"?focus=action")
+        expect(owner.get_by_label("Сумма оплаты, ₽",exact=True)).to_have_value("6000.00")
+        owner.get_by_label("Номер или основание").fill("Остаток по двум выдачам")
+        with owner.expect_response(lambda r:"action=receipt-confirm" in r.url) as reply:
+            button(owner,"Записать оплату").click()
+        assert reply.value.ok
+        assert state()==dict(before,documents=["act"],issued=2,balance=0)
+        owner.keyboard.press("Escape")
+        owner.get_by_role("tab",name="Нужно действие").click()
+        expect(owner.get_by_role("link",name="Оформить акт",exact=True)).to_be_visible()
+        expect(owner.get_by_role("link",name="Актов готово 1 из 2",exact=True)).to_be_visible()
+        expect(owner.get_by_role("link",name="Состав и сумма наряда № "+n,exact=True)).to_contain_text("Оплачено")
+        owner.screenshot(path=folder/"Dental-journal-paid-pending-act.png",animations="disabled")
+        p.reload()
+        expect(issue).to_be_visible()
+        assert state("issue")==dict(before,documents=["act","act"],issued=2,balance=0)
+        for page in [owner,p]:
+            page.reload()
+            expect(page.get_by_role("tab",name="Нужно действие")).to_have_attribute("aria-selected","true")
+            expect(page.get_by_text("Нарядов по этим условиям нет")).to_be_visible()
+            page.get_by_role("tab",name="Все",exact=True).click()
+            expect(page.get_by_role("link",name="Актов готово 2 из 2",exact=True)).to_be_visible()
+        print("PASS payment kept second act actionable, no balance leak, acted on correct handoff, cleared both queues",flush=True)
         assert not errors,errors
         print("PASS withdrawn receipt access, stale link, actions by role, desktop and phone",flush=True)
     finally:

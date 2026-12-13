@@ -92,6 +92,15 @@
   .journal-list:has(.journal-compact) .registry-toolbar [data-slot="tabs-trigger"] { height: 48px; }
 }
 .journal-grid { container-type: inline-size; }
+@media (width < 640px) {
+  .journal-list .registry-toolbar [data-slot="tabs-list"].line-tabs {
+    width: 100%; height: auto; flex-wrap: wrap; gap: 0 12px;
+  }
+  .journal-list .registry-toolbar .line-tabs [data-slot="tabs-trigger"] { height: 44px; }
+}
+.journal-grid td:nth-child(4) > a, .journal-grid td:nth-child(5) > a.text-primary {
+  display: block; white-space: normal; overflow-wrap: anywhere;
+}
 .journal-grid table { table-layout: fixed; }
 .journal-grid td:last-child, .journal-grid th:last-child { text-align: right; }
 .journal-grid th:last-child { white-space: normal; line-height: 15px; }
