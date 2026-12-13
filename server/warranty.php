@@ -1,12 +1,14 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/billable-claim.php';
 
 function warrantyClaims(PDO $db,array $user,array $params): array {
     $order=visibleOrder($db,$user,$params['order']??null);
     $claims=query($db,'SELECT w.*,child.number AS child_number,child.status AS child_status,
-        child.handover_mode IS NOT NULL AS journal_child,reporter.name AS reporter
+        child.handover_mode IS NOT NULL AS journal_child,reporter.name AS reporter,resolver.name AS resolver
         FROM warranty_claims w JOIN users reporter ON reporter.id=w.reported_by
-        LEFT JOIN orders child ON child.lab_id=w.lab_id AND child.id=w.child_order_id
+        LEFT JOIN users resolver ON resolver.lab_id=w.lab_id AND resolver.id=w.resolved_by
+        LEFT JOIN orders child ON child.lab_id=w.lab_id AND child.id=COALESCE(w.child_order_id,w.billable_order_id)
         WHERE w.lab_id=? AND w.original_order_id=? ORDER BY w.created_at DESC,w.id DESC',
         [$user['lab_id'],$order['id']])->fetchAll();
     foreach($claims as &$claim) {
@@ -36,7 +38,7 @@ function warrantyReport(PDO $db,array $user,array $data): array {
     $scope=[$user['lab_id'],$order['id']];
     $available=warrantyEligibleLines($order,orderPositionDelivery($db,$order));
     requireValue($available!==[],'Рекламация доступна по доставленным позициям исходного заказа.',409);
-    $open=query($db,"SELECT w.items FROM warranty_claims w LEFT JOIN orders child ON child.lab_id=w.lab_id AND child.id=w.child_order_id
+    $open=query($db,"SELECT w.items FROM warranty_claims w LEFT JOIN orders child ON child.lab_id=w.lab_id AND child.id=COALESCE(w.child_order_id,w.billable_order_id)
         WHERE w.lab_id=? AND w.original_order_id=? AND (w.state='reported' OR child.status NOT IN ('closed','canceled','delivered'))",
         $scope)->fetchAll(PDO::FETCH_COLUMN);
     requireValue(!$open||$order['handover_mode'],'По заказу уже есть открытая рекламация.',409);
@@ -71,9 +73,10 @@ function warrantyDecision(PDO $db,array $user,array $data): array {
     $lab=$user['lab_id'];
     $state=text($data,'decision','Решение',16,true);
     $responsibility=text($data,'responsibility','Ответственность',16,true);
-    requireValue(in_array($state,['approved','declined'],true)&&in_array($responsibility,['lab','clinic','undetermined'],true),
+    requireValue(in_array($state,['approved','declined','billable'],true)&&in_array($responsibility,['lab','clinic','undetermined'],true),
         'Укажите решение и ответственность.');
-    $note=text($data,'note','Комментарий к решению',600,$state==='declined');
+    $note=text($data,'note','Комментарий к решению',600,$state!=='approved');
+    if ($state==='billable') return acceptBillableClaim($db,$user,$claim,$data,$responsibility,$note);
     $child=null;
     if ($state==='approved') {
         $order=visibleOrder($db,$user,$claim['original_order_id']);

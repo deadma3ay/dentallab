@@ -77,7 +77,7 @@ export function Order({ id, params, user, csrf }) {
       {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>save('production-resume',{})}><Play />Возобновить</Button>:
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
-      {order.warranty&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
+      {order.original_order&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
       {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
         items={order.next.map(value => ({

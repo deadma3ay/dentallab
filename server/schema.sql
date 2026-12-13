@@ -1612,6 +1612,20 @@ CREATE TABLE IF NOT EXISTS warranty_claims (
     CHECK ((state='approved')=(child_order_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS warranty_claims_source ON warranty_claims(lab_id,original_order_id,created_at DESC);
+-- The warranty FK is also the accounting link for zero-charge handoffs.
+-- A separate order link keeps paid work out of warranty costs and privileges.
+ALTER TABLE warranty_claims ADD COLUMN IF NOT EXISTS billable_order_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='warranty_claims'::regclass AND conname='claim_billable_link') THEN
+        ALTER TABLE warranty_claims DROP CONSTRAINT IF EXISTS warranty_claims_state_check;
+        ALTER TABLE warranty_claims ADD CONSTRAINT warranty_claims_state_check
+            CHECK (state IN ('reported','approved','declined','billable')),
+            ADD CONSTRAINT claim_billable_link CHECK ((state='billable')=(billable_order_id IS NOT NULL)
+                AND billable_order_id IS DISTINCT FROM original_order_id),
+            ADD FOREIGN KEY (lab_id,billable_order_id) REFERENCES orders(lab_id,id),
+            ADD UNIQUE (lab_id,billable_order_id);
+    END IF;
+END $$;
 -- Warranty deliveries transfer custody without creating even a zero-value charge.
 CREATE TABLE IF NOT EXISTS warranty_handoff_items (
     lab_id uuid NOT NULL,

@@ -630,8 +630,8 @@ function journalRows(PDO $db,array $user,array $params): array {
         $rows[0]['transfer']=resumeHistory($db,$scope);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs
             WHERE lab_id=? AND order_id=? ORDER BY handed_on,created_at,id',$scope)->fetchAll();
-        if ($rows[0]['warranty']) $rows[0]['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
-            JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
+        $origin=claimOrigin($db,$scope);
+        if ($origin) $rows[0]['original_order']=$origin;
         $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
         $rows[0]['documents']=query($db,"SELECT id,kind,number,handoff_id FROM dental_current_documents
             WHERE lab_id=? AND (order_id=? OR (order_id=? AND kind='invoice')) ORDER BY id",

@@ -57,6 +57,7 @@ CASES = {
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "journal_warranty.py": "PR19",
+    "claim_work.py": "06 (billable work after a claim)",
     "purchase_receipts.py": "ST16 ST18",
     "receipt_allocation.php": "FN01",
     "finance_reversal.php": "FN02",

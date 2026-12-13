@@ -4,6 +4,7 @@ require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/pilot-observations.php';
 require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/receivables.php';
+require_once __DIR__.'/billable-claim.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -89,6 +90,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action==='period-document-preview') return periodBillingDraft($db,$user,$params);
     if ($action==='warranty-claims') return warrantyClaims($db,$user,$params);
+    if ($action==='warranty-quote') return billableClaimQuote($db,$user,$params);
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
     if ($action==='clinic-doctor-review') return clinicDoctorReview($db,$user,$params);
@@ -153,9 +155,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         $order['next'] = $clinic ? [] : STAGES[$order['status']];
         if ($order['production_paused_at']) $order['next']=array_values(array_intersect($order['next'],['canceled']));
+        $origin=claimOrigin($db,$scope);
+        if ($origin) $order['original_order']=$origin;
         if ($order['warranty']) {
-            $order['original_order']=query($db,'SELECT o.id,o.number FROM warranty_claims w
-                JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.original_order_id WHERE w.lab_id=? AND w.child_order_id=?',$scope)->fetch();
             $order['next']=array_values(array_diff($order['next'],['transferred','delivered']));
             if ($user['role']==='owner') $order['warranty_source_ready']=warrantySourceReady($db,$order);
         }
@@ -929,7 +931,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         if (isset($accepted['no_charge_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],0,true,$accepted['no_charge_reason']);
     }
-    if ($acceptance) {
+    if ($acceptance&&$acceptance['handover_mode']!==null) {
         $rule=clinicAccrualRule($db,$lab,$clinic);
         requireValue($rule['accrual_basis']!=='review','Сначала проверьте договор клиники.',409);
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',

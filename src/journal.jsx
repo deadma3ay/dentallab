@@ -367,7 +367,8 @@ function CardBody({id,csrf,owner,onUpdate,cursor}) {
         {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
       </p>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
-      {order.original_order&&<a className="table-link block text-sm" href={link(order.original_order.id)}>Исходный наряд № {order.original_order.number}</a>}
+      {order.original_order&&<a className="table-link block text-sm" href={order.original_order.journal?link(order.original_order.id):'#/orders/'+order.original_order.id}>
+        {order.original_order.decision==='billable'?'Платная работа по рекламации · ':''}Исходный наряд № {order.original_order.number}</a>}
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
       <div className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>

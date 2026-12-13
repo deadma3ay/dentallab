@@ -6,9 +6,10 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { resizedPhoto } from './photo'
-import { Choice, Empty, Field, Problem, Result, date, fields, sourceLabels, statusLabels } from './ui'
+import { Choice, Empty, Field, Problem, Result, date, fields, rub, sourceLabels, statusLabels } from './ui'
+import { ClaimWork } from './claim-work'
 
-const claimState={reported:'На рассмотрении',approved:'Гарантия подтверждена',declined:'Отклонена'}
+const claimState={reported:'На рассмотрении',approved:'Гарантия подтверждена',billable:'Новая платная работа',declined:'Отклонена'}
 const responsibilities={undetermined:'Не определена',lab:'Лаборатория',clinic:'Клиника'}
 
 export function WarrantySourceForm({ order,csrf,onSave }) {
@@ -44,7 +45,7 @@ export function WarrantyPanel({ order,owner,csrf }) {
         <CardContent className="space-y-4">
           <p className="whitespace-pre-line text-sm">{claim.reason}</p>
           <ul className="space-y-1 text-sm">{claim.items.map(item=><li key={item.item_id}>{item.name}
-            {item.teeth&&' · '+item.teeth} · {item.quantity}</li>)}</ul>
+            {item.teeth&&' · '+item.teeth} · {item.quantity}{item.amount!=null&&' · '+rub(item.amount)}</li>)}</ul>
           {claim.photos.length>0&&<div className="flex flex-wrap gap-3">
             {claim.photos.map((id,index)=>{
               const href='/api.php?action=warranty-photo&id='+id
@@ -55,10 +56,13 @@ export function WarrantyPanel({ order,owner,csrf }) {
           </div>}
           {claim.state==='reported'&&claim.photos.length<6&&<PhotoForm id={claim.id} csrf={csrf} onSave={result.refresh} />}
           {claim.state!=='reported'&&<div className="space-y-1 text-sm">
+            {claim.resolved_at&&<p className="text-muted-foreground">{claim.resolver} · {date(claim.resolved_at,true)}</p>}
             <p>Ответственность · {responsibilities[claim.responsibility]}</p>
             {claim.resolution_note&&<p className="whitespace-pre-line">{claim.resolution_note}</p>}
-            {claim.child_order_id&&<a className="table-link" href={(journal&&owner&&claim.journal_child?'#/journal/':'#/orders/')+claim.child_order_id}>
-              Переделка № {claim.child_number} · {statusLabels[claim.child_status]}</a>}
+            {(claim.child_order_id||claim.billable_order_id)&&<a className="table-link block"
+              href={(owner&&claim.journal_child?'#/journal/':'#/orders/')+(claim.billable_order_id||claim.child_order_id)}>
+              {claim.billable_order_id?'Платная работа':'Гарантийная переделка'} № {claim.child_number} · {statusLabels[claim.child_status]}</a>}
+            {owner&&claim.billable_order_id&&<a className="table-link block" href={'#/orders/'+claim.billable_order_id+'?tab=costs'}>Себестоимость новой работы</a>}
           </div>}
           {owner&&claim.state==='reported'&&<DecisionForm claim={claim} order={order} csrf={csrf} onSave={result.refresh} />}
         </CardContent>
@@ -97,14 +101,19 @@ function ReportForm({ orderId,wholeItems,eligible,mutation,onCancel,onSave }) {
 function DecisionForm({ claim,order,csrf,onSave }) {
   const mutation=useMutation(csrf)
   const [decision,setDecision]=useState('approved')
-  return <form className="space-y-3 border-t pt-4" onSubmit={event=>{
+  const [responsibility,setResponsibility]=useState('undetermined')
+  return <section className="space-y-3 border-t pt-4">
+    <div className="form-grid">
+      <Choice label="Решение" value={decision} disabled={mutation.pending} onValueChange={v=>{mutation.setError('');setDecision(v)}}
+        options={[[ 'approved','Одобрить гарантийную переделку' ],['billable','Новая платная работа'],[ 'declined','Отклонить заявку' ]]} />
+      <Choice label="Ответственность" value={responsibility} disabled={mutation.pending} onValueChange={setResponsibility} options={Object.entries(responsibilities)} />
+    </div>
+    {decision==='billable'?<ClaimWork claim={claim} responsibility={responsibility} mutation={mutation} onSave={onSave}/>:
+    <form key={decision} className="space-y-3" onSubmit={event=>{
     event.preventDefault()
-    mutation.send('warranty-decision',{id:claim.id,decision,...fields(event.currentTarget)},onSave)
+    mutation.send('warranty-decision',{id:claim.id,decision,responsibility,...fields(event.currentTarget)},onSave)
   }}>
     <div className="form-grid">
-      <Choice label="Решение" value={decision} onValueChange={setDecision}
-        options={[[ 'approved','Одобрить гарантийную переделку' ],[ 'declined','Отклонить заявку' ]]} />
-      <Choice label="Ответственность" name="responsibility" defaultValue="undetermined" options={Object.entries(responsibilities)} />
       {decision==='approved'&&<>
         <Choice label="Исходные данные для переделки" name="source" defaultValue={order.source} options={Object.entries(sourceLabels)} />
         <Field label="Срок переделки" name="due_on" type="date" required />
@@ -116,7 +125,8 @@ function DecisionForm({ claim,order,csrf,onSave }) {
     <Field label="Комментарий к решению" name="note" maxLength={600} required={decision==='declined'} />
     <Problem>{mutation.error}</Problem>
     <Button type="submit" disabled={mutation.pending}>Сохранить решение</Button>
-  </form>
+    </form>}
+  </section>
 }
 
 function PhotoForm({ id,csrf,onSave }) {
