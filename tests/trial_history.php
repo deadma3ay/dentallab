@@ -6,6 +6,7 @@ require_once 'server/core.php';
 require_once 'server/procurement.php';
 require_once 'server/statement.php';
 require_once 'server/receipt-allocation.php';
+require_once __DIR__.'/../server/workspace.php';
 require_once __DIR__.'/../server/journal.php';
 require_once __DIR__.'/../server/trial-import.php';
 function ensureArchive(bool $ok,string $label): void {
@@ -123,6 +124,12 @@ try {
     $many['version']=$run('preview',$many)['version'];
     $run('confirm',$many);
     $first=journalRead($db,$admin,'journal',['q'=>'0017']);
+    // Archive matches have neither current staff assignments nor pending CAD files.
+    foreach ([['assignment'=>'assigned'],['scan_state'=>'missing'],['assignment'=>'assigned','scan_state'=>'missing']] as $filter) {
+        $filtered=journalRead($db,$admin,'journal',['q'=>'0017']+$filter);
+        ensureArchive($filtered['count']===0&&empty($filtered['archive_count'])&&empty($filtered['archive']),
+            'active work filters must exclude archive hits');
+    }
     $more=fn($user,$n,$batch=3)=>journalRead($db,$user,'journal-archive-page',['q'=>'0017','page'=>$n,'batch'=>$batch]);
     $second=$more($admin,2);
     $third=$more($u,3);
