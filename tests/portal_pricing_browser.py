@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="portal-rate-",ignore_cleanup_errors=Tru
     choose(shared,"Коронка из циркония","Добавить в заказ")
     row=shared.get_by_role("region",name="Работа 1")
     row.get_by_label("Оттенок",exact=True).fill("A2")
-    row.get_by_text("Зубная формула",exact=True).click()
+    expect(row.get_by_role("group",name="Зубная формула")).to_be_visible()
     button(row,"11").click()
     button(row,"12").click()
     expect(row.get_by_label("Количество")).to_have_value("2")

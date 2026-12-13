@@ -1,3 +1,5 @@
+import { PresetField } from './dental-presets'
+import { FdiField, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
@@ -15,7 +17,7 @@ import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
-import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, sourceLabels, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
@@ -120,7 +122,7 @@ export function Orders({ params, production=false,clinic,office=false }) {
     </Heading>}
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder="Номер, клиника, врач или код случая" />
+        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder="Номер, клиника, врач или номер работы" />
         <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort) } }}>
           <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
           <SheetContent side="right" className="w-full sm:max-w-sm">
@@ -158,6 +160,42 @@ export function Orders({ params, production=false,clinic,office=false }) {
   </>
 }
 
+function OrderLine({index,catalog,isLabStaff,remove}) {
+  const [text,setText]=useState('')
+  const [count,setCount]=useState('1')
+  const kind=catalog?.journal_kind
+  const rules=workFields(catalog)
+  const {values:teeth=[],error}=readFdi(text,kind)
+  const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
+  const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
+  return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
+    <div className="flex items-center justify-between gap-3">
+      <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}</strong>
+      <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}><Trash2/></Button>
+    </div>
+    <div className="order-line-fields">
+      <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={!!catalog}/>
+      {rules.material!=='hidden'&&<PresetField name={'material'+index} defaultValue={catalog?.material} readOnly={!!catalog?.material}/>}
+      {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index}/>}
+      <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
+        type="number" value={byTeeth?teeth.length:count} onChange={event=>setCount(event.target.value)} readOnly={byTeeth} min="1" max="100" required/>
+      {(isLabStaff||catalog)&&<Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'}
+        inputMode="decimal" required readOnly={!!catalog}/>}
+      {catalog&&rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
+    </div>
+    {explicitQuantity(kind)&&<Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>}
+    {kind!=='model'&&<div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
+        <FdiField name={'teeth'+index} value={text} error={error} change={setText}/>
+        <p className="pb-2 text-sm text-muted-foreground">Выберите зубы на схеме или введите номера.{teeth.length>0&&' Выбрано '+teeth.length}</p>
+      </div>
+      <ToothGrid teeth={teeth} disabled={!!error} toggle={change}/>
+      {teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
+    </div>}
+    {!!neededFields(catalog).length&&<p className="text-sm text-muted-foreground">Для приёмки укажите {neededFields(catalog).join(', ')}.</p>}
+  </section>
+}
+
 export function NewOrder({ user, csrf, params }) {
   const isLabStaff=managesClinics(user.role)
   const pickupId=params.get('pickup')
@@ -188,10 +226,29 @@ export function NewOrder({ user, csrf, params }) {
     setRows([...base,...items.map(portalRow)])
     return true
   }
+  function addCustom() {
+    if (initialRowIsBlank()) {
+      formElement.current.elements.namedItem('name0')?.focus()
+      return
+    }
+    const index=rows.length
+    setRows([...rows,{key:crypto.randomUUID()}])
+    requestAnimationFrame(()=>formElement.current?.elements.namedItem('name'+index)?.focus())
+  }
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
     if (quote.blocked) return
+    for (const [index,row] of rows.entries()) {
+      if (portal&&row.catalog) continue
+      const {values,error}=readFdi(form['teeth'+index]||'',row.catalog?.journal_kind)
+      if (error) {
+        mutation.setError('Работа '+(index+1)+'. '+error)
+        formElement.current.elements.namedItem('teeth'+index)?.focus()
+        return
+      }
+      form['teeth'+index]=values.join(' ')
+    }
     const items = rows.map(({catalog}, index) => portal&&catalog?portalFields(rows[index],index,form,quote):({
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
@@ -224,20 +281,27 @@ export function NewOrder({ user, csrf, params }) {
             </>}
             <Field label="Название заказа" name="title" placeholder="Например, циркониевые коронки" required maxLength={160} />
             <Field label="Срок" name="due_on" type="date" required />
-            {pickupId?<p className="text-sm">Исходные данные · {sourceLabels.physical}</p>:
-              <Choice label="Исходные данные" name="source" value={sourceKind} onValueChange={chooseSource} options={Object.entries(sourceLabels)} />}
+            {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
+              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={chooseSource}
+                options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
             <Choice label="Приоритет" name="priority" defaultValue="normal" options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             {!user.clinic_doctor_id&&<DoctorChoice key={pickupId?visit.clinic_id:selectedClinic} clinic={pickupId?visit.clinic_id:selectedClinic}
               initial={pickupId?visit.requested_doctor_id:null} onChange={setDoctor} />}
-            <Field label="Код случая" name="case_code" placeholder="Без имени пациента" maxLength={48} />
+            <div className="space-y-1">
+              <Field label="Номер работы в клинике" name="case_code" placeholder="Например, К-142" maxLength={48} aria-describedby="case-hint"/>
+              <p id="case-hint" className="text-xs text-muted-foreground">Если клиника присвоила свой номер, укажите его без ФИО пациента. Можно оставить пустым.</p>
+            </div>
             {user.role==='clinic'&&portal&&sourceKind==='physical'&&!pickupId&&
               (branch?<CollectionFields key={branch.id} branch={branch}/>:<p className="text-sm text-muted-foreground">Для забора слепков выберите филиал.</p>)}
           </CardContent>
         </Card>
         <Card className="gap-4 shadow-none">
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-            <CardTitle>Позиции заказа</CardTitle>
-            <CatalogPicker owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
+            <div className="space-y-1">
+              <CardTitle>Работы</CardTitle>
+              <p className="text-sm text-muted-foreground">{isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
+            </div>
+            <CatalogPicker triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={portal?doctorId:null}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
           </CardHeader>
@@ -246,25 +310,10 @@ export function NewOrder({ user, csrf, params }) {
               <PortalLine row={rows[index]} index={index} quote={quote}
                 update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
                 remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
-            </div>:<div className="border-t pt-4 first:border-t-0 first:pt-0" key={key}>
-            {catalog&&<p className="mb-2 text-xs text-muted-foreground">{catalog.sku} · {catalog.unit}</p>}
-            <div className="item-fields">
-            <Field label="Конструкция" name={'name'+index} required maxLength={120} defaultValue={catalog?.name} readOnly={Boolean(catalog)} />
-            <Field label="Зубы FDI" name={'teeth'+index} placeholder="11, 12" maxLength={100} />
-            {workFields(catalog).material!=='hidden'&&<Field label="Материал" name={'material'+index} maxLength={80} defaultValue={catalog?.material} readOnly={Boolean(catalog?.material)} />}
-            {workFields(catalog).shade!=='hidden'&&<Field label="Оттенок" name={'shade'+index} maxLength={40} />}
-            <Field label={explicitQuantity(catalog?.journal_kind)?quantityLabel(catalog.unit):'Количество'} name={'quantity'+index} type="number" defaultValue="1" min="1" max="100" required />
-            {(isLabStaff || catalog) && <Field label="Цена за ед., ₽" name={'price'+index} defaultValue={catalog?(catalog.price/100).toFixed(2):'0'} inputMode="decimal" required readOnly={Boolean(catalog)} />}
-            <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию ' + (index+1)} onClick={() => setRows(rows.length===1 ? [{key:crypto.randomUUID()}] : rows.filter(row => row.key!==key))}><Trash2 /></Button>
-            </div>
-            {explicitQuantity(catalog?.journal_kind)&&<Field className="mt-3" label={contentLabel(catalog.journal_kind)}
-              name={'work_content'+index} maxLength={300}/>}
-            {catalog&&workFields(catalog).implant_system!=='hidden'&&<Field className="mt-3 max-w-md" label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
-            {!!neededFields(catalog).length&&
-              <p className="mt-2 text-sm text-muted-foreground">Для приёмки укажите {neededFields(catalog).join(', ')}.</p>}
-          </div>)}
+            </div>:<OrderLine key={key} index={index} catalog={catalog} isLabStaff={isLabStaff}
+              remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
-          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={()=>setRows([...rows,{key:crypto.randomUUID()}])}><Plus />Добавить вручную</Button></CardContent>
+          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button></CardContent>
         </Card>
         <Problem>{mutation.error}</Problem>
         <div className="flex justify-end gap-2">

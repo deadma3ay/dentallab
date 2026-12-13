@@ -1,3 +1,4 @@
+import { PresetField } from './dental-presets'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, quantityLabel, contentLabel, groupHint } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
@@ -132,20 +133,20 @@ export function PortalLine({row,index,quote,update,remove}) {
       {kind!=='model'&&<FdiField name={'teeth'+index} value={row.teeth} error={error} change={text=>update({teeth:text})}/>}
       <Field label={title} name={'quantity'+index} type="number" value={counted?teeth.length:row.count}
         readOnly={counted} min={kind==='bridge'?2:1} max={kind==='single'?20:100} required onChange={event=>update({count:event.target.value})}/>
-      {rules.material!=='hidden'&&<Field label="Материал" name={'material'+index} maxLength={80} defaultValue={c.material} readOnly={Boolean(c.material)}/>}
-      {rules.shade!=='hidden'&&<Field label="Оттенок" name={'shade'+index} maxLength={40}/>}
+      {rules.material!=='hidden'&&<PresetField name={'material'+index} defaultValue={c.material} readOnly={Boolean(c.material)}/>}
+      {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index}/>}
       {rules.implant_system!=='hidden'&&<Field label="Система импланта" name={'implant_system'+index} maxLength={100}/>}
     </div>
     {explicitQuantity(kind)&&<>
       <Field label={contentLabel(kind)} name={'work_content'+index} maxLength={300}/>
       <p className="text-sm text-muted-foreground">{groupHint}</p>
     </>}
-    {(byTeeth(kind)||explicitQuantity(kind))&&<details className="text-sm">
-      <summary className="cursor-pointer font-medium text-primary">Зубная формула</summary>
+    {kind!=='model'&&<div className="text-sm">
+      <p className="font-medium">Зубная формула</p>
       <div className="mt-2 space-y-2">
         <ToothGrid teeth={teeth} disabled={!!error} toggle={n=>update({teeth:(teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' ')})}/>
       </div>
-    </details>}
+    </div>}
     {!!needed.length&&<p className="text-sm text-muted-foreground">
       {kind==='bridge'?'Мост выдаётся целиком. Стоимость зависит от числа звеньев. ':kind==='single'?'Каждый зуб — отдельное изделие. ':''}
       Для приёмки укажите {needed.join(', ')}.

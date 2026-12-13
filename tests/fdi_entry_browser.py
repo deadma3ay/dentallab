@@ -4,12 +4,34 @@ from playwright.sync_api import expect
 from isolated_browser_client import launch, session, add, choose, check, button
 
 
+def check_arch(page,grid):
+    # Wait until ResizeObserver has reflowed the chart, including the
+    # switch between mouse and touch targets when resizing the window.
+    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))")
+    result=grid.evaluate("""el=>{
+        const area=el.getBoundingClientRect()
+        const points=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect())
+        const inside=points.every(p=>p.left>=area.left-1&&p.right<=area.right+1&&p.top>=area.top-1&&p.bottom<=area.bottom+1)
+        const apart=points.every((p,i)=>points.slice(i+1).every(q=>
+          q.left>=p.right||p.left>=q.right||q.top>=p.bottom||p.top>=q.bottom))
+        const arc=points.slice(0,16).every((p,i)=>{
+          const q=points[i+16]
+          return p.top<q.top&&p.left===q.left&&
+            (i===7||i===8||p.top>points[i<7?i+1:i-1].top&&q.top<points[i<7?i+17:i+15].top)
+        })
+        return {count:points.length,inside,apart,arc}
+    }""")
+    if result!=dict(count=32,inside=True,apart=True,arc=True):
+        boxes=grid.locator("button").evaluate_all("bs=>bs.slice(0,8).map(b=>[b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight])")
+        raise AssertionError((page.viewport_size,result,grid.bounding_box(),boxes))
+
+
 def touch_targets(page,form):
     for w,h in [(360,800),(390,844),(768,1024),(844,390),(1024,810),(720,475)]:
         page.set_viewport_size(dict(width=w,height=h))
         grid=form.get_by_role("group",name="Зубная формула")
         expect(grid).to_be_visible()
-        assert grid.locator("button").count()==32
+        check_arch(page,grid)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),w
         assert form.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),w
         bad=form.locator('button, input, textarea, summary, [data-slot="button"]').evaluate_all("""els=>
@@ -143,7 +165,7 @@ def run(pw,peer,folder):
     p.keyboard.press("Tab")
     expect(button(p,"14")).to_be_focused()
     p.keyboard.press("ArrowDown")
-    expect(button(p,"21")).to_be_focused()
+    expect(button(p,"44")).to_be_focused()
     p.keyboard.press("ArrowUp")
     expect(button(p,"14")).to_be_focused()
     confirm.click()
@@ -169,7 +191,7 @@ def run(pw,peer,folder):
     portal.fill("14, 15, 16")
     portal.press("Enter")
     expect(total).to_contain_text(re.compile(r"12\s*000,00"))
-    row.locator("summary").click()
+    expect(row.get_by_role("group",name="Зубная формула")).to_be_visible()
     button(row,"16").click()
     expect(portal).to_have_value("14 15")
     expect(total).to_contain_text(re.compile(r"8\s*000,00"))

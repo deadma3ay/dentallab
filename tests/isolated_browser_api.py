@@ -40,7 +40,7 @@ def exercise():
         from manufacturing import fixture
         users,context=fixture()
         send(context)
-    elif sys.argv[2:]==["--standard-office"]:
+    elif sys.argv[2:] in (["--standard-office"],["--order-entry"]):
         from journal_shift import toggle
         f=setup()
         toggle(f["lab"],False)
@@ -54,6 +54,12 @@ def exercise():
             owner.request("new-order",dict(title=title,clinic=clinic,source="digital",priority="normal",
                 due_on="2030-01-01",case_code="SYN-00"+str(index+1),doctor="Тестовый врач",
                 items=[dict(name="Коронка",teeth="11, 12",material="Цирконий",shade="A2",quantity="2",price="1500.50")]))
+        if sys.argv[2:]==["--order-entry"]:
+            owner.request("catalog-item",dict(name="Коронка прессованная",sku="TEST-CER",unit="шт.",price="3000",
+                journal_kind="single",material="Керамика из прайса"))
+            archived=owner.request("catalog-item",dict(name="Архив",sku="TEST-HIDE",unit="шт.",
+                price="100",material="Скрытая проба"))
+            owner.request("catalog-active",dict(id=archived["id"],active=False))
         send({"standard":True})
     elif sys.argv[2:]==["--reception"]:
         from reception_fixture import fixture

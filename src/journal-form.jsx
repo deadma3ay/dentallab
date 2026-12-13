@@ -92,6 +92,13 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
   const clinicField=useRef(null)
   const [pickup,setPickup]=useState(()=>incoming?null:params.get('pickup')||draft.current.pickup||null)
   const [clinic,setClinic]=useState(incoming?.clinic_id||draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
+  const focusClinic=useRef(false)
+  useEffect(()=>{
+    if (focusClinic.current&&clinicField.current) {
+      focusClinic.current=false
+      clinicField.current.focus()
+    }
+  },[clinic,clinics.data])
   const [fromPrice,setFromPrice]=useState(priceItem)
   const [scan,setScan]=useState(null)
   const canAttach=!incoming&&!pickup&&!draft.current.project_id&&(!fromPrice||!!clinic)
@@ -113,6 +120,12 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
     setNext('')
     setClinic(value)
   }
+  const clinicSelect=<Result state={clinics}>{rows=>rows.length?
+        <Choice disabled={!!incoming} triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
+          if (clinic&&value!==clinic) setNext(value)
+          else if (!clinic) changeClinic(value)
+        }} />:
+        <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
   return <>
     <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
       {canAttach&&<DirectScan draft={draft} csrf={csrf} selection={scan} select={setScan} disabled={disabled}/>}
@@ -122,18 +135,13 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
       onDragOver={e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()}} onDrop={dropFiles}>
       {controls}
       {!clinic&&fromPrice&&<p className="text-sm">Из прайса · <strong>{fromPrice.name}</strong></p>}
-      <Result state={clinics}>{rows=>rows.length?
-        <Choice disabled={!!incoming} triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
-          if (clinic&&value!==clinic) setNext(value)
-          else if (!clinic) changeClinic(value)
-        }} />:
-        <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
+      {!clinic&&clinicSelect}
       {!clinic&&<DoctorStart recent={recent} pick={row=>{
         draft.current={clinic:row.clinic_id,doctor:row.id}
+        focusClinic.current=true
         setClinic(row.clinic_id)
-        clinicField.current?.focus()
       }} />}
-      {clinic&&<ClinicFields incoming={incoming} key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
+      {clinic&&<ClinicFields clinicSelect={clinicSelect} incoming={incoming} key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
         presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
@@ -209,7 +217,7 @@ function ReferenceField({check}) {
   </div>
 }
 
-function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
+function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {
   const branches=useQuery('clinic-branches',{clinic,suggest_handover:1})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
@@ -275,7 +283,9 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="entry-layout">
+    <div className="entry-details grid content-start gap-4 sm:grid-cols-2">
+      <div className="col-span-full min-w-0">{clinicSelect}</div>
       <Result state={doctors}>{rows=>rows.length?
         <Choice disabled={!!incoming?.doctor_id} label="Врач" value={archived?'':doctor} onValueChange={v=>{
           setDoctor(v)
@@ -290,11 +300,14 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
         <Problem>Сохранённый филиал недоступен. Проверьте адрес и условия получения образцов.</Problem>
         {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');delivery.change('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
       </div>}
+      <div className="entry-pair contents">
       <DeliveryChoice state={delivery} clinic={clinic} origin={branches.data?.find(b=>b.id===site)} rows={branches.data||[]} />
       <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
+      </div>
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
     </div>
+    <div className="entry-work space-y-4">
     {incoming&&<section className="space-y-3 border-y py-4">
       <h2 className="font-semibold">Задание врача</h2>
       <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{incoming.assignment}</p>
@@ -306,10 +319,12 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
       {unresolved&&<Problem>Выберите работу для каждой строки или уберите лишние строки.</Problem>}
       {!!units.length&&!hasScan&&<Problem>Выберите скан как исходник хотя бы одной работы.</Problem>}
     </section>}
-    {!pickup&&!incoming&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
-      onAttach={applyProject} onRemove={()=>applyProject(null)}/>}
     <WorkFields works={works} update={setWorks} current={current} select={select} checked={checked} rates={quoted} locked={!!project}
       owner={owner} clinic={clinic} doctor={doctor} csrf={csrf} pickup={pickup} recent={recent} />
+    </div>
+    </div>
+    {!pickup&&!incoming&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}
+      onAttach={applyProject} onRemove={()=>applyProject(null)}/>}
     {physical&&branches.data?.length>0&&!site&&<p className="text-sm text-muted-foreground">
       Выберите филиал, чтобы указать, как получить слепки и модели.</p>}
     {physical&&branches.data&&!unavailable&&(!branches.data.length||site)&&<SamplePlan key={site} clinic={clinic} doctor={doctor} allowPending
@@ -329,6 +344,8 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
 
 function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice}) {
   const quote=useQuery('journal-quote',scope)
+  const breakdown=useRef(null)
+  const notice=useRef(null)
   const save=useMutation(csrf)
   const change=useMutation(csrf)
   const [previous]=useState(()=>lastQuote.current)
@@ -359,13 +376,16 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
     setOutdated({rates,rate:!!values,amount})
     quote.refresh()
   }
+  useEffect(()=>{
+    if (save.error||change.error||outdated) notice.current?.scrollIntoView({block:'center'})
+  },[save.error,change.error,outdated,quote.data])
   function resolve(keep) {
     if (!keep) setProposal(null)
     setOutdated(null)
     change.setError('')
     save.setError('')
   }
-  return <section className="space-y-3 border-t pt-4">
+  return <section className="entry-prices space-y-3 border-t pt-4">
     <Result state={quote}>{rates=>{
       if (invalidFdi) return <div className="flex flex-wrap items-center justify-between gap-3">
         <p role="status" className="text-sm text-muted-foreground">Для расчёта проверьте состав работ.</p>
@@ -393,7 +413,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
       const amount=calc.amount
       const multiple=details.works.length>1
       return <>
-      <div className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
+      <div ref={breakdown} tabIndex={-1} className="divide-y rounded-lg border px-3 text-sm" aria-label="Расчёт по работам">
         {multiple&&<div className="py-2 text-right"><Button type="button" size="sm" variant="ghost"
           onClick={quote.refresh}>Сверить работы с каталогом</Button></div>}
         {details.works.map((work,index)=>{
@@ -452,13 +472,15 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
         </div>}
       </section>}
       <Problem>{problem}</Problem>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="entry-confirm flex flex-wrap items-center gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>
           <strong className="text-xl">{blocked?'Расчёт не завершён':rub(amount)}</strong>
           {before!==null&&before!==amount&&<p className="text-sm text-muted-foreground">До смены врача {rub(before)} · Разница {rub(amount-before)}</p>}
         </div>
-        <Button type="button" disabled={!ready||!draft.ready()||blocked||save.pending||change.pending||!!outdated||!!proposal}
+        <Button type="button" variant="outline" className="ml-auto hidden lg:inline-flex"
+          onClick={()=>{breakdown.current?.focus({preventScroll:true});breakdown.current?.scrollIntoView({block:'center'})}}>К расчёту</Button>
+        <Button type="button" className="ml-auto lg:ml-0" disabled={!ready||!draft.ready()||blocked||save.pending||change.pending||!!outdated||!!proposal}
           onClick={()=>{
             if (!draft.ready()) return
             draft.lock(true)
@@ -481,7 +503,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
             })
           }}>Принять наряд</Button>
       </div>
-      {outdated&&<section className="space-y-3 rounded-lg border p-4 text-sm" role="status">
+      {outdated&&<section ref={notice} className="space-y-3 rounded-lg border p-4 text-sm" role="status">
         <h3 className="font-semibold">Сравнение расчётов</h3>
         <p>Прежний расчёт · {rub(outdated.amount??total(outdated.rates))}</p>
         <p>Сейчас · {rub(amount)}</p>
@@ -533,7 +555,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
         </form>
       </details>}
     </>}}</Result>
-    <Problem>{change.error||save.error}</Problem>
+    {(change.error||save.error)&&<div ref={outdated?undefined:notice}><Problem>{change.error||save.error}</Problem></div>}
     {!outdated&&(save.error||change.error)&&<Button variant="outline" onClick={()=>{save.setError('');change.setError('');quote.refresh()}}>Обновить расчёт</Button>}
   </section>
 }

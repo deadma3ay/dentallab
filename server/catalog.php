@@ -21,6 +21,14 @@ function catalogPriceQuery(bool $owner,bool $portal=false): string {
 
 function catalogRead(PDO $db, array $user, array $params): array {
     $clinic=pricingClinic($db,$user,$params);
+    if (($params['materials']??'')==='1') {
+        requireValue(canManageClinic($user)||$user['role']==='clinic','Прайс недоступен.',403);
+        // Only materials visible on active price-list entries. No stock or case data.
+        $names=query($db,"SELECT DISTINCT btrim(material) AS name FROM catalog_items
+            WHERE lab_id=? AND active AND material_rule<>'hidden' AND btrim(material)<>'' ORDER BY name",
+            [$user['lab_id']])->fetchAll(PDO::FETCH_COLUMN);
+        return ['materials'=>$names];
+    }
     $pilot=$clinic&&journalPilot($db,$user);
     $doctor=$pilot?portalDoctor($db,$user,$clinic['id'],$params):null;
     if (isset($params['basket'])) {

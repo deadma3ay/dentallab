@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="autointake-",ignore_cleanup_errors=True
     p.goto("about:blank")
     user.update(name="Врач",role="clinic",journal=False,portal_pricing=True,clinic_id=f["clinic"],clinic_doctor_id="doctor")
     p.goto(ORIGIN+"/#/orders/new")
-    choose("Исходные данные","Физический")
+    choose("Что передаёт клиника","Слепок или модель")
     p.get_by_role("checkbox",name="Заказать забор при приёмке наряда").click()
     for key,value in dict(title="Коронки",name0="Коронка",due_on="2026-12-17",visit_date="2026-12-16",shipment_count="2").items():
         p.locator("input[name="+key+"]").fill(value)

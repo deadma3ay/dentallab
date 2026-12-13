@@ -1,3 +1,4 @@
+import { PresetField } from './dental-presets'
 import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
 import { workParameters, fieldNames } from './work-fields'
 import { useId } from 'react'
@@ -163,7 +164,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
         {!locked&&<Button type="button" variant="ghost" size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}><Trash2 /></Button>}
       </div>)}
     </div>}
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+    <div className="entry-work-title flex flex-wrap items-center justify-between gap-3 border-t pt-4">
       <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
       {!locked&&<CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />}
     </div>
@@ -181,10 +182,9 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
           onChange={event=>patch({quantity:event.target.value})} />
         <Field label={contentLabel(kind)} value={w.work_content} maxLength={300} onChange={event=>patch({work_content:event.target.value})} />
       </>}
-      {rules.shade!=='hidden'&&<Field label="Оттенок" placeholder="Например, A2" aria-required={rules.shade==='required'}
-        maxLength={40} value={shade} onChange={e=>patch({shade:e.target.value})} />}
+      {rules.shade!=='hidden'&&<PresetField shade aria-required={rules.shade==='required'} value={shade} onValueChange={shade=>patch({shade})}/>}
       {rules.material!=='hidden'&&(template?.material?<div className="text-sm"><p className="mb-1 font-medium">Материал</p>{template.material}</div>:
-        <Field label="Материал" aria-required={rules.material==='required'} value={w.material} maxLength={80} onChange={e=>patch({material:e.target.value})} />)}
+        <PresetField aria-required={rules.material==='required'} value={w.material} onValueChange={material=>patch({material})}/>)}
       {rules.implant_system!=='hidden'&&<Field label={rules.implant_system==='required'?'Система импланта · обязательна':'Система импланта'} value={w.implant_system}
         maxLength={100} onChange={e=>patch({implant_system:e.target.value})} />}
     </div>
@@ -195,14 +195,15 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
         Убрать прежние значения
       </Button>
     </div>}
-    {!locked&&kind!=='model'&&<fieldset className="min-w-0 space-y-2">
-      <legend className="sr-only">Выбор зубов</legend>
-      <FdiField value={w.fdi_entry??teeth.join(' ')} change={typeNumbers} error={entryError}
-        undo={()=>patch({fdi_entry:undefined})}/>
+    {!locked&&kind!=='model'&&<div role="group" aria-label="Выбор зубов" className="min-w-0 space-y-2">
+      <div className="grid items-end gap-2 sm:grid-cols-2 sm:gap-4">
+        <FdiField value={w.fdi_entry??teeth.join(' ')} change={typeNumbers} error={entryError}
+          undo={()=>patch({fdi_entry:undefined})}/>
+        <p className="text-sm text-muted-foreground">{explicitQuantity(kind)?groupHint:kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
+          {teeth.length>0&&' Выбрано '+teeth.length}</p>
+      </div>
       <ToothGrid key={w.key} teeth={teeth} toggle={toggle} disabled={!!entryError}/>
-      <p className="text-sm text-muted-foreground">{explicitQuantity(kind)?groupHint:kind==='bridge'?'Один мост. Оплата по числу звеньев.':'Каждый выбранный зуб создаёт отдельное изделие.'}
-        {teeth.length>0&&' Выбрано '+teeth.length}</p>
-    </fieldset>}
+    </div>}
     <Choice label="Исходник" value={input} onValueChange={v=>selectInput(v)}
       options={[...sources,...(!locked&&kind==='single'?[['custom','Указать по изделиям']]:[])]} />
     {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>

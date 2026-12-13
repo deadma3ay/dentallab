@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, useMutation, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
 import { ruleText } from './journal-amounts'
+import { PresetField } from './dental-presets'
 import { ProductionTemplate } from './production'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
@@ -239,7 +240,7 @@ export function CatalogForm({ item:initial, csrf, onSave }) {
       <Choice label="Единица учёта" name="unit" options={options} defaultValue={item?.unit ?? 'шт.'} required />
       <Field label="Цена, ₽" name="price" defaultValue={item ? item.typedPrice??(item.price/100).toFixed(2) : ''} inputMode="decimal" required />
     </div>
-    <Field label="Материал" name="material" defaultValue={item?.material} maxLength={80} />
+    <PresetField name="material" defaultValue={item?.material}/>
     <div className="form-grid">
       <Choice label="Конструкция в наряде" name="journal_kind" defaultValue={item?.journal_kind||'ask'}
         options={[['ask','Выбрать в наряде'],['single','Отдельные изделия'],['bridge','Мост по звеньям'],['model','Модель без зубов'],['repair','Ремонт'],['kit','Комплект']]} />
@@ -263,7 +264,7 @@ export function CatalogForm({ item:initial, csrf, onSave }) {
   </form>}</Result>
 }
 
-export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ', blockedReason }) {
+export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, disabled=false, addLabel='Добавить в заказ', triggerLabel='Каталог', blockedReason }) {
   const [open,setOpen] = useState(false)
   const [newItem,setNewItem] = useState(false)
   const [selected,setSelected] = useState({})
@@ -281,7 +282,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
   }
   return <>
     <Popover open={open} onOpenChange={changeOpen}>
-      <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />Каталог</Button></PopoverTrigger>
+      <PopoverTrigger asChild><Button type="button" variant="outline" disabled={disabled}><ListPlus />{triggerLabel}</Button></PopoverTrigger>
       <PopoverContent align="end" sideOffset={4} aria-label="Подбор позиций" className="catalog-picker">
         <CatalogPickerList selected={selected} setSelected={setSelected} limit={limit} clinic={clinic} doctor={doctor} blockedReason={blockedReason} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
