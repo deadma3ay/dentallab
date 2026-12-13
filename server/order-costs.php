@@ -32,7 +32,7 @@ function orderCosts(PDO $db,string $lab,array $order): array {
     $scope=[$lab,$order['id']];
     $planned=query($db,"SELECT
         sum(round(COALESCE(base_material_quantity,required_quantity)::numeric*material_cost_unit/1000)) AS material_planned,
-        sum(round((required_quantity-COALESCE(base_material_quantity,required_quantity))::numeric*material_cost_unit/1000)) AS material_extra_planned,
+        sum(round((authorized_quantity-COALESCE(base_material_quantity,authorized_quantity))::numeric*material_cost_unit/1000)) AS material_extra_planned,
         count(*) FILTER (WHERE material_id IS NOT NULL AND material_cost_unit IS NULL) AS material_unpriced
         FROM dental_production_demands WHERE lab_id=? AND order_id=?",$scope)->fetch();
     $tasks=$planned+query($db,"SELECT

@@ -67,7 +67,7 @@ export function ReserveReviewList({inbox,csrf,reload,setPage}) {
         <div className="space-y-2 rounded-lg border bg-card p-4 text-sm">
           <p className="font-semibold">{row.material} · {row.sku} · +{amount(row.quantity,row.unit)}</p>
           <p>Зарезервировано {amount(row.reserved_quantity,row.unit)} из {amount(row.required_quantity,row.unit)}</p>
-          <ReserveDelta unit={row.unit} request={{...row,norm_at_request:row.norm,required_at_request:row.required_quantity}}/>
+          <ReserveDelta unit={row.unit} request={{...row,norm_at_request:row.norm,required_at_request:row.authorized_quantity??row.required_quantity}}/>
         </div>
         <div className="space-y-1 text-sm">
           <p className="text-muted-foreground">{row.requester} · {date(row.requested_at,true)}</p>

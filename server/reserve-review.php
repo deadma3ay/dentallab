@@ -60,7 +60,7 @@ function reserveReviewInbox(PDO $db,array $user,array $params): array {
     // Limit data to the technical decision. No other operations or party information.
     $row=query($db,"WITH incoming AS (
         SELECT request_id,quantity,reason,requested_at,rule_revision,material_revision,required_quantity,
-            reserved_quantity,norm,allowance_at_request,production_paused_at IS NOT NULL AS paused,
+            reserved_quantity,authorized_quantity,norm,allowance_at_request,production_paused_at IS NOT NULL AS paused,
             number,priority,due_on,operation,item_name,teeth,requester,material,sku,unit
         FROM dental_reserve_inbox WHERE lab_id=? AND reviewer_id=? $filter
     ), selection AS (

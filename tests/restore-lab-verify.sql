@@ -80,6 +80,15 @@ DO $$ BEGIN
             WHERE v.revision=2 AND v.elapsed_seconds=1200 AND v.minutes=13 AND v.reason='QA estimate')
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1
         OR (SELECT count(*) FROM production_usage_corrections)<>1
+        OR (SELECT count(*) FROM manufacturing_runs)<>1
+        OR (SELECT count(*) FROM manufacturing_blanks)<>1
+        OR (SELECT count(*) FROM manufacturing_outputs)<>1
+        OR NOT EXISTS (SELECT 1 FROM manufacturing_runs r
+            JOIN manufacturing_outputs v ON v.lab_id=r.lab_id AND v.task_id=r.task_id AND v.id=r.output_id
+            JOIN manufacturing_blanks b ON b.lab_id=r.lab_id AND b.lot_id=r.lot_id
+            JOIN production_tasks t ON t.lab_id=r.lab_id AND t.id=r.task_id
+            WHERE b.code='DISK-A' AND v.estimate=450 AND t.usage_origin='runs'
+                AND t.actual_quantity=250 AND r.quantity=500 AND t.run_quantity=500)
         OR (SELECT count(*) FROM dental_production_demands)<>2
         OR (SELECT count(*) FROM production_reserve_requests)<>1
         OR NOT EXISTS (SELECT 1 FROM dental_production_demands d

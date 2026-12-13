@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/production-lots.php';
+require_once __DIR__.'/manufacturing.php';
 require_once __DIR__.'/production-shifts.php';
 require_once __DIR__.'/production-equipment.php';
 require_once __DIR__.'/task-supplies.php';
@@ -294,7 +295,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN floor($elapsed)::bigint END AS elapsed_seconds,
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
-        COALESCE(m.stock-".STOCK_UNAVAILABLE_QUANTITY."<t.required_quantity,false) AS expired_short,
+        COALESCE(m.stock-".STOCK_UNAVAILABLE_QUANTITY."<t.required_quantity-t.run_quantity,false) AS expired_short,
         i.input_kind,i.no_input_reason,CASE WHEN i.input_kind IN ('physical','both') THEN dental_samples_ready(o.lab_id,o.id,t.item_id)
             WHEN i.input_kind IS NULL AND o.source='physical' THEN EXISTS(SELECT 1 FROM logistics_requests l
                 WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='pickup' AND l.status='completed')
@@ -360,6 +361,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     attachTaskSupplies($db,$user,$tasks);
     attachMaterialOptions($db,$user,$tasks);
     taskLotDetails($db,$user,$tasks,$order);
+    attachManufacturing($db,$user,$tasks);
     return $tasks;
 }
 
@@ -556,13 +558,17 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         if ($candidate['id']===$taskId) $task=$candidate;
     }
     requireValue($task!==null,'Задание не найдено.',404);
+    if ($action==='production-run') {
+        $report=manufacturingReport($data);
+        if ($prior=priorManufacturingRun($db,$user,$task,$report)) return $prior;
+    }
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
-    if ($task['cad_blocked']&&(in_array($action,['production-start','production-finish','production-task-resume'],true)
+    if ($task['cad_blocked']&&(in_array($action,['production-start','production-finish','production-task-resume','production-run','production-output'],true)
         ||($action==='production-equipment'&&($data['decision']??null)==='take')))
         throw new RequestError('Для этого изделия ещё не согласован исходник CAD.',409);
     if (!empty($task['shift_id'])&&in_array($action,TECH_TASK_COMMANDS,true))
         requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
-    if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish'],true))
+    if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish','production-run'],true))
         requireValue(($data['equipment_version']??null)===$task['equipment']['version'],'Состояние оборудования изменилось. Обновите задание.',409);
     if ($action==='production-time-estimate') return updateTimeEstimate($db,$user,$task,$data);
     if ($action==='production-equipment') return equipmentChange($db,$user,$order,$task,$data);
@@ -600,6 +606,12 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue(!$task['batch_waiting'],'Для общей подготовки дождитесь исходников всех связанных изделий.',409);
     requireValue($task['source_ready'],'Подтвердите получение исходных данных.',409);
     requireValue(!$task['prior_open'],'Сначала завершите предыдущую операцию по конструкции.',409);
+    if (in_array($action,['production-run','production-output'],true)) {
+        requireValue($task['started_at']&&$task['material_id']&&!$task['item_canceled_at']&&empty($task['shift_pending'])
+            &&empty($task['no_admission']),'Начните доступное задание с материалом и завершите передачу смены.',409);
+        return $action==='production-output'?manufacturingOutput($db,$user,$task,$data):
+            confirmManufacturingRun($db,$user,$task,$report);
+    }
     if (!$task['started_at']) foreach ($task['extra_materials'] as $s)
         requireValue((int)$s['reserved_quantity']===(int)$s['required_quantity'],'Не хватает материала · '.$s['material'],409);
     requireValue(($action==='production-finish'&&$task['started_at'])||
@@ -643,15 +655,34 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         $minutes=max(1,(int)$task['elapsed_minutes']);
     }
     $minutes=countValue($minutes,1440);
-    $actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;
     $reserved=(int)$task['reserved_quantity'];
-    requireValue($actual<=$reserved,'Фактический расход превышает резерв задания.',409);
-    $usage=productionLotUsage($task,$data,$actual);
+    $ran=(int)$task['run_quantity'];
+    $origin=null;
+    if (!empty($task['outputs'])) {
+        $last=$task['runs'][0]??null;
+        requireValue($last&&$last['outcome']==='done'&&$last['output_id']===$task['outputs'][0]['id']
+            &&($data['run_id']??null)===$last['id'],'Подтвердите успешный запуск с актуальной моделью.',409);
+        requireValue(!isset($data['quantity'])&&!isset($data['lot_usage']),'Расход уже учтён по запускам.',409);
+        $actual=$ran;
+        $billable=(int)$last['quantity']-(int)$last['loss'];
+        $origin='runs';
+        $usage=null;
+    } else {
+        $billable=$actual=$task['material_id']?milliQuantity($data['quantity']??null,true):0;
+        requireValue($actual<=$reserved,'Фактический расход превышает резерв задания.',409);
+        $usage=productionLotUsage($task,$data,$actual);
+        if ($task['material_id']) {
+            $norm=(int)($task['base_material_quantity']??$task['required_quantity']);
+            $origin=$data['usage_origin']??($actual===$norm?'norm':'declared');
+            requireValue(in_array($origin,['measured','declared'],true)||($origin==='norm'&&$actual===$norm),
+                'Проверьте основание расхода.');
+        }
+    }
     $supplies=extraTaskUsage($task,$data);
     $unit=$task['billing_unit'];
     $quantity=match($unit) {
         'piece'=>(int)$task['item_quantity']*1000,
-        'gram','ml'=>$actual,
+        'gram','ml'=>$billable,
         default=>0,
     };
     $included=$order['warranty']||$task['billing_included'];
@@ -660,8 +691,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     $total=(int)$order['total']+$amount;
     requireValue($total<=10000000000,'Сумма заказа превышает допустимый предел.');
     pinTaskDigitalSource($db,$order,$task);
-    query($db,'UPDATE production_tasks SET finished_at=statement_timestamp(),actual_minutes=?,actual_quantity=?,timer_seconds=?,
-        reserved_quantity=0 WHERE lab_id=? AND id=?',[$minutes,$actual,$task['elapsed_seconds'],$lab,$taskId]);
+    query($db,'UPDATE production_tasks SET finished_at=statement_timestamp(),actual_minutes=?,actual_quantity=?,timer_seconds=?,usage_origin=?,
+        reserved_quantity=0 WHERE lab_id=? AND id=?',[$minutes,$actual,$task['elapsed_seconds'],$origin,$lab,$taskId]);
     if ($task['equipment_name']!==null) finishEquipment($db,$user,$id,$taskId);
     cancelPendingProductionReserve($db,$user,$id,$taskId,'Операция завершена.');
     $credit=$work?savePiecework($db,$user,$task,$work):null;
@@ -669,6 +700,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$lab,$id,$task['name'],$minutes,$rate,$included?'true':'false',$user['id'],$unit,$quantity,$amount,$taskId]);
     query($db,'UPDATE orders SET total=? WHERE lab_id=? AND id=?',[$total,$lab,$id]);
     if ($task['material_id']) {
+        $actual-=$ran; // Only the unposted part can leave stock at close.
         if ($actual>0) stockMovement($db,$user,$task['material_id'],$id,'consume',$actual,$task['name'],['usage'=>$usage],$taskId);
         if ($reserved>$actual) stockMovement($db,$user,$task['material_id'],$id,'release',$reserved-$actual,'Возврат остатка задания',null,$taskId);
         allocateProductionMaterial($db,$user,$task['material_id']);

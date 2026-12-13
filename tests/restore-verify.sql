@@ -44,6 +44,9 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM stock_lot_audits WHERE kind='count')<>1
         OR (SELECT sum(cost) FROM stock_movement_lots) IS DISTINCT FROM 24550
         OR (SELECT count(*) FROM production_usage_corrections)<>2
+        OR (SELECT count(*) FROM manufacturing_outputs)<>2
+        OR (SELECT count(*) FROM manufacturing_runs)<>2
+        OR (SELECT count(*) FROM manufacturing_blanks)<>2
         OR (SELECT count(*) FROM dental_production_demands WHERE ordinal=1)<>2
         OR (SELECT sum(quantity) FROM production_reserve_requests) IS DISTINCT FROM 2000
         OR (SELECT count(*) FROM shipment_incidents WHERE closed_at IS NULL)<>2
@@ -66,6 +69,9 @@ DO $$ BEGIN
 END $$;
 
 SELECT jsonb_build_object(
+    'models',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM manufacturing_outputs t),
+    'runs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM manufacturing_runs t),
+    'blanks',(SELECT jsonb_agg(to_jsonb(t) ORDER BY lot_id) FROM manufacturing_blanks t),
     'pickup_confirmations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY request_id) FROM pickup_bot_receipts t),
     'estimates',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,revision) FROM production_time_estimates t),
     'labs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM labs t),

@@ -5,6 +5,7 @@ import { ReserveDelta } from './reserve-review'
 import { guided, TechnicianDecision } from './dispatch'
 import { ShiftControl, ShiftInbox } from './shift-handover'
 import { StationControl } from './equipment'
+import { Manufacturing, RunHistory } from './manufacturing'
 import { useConsumption, UsedLots } from './production-lots'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
@@ -22,10 +23,13 @@ import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const qty = amount => String(Number(amount)/1000).replace('.',',')
-const deficit = task => Number(task.required_quantity)-Number(task.reserved_quantity)
+const outstanding = task => Number(task.required_quantity)-Number(task.run_quantity||0)
+const deficit = task => outstanding(task)-Number(task.reserved_quantity)
 const supplies=task=>[task,...(task.extra_materials||[])].filter(s=>s.material_id)
 const shortages=task=>supplies(task).filter(s=>deficit(s)>0)
 const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
+const reportAction=action=>action==='production-run'||action==='production-output'
+const familiar=(task,result)=>result?.duplicate&&[...(task?.outputs||[]),...(task?.runs||[])].some(r=>r.id===result.id)
 
 function taskBlocker(task) {
   if (task.fitting_blocked) return task.fitting_status==='returning'?'Ожидает возврата с примерки':'Ожидает примерки'
@@ -219,8 +223,9 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
     return mutation.send(action,{id:task.id,order_id:task.order_id,shift_id:task.shift_id,
       equipment_version:task.equipment?.version,...scan,...data},saved=>{
       if (saved.work) setNotice({...saved.work,name:task.name,number:task.number})
+      if (reportAction(action)&&familiar(task,saved)) return
       reload()
-    },reload)
+    },reportAction(action)?undefined:reload)
   }
   return <><Heading title={technician?'Мои задания':'Производство'} description={technician?'Работы на ваших заказах':'Задания по исполнителям и срокам'}>
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
@@ -261,7 +266,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
-            const expanded=technician&&task.started_at&&task.extra_materials?.length>0
+            const expanded=technician&&task.started_at&&Boolean(task.material_id||task.extra_materials?.length)
             return <Fragment key={task.id}><TableRow>
             <TableCell>{task.name}<small className="block text-muted-foreground">
               {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade,task.item_quantity&&task.item_quantity+' '+task.item_unit].filter(Boolean).join(' · ')}</small>
@@ -291,11 +296,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               <ShiftControl task={task} csrf={csrf} refresh={reload}/>
               {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
-              {technician&&!expanded&&<TaskWork technician task={task} pending={mutation.pending} run={run} />}</TableCell>
+              {technician&&!expanded&&<TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />}</TableCell>
             </TableRow>
             {expanded&&<TableRow><TableCell colSpan={5}>
               <div className="space-y-3 whitespace-normal font-normal">
-                <TaskWork technician task={task} pending={mutation.pending} run={run} />
+                <TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />
                 <div className="flex flex-wrap gap-3">
                   {supplies(task).map(s=><ReserveLine key={s.material_id} task={{...task,...s}}
                     pending={mutation.pending} error={mutation.error} run={run} />)}
@@ -344,7 +349,7 @@ function ReserveControl({task,...props}) {
   if (!task.extra_materials?.length) return <ReserveLine task={task} {...props} />
   return <div className="max-w-72 space-y-2 whitespace-normal text-sm">
     {supplies(task).map(s=><div key={s.material_id} className="border-t pt-2">
-      {s.material} · резерв {qty(s.reserved_quantity)} из {qty(s.required_quantity)} {s.unit}
+      {s.material} · резерв {qty(s.reserved_quantity)} из {qty(outstanding(s))} {s.unit}
       <ReserveLine task={{...task,...s}} {...props} />
     </div>)}
   </div>
@@ -438,7 +443,7 @@ function TaskPause({task,pending,run}) {
   </Dialog>
 }
 
-function TaskWork({ task,pending,run,technician=false }) {
+function TaskWork({ task,pending,run,error,technician=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
   const timer=task.elapsed_seconds!=null&&<ProductionTimer task={task}/>
@@ -454,7 +459,10 @@ function TaskWork({ task,pending,run,technician=false }) {
   if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||task.no_admission||
     (!task.started_at&&shortages(task).length>0)||(!task.assignee&&!claim)) return timer
   const quick=technician&&task.can_pause_task
-  return <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
+  return <>
+  {task.started_at&&task.material_id&&!task.shift_pending&&<Manufacturing task={task} run={run} pending={pending} error={error}/>}
+  {technician&&<RunHistory task={task}/>}
+  <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
     if (!claim&&usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,
       ...(contributors.length?{contributors}:{}),start_version:task.start_version,material_revision:Number(task.material_revision)})
@@ -482,7 +490,7 @@ function TaskWork({ task,pending,run,technician=false }) {
       }}>Добавить соисполнителя</Button>}
     </details>}
     </>}
-  </form>
+  </form></>
 }
 
 export function Technicians({ csrf }) {
@@ -509,7 +517,11 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
   const staff=useQuery('technicians')
   const [planningItem,setPlanningItem]=useState(null)
   const [materialTask,setMaterialTask]=useState(null)
-  function send(action, data={}) { return mutation.send(action,{order_id:order.id,...data},refresh) }
+  function send(action, data={}) {
+    return mutation.send(action,{order_id:order.id,...data},result=>{
+      if (!reportAction(action)||!familiar(order.tasks.find(t=>t.id===data.id),result)) refresh()
+    })
+  }
   function submit(action,event,data={}) {
     event.preventDefault()
     send(action,{...fields(event.currentTarget),...data})
@@ -575,7 +587,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {(!active||task.finished_at||!task.extra_materials?.length)&&supplies(task).map(s=>
-            <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(s.required_quantity)} {s.unit}
+            <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(outstanding(s))} {s.unit}
               {task.finished_at&&s.base_material_quantity>0&&s.actual_quantity!=null&&Number(s.actual_quantity)!==Number(s.base_material_quantity)&&
                 <> (норма {qty(s.base_material_quantity)} {s.unit}, отклонение {Number(s.actual_quantity)>Number(s.base_material_quantity)?'+':''}{qty(s.actual_quantity-s.base_material_quantity)} {s.unit})</>}
             </span>)}
@@ -594,6 +606,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <TaskDigitalSource task={task} />
         {task.rework_of&&<p className="break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
         <UsedLots lots={task.used_lots} />
+        <RunHistory task={task}/>
         <EstimateControl task={task} csrf={csrf} refresh={refresh}/>
         <StationControl task={task} csrf={csrf} refresh={refresh}/>
         <ShiftControl task={task} csrf={csrf} refresh={refresh}/>
@@ -607,7 +620,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
             <Field label="Исполнитель" name="assignee" defaultValue={task.assignee} required maxLength={100} />}</Result>
           <Button type="submit" variant="outline" disabled={mutation.pending}>Назначить</Button>
         </form>}
-        {active&&<TaskWork task={task} pending={mutation.pending} run={(action,selected,data)=>send(action,
+        {active&&<TaskWork task={task} error={mutation.error} pending={mutation.pending} run={(action,selected,data)=>send(action,
           {...data,id:selected.id,shift_id:selected.shift_id,equipment_version:selected.equipment?.version})} />}
       </article>
     })}

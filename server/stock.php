@@ -143,6 +143,7 @@ function stockMovement(PDO $db, array $user, string $material, ?string $order, s
     if ($kind==='opening'||($kind==='reserve'&&$openingReserve)) return ['movement'=>$movement];
     if ($receipt) return allocateProductionMaterial($db,$user,$material);
     refreshPurchaseDraft($db,$lab,$material);
+    if ($kind==='consume'&&!empty($lot['return_movement'])) return ['movement'=>$movement];
     return [];
 }
 
@@ -181,11 +182,14 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     if ($user['role']==='purchaser') return $material;
     $material['movements'] = query($db,'SELECT s.id,s.kind,s.quantity,s.note,s.created_at,s.order_id,s.production_task_id,
         uc.revision AS correction_revision,sa.return_number,rb.id AS return_batch,rb.number AS return_batch_number,
-        rs.name AS return_supplier,
+        rs.name AS return_supplier,mv.revision AS model_revision,mr.basis AS usage_basis,mr.loss,mb.code AS blank,
         t.item_id::text AS item_id,i.name AS item_name,i.teeth AS item_teeth,t.name AS task_name,
         o.number AS order_number,o.title AS order_title,c.name AS clinic,u.name AS author,
         COALESCE(a.lots,\'[]\'::jsonb) AS lots
         FROM stock_movements s LEFT JOIN orders o ON s.lab_id=o.lab_id AND s.order_id=o.id
+        LEFT JOIN manufacturing_runs mr ON mr.lab_id=s.lab_id AND mr.movement_id=s.id
+        LEFT JOIN manufacturing_outputs mv ON mv.lab_id=mr.lab_id AND mv.task_id=mr.task_id AND mv.id=mr.output_id
+        LEFT JOIN manufacturing_blanks mb ON mb.lab_id=mr.lab_id AND mb.material_id=mr.material_id AND mb.lot_id=mr.lot_id
         LEFT JOIN stock_lot_audits sa ON sa.lab_id=s.lab_id AND sa.material_id=s.material_id AND sa.movement_id=s.id AND sa.kind=\'supplier_return\'
         LEFT JOIN stock_lots sl ON sl.lab_id=sa.lab_id AND sl.material_id=sa.material_id AND sl.id=sa.lot_id
         LEFT JOIN purchase_batches rb ON rb.lab_id=sl.lab_id AND rb.id=sl.batch_id
@@ -208,15 +212,19 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     unset($movement);
     $material['lots']=query($db,"SELECT l.id,l.batch_id,l.label,l.expires_on,l.unit_cost,l.quantity,l.remaining,l.received_at,l.opening_balance,
         l.quarantined,l.review_revision,r.reason AS review_reason,b.number AS batch_number,w.number AS waybill_number,w.issued_on AS waybill_date,
+        mb.code AS blank,l.remaining_cost,
         (SELECT max(x.movement_id) FROM stock_movement_lots x
             WHERE x.lab_id=l.lab_id AND x.material_id=l.material_id AND x.lot_id=l.id) AS last_movement,
         l.expires_on<(now() AT TIME ZONE dental_zone(l.lab_id))::date AS expired,b.supplier_id,s.name AS supplier
         FROM stock_lots l LEFT JOIN purchase_batches b ON b.lab_id=l.lab_id AND b.id=l.batch_id
+        LEFT JOIN manufacturing_blanks mb ON mb.lab_id=l.lab_id AND mb.material_id=l.material_id AND mb.lot_id=l.id
         LEFT JOIN purchase_waybills w ON w.lab_id=l.lab_id AND w.id=l.waybill_id
         LEFT JOIN stock_lot_reviews r ON r.lab_id=l.lab_id AND r.material_id=l.material_id AND r.lot_id=l.id AND r.revision=l.review_revision
         LEFT JOIN suppliers s ON s.lab_id=b.lab_id AND s.id=b.supplier_id
         WHERE l.lab_id=? AND l.material_id=? ORDER BY (l.remaining>0) DESC,l.received_at DESC,l.id DESC LIMIT 100",
         [$lab,$material['id']])->fetchAll();
+    foreach ($material['lots'] as &$lot) $lot['remaining_cost']=lotBalanceCost($lot);
+    unset($lot);
     $material['lot_audits']=stockAuditHistory($db,[$lab,$material['id']]);
     $material['lot_reviews']=query($db,'SELECT r.lot_id,r.quarantined,r.created_at,r.reason,u.name AS author,l.label
         FROM stock_lot_reviews r JOIN users u ON u.lab_id=r.lab_id AND u.id=r.author_id

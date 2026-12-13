@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { ScanTag, lotTag } from './labels'
 import { Choice, Field, date, rub } from './ui'
@@ -26,7 +28,19 @@ export function useConsumption(task,correction=false) {
     const patch=changes=>setValues(prev=>({...prev,[key]:{...prev[key],...changes}}))
     return consumptionLine(row,correction,values[key]||{},patch)
   }
-  const primary=line(task)
+  const latest=task.outputs?.[0]
+  const last=task.runs?.[0]
+  const canFinish=last?.outcome==='done'&&last.output_id===latest?.id
+  const primary=!correction&&latest?{
+    ready:canFinish,data:{run_id:last?.id},
+    input:<div className="min-w-0 basis-full space-y-1 whitespace-normal rounded-lg border p-3 text-sm">
+      <p className="font-medium">{task.material} · версия {latest.revision}</p>
+      <p>Норма {qty(task.base_material_quantity)} {task.unit} · оценка {latest.estimate==null?'не указана':qty(latest.estimate)+' '+task.unit}</p>
+      <p>Списано по запускам {qty(task.run_quantity)} {task.unit} · в резерве {qty(task.reserved_quantity)} {task.unit}</p>
+      {canFinish?<p className="text-muted-foreground">При завершении остаток резерва освободится.</p>:
+        <p className="text-amber-800">Для завершения нужен успешный запуск с этой версией.</p>}
+    </div>
+  }:line(task)
   if (correction||!task.extra_materials?.length) return primary
   const extra=task.extra_materials.map(s=>({...line(s),material_id:s.material_id}))
   return {input:<div className="grid max-w-4xl min-w-0 basis-full items-start gap-3 lg:grid-cols-2">
@@ -77,6 +91,8 @@ function consumptionLine(task,correction,state,patch) {
     else {setError('Сначала добавьте строку партии.');return}
     setCode('')
   }
+  const primary=!correction&&!task.ordinal
+  const origin=state.measured?'measured':total===Number(task.base_material_quantity??task.required_quantity)?'norm':'declared'
   const input=<div className="w-full min-w-0 space-y-2 whitespace-normal rounded-lg border p-3 text-sm sm:max-w-md">
     <p className="font-medium">{task.material} · {correction?'свободно '+qty(task.available):'резерв '+qty(task.reserved_quantity)} {unit}</p>
     {!lots.length&&<p className="text-amber-800">Нет доступных партий. Обновите задание или укажите нулевой расход, если материал не использовался.</p>}
@@ -118,6 +134,10 @@ function consumptionLine(task,correction,state,patch) {
         </div>
       </details>
     </>}
+    {primary&&<>
+      <Label className="min-h-8 leading-5"><Checkbox checked={!!state.measured} onCheckedChange={v=>patch({measured:v===true})}/>Расход измерен</Label>
+      {!state.measured&&<p className="text-muted-foreground">{origin==='norm'?'По норме':'Указано вручную'}</p>}
+    </>}
     {error&&<p role="alert" className="text-destructive">{error}</p>}
     {correction?<p className={left<0?'text-destructive':'text-muted-foreground'}>
       {left<0?'Недостаточно свободного материала. Проверьте резервы.':'Было '+qty(task.actual_quantity)+' '+unit+' · станет '+qty(total)+' '+unit}
@@ -125,5 +145,5 @@ function consumptionLine(task,correction,state,patch) {
       <p className="text-muted-foreground">К списанию {qty(total)} {unit}{left>0?' · Снять резерв '+qty(left)+' '+unit:''}</p>}
   </div>
   return {input,total,ready:valid&&left>=0&&selected.size===lines.length&&!error,
-    data:{quantity:qty(total),lot_usage:total===0?[]:lines}}
+    data:{quantity:qty(total),lot_usage:total===0?[]:lines,...(primary?{usage_origin:origin}:{})}}
 }

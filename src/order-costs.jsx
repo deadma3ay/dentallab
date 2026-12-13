@@ -13,6 +13,8 @@ const percent=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigi
 
 export function OrderCosts({ order, csrf, refresh }) {
   const { categories:totals,entries,commercial,commercial_source,planned_total,actual_total,profit,margin,gaps,material_extra_planned }=order.costs
+  const materialDelta=totals.material.planned!=null&&totals.material.actual!=null&&!gaps.material_planned&&!gaps.material_actual
+    ?Number(totals.material.actual)-Number(totals.material.planned):null
   const [dialog,setDialog]=useState(null)
   const mutation=useMutation(csrf)
   const row=dialog?.entry
@@ -62,6 +64,7 @@ export function OrderCosts({ order, csrf, refresh }) {
           <TableCell className="text-right">{cost(actual_total)}</TableCell></TableRow></TableBody>
       </Table>
     </div>
+    {materialDelta!=null&&<p className="text-sm">Отклонение от нормы по материалам · <strong>{materialDelta>0?'+':''}{rub(materialDelta)}</strong></p>}
     {order.costs.piecework_actual!=null&&<p className="text-sm text-muted-foreground">
       В труд включена <a className="table-link" href="#/piecework">сдельная выработка</a> · {rub(order.costs.piecework_actual)}.
       Часовая ставка для этих операций используется только в плане.

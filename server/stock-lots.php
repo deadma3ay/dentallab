@@ -11,6 +11,16 @@ function stockLotDetails(array $data,?int $price=null,?string $batch=null): arra
         'unit_cost'=>($data['unit_cost']??'')!==''?money($data['unit_cost']):$price,'batch_id'=>$batch];
 }
 
+// Bulk deliveries keep the allocated cost. Ordinary receipts round the
+// accumulated withdrawals, so rounding the remainder on its own can differ.
+function lotBalanceCost(array $lot): ?int {
+    if ($lot['remaining_cost']!==null) return (int)$lot['remaining_cost'];
+    if ($lot['unit_cost']===null) return null;
+    $total=(int)($lot['lot_total']??$lot['quantity']);
+    return stockLotValue($total,(int)$lot['unit_cost'])
+        -stockLotValue($total-(int)$lot['remaining'],(int)$lot['unit_cost']);
+}
+
 function stockLotValue(int $quantity,int $unitCost): int {
     return intdiv($quantity,1000)*$unitCost+intdiv(($quantity%1000)*$unitCost+500,1000);
 }

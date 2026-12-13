@@ -125,11 +125,13 @@ export function Material({ id, csrf,role='owner' }) {
           <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
           <TableCell>{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
+            {lot.blank&&<small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>}
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
             {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
             {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
           <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
-          <TableCell>{quantity(lot.remaining)} {row.unit}</TableCell>
+          <TableCell>{quantity(lot.remaining)} {row.unit}
+            {lot.blank&&lot.remaining_cost!=null&&<small className="block text-muted-foreground">{rub(lot.remaining_cost)}</small>}</TableCell>
           <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
           <TableCell>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
           <TableCell><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
@@ -155,7 +157,9 @@ export function Material({ id, csrf,role='owner' }) {
           <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
-          <TableCell className="whitespace-normal">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
+          <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
+            {item.model_revision&&<small className="block">Модель v{item.model_revision} · {item.usage_basis==='report'?'по отчёту':'измерено'}
+              {item.blank&&' · заготовка '+item.blank}{item.loss>0&&' · потери '+quantity(item.loss)+' '+row.unit}</small>}
             {item.return_number&&<small className="block break-words">Возвратная накладная № {item.return_number}</small>}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}

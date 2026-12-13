@@ -1270,15 +1270,85 @@ ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS material_options jsonb
 ALTER TABLE production_task_supplies ADD COLUMN IF NOT EXISTS material_options jsonb
     CHECK (material_options IS NULL OR (jsonb_typeof(material_options)='array'
         AND material_options @> jsonb_build_array(material_id)));
+-- A finished operation can include several physical runs. The authorized
+-- total remains stable as each confirmed run consumes part of its hold.
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS run_quantity bigint NOT NULL DEFAULT 0
+    CHECK (run_quantity BETWEEN 0 AND required_quantity);
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS usage_origin text
+    CHECK (usage_origin IN ('norm','declared','measured','runs'));
+
+CREATE TABLE IF NOT EXISTS manufacturing_outputs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision>0),
+    sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    format text NOT NULL CHECK (format IN ('stl','ply','obj')),
+    bytes bigint NOT NULL CHECK (bytes>0),
+    source_snapshot jsonb,
+    estimate bigint CHECK (estimate>=0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    author_id uuid NOT NULL REFERENCES users(id),
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    UNIQUE(lab_id,task_id,revision), UNIQUE(lab_id,task_id,sha256), UNIQUE(lab_id,task_id,id)
+);
+
+-- A milling blank is received as its own stock lot. All allocations and
+-- the remainder use that lot's ledger, including any later corrections.
+CREATE TABLE IF NOT EXISTS manufacturing_blanks (
+    lab_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lot_id bigint NOT NULL,
+    code text NOT NULL,
+    PRIMARY KEY (lab_id,code),
+    UNIQUE (lab_id,material_id,lot_id),
+    FOREIGN KEY (lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id)
+);
+CREATE TABLE IF NOT EXISTS manufacturing_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL REFERENCES order_items(id),
+    task_id uuid NOT NULL,
+    output_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lot_id bigint NOT NULL,
+    movement_id bigint NOT NULL,
+    job text NOT NULL,
+    run text NOT NULL,
+    method text NOT NULL CHECK (method IN ('mill','print')),
+    basis text NOT NULL CHECK (basis IN ('measured','report')),
+    outcome text NOT NULL CHECK (outcome IN ('done','failed')),
+    reason text NOT NULL,
+    reference text NOT NULL,
+    quantity bigint NOT NULL CHECK (quantity>0),
+    loss bigint NOT NULL CHECK (loss>=0 AND loss<=quantity),
+    product_ml bigint,
+    supports_ml bigint,
+    author_id uuid NOT NULL REFERENCES users(id),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    input_hash text NOT NULL,
+    FOREIGN KEY(lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY(lab_id,task_id,output_id) REFERENCES manufacturing_outputs(lab_id,task_id,id),
+    FOREIGN KEY(lab_id,material_id,lot_id) REFERENCES stock_lots(lab_id,material_id,id),
+    FOREIGN KEY(lab_id,material_id,movement_id) REFERENCES stock_movements(lab_id,material_id,id),
+    UNIQUE(lab_id,job,run,item_id), UNIQUE(lab_id,movement_id),
+    CHECK ((method='mill' AND product_ml IS NULL AND supports_ml IS NULL) OR
+           (method='print' AND product_ml IS NOT NULL AND supports_ml IS NOT NULL AND product_ml>=0 AND supports_ml>=0))
+);
+CREATE INDEX IF NOT EXISTS manufacturing_task_history ON manufacturing_runs(lab_id,task_id,recorded_at);
+
 CREATE OR REPLACE VIEW dental_production_demands AS
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,t.material_id,
-        t.required_quantity,t.reserved_quantity,t.base_material_quantity,t.actual_quantity,t.material_cost_unit
+        t.required_quantity-CASE WHEN t.finished_at IS NULL THEN t.run_quantity ELSE 0 END AS required_quantity,
+        t.reserved_quantity,t.base_material_quantity,t.actual_quantity,t.material_cost_unit,t.required_quantity AS authorized_quantity
     FROM production_tasks t
     UNION ALL
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,s.ordinal,s.material_id,
-        s.required_quantity,s.reserved_quantity,s.base_material_quantity,s.actual_quantity,s.material_cost_unit
+        s.required_quantity,s.reserved_quantity,s.base_material_quantity,s.actual_quantity,s.material_cost_unit,s.required_quantity
     FROM production_task_supplies s JOIN production_tasks t
         ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id;
 ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS material_id uuid REFERENCES materials(id);
@@ -1407,7 +1477,7 @@ CREATE OR REPLACE VIEW dental_reserve_inbox AS
         h.reviewer_id,h.revision AS rule_revision,d.material_revision,d.required_quantity,d.reserved_quantity,
         COALESCE(r.norm_at_request,d.base_material_quantity,d.required_quantity) AS norm,r.allowance_at_request,
         o.production_paused_at,o.number,o.priority,o.due_on,d.name AS operation,i.name AS item_name,i.teeth,
-        u.name AS requester,m.name AS material,m.sku,m.unit
+        u.name AS requester,m.name AS material,m.sku,m.unit,d.authorized_quantity
     FROM production_reserve_requests r
     JOIN dental_reserve_authority h ON h.lab_id=r.lab_id AND h.reviewer_id IS NOT NULL
     JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id AND o.planned_production

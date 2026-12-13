@@ -221,7 +221,8 @@ INSERT INTO stock_lots(lab_id,material_id,label,unit_cost,quantity,remaining,rem
     SELECT lab_id,id,'QA-LOT',CASE WHEN lab_id::text LIKE '%001' THEN 10000 ELSE 20000 END,
         1000,750,CASE WHEN lab_id::text LIKE '%001' THEN 7500 ELSE 15000 END
     FROM materials WHERE sku='CORR';
-UPDATE production_tasks t SET material_id=m.id,required_quantity=500,actual_quantity=250
+UPDATE production_tasks t SET material_id=m.id,required_quantity=500,actual_quantity=250,run_quantity=500,usage_origin='runs',
+    started_at=t.finished_at-interval '15 minutes'
     FROM materials m WHERE m.lab_id=t.lab_id AND m.sku='CORR';
 INSERT INTO materials(lab_id,sku,name,unit,minimum,target,stock,reserved)
     SELECT id,'SECOND','Secondary supply','мл',0,0,0,0 FROM labs;
@@ -242,6 +243,17 @@ INSERT INTO stock_movement_lots(lab_id,material_id,lot_id,movement_id,quantity,c
     SELECT s.lab_id,s.material_id,l.id,s.id,s.quantity,l.unit_cost*s.quantity/1000
     FROM stock_movements s JOIN stock_lots l USING(lab_id,material_id)
     WHERE s.production_task_id IS NOT NULL;
+INSERT INTO manufacturing_outputs(lab_id,order_id,task_id,revision,sha256,format,bytes,estimate,author_id)
+    SELECT t.lab_id,t.order_id,t.id,1,repeat('a',64),'stl',134,450,t.technician_id FROM production_tasks t;
+INSERT INTO manufacturing_blanks(lab_id,material_id,lot_id,code)
+    SELECT lab_id,material_id,lot_id,'DISK-A' FROM dental_task_lots;
+INSERT INTO manufacturing_runs(lab_id,order_id,task_id,item_id,output_id,material_id,lot_id,movement_id,
+        job,run,method,basis,outcome,reason,reference,quantity,loss,author_id,input_hash)
+    SELECT t.lab_id,t.order_id,t.id,t.item_id,v.id,t.material_id,a.lot_id,m.id,
+        'CAM-01','1','mill','report','done','','QA',500,0,t.technician_id,repeat('b',64)
+    FROM production_tasks t JOIN manufacturing_outputs v ON v.task_id=t.id
+    JOIN stock_movements m ON m.production_task_id=t.id AND m.kind='consume'
+    JOIN stock_movement_lots a ON a.movement_id=m.id;
 INSERT INTO production_usage_corrections(lab_id,order_id,task_id,material_id,revision,before_usage,after_usage,returned,author_id,reason)
     SELECT s.lab_id,s.order_id,s.production_task_id,s.material_id,1,
         jsonb_build_array(jsonb_build_object('id',l.id::text,'label',l.label,'quantity',500,'cost',l.unit_cost/2)),
