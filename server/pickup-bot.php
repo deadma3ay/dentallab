@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 const PICKUP_BOT_CHANNELS=['telegram','max'];
+require_once __DIR__.'/pickup-bot-receipts.php';
 
 function pickupBotRoot(PDO $db,array $user): string {
     requireValue($user['role']==='clinic','Мессенджеры доступны из кабинета клиники.',403);
@@ -15,7 +16,7 @@ function lockPickupBotAccount(PDO $db,string $root): void {
 function pickupBotSettings(PDO $db,array $user): array {
     $root=pickupBotRoot($db,$user);
     $linked=query($db,'SELECT channel FROM pickup_bot_links WHERE root_id=?',[$root])->fetchAll(PDO::FETCH_COLUMN);
-    $config=pickupBotConfig();
+    $config=!empty($user['clinic_doctor_id'])&&!journalPilot($db,$user)?[]:pickupBotConfig();
     return array_map(static fn(string $channel): array=>[
         'channel'=>$channel,'enabled'=>isset($config[$channel]),'linked'=>in_array($channel,$linked,true),
     ],PICKUP_BOT_CHANNELS);
@@ -37,6 +38,7 @@ function writePickupBotSettings(PDO $db,array $user,string $action,array $data):
         query($db,'DELETE FROM pickup_bot_codes WHERE channel=? AND root_id=?',[$channel,$root]);
         return ['ok'=>true];
     }
+    requireValue(empty($user['clinic_doctor_id'])||journalPilot($db,$user),'Вызов без заказа пока недоступен.',403);
     $config=pickupBotConfig()[$channel]??null;
     requireValue($config!==null,'Бот пока не подключён.',409);
     $code=pickupBotCode($db,$root,$channel);
@@ -45,13 +47,30 @@ function writePickupBotSettings(PDO $db,array $user,string $action,array $data):
 }
 
 function pickupBotWorkspaces(PDO $db,string $root): array {
-    return query($db,"SELECT member.id,member.role,member.lab_id,member.clinic_id,l.name AS lab_name,c.name AS clinic_name
-        FROM users member JOIN users account ON account.id=COALESCE(member.login_user_id,member.id)
-        JOIN labs l ON l.id=member.lab_id JOIN clinics c ON c.lab_id=member.lab_id AND c.id=member.clinic_id
+    return query($db,"SELECT u.id,u.role,u.lab_id,u.clinic_id,u.clinic_doctor_id,u.auth_revision,
+            l.name AS lab_name,c.name AS clinic_name,d.name AS doctor_name
+        FROM users u JOIN users account ON account.id=COALESCE(u.login_user_id,u.id)
+        JOIN labs l ON l.id=u.lab_id JOIN clinics c ON c.lab_id=u.lab_id AND c.id=u.clinic_id
+        LEFT JOIN clinic_doctors d ON d.lab_id=u.lab_id AND d.clinic_id=u.clinic_id AND d.id=u.clinic_doctor_id
         WHERE account.id=? AND account.role='clinic'
-            AND member.role='clinic' AND member.disabled_at IS NULL AND member.clinic_doctor_id IS NULL
-            AND dental_subscription_state(member.lab_id)<>'expired'
-        ORDER BY l.name,c.name,member.id",[$root])->fetchAll();
+            AND u.role='clinic' AND u.disabled_at IS NULL AND ".DOCTOR_WORKSPACE_ACTIVE."
+            AND (u.clinic_doctor_id IS NULL OR l.journal_enabled)
+            AND dental_subscription_state(u.lab_id)<>'expired'
+        ORDER BY l.name,c.name,u.id",[$root])->fetchAll();
+}
+
+function pickupBotWorkspaceName(array $row): string {
+    return implode(' · ',array_filter([$row['lab_name'],$row['clinic_name'],$row['doctor_name']]));
+}
+
+function pickupBotStamp(array $data): string {
+    return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
+}
+
+function pickupBotBranches(PDO $db,array $workspace): array {
+    return query($db,'SELECT id,name,address,revision,contact,phone,opens_at,closes_at FROM clinic_branches
+        WHERE lab_id=? AND clinic_id=? AND active ORDER BY name,id',
+        [$workspace['lab_id'],$workspace['clinic_id']])->fetchAll();
 }
 
 function pickupBotLink(PDO $db,string $channel,string $external,string $code): string {
@@ -96,9 +115,8 @@ function pickupBotChoice(array $draft,string $value): ?string {
 }
 
 function pickupBotBranch(PDO $db,array &$draft,array $workspace): string {
-    $draft=['member'=>$workspace['id']];
-    $branches=query($db,'SELECT id,name,address FROM clinic_branches WHERE lab_id=? AND clinic_id=? AND active ORDER BY name,id',
-        [$workspace['lab_id'],$workspace['clinic_id']])->fetchAll();
+    $branches=pickupBotBranches($db,$workspace);
+    $draft=['member'=>$workspace['id'],'access'=>pickupBotStamp($workspace),'branches'=>pickupBotStamp($branches)];
     if ($branches===[]) {
         $draft['step']='address';
         return 'Введите адрес забора.';
@@ -113,7 +131,32 @@ function pickupBotDatePrompt(array &$draft,array $branch): string {
     $draft['address']=$branch['address'];
     $draft['step']='date';
     unset($draft['choices'],$draft['options'],$draft['page'],$draft['question']);
-    return $branch['address']."\nВведите дату визита в формате ДД.ММ.ГГГГ.";
+    $prompt=$branch['address']."\nУкажите дату визита, например «завтра», «сегодня» или ДД.ММ.ГГГГ.";
+    if ($branch['opens_at']&&$branch['closes_at']&&branchContact($branch)!=='')
+        $prompt.="\nДля забора в часы работы филиала сразу добавьте число мест, например «завтра 2».";
+    return $prompt;
+}
+
+function pickupBotSummary(array &$draft,array $workspace): string {
+    $draft['step']='confirm';
+    return "Проверьте заявку на забор\n".pickupBotWorkspaceName($workspace)."\n".$draft['address']."\n".
+        $draft['date'].' · '.$draft['from'].'–'.$draft['to']."\n".$draft['contact']."\nМест: ".$draft['count'].
+        "\nДля изменения ответьте «Окно», «Контакт» или «Места».\nОтветьте «Подтвердить» или отправьте /cancel.";
+}
+
+function pickupBotVisitDay(string $value): string {
+    $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg'));
+    if ($value==='сегодня') return $today->format('Y-m-d');
+    if ($value==='завтра') return $today->modify('+1 day')->format('Y-m-d');
+    $date=DateTimeImmutable::createFromFormat('!d.m.Y',$value);
+    $day=$date&&$date->format('d.m.Y')===$value?$date->format('Y-m-d'):$value;
+    $day=optionalDate(['day'=>$day],'day','Дата визита');
+    requireValue($day!==null&&$day>=$today->format('Y-m-d'),'Укажите сегодняшнюю или будущую дату.');
+    return $day;
+}
+
+function pickupWindowOpen(array $draft): bool {
+    return $draft['date'].' '.$draft['to']>(new DateTimeImmutable('now',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d H:i');
 }
 
 function pickupBotContactPrompt(array &$draft,?array $branch): string {
@@ -139,11 +182,23 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
     }
     if (in_array($command,['/pickup','вызвать курьера','забор'],true)) {
         if (count($workspaces)===1) return pickupBotBranch($db,$draft,$workspaces[0]);
-        $draft=[];
-        $choices=array_map(static fn(array $item): array=>['id'=>$item['id'],'label'=>$item['lab_name'].' · '.$item['clinic_name']],$workspaces);
+        $draft=['access'=>pickupBotStamp($workspaces)];
+        $choices=array_map(static fn(array $item): array=>['id'=>$item['id'],'label'=>pickupBotWorkspaceName($item)],$workspaces);
         return pickupBotMenu($draft,'workspace',$choices,'Выберите лабораторию и кабинет клиники. Ответьте номером.');
     }
     $step=$draft['step']??null;
+    $workspace=$byId[$draft['member']??'']??null;
+    if ($step!==null) {
+        $access=$step==='workspace'?$workspaces:$workspace;
+        if (!$access||($draft['access']??null)!==pickupBotStamp($access)) {
+            $draft=[];
+            return 'Список кабинетов или права изменились. Начните заново через /pickup.';
+        }
+        if ($step!=='workspace'&&$step!=='done'&&($draft['branches']??null)!==pickupBotStamp(pickupBotBranches($db,$workspace))) {
+            $draft=[];
+            return 'Данные филиала изменились. Проверьте адрес, часы и контакт через /pickup.';
+        }
+    }
     if (in_array($step,['workspace','branch'],true)&&in_array($command,['дальше','назад'],true))
         return pickupBotMenuPage($draft,$command==='дальше'?1:-1);
     if ($step==='done'&&$command==='подтвердить')
@@ -152,7 +207,6 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         $workspace=$byId[pickupBotChoice($draft,$value)]??null;
         return $workspace?pickupBotBranch($db,$draft,$workspace):'Укажите номер лаборатории из списка или отправьте /pickup заново.';
     }
-    $workspace=$byId[$draft['member']??'']??null;
     if (!$workspace) {
         $draft=[];
         return 'Чтобы вызвать курьера, отправьте /pickup.';
@@ -170,12 +224,19 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
     }
     $branch=selectClinicBranch($db,$workspace['lab_id'],$workspace['clinic_id'],$draft['branch']??null);
     if ($step==='date') {
-        $date=DateTimeImmutable::createFromFormat('!d.m.Y',$value);
-        $day=$date&&$date->format('d.m.Y')===$value?$date->format('Y-m-d'):$value;
-        $day=optionalDate(['day'=>$day],'day','Дата визита');
-        requireValue($day!==null&&$day>=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d'),
-            'Введите сегодняшнюю или будущую дату в формате ДД.ММ.ГГГГ.');
-        $draft['date']=$day;
+        if (preg_match('/^(\S+)\s+(\d+)$/uD',$command,$quick)) {
+            $contact=branchContact($branch??[]);
+            requireValue(!empty($branch['opens_at'])&&!empty($branch['closes_at'])&&$contact!=='',
+                'Нужно уточнить часы или контакт. Сначала укажите только дату.');
+            $draft['date']=pickupBotVisitDay($quick[1]);
+            $draft['count']=countValue($quick[2],20);
+            $draft['contact']=$contact;
+            $draft['from']=substr($branch['opens_at'],0,5);
+            $draft['to']=substr($branch['closes_at'],0,5);
+            requireValue(pickupWindowOpen($draft),'Филиал уже закрыт. Введите другую дату или укажите только дату и выберите окно.');
+            return pickupBotSummary($draft,$workspace);
+        }
+        $draft['date']=pickupBotVisitDay($command);
         $draft['step']='window';
         if (($branch['opens_at']??null)&&($branch['closes_at']??null))
             return 'Часы филиала '.substr($branch['opens_at'],0,5).'–'.substr($branch['closes_at'],0,5).
@@ -188,35 +249,46 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         requireValue(preg_match('/^(\d{2}:\d{2})\s*[-–—]\s*(\d{2}:\d{2})$/uD',$value,$window)===1,
             'Укажите окно визита, например 10:00–12:00.');
         [, $draft['from'],$draft['to']]=visitWindow(['visit_date'=>$draft['date'],'window_from'=>$window[1],'window_to'=>$window[2]]);
+        requireValue(pickupWindowOpen($draft),'Окно прошло. Укажите другое время или начните заново через /pickup.');
+        if (isset($draft['count'])) return pickupBotSummary($draft,$workspace);
         return pickupBotContactPrompt($draft,$branch);
     }
     if ($step==='contact') {
         $default=branchContact($branch??[]);
         requireValue($value!=='1'||$default!=='','Укажите контакт на точке.');
         $draft['contact']=$value==='1'?$default:text(['value'=>$value],'value','Контакт',200,true);
+        if (isset($draft['count'])) return pickupBotSummary($draft,$workspace);
         $draft['step']='count';
         return 'Сколько мест забрать? Укажите число от 1 до 20.';
     }
     if ($step==='count') {
         $draft['count']=countValue($value,20);
-        $draft['step']='confirm';
-        return "Проверьте заявку на забор\n".$workspace['lab_name'].' · '.$workspace['clinic_name']."\n".$draft['address']."\n".
-            $draft['date'].' · '.$draft['from'].'–'.$draft['to']."\n".$draft['contact']."\nМест: ".$draft['count'].
-            "\nОтветьте «Подтвердить» или отправьте /cancel.";
+        return pickupBotSummary($draft,$workspace);
     }
     if ($step==='confirm') {
+        if ($command==='контакт') return pickupBotContactPrompt($draft,$branch);
+        if ($command==='окно') {
+            $draft['step']='window';
+            return 'Укажите новое окно визита, например 10:00–12:00.';
+        }
+        if ($command==='места') {
+            $draft['step']='count';
+            return 'Сколько мест забрать? Укажите число от 1 до 20.';
+        }
         if ($command!=='подтвердить') return 'Ответьте «Подтвердить» или отправьте /cancel.';
-        requireValue($draft['date']>=(new DateTimeImmutable('today',new DateTimeZone('Asia/Yekaterinburg')))->format('Y-m-d'),
-            'Дата визита прошла. Начните заново через /pickup.',409);
+        requireValue(pickupWindowOpen($draft),'Окно забора прошло. Начните заново через /pickup.',409);
         query($db,'SELECT id FROM labs WHERE id=? FOR UPDATE',[$workspace['lab_id']]);
         $fresh=array_column(pickupBotWorkspaces($db,$root),null,'id')[$workspace['id']]??null;
-        requireValue($fresh!==null,'Доступ к кабинету изменился. Начните заново через /pickup.',409);
+        requireValue($fresh&&pickupBotStamp($fresh)===$draft['access'],'Доступ к кабинету изменился. Начните заново через /pickup.',409);
+        requireValue(pickupBotStamp(pickupBotBranches($db,$fresh))===$draft['branches'],
+            'Данные филиала изменились. Начните заново через /pickup.',409);
         $branch=selectClinicBranch($db,$fresh['lab_id'],$fresh['clinic_id'],$draft['branch']??null);
         requireValue(!$branch||$branch['address']===$draft['address'],'Адрес филиала изменился. Начните заново через /pickup.',409);
         $result=logisticsWrite($db,$fresh,'logistics-new',['kind'=>'pickup','branch'=>$draft['branch']??null,'address'=>$draft['address'],
             'visit_date'=>$draft['date'],'window_from'=>$draft['from'],'window_to'=>$draft['to'],
             'contact'=>$draft['contact'],'shipment_count'=>$draft['count']],pickupChannel:$channel);
-        $draft=['step'=>'done','reference'=>strtoupper(substr($result['id'],0,8))];
+        $draft=['step'=>'done','reference'=>strtoupper(substr($result['id'],0,8)),
+            'member'=>$fresh['id'],'access'=>$draft['access'],'request'=>$result['id'],'lab'=>$fresh['lab_id']];
         return 'Заявка на забор создана. Код '.$draft['reference'].'. Её статус доступен в кабинете Dental.';
     }
     return 'Чтобы вызвать курьера, отправьте /pickup.';
@@ -246,7 +318,11 @@ function acceptPickupBotEvent(PDO $db,string $channel,array $event): string {
                     $draft=$link['valid']?json_decode($link['draft'],true,16,JSON_THROW_ON_ERROR):[];
                     query($db,'SAVEPOINT pickup_bot_turn');
                     try {
+                        $confirming=($draft['step']??'')==='confirm';
                         $reply=pickupBotStep($db,$root,$channel,$draft,$value);
+                        if ($confirming&&($draft['step']??'')==='done')
+                            query($db,'INSERT INTO pickup_bot_receipts(lab_id,request_id,channel,event_key) VALUES (?,?,?,?)',
+                                [$draft['lab'],$draft['request'],$channel,$key]);
                         query($db,"UPDATE pickup_bot_links SET draft=?::jsonb,draft_expires_at=now()+interval '30 minutes'
                             WHERE channel=? AND external_id=? AND root_id=?",
                             [json_encode($draft,JSON_THROW_ON_ERROR),$channel,$external,$root]);
@@ -257,7 +333,9 @@ function acceptPickupBotEvent(PDO $db,string $channel,array $event): string {
                     }
                 }
             }
-            query($db,'UPDATE pickup_bot_updates SET reply=? WHERE channel=? AND event_key=?',[$reply,$channel,$key]);
+            query($db,'UPDATE pickup_bot_links SET last_event=? WHERE channel=? AND external_id=?',[$key,$channel,$external]);
+            query($db,'UPDATE pickup_bot_updates SET reply=?,reply_context=? WHERE channel=? AND event_key=?',
+                [$reply,pickupBotReplyContext($db,$channel,$external)??str_repeat('0',64),$channel,$key]);
         }
         $db->commit();
         return $key;

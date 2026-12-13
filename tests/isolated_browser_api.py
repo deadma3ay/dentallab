@@ -19,7 +19,11 @@ def exercise():
     from supply_roles import sign_in
     assert application==ORIGIN=="https://dental.invalid"
     routing=sys.argv[2:]==["--routing-scope"]
-    if sys.argv[2:]==["--queue-time"]:
+    if sys.argv[2:]==["--pickup-reply"]:
+        from pickup_receipts import browser_fixture
+        users=browser_fixture()
+        send({"ok":True})
+    elif sys.argv[2:]==["--queue-time"]:
         from queue_time import fixture
         f=setup()
         owner,tech,other,cmd=fixture(f)

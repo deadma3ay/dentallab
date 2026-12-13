@@ -2,8 +2,8 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
 foreach(['core','logistics','logistics-shipments','branches','notifications','courier','courier-stops',
-    'route-inputs','route-calculations','pickup-bot','pickup-bot-transport'] as $module)
-    require __DIR__.'/../server/'.$module.'.php';
+    'route-inputs','route-calculations','pickup-bot','pickup-bot-transport','journal','doctors'] as $module)
+    require_once __DIR__.'/../server/'.$module.'.php';
 
 $db=db();
 $args=json_decode(stream_get_contents(STDIN),true,32,JSON_THROW_ON_ERROR);

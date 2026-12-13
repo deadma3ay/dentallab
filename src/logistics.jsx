@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { LinkPickup } from './samples'
+import { PickupReceipts } from './pickup-receipts'
 import { PrintLabels, placeTag } from './labels'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { ShipmentIncidents } from './shipment-incidents'
@@ -37,7 +38,7 @@ function PickupBotSettings({ csrf }) {
       {channels.map(({channel,enabled,linked})=><li key={channel} className="flex items-center justify-between gap-3 py-3">
         <div>
           <div className="font-medium">{pickupChannels[channel]}</div>
-          <div className="text-sm text-muted-foreground">{linked?'Привязан':enabled?'Доступен для подключения':'Бот пока недоступен'}</div>
+          <div className="text-sm text-muted-foreground">{linked?(enabled?'Привязан':'Привязан · недоступен'):enabled?'Доступен для подключения':'Бот пока недоступен'}</div>
         </div>
         {linked?<Button type="button" size="sm" variant="outline" disabled={mutation.pending}
           onClick={()=>mutation.send('pickup-bot-disconnect',{channel},()=>{setLink(null);settings.refresh()})}>
@@ -59,10 +60,10 @@ function PickupBotSettings({ csrf }) {
 function PickupBots({ csrf }) {
   return <Dialog>
     <DialogTrigger asChild><Button size="lg" variant="outline">Мессенджеры</Button></DialogTrigger>
-    <DialogContent>
-      <DialogHeader>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto p-4 sm:p-6 max-lg:[&_button]:min-h-11 max-lg:[&_a]:min-h-11 [&>[data-slot=dialog-close]]:right-1 [&>[data-slot=dialog-close]]:top-1 [&>[data-slot=dialog-close]]:size-11">
+      <DialogHeader className="pr-7 text-left">
         <DialogTitle>Вызов курьера из мессенджера</DialogTitle>
-        <DialogDescription>После привязки отправьте боту /pickup. Заявка появится в логистике Dental.</DialogDescription>
+        <DialogDescription>После привязки отправьте боту /pickup. Перед подтверждением сверьте кабинет и филиал. Если ответ задержался, проверьте заявку в логистике Dental.</DialogDescription>
       </DialogHeader>
       <PickupBotSettings csrf={csrf} />
     </DialogContent>
@@ -77,7 +78,8 @@ export function Logistics({ user, params, csrf, inline=false }) {
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
       {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
-      {user.role==='clinic'&&!user.clinic_doctor_id&&<PickupBots csrf={csrf} />}
+      {['owner','administrator'].includes(user.role)&&!order&&!checkBranch&&<PickupReceipts csrf={csrf}/>}
+      {user.role==='clinic'&&<PickupBots csrf={csrf} />}
       {(!user.clinic_doctor_id||user.standalone_pickup||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
     </Heading>}
     {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}

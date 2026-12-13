@@ -52,6 +52,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='subscription') return readSubscription($db,$user);
     if ($action==='notifications') return readNotifications($db,$user,$params);
     if ($action==='pickup-bot-settings') return pickupBotSettings($db,$user);
+    if ($action==='pickup-receipts') return pickupReceiptQueue($db,$user,$params);
     $lab = $user['lab_id'];
     $clinic = $user['clinic_id'];
     if (in_array($action, ['logistics','logistics-item'], true)) return logisticsRead($db,$user,$action,$params);
@@ -643,6 +644,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if (str_starts_with($action,'journal-')) return journalWrite($db,$user,$action,$data);
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
+    if ($action==='pickup-receipt-review') return reviewPickupReceipt($db,$user,$data);
     if ($action==='production-reserve-allowance') return setProductionReserveAllowance($db,$user,$data);
     if ($action==='production-reserve-senior') return reviewExtraReserve($db,$user,$data);
     if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);

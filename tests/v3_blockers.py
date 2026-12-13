@@ -59,6 +59,7 @@ CASES = {
     "branch_visits.php": "CR04 (route)",
     "physical_inputs.py": "LG01 LG04",
     "shift_dispatch.py": "LG02",
+    "pickup_receipts.py": "05 L1 (doctor pickup, bot delivery and verification)",
     "shift_windows.php": "05 (service duration and windows)",
     "routing_regression.py": "05 (whole day, assigned driver, simulated provider, replan and manual publishing)",
     "routing_scope.py": "05 (partial plan, held visits, stale proposal and full window)",

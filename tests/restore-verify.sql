@@ -28,6 +28,7 @@ DO $$ BEGIN
         OR (SELECT count(*) FROM dental_reserve_authority WHERE reviewer_id IS NOT NULL AND allowance=25)<>2
         OR (SELECT sum(amount) FROM piecework_credits) IS DISTINCT FROM 90555
         OR (SELECT count(*) FROM production_time_estimates)<>4
+        OR (SELECT count(*) FROM pickup_bot_receipts)<>2 OR (SELECT count(*) FROM pickup_bot_updates)<>2
         OR (SELECT count(*) FROM piecework_sheets WHERE paid_at IS NOT NULL)<>2
         OR (SELECT count(*) FROM stock_opening_materials)<>1
         OR (SELECT count(*) FROM trial_document_files WHERE encode(sha256(contents),'hex')=sha256)<>2
@@ -56,6 +57,7 @@ DO $$ BEGIN
 END $$;
 
 SELECT jsonb_build_object(
+    'pickup_confirmations',(SELECT jsonb_agg(to_jsonb(t) ORDER BY request_id) FROM pickup_bot_receipts t),
     'estimates',(SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id,revision) FROM production_time_estimates t),
     'labs',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM labs t),
     'clinics',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM clinics t),

@@ -196,6 +196,11 @@ INSERT INTO logistics_requests(lab_id,clinic_id,kind,address,contact,visit_date,
         courier,courier_id,status)
     SELECT c.lab_id,c.id,'pickup','QA','QA','2090-02-01','09:00','11:00','','Courier',u.id,'picked_up'
     FROM clinics c JOIN users u ON u.lab_id=c.lab_id AND u.role='courier';
+INSERT INTO pickup_bot_receipts(lab_id,request_id,channel,event_key,state,attempt,issue,decision,reviewed_by,reviewed_at)
+    SELECT r.lab_id,r.id,'telegram',repeat(md5(r.id::text),2),'unknown',1,'uncertain','informed',u.id,now()
+    FROM logistics_requests r JOIN users u ON u.lab_id=r.lab_id AND u.role='administrator';
+INSERT INTO pickup_bot_updates(channel,event_key,reply_state)
+    SELECT channel,event_key,'unknown' FROM pickup_bot_receipts;
 INSERT INTO logistics_shipments(lab_id,request_id,number,contents,state,holder_id,holder_name,custody_revision)
     SELECT lab_id,id,1,'Box','courier',courier_id,courier,2 FROM logistics_requests;
 INSERT INTO logistics_shipment_events(lab_id,request_id,shipment_id,action,from_state,to_state,holder_name,author_id)

@@ -65,6 +65,10 @@ DO $$ BEGIN
         OR EXISTS(SELECT 1 FROM dental_reserve_authority WHERE reviewer_id IS NOT NULL)
         OR (SELECT count(*) FROM piecework_credits)<>1 OR (SELECT count(*) FROM piecework_rates)<>1
         OR (SELECT count(*) FROM production_time_estimates)<>2
+        OR (SELECT count(*) FROM pickup_bot_receipts)<>1 OR EXISTS(SELECT 1 FROM pickup_bot_updates)
+        OR NOT EXISTS(SELECT 1 FROM pickup_bot_receipts b JOIN users u ON u.id=b.reviewed_by AND u.lab_id=b.lab_id
+            JOIN logistics_requests l ON l.lab_id=b.lab_id AND l.id=b.request_id
+            WHERE b.decision='informed' AND b.state='unknown' AND b.issue='uncertain' AND u.disabled_at IS NOT NULL)
         OR NOT EXISTS(SELECT 1 FROM production_time_estimates v JOIN users u ON u.lab_id=v.lab_id AND u.id=v.author_id
             WHERE v.revision=2 AND v.elapsed_seconds=1200 AND v.minutes=13 AND v.reason='QA estimate')
         OR (SELECT count(*) FROM piecework_decisions)<>1 OR (SELECT count(*) FROM piecework_sheets)<>1

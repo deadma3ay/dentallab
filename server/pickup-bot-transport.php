@@ -54,7 +54,8 @@ function pickupBotEvent(string $channel,array $body): ?array {
     return ['external'=>(string)$external,'id'=>$eventId,'text'=>$value];
 }
 
-function pickupBotSend(string $channel,array $config,string $external,string $reply): bool {
+function pickupBotSend(string $channel,array $config,string $external,string $reply): string {
+    if ((pickupBotConfig()[$channel]??null)!==$config) return 'disabled';
     $headers=['Content-Type: application/json'];
     $body=['text'=>mb_substr($reply,0,3900)];
     if ($channel==='telegram') {
@@ -69,9 +70,12 @@ function pickupBotSend(string $channel,array $config,string $external,string $re
         CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>6,CURLOPT_CONNECTTIMEOUT=>3,
         CURLOPT_RETURNTRANSFER=>true]);
     $response=curl_exec($curl);
-    if (!is_string($response)||curl_getinfo($curl,CURLINFO_RESPONSE_CODE)!==200) return false;
+    if ($response===false&&curl_getinfo($curl,CURLINFO_REQUEST_SIZE)===0&&
+        in_array(curl_errno($curl),[CURLE_COULDNT_RESOLVE_HOST,CURLE_COULDNT_CONNECT],true)) return 'connect';
+    if (!is_string($response)||curl_getinfo($curl,CURLINFO_RESPONSE_CODE)!==200) return 'uncertain';
     $returned=json_decode($response,true);
-    return $channel==='telegram'?($returned['ok']??false)===true:isset($returned['message']['body']['mid']);
+    $ack=$channel==='telegram'?($returned['ok']??false)===true:isset($returned['message']['body']['mid']);
+    return $ack?'sent':'uncertain';
 }
 
 function pickupBotWebhook(PDO $db,string $method,array $params,array $body): array {
@@ -84,12 +88,7 @@ function pickupBotWebhook(PDO $db,string $method,array $params,array $body): arr
     $event=pickupBotEvent($channel,$body);
     if (!$event) return ['ok'=>true];
     $key=acceptPickupBotEvent($db,$channel,$event);
-    $reply=query($db,"UPDATE pickup_bot_updates SET reply_state='sending'
-        WHERE channel=? AND event_key=? AND reply_state='pending' RETURNING reply",[$channel,$key])->fetchColumn();
-    if (is_string($reply)) {
-        $sent=pickupBotSend($channel,$config,$event['external'],$reply);
-        query($db,'UPDATE pickup_bot_updates SET reply_state=?,reply=NULL WHERE channel=? AND event_key=?',
-            [$sent?'sent':'unknown',$channel,$key]);
-    }
+    deliverPickupReply($db,$channel,$event['external'],$key,
+        static fn(string $reply)=>pickupBotSend($channel,$config,$event['external'],$reply));
     return ['ok'=>true];
 }

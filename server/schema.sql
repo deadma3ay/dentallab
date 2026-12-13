@@ -2076,6 +2076,30 @@ CREATE TABLE IF NOT EXISTS pickup_bot_updates (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (channel,event_key)
 );
+ALTER TABLE pickup_bot_links ADD COLUMN IF NOT EXISTS last_event char(64);
+ALTER TABLE pickup_bot_updates ADD COLUMN IF NOT EXISTS reply_context char(64);
+ALTER TABLE pickup_bot_updates ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
+-- Preserve the delivery evidence for a request without the message, account or bot credentials.
+CREATE TABLE IF NOT EXISTS pickup_bot_receipts (
+    lab_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    channel text NOT NULL CHECK (channel IN ('telegram','max')),
+    event_key char(64) NOT NULL,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sending','sent','failed','unknown')),
+    attempt integer NOT NULL DEFAULT 0 CHECK (attempt BETWEEN 0 AND 2),
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    changed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    issue text CHECK (issue IN ('obsolete','connect','uncertain','disabled')),
+    reviewed_at timestamptz,
+    reviewed_by uuid,
+    decision text CHECK (decision IN ('received','informed')),
+    PRIMARY KEY (lab_id,request_id),
+    UNIQUE(channel,event_key),
+    FOREIGN KEY (lab_id,request_id) REFERENCES logistics_requests(lab_id,id),
+    FOREIGN KEY (lab_id,reviewed_by) REFERENCES users(lab_id,id),
+    CHECK ((decision IS NULL)=(reviewed_at IS NULL) AND (reviewed_at IS NULL)=(reviewed_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS pickup_bot_receipts_recency ON pickup_bot_receipts(lab_id,changed_at DESC);
 CREATE TABLE IF NOT EXISTS courier_route_versions (
     lab_id uuid NOT NULL REFERENCES labs(id),
     courier_id uuid NOT NULL REFERENCES users(id),

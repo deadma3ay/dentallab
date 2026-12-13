@@ -18,7 +18,7 @@ function readSubscription(PDO $db,array $user): array {
 
 function requireSubscriptionWrite(PDO $db,array $user,string $action,array $data): void {
     if (in_array($action,[
-        'support-create','support-reply','support-status','subscription-stop-renewal',
+        'support-create','support-reply','support-status','subscription-stop-renewal','pickup-bot-disconnect','pickup-receipt-review',
         'notification-read','notification-read-all','notification-settings',
     ],true)) return;
     if (subscriptionState($db,$user['lab_id'])!=='expired') return;

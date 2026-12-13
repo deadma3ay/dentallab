@@ -56,10 +56,17 @@ function supportOperationsOverview(PDO $db): array {
             count(*) FILTER(WHERE (state='queued' AND NOT input_ready)
                 OR (state='running' AND COALESCE(lease_until<=now(),true))),
             min(created_at) FILTER(WHERE state='queued' AND input_ready) FROM route_calculations
-        UNION ALL SELECT 'bot_replies',count(*) FILTER(WHERE reply_state='pending'),
-            count(*) FILTER(WHERE reply_state='sending' AND created_at>=now()-interval '10 minutes'),0,
-            count(*) FILTER(WHERE reply_state='unknown' OR (reply_state='sending' AND created_at<now()-interval '10 minutes')),
-            min(created_at) FILTER(WHERE reply_state='pending') FROM pickup_bot_updates
+        UNION ALL SELECT 'bot_replies',count(*) FILTER(WHERE state='pending'),
+            count(*) FILTER(WHERE state='sending'),count(*) FILTER(WHERE state='failed'),
+            count(*) FILTER(WHERE state IN ('unknown','stalled')),
+            min(queued) FILTER(WHERE state IN ('pending','unknown','failed','stalled')) FROM (
+                SELECT ".PICKUP_ANSWER_STATUS." AS state,b.created_at AS queued FROM pickup_bot_receipts b
+                UNION ALL SELECT CASE WHEN p.reply_state IN ('pending','sending')
+                    AND COALESCE(p.claimed_at,p.created_at)<=now()-interval '10 minutes' THEN 'stalled'
+                    ELSE p.reply_state END,p.created_at FROM pickup_bot_updates p
+                WHERE p.reply_context IS NOT NULL AND p.created_at>now()-interval '1 day'
+                    AND NOT EXISTS (SELECT 1 FROM pickup_bot_receipts b WHERE b.channel=p.channel AND b.event_key=p.event_key)
+            ) answers
         UNION ALL SELECT 'support',count(*) FILTER(WHERE state='open'),0,0,0,
             min(updated_at) FILTER(WHERE state='open') FROM support_tickets")->fetchAll();
     $bots=pickupBotConfig();
