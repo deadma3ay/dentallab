@@ -1132,7 +1132,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
         }
         addEvent($db,$user,$order['id'],$next);
     } elseif (in_array($action,['quote','order-price-override'],true)) {
-        requireValue(!$order['handover_mode'],'Тариф зафиксирован при приёмке наряда.',409);
+        requireValue(!$order['handover_mode']||isJournalRequest($db,$order),'Тариф зафиксирован при приёмке наряда.',409);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
         $hasIntake=confirmPortalIntake($db,$user,$order,$data,false);
         return updateOrderPrices($db,$user,$order,$data,$action==='order-price-override',$hasIntake);
@@ -1268,7 +1268,11 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         elseif (isset($accepted['price_reason']))
             priceDecision($db,$user,$order,$itemId,$accepted['rate']['quoted_price'],$accepted['rate']['price'],false,$accepted['price_reason']);
     }
-    if ($acceptance&&$acceptance['handover_mode']!==null) {
+    if (!empty($acceptance['request'])) {
+        // The destination is part of the request. The accrual and partial
+        // handoff policy are applied only once the order is actually accepted.
+        query($db,'UPDATE orders SET handover_mode=? WHERE lab_id=? AND id=?',[$acceptance['handover_mode'],$lab,$order]);
+    } elseif ($acceptance&&$acceptance['handover_mode']!==null) {
         $rule=clinicAccrualRule($db,$lab,$clinic);
         requireValue($rule['accrual_basis']!=='review','Сначала проверьте договор клиники.',409);
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',

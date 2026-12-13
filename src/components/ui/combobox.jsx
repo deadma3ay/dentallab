@@ -25,12 +25,13 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   // Editable fields keep the actual input as the search term across focus
   // changes. A completed option opens the whole list for replacement.
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
-  const terms = fold(query ?? partial).split(/\s+/).filter(Boolean)
-  const results = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
+  const terms = fold(query===''&&editable?partial:query??partial).split(/\s+/).filter(Boolean)
+  const matches = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
-  const suggestion = !disabled && partial && fold(partial).length>=2 && results.length===1 ? results[0] : null
+  const results = editable&&query==='' ? options : matches
+  const suggestion = !disabled && partial && fold(partial).length>=2 && matches.length===1 ? matches[0] : null
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
   const index = active<0 && terms.length && results.length ? 0 : active
   const optionId = i => listId+'-'+i
@@ -128,8 +129,10 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         </button>
       </div>
     </PopoverAnchor>
-    {!open&&suggestion&&<button type="button" onClick={()=>pick(suggestion[0])}
-      className="flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+    {/* Keep the same space when focus leaves. A button under the pointer
+        must not move between pointerdown and click. */}
+    {suggestion&&<button type="button" onClick={()=>pick(suggestion[0])}
+      className={cn("flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11",open&&'invisible')}>
       <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
       <span className="min-w-0 [overflow-wrap:anywhere]">{suggestion[1]}</span>
     </button>}

@@ -75,7 +75,7 @@ function noChargeReason(array $user,array $data,string $key): string {
 function priceDecision(PDO $db,array $user,string $order,string $item,int $prior,int $price,bool $free,string $reason,string $source='override'): void {
     $scope=[$user['lab_id'],$order,$item];
     query($db,"UPDATE order_items SET unit_price=?,pricing_source=?,no_charge=?,price_adjustment=0,
-        price_snapshot=CASE WHEN price_snapshot->>'portal'='true' THEN
+        price_snapshot=CASE WHEN price_snapshot->>'portal'='true' OR price_snapshot->>'request'='true' THEN
             (price_snapshot-'applied_bp'-'adjustment')||jsonb_build_object('source',?::text,'price',?::bigint)
             ELSE price_snapshot END WHERE lab_id=? AND order_id=? AND id=?",
         [$price,$source,(int)$free,$source,$price,...$scope]);

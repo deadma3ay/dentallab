@@ -7,7 +7,8 @@ require_once __DIR__.'/work-fields.php';
 function missingIntakeFields(PDO $db,string $lab,array $orders): array {
     $in=implode(',',array_fill(0,count($orders),'?'));
     $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.shade,i.implant_system,i.material,c.implant_hidden,c.shade_rule,c.material_rule,
-            c.journal_kind,c.implant_required,row_number() OVER (PARTITION BY i.order_id ORDER BY i.id) AS position
+            CASE WHEN i.price_snapshot->>'request'='true' THEN i.price_snapshot->>'kind' ELSE c.journal_kind END AS journal_kind,
+            c.implant_required,row_number() OVER (PARTITION BY i.order_id ORDER BY i.id) AS position
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL ORDER BY i.order_id,i.id",[$lab,...$orders]);
     $result=[];
@@ -28,7 +29,7 @@ function missingIntakeFields(PDO $db,string $lab,array $orders): array {
 function attachIntakeFlags(PDO $db,string $lab,array &$rows): void {
     $ids=[];
     foreach ($rows as $row) {
-        if (!$row['handover_mode']&&!$row['warranty']&&in_array($row['status'],['new','waiting'],true)) $ids[]=$row['id'];
+        if (!$row['warranty']&&in_array($row['status'],['new','waiting'],true)) $ids[]=$row['id'];
     }
     if (!$ids) return;
     $in=implode(',',array_fill(0,count($ids),'?'));
@@ -192,7 +193,7 @@ function writeClarification(PDO $db,array $user,array $order,string $action,arra
     $answer=$action==='order-clarification-answer';
     if ($answer) requireValue($user['role']==='clinic'&&$user['clinic_id']===$order['clinic_id'],'Нет доступа к запросу.',403);
     else manageClinic($user);
-    requireValue(!$order['handover_mode']&&!$order['warranty']
+    requireValue((!$order['handover_mode']||isJournalRequest($db,$order))&&!$order['warranty']
         &&in_array($order['status'],['new','waiting'],true),'Эта заявка уже недоступна для уточнения.',409);
     $pending=openClarification($db,$scope);
     if ($answer||$action==='order-clarification-withdraw') {

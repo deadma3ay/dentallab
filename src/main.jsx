@@ -342,7 +342,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='catalog'&&clinical&&!id) {
     page=<Catalog office journal={!!user.journal} owner={owner} csrf={csrf}/>
   } else if (section==='catalog' && owner) {
-    page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
+    page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} request={user.journal&&params.get('request')} />:<Catalog csrf={csrf} />
   } else if (section==='messages') {
     page=<MessagesWorkspace id={id} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
   } else if (section==='documents') {

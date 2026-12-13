@@ -283,7 +283,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
   const reviewed=!!sourceKey&&approval===sourceKey
   const unresolved=incoming&&works.length>1&&works.some(row=>!hasWork(row))
   const ready=(!incoming||reviewed&&hasScan&&!unresolved)&&!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
-    due&&Object.keys(checked.issues).length===0&&rows.length>0
+    due&&!checked.invalidWork&&!checked.invalidFdi&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
     <div className="entry-layout">
@@ -348,7 +348,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
         <p className="text-sm text-muted-foreground">Вы подтверждаете состав заявки. Перед началом работ владелец отдельно согласует версию скана.</p>
         {approval!==null&&!reviewed&&<p className="text-sm text-amber-800">Данные наряда изменились. Сверьте их с заданием ещё раз.</p>}
       </div>}
-      recheck={check.retry} changePrice={changePrice}
+      recheck={check.retry} changePrice={changePrice} missing={checked.missing}
       scope={{clinic,doctor_id:doctor,catalog_ids:ids}}
       details={{...extra,...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
         branch:site,...delivery.payload,works:pricedRows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
@@ -357,7 +357,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
   </>
 }
 
-function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice,review}) {
+function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,recheck,onQuote,changePrice,review,missing}) {
   const quote=useQuery('journal-quote',scope)
   const breakdown=useRef(null)
   const notice=useRef(null)
@@ -423,7 +423,10 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
         calc.invalid
       const needsPrice=(w,i)=>rates[w.catalog_id].reason&&(!rates[w.catalog_id].can_override||
         !calc.lines[i].units.length||calc.lines[i].units.some(row=>!row.custom))
-      const blocked=!!problem||manual&&!/\p{L}/u.test(reason)||details.works.some((w,i)=>free(i)?!/[\p{L}]/u.test(waivers[i]):needsPrice(w,i))
+      const blocked=!!problem||manual&&!/\p{L}/u.test(reason)||details.works.some((w,i)=>free(i)&&!/[\p{L}]/u.test(waivers[i]))
+      const unresolved=details.works.filter((w,i)=>!free(i)&&needsPrice(w,i))
+      const request=!!(unresolved.length||missing.length)
+      const unknown=unresolved.some(w=>!rates[w.catalog_id].base_price)
       const before=oldRates?total(oldRates):null
       const amount=calc.amount
       const multiple=details.works.length>1
@@ -460,7 +463,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
                 <p className="text-xs text-muted-foreground">Причину увидит только владелец в истории цен. Тариф останется прежним.</p>
               </>}
             </div>}
-            {!free(index)&&needsPrice(work,index)&&<Problem>{rate.reason}</Problem>}
+            {!free(index)&&needsPrice(work,index)&&<p className="mt-1 text-muted-foreground">{rate.reason}</p>}
           </div>
         })}
       </div>
@@ -488,10 +491,14 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
       </section>}
       <Problem>{problem}</Problem>
       {review}
+      {request&&!blocked&&<div role="status" className="space-y-1 rounded-lg bg-muted p-3 text-sm">
+        <p className="font-medium">Заявка появится в журнале. Производство пока не начнётся.</p>
+        {!!missing.length&&<p>Уточните у врача {missing.join(', ')}. Ответ можно внести позже в эту же заявку.</p>}
+      </div>}
       <div className="entry-confirm flex flex-wrap items-center gap-3">
         <div aria-live="polite">
           <p className="text-sm text-muted-foreground">Итого · изделий {details.works.reduce((n,w)=>n+w.input_kinds.length,0)}</p>
-          <strong className="text-xl">{blocked?'Расчёт не завершён':rub(amount)}</strong>
+          <strong className="text-xl">{blocked?'Расчёт не завершён':unknown?'Нужна оценка':rub(amount)}</strong>
           {before!==null&&before!==amount&&<p className="text-sm text-muted-foreground">До смены врача {rub(before)} · Разница {rub(amount-before)}</p>}
         </div>
         <Button type="button" variant="outline" className="ml-auto hidden lg:inline-flex"
@@ -503,6 +510,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
             const works=details.works.map((w,i)=>({...w,version:rates[w.catalog_id].version,
               ...(free(i)?{no_charge_reason:waivers[i]}:{})}))
             save.send('journal-create',{clinic:scope.clinic,doctor_id:scope.doctor_id,...details,works,draft_id:draft.id,draft_revision:draft.revision,
+              ...(request?{save_request:true}:{}),
               expected_changes:calc.units.map(unit=>unit.change),
               expected_totals:calc.units.map(unit=>unit.base+unit.change),
               ...(manual?{adjustment:{direction,percent,reason,revision:q.discount_revision}}:{})},created=>{
@@ -517,7 +525,7 @@ function Quote({owner,csrf,scope,details,ready,invalidFdi,draft,lastQuote,rechec
               } else if (failure.status===403) quote.refresh()
               else compare(failure,rates,null,amount)
             })
-          }}>Принять наряд</Button>
+          }}>{request?'Сохранить заявку':'Принять наряд'}</Button>
       </div>
       {outdated&&<section ref={notice} className="space-y-3 rounded-lg border p-4 text-sm" role="status">
         <h3 className="font-semibold">Сравнение расчётов</h3>

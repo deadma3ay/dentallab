@@ -32,12 +32,54 @@ function journalReceiptRevision(PDO $db,array $user): int {
         [$user['lab_id'],$user['id']])->fetchColumn();
 }
 
+// A deferred journal request retains the chosen handover and the original
+// quote. Only the server can set this flag, never a portal basket or a draft.
+function isJournalRequest(PDO $db,array $order): bool {
+    return $order['handover_mode']&&!$order['warranty']&&in_array($order['status'],['new','waiting'],true)
+        &&(bool)query($db,"SELECT 1 FROM order_items WHERE lab_id=? AND order_id=?
+            AND price_snapshot->>'request'='true' LIMIT 1",[$order['lab_id'],$order['id']])->fetchColumn();
+}
+
+// Batch the catalogue checks for the visible page. Do not copy a stale
+// blocker from the original quote after the owner has repaired the plan.
+function journalRequestChecks(PDO $db,string $lab,array $ids): array {
+    if (!$ids) return [];
+    $in=implode(',',array_fill(0,count($ids),'?'));
+    $rows=query($db,"SELECT DISTINCT i.order_id,i.catalog_item_id,i.name,c.active,c.production_template,
+        c.production_revision,c.journal_kind,i.price_snapshot->>'kind' AS kind,
+        i.input_kind='none' AND i.no_input_reason IS DISTINCT FROM c.no_input_reason AS input_changed,
+        cl.accrual_basis='review' AS review
+        FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+        JOIN clinics cl ON cl.lab_id=o.lab_id AND cl.id=o.clinic_id
+        LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
+        WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL
+          AND i.price_snapshot->>'request'='true' ORDER BY i.order_id,i.catalog_item_id",[$lab,...$ids]);
+    $result=[];
+    foreach ($rows as $row) {
+        $id=$row['order_id'];
+        $result[$id]??=['review'=>$row['review'],'works'=>[]];
+        $steps=json_decode($row['production_template']??'[]',true,16,JSON_THROW_ON_ERROR);
+        $problem=match(true) {
+            !$row['active']=>'Работа в архиве',
+            $row['journal_kind']!=='ask'&&$row['journal_kind']!==$row['kind']=>'Изменился вид конструкции',
+            $row['input_changed']=>'Изменилось разрешение на работу без исходника',
+            !$steps=>'Нет плана работ',
+            in_array(false,array_column($steps,'billing_included'),true)=>'Не все операции включены в цену',
+            default=>null,
+        };
+        if ($problem) $result[$id]['works'][$row['catalog_item_id']]=['name'=>$row['name'],'reason'=>$problem];
+    }
+    return $result;
+}
+
 // Portal orders have no journal handover policy. Quote and accept the very same lines
 // the office team reviewed, including the current catalog route for each of them.
 function portalIntake(PDO $db,array $user,array $order): ?array {
-    if ($order['handover_mode']||$order['warranty']||!in_array($order['status'],['new','waiting'],true)||
+    if ($order['warranty']||!in_array($order['status'],['new','waiting'],true)||
         !journalEnabled($db,$user)) return null;
     $scope=[$user['lab_id'],$order['id']];
+    $request=$order['handover_mode']?(journalRequestChecks($db,$scope[0],[$scope[1]])[$scope[1]]??null):null;
+    if ($order['handover_mode']&&!$request) return null;
     $items=$order['items']??query($db,'SELECT id,quantity,unit_price,price_adjustment,no_charge FROM order_items
         WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
     $routes=query($db,"SELECT i.id,c.production_template,c.production_revision,c.tariff_revision,i.teeth,i.catalog_item_id,i.canceled_at FROM order_items i LEFT JOIN catalog_items c
@@ -60,15 +102,19 @@ function portalIntake(PDO $db,array $user,array $order): ?array {
     $check=intakeCheck($db,$order,$scope);
     $check['tooth_conflict']=toothConflict($db,$scope[0],array_values($routes));
     $collection=portalDecision($db,$scope)['collection']??null;
-    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check,$collection],JSON_THROW_ON_ERROR)),
-        'requires_handover'=>$collection!==null||$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
+    return ['version'=>hash('sha256',json_encode([$scope,$order['status'],$revision,$lines,$rule,$check,$collection,$request],JSON_THROW_ON_ERROR)),
+        'requires_handover'=>$request||$collection!==null||$rule['accrual_revision']>0||in_array(true,array_column($items,'no_charge'),true),
+        'request'=>$request,
         'collection'=>$collection,
         'priced'=>$priced,'missing_plans'=>$missing,'extra_operations'=>$extra]+$rule+$check;
 }
 
 function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $accept): bool {
     $intake=portalIntake($db,$user,$order);
-    if (!$intake) return false;
+    if (!$intake) {
+        requireValue(!isJournalRequest($db,$order),'Откройте заявку в журнале лаборатории.',409);
+        return false;
+    }
     requireValue(($data['intake_version']??null)===$intake['version'],
         'Изменились цены, состав или план работ. Обновите заявку и проверьте изменения.',409);
     if ($accept) requireValue($intake['priced'],'Владелец должен назначить цену каждой позиции до приёмки.',409);
@@ -76,6 +122,18 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         requireValue(!$intake['tooth_conflict'],$intake['tooth_conflict']??'',409);
         requireValue(!$intake['pending'],'Дождитесь ответа на запрос или отзовите его.',409);
         requireValue(!$intake['missing'],'Сначала уточните обязательные параметры изделий.',409);
+    }
+    if ($intake['request']) {
+        requireValue(!isset($data['delivery_to'])&&!isset($data['handover_mode']),
+            'Способ выдачи и адрес уже сохранены в заявке.',409);
+        if ($accept) {
+            requireValue(!$intake['request']['review'],'Владелец должен сверить договор клиники.',409);
+            requireValue(!$intake['request']['works']&&!$intake['missing_plans']&&!$intake['extra_operations'],
+                'Владелец должен проверить план работ в прайсе.',409);
+            query($db,'UPDATE orders SET allow_partial_handoff=?,accrual_basis=?,accrual_revision=? WHERE lab_id=? AND id=?',
+                [(int)$intake['allow_partial_handoff'],$intake['accrual_basis'],$intake['accrual_revision'],$user['lab_id'],$order['id']]);
+        }
+        return true;
     }
     requireValue(!isset($data['delivery_to'])||($accept&&$intake['requires_handover']),
         'Согласовать отдельную точку можно при приёмке с выбором выдачи.',409);
@@ -276,7 +334,7 @@ function journalQuotes(PDO $db,array $user,array $params): array {
 
 // A work is a catalog selection. Each independent crown is a separate deliverable.
 // A bridge remains one deliverable even when its charge and norms use several links.
-function journalComposition(PDO $db,array $user,array $data,string $mode,?array $archiveItems=null): array {
+function journalComposition(PDO $db,array $user,array $data,string $mode,?array $archiveItems=null,bool $request=false): array {
     $works=array_key_exists('works',$data)?$data['works']:[$data];
     requireValue(is_array($works)&&array_is_list($works)&&count($works)>0&&count($works)<=20,'Добавьте от 1 до 20 работ.');
     if ($archiveItems!==null) {
@@ -284,6 +342,7 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         requireValue(count($archiveItems)===count($works),'Проверьте состав прежнего наряда.');
     }
     $items=$units=$inputs=$seen=$rates=$positions=[];
+    $blocked=false;
     $scope=['clinic'=>$data['clinic']??null,'doctor_id'=>$data['doctor_id']??null];
     foreach ($works as $index=>$work) {
         $position=$index+1;
@@ -320,7 +379,14 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
             $rate['quoted_source']=$rate['source'];
             if ($archiveItems===null) $rate['source']='override';
             $rate['price']=0;
-        } elseif (!$prices) requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
+        } elseif (!$prices&&!$request) requireValue(!$rate['reason'],"Работа № $position. ".($rate['reason']??''),409);
+        if ($request) {
+            $rate['request']=true;
+            if ($rate['reason']&&!$prices&&$basis===null) {
+                $rate['request_reason']=$rate['reason'];
+                $blocked=true;
+            }
+        }
         if ($archiveItems===null&&$basis===null&&$rate['eligible']) {
             $rate['price']=$rate['base_price'];
             $rate['source']='catalog';
@@ -350,7 +416,13 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
         // A repair or kit is handed over as one item. FDI numbers describe its
         // scope and never determine the billable quantity or material demand.
         $quantity=$counted?countValue($work['quantity']??null,100):max(1,count($teeth));
-        $fields=workFieldValues($rate,$kind,$work,true,$position);
+        $fields=workFieldValues($rate,$kind,$work,!$request,$position);
+        if ($request) foreach (workFieldRules($rate,$kind) as $key=>$rule) {
+            if ($rule==='required'&&$fields[$key]==='') {
+                $rate['request_fields'][]=$key;
+                $blocked=true;
+            }
+        }
         $base=['catalog_id'=>$catalog,'shade'=>$fields['shade'],
             'work_content'=>$counted?text($work,'work_content','Состав работы',300):'',
             'material'=>$fields['material']];
@@ -377,13 +449,15 @@ function journalComposition(PDO $db,array $user,array $data,string $mode,?array 
                 $unitRate['one_time']=true;
                 unset($prices[$target]);
             }
-            requireValue($unitRate['price']>0||$basis!==null,"Работа № $position. Нужна оценка каждого изделия.",409);
+            requireValue($unitRate['price']>0||$basis!==null||($request&&!$decision&&!empty($rate['request_reason'])),
+                "Работа № $position. Нужна оценка каждого изделия.",409);
             $items[]=$line;
             $units[]=['rate'=>$unitRate,'note'=>$note,'implant_system'=>$implant,'no_charge_reason'=>$basis,
                 'price_reason'=>$decision['reason']??null];
         }
         requireValue(!$prices,"Работа № $position. Изменился состав. Проверьте разовые цены.",409);
     }
+    requireValue(!$request||$blocked,'Все данные заполнены. Обновите расчёт и примите наряд.',409);
     $conflict=toothConflict($db,$user['lab_id'],$positions);
     requireValue(!$conflict,$conflict??'');
     if ($archiveItems===null) journalAllocate($units,$items,orderAdjustmentRule($user,$data,reset($rates)));
@@ -429,7 +503,8 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
         $data['draft_id']??null,$data['clinic']??null,$data['works']??[$data]);
     $mode=$data['handover_mode']??null;
     requireValue(in_array($mode,['self','delivery'],true),'Выберите способ выдачи.');
-    [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode);
+    $request=($data['save_request']??false)===true;
+    [$first,$title,$items,$units,$inputs]=journalComposition($db,$user,$data,$mode,request:$request);
     $customTitle=text($data,'title','Название заказа',160);
     if ($customTitle!=='') $title=$customTitle;
     if (array_key_exists('expected_changes',$data))
@@ -450,7 +525,7 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
         'title'=>$title,'source'=>$source,'priority'=>$data['priority']??'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
-        ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff']]);
+        ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff'],'request'=>$request]);
     saveDeliveryPoint($db,$user['lab_id'],$order['id'],$destination);
     if ($ref['reference']!=='') query($db,'UPDATE orders SET clinic_reference=?,reference_duplicate_of=?
         WHERE lab_id=? AND clinic_id=? AND id=?',[$ref['reference'],$ref['matches'][0]['id']??null,
@@ -459,7 +534,7 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
         [$order['id'],$user['lab_id'],$project]);
     configureJournalInputs($db,$user,$order['id'],$inputs,$data['samples']??null);
     if ($incoming) acceptIncomingScan($db,$user,$data,$inputs,$order['id']);
-    applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
+    if (!$request) applyChange($db,$user,'status',['id'=>$order['id'],'status'=>'accepted']);
     if (!empty($data['lead_id'])) assignOrderLead($db,$user,[
         'id'=>$order['id'],'lead_id'=>$data['lead_id'],'revision'=>0]);
     return $order+['case_code'=>$code];
@@ -669,7 +744,10 @@ function journalRows(PDO $db,array $user,array $params): array {
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachOrderTeam($db,$user,$rows);
     attachIntakeFlags($db,$lab,$rows);
+    $requests=journalRequestChecks($db,$lab,array_column(array_filter($rows,static fn($r)=>
+        $r['handover_mode']&&!$r['warranty']&&in_array($r['status'],['new','waiting'],true)),'id'));
     foreach ($rows as &$row) {
+        if (isset($requests[$row['id']])) $row['request']=$requests[$row['id']];
         if (!isset($row['wait'])) unset($row['wait']);
         if (!$finance) unset($row['balance'],$row['charged']);
         // A tag claim is not a vacancy. Use the same live steps as the
@@ -781,6 +859,10 @@ function journalAction(array $row,bool $owner): array {
         $row['paused']=>['open','Открыть','Приостановлен'],
         !empty($row['waiting_since'])=>['await-answer','Открыть запрос','Врач'],
         !empty($row['missing_fields'])=>['clarify','Уточнить','Администратор'],
+        !empty($row['request'])&&$row['unpriced']=>['price','Нужна оценка','Владелец'],
+        !empty($row['request']['review'])=>['request-setup','Сверить договор','Владелец'],
+        !empty($row['request']['works'])=>['request-setup','Проверить прайс','Владелец'],
+        !empty($row['request'])=>['accept','Принять наряд','Администратор'],
         !$row['warranty']&&!$row['handover_mode']&&in_array($row['status'],['new','waiting'],true)=>
             $row['unpriced']?['price','Нужна оценка','Владелец']:['accept','Принять заказ','Администратор'],
         $row['needs_plan']=>['plan','Задать операции','Владелец'],

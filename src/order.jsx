@@ -166,7 +166,8 @@ export function Order({ id, params, user, csrf }) {
         {order.intake?.tooth_conflict&&<div className="mx-5 mt-4"><Problem>{order.intake.tooth_conflict}</Problem></div>}
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
           {!order.intake.priced&&<p>В разделе «Скорректировать цены» владелец назначает цену или согласует бесплатную работу.</p>}
-          {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. После приёмки владелец задаёт операции во вкладке «Работы».</p>}
+          {order.intake.missing_plans>0&&<p>Без шаблона · {order.intake.missing_plans}. {order.intake.request?
+            'Для приёмки владелец добавляет план работ в прайсе.':'После приёмки владелец задаёт операции во вкладке «Работы».'}</p>}
         </div>}
         {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
           <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
@@ -181,14 +182,14 @@ export function Order({ id, params, user, csrf }) {
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            {user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
+            {order.handover_mode?null:user.journal||user.portal_pricing?<AppendWorks order={order} owner={isOwner} csrf={csrf}
               disabled={update.pending||order.items.length>=20||order.clarification_pending} save={save} error={update.error} onRefresh={()=>update.setError('')}/>:
               <CatalogPicker showPlan={canManage} owner={isOwner} csrf={csrf} clinic={order.clinic_id} remaining={()=>20-order.items.length} disabled={update.pending || order.items.length>=20 || order.clarification_pending}
                 onAdd={async selected=>Boolean(await save('order-catalog',{items:selected.map(item=>({catalog_id:item.id,catalog_price:item.price,quantity:1}))}))} />}
             {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
           </div>}
         </div>
-        {canManage&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
+        {canManage&&!order.handover_mode&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
           При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
         </p>}
         <Table aria-label="Позиции заказа" className="min-w-[590px]">

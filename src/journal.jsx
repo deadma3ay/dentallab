@@ -302,8 +302,9 @@ function Registry({id,route,user,csrf,storage}) {
 function Amount({row}) {
   if (row.warranty) return <><strong>Гарантия</strong><span className={muted}>Без начислений</span></>
   if (row.handover_mode&&!Number(row.total)&&!row.unpriced) return <strong>Без оплаты</strong>
-  if (row.command==='price') return <><strong>На оценке</strong>
+  if (row.command==='price'||row.request&&row.unpriced) return <><strong>На оценке</strong>
     {row.total>0&&<span className={muted}>Известно {rub(row.total)}</span>}</>
+  if (row.request) return <><strong className="fin-value">{rub(row.total)}</strong><span className={muted}>Заявка</span></>
   return <><strong className="fin-value">{rub(row.total)}</strong>
     {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
@@ -345,6 +346,8 @@ function Stage({row,list=false}) {
   </>
   if(row.waiting_since) return <>Ждём ответ врача<span className={muted}>{elapsed(row.waiting_since)}</span></>
   if(row.missing_fields) return <>Не хватает данных<span className={muted}>Позиций для уточнения · {row.missing_fields}</span></>
+  if(row.request) return <>{row.command==='accept'?'Можно принять':row.command==='price'?'Нужна оценка':
+    row.request.review?'Нужна сверка договора':'Нужен план работ'}<span className={muted}>{row.responsible}</span></>
   if(row.answer_received) return <>Ответ получен<span className={muted}>{row.responsible}</span></>
   const label=row.command==='plan'?'Нужен план работ':
     row.scan_state==='replace'?'Нужна замена скана':
@@ -531,7 +534,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
       </p>}
-      {order.handover_mode&&!order.warranty&&order.total>0&&<p className="text-sm text-muted-foreground">
+      {order.handover_mode&&!order.warranty&&!order.request&&order.total>0&&<p className="text-sm text-muted-foreground">
         Начисление {order.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'}
         {order.accrual_revision>0&&' · версия '+order.accrual_revision}
         {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
@@ -596,7 +599,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         refresh={()=>{card.refresh();onUpdate()}}/></div>}
       <div data-part="action" tabIndex={-1} className="empty:hidden">
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
-        row={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+        row={order} owner={owner} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
       </div>
       {owner&&order.command==='files'&&order.can_handoff_independent&&<section aria-label="Готовые изделия" className="space-y-2">
         <h3 className="font-semibold">Можно передать отдельно</h3>
@@ -662,7 +665,7 @@ function CancelRemainder({row,csrf,refresh}) {
   </details>
 }
 
-function NextAction({row,csrf,refresh}) {
+function NextAction({row,owner,csrf,refresh}) {
   const action=useMutation(csrf)
   const [checked,setChecked]=useState(false)
   const available=row.items.filter(i=>i.quality_checked_at&&!i.handoff_id&&!i.canceled_at&&!i.cad_blocked)
@@ -686,9 +689,26 @@ function NextAction({row,csrf,refresh}) {
   const ready=!inspection||completeReview(inspecting,answers)
   const id=row.id
   if (['clarify','await-answer'].includes(row.command)) return null
+  if (row.command==='request-setup') return <section aria-label="Что мешает приёмке" className="space-y-3 rounded-lg border p-4 text-sm">
+    <h3 className="font-semibold">Заявка сохранена. Производство не началось.</h3>
+    {row.request.review&&<p>Владелец должен сверить договор. {owner&&<a className="table-link" href={'#/clinics/'+row.clinic_id}>Открыть клинику</a>}</p>}
+    {Object.entries(row.request.works).map(([item,work])=><div key={item} className="space-y-1 [overflow-wrap:anywhere]">
+      <p>{work.name} · {work.reason}</p>
+      {owner?<Button asChild className="max-lg:min-h-11"><a href={'#/catalog/'+item+'?request='+id}>Открыть в прайсе</a></Button>:
+        <p className={muted}>Владелец проверит работу в прайсе.</p>}
+    </div>)}
+    <Button type="button" className="max-lg:min-h-11" variant="outline" onClick={refresh}>Проверить ещё раз</Button>
+  </section>
   if (row.command==='accept'&&row.intake?.tooth_conflict) return <div className="space-y-3">
     <Problem>{row.intake.tooth_conflict} Сверьте работы с владельцем лаборатории.</Problem>
     <Button variant="outline" onClick={refresh}>Обновить заявку</Button>
+  </div>
+  if (row.command==='accept'&&row.request) return <div className="space-y-3 text-sm">
+    <p>Всё готово к приёмке. Задания и резерв материалов появятся после подтверждения.</p>
+    {row.total>0&&<p>Начисление {row.intake.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'} · {rub(row.total)}</p>}
+    <Problem>{action.error}</Problem>
+    {action.error?<Button variant="outline" onClick={refresh}>Обновить заявку</Button>:
+      <Button disabled={action.pending} onClick={()=>action.send('status',{id,status:'accepted',intake_version:row.intake.version},refresh)}>Принять наряд</Button>}
   </div>
   if (row.command==='accept') return <div className="space-y-3">
     {row.intake?.requires_handover&&(row.intake.accrual_basis==='review'?<Problem>Владелец должен сверить договор в разделе «Клиники».</Problem>:

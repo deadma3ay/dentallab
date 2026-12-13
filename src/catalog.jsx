@@ -134,16 +134,24 @@ function PriceTable({clinic,office,owner,csrf}) {
   </>
 }
 
-export function CatalogEditor({ id, csrf }) {
+export function CatalogEditor({ id, csrf, request }) {
   const state=useQuery(id ? 'catalog' : 'session',id ? {id} : {})
+  const back=id&&/^[a-f0-9-]{36}$/i.test(request)?'#/journal/'+request:null
   return <>
-    <Heading title={id?'Позиция каталога':'Новая позиция'} back="#/catalog" />
-    <Result state={state}>{item=><><Card className="max-w-3xl shadow-none">
+    <Heading title={id?'Позиция каталога':'Новая позиция'} back={back||'#/catalog'}>
+      {back&&<Button asChild variant="outline"><a href={back}>Вернуться к заявке</a></Button>}
+    </Heading>
+    <Result state={state}>{item=><>
+    {back&&<div className="mb-4">
+      <p className="text-sm"><strong>{item.name}</strong> · Шаблон будет действовать для всех новых нарядов с этой работой.</p>
+      <ProductionTemplate key={id} item={item} csrf={csrf} onSaved={()=>{window.location.hash=back}}/>
+    </div>}
+    <Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Данные позиции</CardTitle></CardHeader>
-      <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash='/catalog'}} /></CardContent>
+      <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash=back||'/catalog'}} /></CardContent>
     </Card>
     {id&&item.tooth_pairs&&<ToothPairs key={id+'-pairs'} item={item} csrf={csrf}/>}
-    {id&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
+    {id&&!back&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
   </>
 }
 

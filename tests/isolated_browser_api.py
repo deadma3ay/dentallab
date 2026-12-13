@@ -42,6 +42,10 @@ def exercise():
         from incoming_scans import fixture
         users,context=fixture()
         send({"ready":True})
+    elif sys.argv[2:]==["--journal-request"]:
+        from journal_request_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--journal-multi-draft"]:
         from journal_multi_draft_browser import fixture
         users,context=fixture()

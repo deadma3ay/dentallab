@@ -47,12 +47,15 @@ export function toothWarning(value,id,other,allowed) {
 export function checkWorks(works,rates) {
   const used=new Map()
   const issues={}
+  const missing=new Set()
+  let invalidWork=false
   let invalidFdi=false
   const units=[]
   const rows=[]
   for (const w of works) {
     if (!hasWork(w)) continue
-    const warn=message=>{issues[w.key]??=message}
+    const warn=message=>{issues[w.key]??=message;invalidWork=true}
+    const ask=(field,message)=>{issues[w.key]??=message;missing.add(field)}
     const error=readFdi(w.fdi_entry,w.kind).error
     if (error) {
       invalidFdi=true
@@ -66,10 +69,10 @@ export function checkWorks(works,rates) {
     }
     const {item,rules,retired}=workParameters(w,rates)
     if (retired.length) warn('Параметры работы изменились. Проверьте прежние значения.')
-    if (rules.shade==='required'&&!w.shade.trim()) warn('Укажите оттенок.')
-    if (rules.material==='required'&&!item?.material&&!w.material.trim()) warn('Укажите материал.')
+    if (rules.shade==='required'&&!w.shade.trim()) ask('оттенок','Укажите оттенок.')
+    if (rules.material==='required'&&!item?.material&&!w.material.trim()) ask('материал','Укажите материал.')
     if (w.requires_implant&&rules.implant_system==='hidden') warn('Нужен шаблон с системой импланта. Верните проект технику.')
-    if (rules.implant_system==='required'&&!w.implant_system.trim()) warn('Укажите систему импланта.')
+    if (rules.implant_system==='required'&&!w.implant_system.trim()) ask('систему импланта','Укажите систему импланта.')
     for (const value of w.kind==='model'?[w.item?.id]:w.teeth) {
       const prior=used.get(value)||[]
       for (const other of prior) {
@@ -100,7 +103,7 @@ export function checkWorks(works,rates) {
       ...(input_kinds.includes('none')&&{no_input_reason:w.no_input_reason}),
       implant_system:w.implant_system,note:w.note,input_kinds})
   }
-  return {rows,issues,units,invalidFdi}
+  return {rows,issues,units,invalidFdi,invalidWork,missing:[...missing]}
 }
 
 export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
@@ -220,10 +223,10 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
       <Label htmlFor={noteId}>Комментарий для техника</Label>
       <Textarea id={noteId} rows={2} maxLength={500} value={note} onChange={e=>patch({note:e.target.value})}/>
     </div>
-    {works.length===1&&!entryError&&<Problem>{incomplete}</Problem>}
+    {works.length===1&&!entryError&&checked.invalidWork&&<Problem>{incomplete}</Problem>}
     {!locked&&<div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" onClick={addBlank}
-        disabled={!item||!!incomplete||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>
+        disabled={!item||!!incomplete&&(checked.invalidWork||checked.invalidFdi)||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>
         <Plus />Добавить работу</Button>
       {works.length===1&&hasWork(w)&&<Button variant="ghost" type="button" onClick={()=>remove(w.key)}>Убрать работу</Button>}
     </div>}
