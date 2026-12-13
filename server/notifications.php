@@ -49,6 +49,12 @@ function notificationsFilter(array $user): array {
     $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
         WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];
+    $where.=" AND (type<>'reserve_review' OR EXISTS (
+        SELECT 1 FROM dental_reserve_inbox v WHERE v.lab_id=notifications.lab_id AND v.reviewer_id=notifications.user_id
+            AND v.order_id=notifications.reference_id AND notifications.event_key='reserve-review:'||v.request_id||':'||v.rule_revision))
+        AND (type<>'task_reserve_requested' OR EXISTS (SELECT 1 FROM production_reserve_requests r
+            WHERE r.lab_id=notifications.lab_id AND r.order_id=notifications.reference_id AND r.status='pending'
+            AND notifications.event_key='task-reserve-requested:'||r.id))";
     $where.=" AND (type<>'purchase_return' OR EXISTS (
         SELECT 1 FROM stock_lot_audits a WHERE a.lab_id=notifications.lab_id
         AND a.kind='supplier_return' AND notifications.event_key='purchase-return:'||a.id

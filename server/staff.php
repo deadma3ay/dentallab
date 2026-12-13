@@ -115,6 +115,12 @@ function officeAccessWrite(PDO $db,array $user,string $action,array $data): arra
     if (!$enabled) {
         revokeWaitRules($db,$user,$id);
         revokeOrderLeads($db,$user,$id);
+        // Record revocation as a new rule, invalidating settings forms open before suspension.
+        query($db,'INSERT INTO production_reserve_rules(lab_id,revision,allowance,changed_by)
+            SELECT p.lab_id,p.revision+1,p.allowance,? FROM
+            (SELECT * FROM production_reserve_rules WHERE lab_id=? ORDER BY revision DESC LIMIT 1) p
+            JOIN users t ON t.lab_id=p.lab_id AND t.id=p.reviewer_id
+            WHERE t.id=? OR t.login_user_id=?',[$user['id'],$lab,$id,$id]);
         recheckDentalRecipients($db,$user['lab_id'],$id);
     }
     return ['id'=>$id];

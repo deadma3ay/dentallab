@@ -27,6 +27,7 @@ const descriptions={
   task:'Назначено производственное задание',task_material_reserved:'Материал для задания зарезервирован',
   task_material_changed:'Изменён план материала в задании',
   task_reserve_requested:'Запрошен дополнительный материал',
+  reserve_review:'Согласовать расход сверх допуска',
   task_reserve_approved:'Дополнительный материал согласован',
   task_reserve_rejected:'Запрос дополнительного материала отклонён',
   stock:'Материал ниже минимального остатка',

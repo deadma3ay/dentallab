@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Choice, Field, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
 import { LeadSuggestions } from './dispatch'
+import { ReserveReviewList } from './reserve-review'
 
 export function LeadChoice({value,onChange}) {
   const members=useQuery('journal-leads')
@@ -97,12 +98,18 @@ function CoordinationRow({row}) {
   </article>
 }
 
-export function Coordination({orderId,version}) {
+export function Coordination({orderId,version,csrf}) {
   const [page,setPage]=useState(1)
+  const [reservePage,setReservePage]=useState(1)
+  const [decision,showDecision]=useState('')
   const [open,expand]=useState(!!orderId)
-  const state=useQuery('production-coordination',{...(orderId&&{order:orderId}),page,version},30000)
-  if (state.loading||(!state.error&&!state.data?.count)) return null
-  return <Result state={state}>{data=><section aria-label="Координация нарядов" className="panel mb-4 text-sm">
+  const state=useQuery('production-coordination',{...(orderId&&{order:orderId}),page,version,reserve_page:reservePage},30000)
+  const message=decision&&<p role="status" className="panel mb-4 px-4 py-3 text-sm">{decision}</p>
+  if (state.loading||(!state.error&&!state.data?.count&&!state.data?.reserve_inbox)) return message||null
+  return <>{message}<Result state={state}>{data=><>
+    {data.reserve_inbox&&<ReserveReviewList inbox={data.reserve_inbox} csrf={csrf} setPage={setReservePage}
+      reload={result=>{showDecision(result);state.refresh()}}/>}
+    {data.count>0&&<section aria-label="Координация нарядов" className="panel mb-4 text-sm">
     <button className="flex w-full items-center gap-2 px-4 py-3 text-left font-semibold" type="button"
       onClick={()=>expand(!open)} aria-expanded={open}>
       <UserRound className="size-4"/>Я главный техник · {data.count}
@@ -116,5 +123,6 @@ export function Coordination({orderId,version}) {
         <Button variant="outline" size="sm" disabled={data.page*20>=data.count} onClick={()=>setPage(data.page+1)}>Далее</Button>
       </div>}
     </div>}
-  </section>}</Result>
+  </section>}
+  </>}</Result></>
 }

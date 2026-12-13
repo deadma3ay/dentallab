@@ -45,6 +45,7 @@ CASES = {
     "order_notes.py": "03 (separate lab notes and clinic messages)",
     "order_waits.php": "03 (order waits)",
     "order_leads.py": "08 (lead technician)",
+    "reserve_review.py": "06 (senior material review and revocation)",
     "journal_packing.py": "08 (batch print and packing)",
     "piecework.php": "08 (production and pay)",
     "branch_revision.py": "CR04",

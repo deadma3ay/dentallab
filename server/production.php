@@ -300,7 +300,8 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         $pauseJoin
         LEFT JOIN materials m ON m.lab_id=t.lab_id AND m.id=t.material_id
         LEFT JOIN LATERAL (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,
-            'status',r.status,'decision_note',r.decision_note) AS request FROM production_reserve_requests r
+            'status',r.status,'decision_note',r.decision_note,'allowance_at_request',r.allowance_at_request,
+            'norm_at_request',r.norm_at_request,'required_at_request',r.required_at_request) AS request FROM production_reserve_requests r
             WHERE r.lab_id=t.lab_id AND r.task_id=t.id AND r.material_id=t.material_id
             ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) reserve ON true
         WHERE t.lab_id=? $where ORDER BY (o.priority='urgent') DESC,

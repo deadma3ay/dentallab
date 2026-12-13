@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { Coordination } from './order-leads'
+import { ReserveDelta } from './reserve-review'
 import { guided, TechnicianDecision } from './dispatch'
 import { ShiftControl, ShiftInbox } from './shift-handover'
 import { StationControl } from './equipment'
@@ -224,7 +225,7 @@ function TaskQueue({technician,coordination,csrf,orderId}) {
     <Button variant="outline" aria-label="Обновить задания" onClick={reload}><RefreshCw /></Button>
   </Heading>
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
-    {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion}/>}
+    {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
     {technician&&<ShiftInbox key={refreshVersion} orderId={orderId} csrf={csrf} reload={reload}/>}
     <Problem>{mutation.error}</Problem>
     {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
@@ -342,6 +343,7 @@ function ReserveControl({task,...props}) {
 
 function ReserveLine({ task,pending,error,run,reviewer }) {
   const [open,setOpen]=useState(false)
+  const [extra,setExtra]=useState('')
   const request=task.reserve_request
   const review=request?.status==='pending'
   const editable=task.started_at&&!task.finished_at&&!task.order_paused&&Boolean(task.material)
@@ -350,8 +352,9 @@ function ReserveLine({ task,pending,error,run,reviewer }) {
     {request&&<p className="text-muted-foreground">{reserveStates[request.status]} · {qty(request.quantity)} {task.unit}
       {request.status==='approved'&&!task.finished_at&&deficit(task)>0?' · Ожидается материал':''}
       {request.decision_note?' · '+request.decision_note:''}</p>}
-    {review&&<p className="text-muted-foreground">{request.reason}</p>}
-    {editable&&(!review||reviewer)&&<Dialog open={open} onOpenChange={setOpen}>
+    {review&&<><p className="text-muted-foreground">{request.reason}</p>
+      <ReserveDelta unit={task.unit} request={request}/></>}
+    {editable&&(!review||reviewer)&&<Dialog open={open} onOpenChange={value=>{setOpen(value);setExtra('')}}>
       <DialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={pending}>
         {review?'Рассмотреть запрос':'Запросить материал'}{task.extra_materials?.length?' · '+task.material_sku:''}
       </Button></DialogTrigger>
@@ -371,9 +374,13 @@ function ReserveLine({ task,pending,error,run,reviewer }) {
           if (result) setOpen(false)
         }}>
           {review?<Field name="note" label="Комментарий к решению" maxLength={300} />:<>
-            <Field name="quantity" label={quantityLabel} inputMode="decimal" required />
+            <Field name="quantity" label={quantityLabel} inputMode="decimal" required value={extra} onChange={event=>setExtra(event.target.value)} />
             <Field name="reason" label="Причина запроса" maxLength={300} required />
           </>}
+          <ReserveDelta unit={task.unit} request={review?request:{
+            norm_at_request:task.base_material_quantity??task.required_quantity,required_at_request:task.required_quantity,
+            quantity:/^\d+(?:[.,]\d{1,3})?$/.test(extra.trim())?Math.round(Number(extra.replace(',','.'))*1000):0,
+          }}/>
           <Problem>{error}</Problem>
           <DialogFooter>
             {review&&<Button type="submit" variant="outline" value="rejected" disabled={pending}>Отклонить</Button>}
@@ -560,7 +567,10 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
           {(!active||task.finished_at||!task.extra_materials?.length)&&supplies(task).map(s=>
-            <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(s.required_quantity)} {s.unit}</span>)}
+            <span key={s.material_id}> · {s.material} ({s.material_sku}) · {task.finished_at?'списано '+qty(s.actual_quantity):'резерв '+qty(s.reserved_quantity)+' из '+qty(s.required_quantity)} {s.unit}
+              {task.finished_at&&s.base_material_quantity>0&&s.actual_quantity!=null&&Number(s.actual_quantity)!==Number(s.base_material_quantity)&&
+                <> (норма {qty(s.base_material_quantity)} {s.unit}, отклонение {Number(s.actual_quantity)>Number(s.base_material_quantity)?'+':''}{qty(s.actual_quantity-s.base_material_quantity)} {s.unit})</>}
+            </span>)}
           {!task.billing_included&&(' · '+operationUnitOptions.find(([unit])=>unit===task.billing_unit)?.[1]+' '+rub(task.billing_rate))}
           {task.finished_at&&' · Факт '+task.actual_minutes+' мин.'}
           {task.timer_seconds!=null&&' · По таймеру '+Math.floor(task.timer_seconds/60)+' мин. '+task.timer_seconds%60+' сек.'}
@@ -597,7 +607,9 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
       <ul className="mt-2 divide-y text-sm">{order.reserve_request_history.map(request=><li key={request.id} className="space-y-1 py-2">
         <p>{request.item_name} · {request.operation} · {request.material} · {qty(request.quantity)} {request.unit} · {reserveStates[request.status]}</p>
         <p className="text-muted-foreground">{request.requester} · {date(request.requested_at,true)} · {request.reason}</p>
+        <ReserveDelta unit={request.unit} request={request}/>
         {request.decided_at&&<p className="text-muted-foreground">
+          {request.reviewed_under?'Старший техник · ':''}
           {request.automatic?'Автоматически':request.reviewer} · {date(request.decided_at,true)}
           {request.decision_note?' · '+request.decision_note:''}
         </p>}

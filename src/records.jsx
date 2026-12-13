@@ -16,7 +16,7 @@ import { CadHealth } from './cad-health'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
 import { useMutation, useQuery } from './api'
-import { Actions, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, managesClinics, rub } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, managesClinics, rub } from './ui'
 
 function ExistingClinicEditor({id,mutation,onSave}) {
   const info=useQuery('clinic-overview',{clinic:id})
@@ -132,7 +132,7 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
         }} />
         {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
       </CardContent>
-    </Card><ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} /></>}</Result>
+    </Card><ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} policy={lab.reserve_rule} /></>}</Result>
     {journal&&<Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Пробный импорт</CardTitle>
         <CardDescription>Загрузите обезличенные наряды и сверьте остатки клиник в отдельной копии.</CardDescription></CardHeader>
@@ -152,24 +152,42 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
   </>
 }
 
-function ReserveAllowance({ csrf,initial }) {
+function ReserveAllowance({ csrf,initial,policy }) {
   const mutation=useMutation(csrf)
   const [saved,setSaved]=useState(false)
+  const [rule,setRule]=useState(policy)
+  const [reviewer,setReviewer]=useState(policy?.reviewer_id||'owner')
   return <Card className="mt-4 max-w-3xl shadow-none">
     <CardHeader><CardTitle>Дополнительный материал</CardTitle>
-      <CardDescription>Допуск считается от нормы операции. При 0% каждый запрос согласует владелец.</CardDescription></CardHeader>
+      <CardDescription>Допуск считается от исходной нормы каждого материала. В расчёт входят все одобренные добавки к этой норме. При 0 % каждый запрос требует согласования.</CardDescription></CardHeader>
     <CardContent><form className="space-y-3" onSubmit={event=>{
       event.preventDefault()
       setSaved(false)
-      mutation.send('production-reserve-allowance',fields(event.currentTarget),()=>setSaved(true))
+      const data=fields(event.currentTarget)
+      if (rule) Object.assign(data,{revision:rule.revision,reviewer_id:reviewer==='owner'?null:reviewer})
+      mutation.send('production-reserve-allowance',data,response=>{
+        if (response.reserve_rule) setRule(response.reserve_rule)
+        setSaved(true)
+      })
     }}>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         <Field label="Допуск автоматического резерва, %" type="number" name="allowance" min={0} max={100}
-          defaultValue={initial} required onChange={()=>setSaved(false)} />
-        <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить допуск</Button>
+          defaultValue={rule?.allowance??initial} required disabled={mutation.pending} onChange={()=>setSaved(false)} />
+        {rule?.journal_enabled&&<Choice label="Старший техник" value={reviewer} disabled={mutation.pending}
+          options={[['owner','Только владелец'],...rule.options.map(member=>[member.id,member.name])]}
+          onValueChange={id=>{setReviewer(id);setSaved(false)}}/>}
       </div>
+      {rule?.journal_enabled&&<p className="text-sm text-muted-foreground">Старший техник получает открытые запросы сверх допуска. Свои запросы и материалы для собственных заданий он согласовать не может. Владелец сохраняет право решения.</p>}
+      <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить допуск</Button>
       <Problem>{mutation.error}</Problem>
       {saved&&<p role="status" className="text-sm text-muted-foreground">Допуск сохранён</p>}
+      {rule?.history?.length>0&&<details className="border-t pt-3 text-sm">
+        <summary className="cursor-pointer font-medium">Последние изменения</summary>
+        <ul className="mt-2 divide-y">{rule.history.map(h=><li key={h.revision} className="py-2">
+          <p>{h.allowance} % · {h.reviewer||'Только владелец'}</p>
+          <p className="text-muted-foreground">{date(h.changed_at,true)} · {h.author}</p>
+        </li>)}</ul>
+      </details>}
     </form></CardContent>
   </Card>
 }

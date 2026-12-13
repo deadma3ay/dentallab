@@ -49,7 +49,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if (in_array($action, ['stock','stock-units','material','purchases'], true)) return stockRead($db,$user,$action,$params);
     if ($action==='catalog') return catalogRead($db,$user,$params);
     if ($action==='piecework') return pieceworkReport($db,$user,$params);
-    if ($action==='production-coordination') return orderLeadBoard($db,$user,$params);
+    if ($action==='production-coordination') return orderLeadBoard($db,$user,$params)+reserveReviewInbox($db,$user,$params);
     if (in_array($action,['production-dispatch','production-advice'],true)) {
         $db->beginTransaction();
         try {
@@ -132,7 +132,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'settings') {
         owner($user);
-        return query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch();
+        return query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch()
+            +reserveRuleSettings($db,$lab);
     }
     if ($action === 'order') {
         $order = visibleOrder($db,$user,$params['id'] ?? null);
@@ -553,6 +554,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
         // Check the grant after taking the lab lock, including idempotent replays.
         if ($user['role']==='administrator'&&in_array($action,['receipt-plan','receipt-confirm'],true))
             receiptAuthority($db,$user,$data);
+        if ($action==='production-reserve-senior') checkReserveAuthority($db,$user,$data);
         $prior = query($db,'SELECT digest,result FROM requests WHERE user_id=? AND key=?',[$user['id'],$key])->fetch();
         if ($prior) {
             requireValue(hash_equals($prior['digest'],$digest),'Ключ операции уже использован для другого запроса.',409);
@@ -612,6 +614,7 @@ function applyChange(PDO $db, array $user, string $action, array $data): array {
     if ($action==='subscription-stop-renewal') return subscriptionStopRenewal($db,$user);
     if (in_array($action,['pickup-bot-connect','pickup-bot-disconnect'],true)) return writePickupBotSettings($db,$user,$action,$data);
     if ($action==='production-reserve-allowance') return setProductionReserveAllowance($db,$user,$data);
+    if ($action==='production-reserve-senior') return reviewExtraReserve($db,$user,$data);
     if (in_array($action,SUPPORT_WRITE_ACTIONS,true)) return writeSupport($db,$user,$action,$data);
     if (in_array($action,['notification-read','notification-read-all','notification-settings'],true))
         return writeNotifications($db,$user,$action,$data);

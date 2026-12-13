@@ -1336,6 +1336,55 @@ CREATE TABLE IF NOT EXISTS clinic_doctors (
 );
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS doctor_id uuid;
 ALTER TABLE labs ADD COLUMN IF NOT EXISTS journal_enabled boolean NOT NULL DEFAULT false;
+-- A senior technician may only decide pending extra-material requests.
+-- Suspension of the role or its login invalidates this grant permanently.
+CREATE TABLE IF NOT EXISTS production_reserve_rules (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    revision integer NOT NULL CHECK (revision>0),
+    allowance smallint NOT NULL CHECK (allowance BETWEEN 0 AND 100),
+    reviewer_id uuid,
+    member_revision integer,
+    login_revision integer,
+    changed_by uuid NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,revision),
+    FOREIGN KEY (lab_id,reviewer_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY (lab_id,changed_by) REFERENCES users(lab_id,id),
+    CHECK ((reviewer_id IS NULL AND member_revision IS NULL AND login_revision IS NULL)
+        OR (reviewer_id IS NOT NULL AND member_revision IS NOT NULL AND login_revision IS NOT NULL))
+);
+ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS norm_at_request bigint;
+ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS required_at_request bigint;
+ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS allowance_at_request smallint;
+ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS reviewed_under integer;
+CREATE INDEX IF NOT EXISTS production_reserve_inbox ON production_reserve_requests(lab_id,requested_at,id) WHERE status='pending';
+CREATE OR REPLACE VIEW dental_reserve_authority AS
+    SELECT l.id AS lab_id,COALESCE(p.revision,0) AS revision,l.production_reserve_allowance AS allowance,
+        CASE WHEN l.journal_enabled AND t.role='technician' AND t.disabled_at IS NULL AND root.disabled_at IS NULL
+            AND t.auth_revision=p.member_revision AND root.auth_revision=p.login_revision THEN t.id END AS reviewer_id,
+        root.id AS login_id
+    FROM labs l LEFT JOIN LATERAL (SELECT * FROM production_reserve_rules WHERE lab_id=l.id ORDER BY revision DESC LIMIT 1) p ON true
+    LEFT JOIN users t ON t.lab_id=l.id AND t.id=p.reviewer_id
+    LEFT JOIN users root ON root.lab_id=l.id AND root.id=COALESCE(t.login_user_id,t.id);
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
+CREATE OR REPLACE VIEW dental_reserve_inbox AS
+    SELECT r.lab_id,r.order_id,r.task_id,r.material_id,r.id AS request_id,r.quantity,r.reason,r.requested_at,
+        h.reviewer_id,h.revision AS rule_revision,d.material_revision,d.required_quantity,d.reserved_quantity,
+        COALESCE(r.norm_at_request,d.base_material_quantity,d.required_quantity) AS norm,r.allowance_at_request,
+        o.production_paused_at,o.number,o.priority,o.due_on,d.name AS operation,i.name AS item_name,i.teeth,
+        u.name AS requester,m.name AS material,m.sku,m.unit
+    FROM production_reserve_requests r
+    JOIN dental_reserve_authority h ON h.lab_id=r.lab_id AND h.reviewer_id IS NOT NULL
+    JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id AND o.planned_production
+        AND o.status IN ('accepted','production','quality')
+    JOIN dental_production_demands d ON d.lab_id=r.lab_id AND d.order_id=r.order_id AND d.id=r.task_id
+        AND d.material_id=r.material_id AND d.started_at IS NOT NULL AND d.finished_at IS NULL
+    JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.id=d.item_id AND i.canceled_at IS NULL
+    JOIN materials m ON m.lab_id=d.lab_id AND m.id=d.material_id
+    JOIN users u ON u.lab_id=r.lab_id AND u.id=r.requested_by
+    LEFT JOIN users t ON t.lab_id=d.lab_id AND t.id=d.technician_id
+    WHERE r.status='pending' AND h.login_id<>COALESCE(u.login_user_id,u.id)
+        AND h.login_id IS DISTINCT FROM COALESCE(t.login_user_id,t.id);
 -- A grant belongs to one administrator workspace. Suspending it or its login
 -- invalidates the grant even if the account is subsequently re-enabled.
 CREATE TABLE IF NOT EXISTS journal_receipt_access (
@@ -1480,7 +1529,6 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS implant_system text NOT NULL DE
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS journal_kind text NOT NULL DEFAULT 'ask'
     CHECK (journal_kind IN ('ask','single','bridge','model'));
 ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS implant_required boolean NOT NULL DEFAULT false;
-ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_by uuid REFERENCES users(id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS cancel_reason text;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS input_kind text CHECK (input_kind IN ('physical','digital','both'));

@@ -47,7 +47,8 @@ function attachTaskSupplies(PDO $db,array $user,array &$tasks): void {
     $rows=query($db,"SELECT s.task_id,s.material_id,s.ordinal,s.required_quantity,s.reserved_quantity,s.material_options,
         s.base_material_quantity,s.actual_quantity,m.name AS material,m.sku AS material_sku,m.unit,
         m.stock-".STOCK_UNAVAILABLE_QUANTITY."<s.required_quantity AS expired_short,
-        (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,'status',r.status,'decision_note',r.decision_note)
+        (SELECT jsonb_build_object('id',r.id,'quantity',r.quantity,'reason',r.reason,'status',r.status,'decision_note',r.decision_note,
+            'allowance_at_request',r.allowance_at_request,'norm_at_request',r.norm_at_request,'required_at_request',r.required_at_request)
             FROM production_reserve_requests r WHERE r.lab_id=s.lab_id AND r.task_id=s.task_id AND r.material_id=s.material_id
             ORDER BY (r.status='pending') DESC,r.requested_at DESC,r.id LIMIT 1) AS reserve_request $cost
         FROM production_task_supplies s JOIN materials m ON m.lab_id=s.lab_id AND m.id=s.material_id
