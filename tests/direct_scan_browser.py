@@ -72,6 +72,10 @@ def run(pw,peer,folder):
         expect(dialog).to_contain_text("FDI 21")
         expect(dialog).to_contain_text("FDI 11, 12")
         capture("small",320)
+        name=dialog.get_by_text("scan.stl",exact=True)
+        assert name.evaluate("el=>el.offsetHeight<=parseFloat(getComputedStyle(el).lineHeight)+1")
+        assert name.bounding_box()["y"]<button(dialog,"Открыть 3D").bounding_box()["y"]
+        print("PASS 320px file name on one line above actions",flush=True)
         capture("mobile",390)
         capture("compare")
         button(dialog,"Оставить мои работы").click()

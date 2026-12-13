@@ -61,7 +61,7 @@ export function ReceivedFiles({row}) {
       </Suspense>
     </Dialog>}
     {files.map(f=><div key={f.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-sm">
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.title}.{f.format}</span>
+      <span className="min-w-0 grow basis-full [overflow-wrap:anywhere] sm:basis-28">{f.title}.{f.format}</span>
       {row.viewer&&<Button type="button" size="sm" variant="outline" onClick={()=>select(f.id)}>Открыть 3D</Button>}
       <Button asChild variant="outline" size="sm"><a href={'/api.php?action=journal-scan-download&incoming='+row.id+'&id='+f.id}>
         <Download/>Скачать</a></Button>
