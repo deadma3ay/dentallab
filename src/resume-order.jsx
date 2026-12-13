@@ -1,4 +1,5 @@
 import { workFields } from './work-fields'
+import { PresetField } from './dental-presets'
 import { explicitQuantity, contentLabel } from './work-kinds'
 import { useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
@@ -144,9 +145,9 @@ function Work({row,work,ops,options,change,due}) {
           <Field label="Зубы FDI" placeholder="Через пробел" required={!explicitQuantity(work.kind)}
             {...input(work,delta=>change({...delta,no_charge_reason:undefined}),'teeth')} />
         </>}
-        {rules.shade!=='hidden'&&<Field label="Оттенок" required={rules.shade==='required'} maxLength={40} {...input(work,change,'shade')} />}
-        {rules.material!=='hidden'&&(current.material?<Field label="Материал" value={current.material} readOnly />:
-          <Field label="Материал" required={rules.material==='required'} maxLength={80} {...input(work,change,'material')} />)}
+        {rules.shade!=='hidden'&&<PresetField shade required={rules.shade==='required'} value={work.shade||''} onValueChange={shade=>change({shade})}/>}
+        {rules.material!=='hidden'&&<PresetField required={rules.material==='required'} readOnly={!!current.material}
+          value={current.material||work.material||''} onValueChange={material=>change({material})}/>}
       </div>
       {explicitQuantity(work.kind)&&<Field label={contentLabel(work.kind)} maxLength={300} {...input(work,change,'work_content')} />}
       {rules.implant_system!=='hidden'&&<Field label="Система импланта" required={rules.implant_system==='required'} maxLength={100} {...input(work,change,'implant_system')} />}

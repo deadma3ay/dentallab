@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, CornerDownRight } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
@@ -13,6 +13,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const listId = useId()
   const anchor = useRef(null)
   const input = useRef(null)
+  const restoring = useRef(false)
   const [local,setLocal] = useState(defaultValue ?? '')
   const [open,setOpen] = useState(false)
   const [query,setQuery] = useState(null)
@@ -20,11 +21,15 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const current = value ?? local
   const chosen = editable ? current : options.find(([key])=>key===current)?.[1] ?? ''
   const fold = text => swatches ? normalize(text).replaceAll('а','a').replaceAll('в','b').replaceAll('с','c').replaceAll(',','.') : normalize(text)
-  const terms = fold(query ?? '').split(/\s+/).filter(Boolean)
-  const results = !open ? [] : terms.length ? options.filter(([,title])=>{
+  // Editable fields keep the actual input as the search term across focus
+  // changes. A completed option opens the whole list for replacement.
+  const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
+  const terms = fold(query ?? partial).split(/\s+/).filter(Boolean)
+  const results = terms.length ? options.filter(([,title])=>{
     const words=fold(title)
     return terms.every(part=>words.includes(part))
   }) : options
+  const suggestion = !disabled && partial && fold(partial).length>=2 && results.length===1 ? results[0] : null
   const active = cursor===null ? results.findIndex(([key])=>key===current) : results.findIndex(([key])=>key===cursor)
   const index = active<0 && terms.length && results.length ? 0 : active
   const optionId = i => listId+'-'+i
@@ -51,9 +56,14 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     if (value==null) setLocal(key)
     if (key!==current) onValueChange?.(key)
   }
+  function focusInput() {
+    restoring.current=true
+    input.current?.focus({preventScroll:true})
+    restoring.current=false
+  }
   function pick(key) {
     close()
-    input.current?.focus({preventScroll:true})
+    focusInput()
     change(key)
   }
   function navigate(event) {
@@ -88,11 +98,14 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
           if (typeof triggerRef==='function') triggerRef(node)
           else if (triggerRef) triggerRef.current=node
         }} name={editable?name:undefined} type="text" role="combobox" aria-expanded={open&&!disabled}
-          aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={index>=0?optionId(index):undefined}
+          aria-controls={open?listId:undefined} aria-autocomplete="list" aria-activedescendant={open&&index>=0?optionId(index):undefined}
           className="truncate pr-10" value={editable?current:query??chosen} disabled={disabled} required={required}
           placeholder={placeholder} autoComplete="off" spellCheck={false}
           onClick={e=>{if(!open&&!editable)e.currentTarget.select();show()}}
-          onFocus={e=>{if(!editable)e.currentTarget.select()}}
+          onFocus={e=>{
+            if (!editable) e.currentTarget.select()
+            if (!restoring.current) show()
+          }}
           onKeyDown={navigate}
           onChange={event=>{
             const text=event.target.value
@@ -104,14 +117,19 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         <button type="button" className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-50"
           tabIndex={-1} aria-label={'Выбрать '+String(label).toLowerCase()} disabled={disabled}
           onMouseDown={e=>e.preventDefault()} onClick={()=>{
-            input.current?.focus({preventScroll:true})
+            focusInput()
             if (open) close()
-            else show()
+            else { setQuery(''); show() }
           }}>
           <ChevronDown className={cn('size-4',open&&'rotate-180')}/>
         </button>
       </div>
     </PopoverAnchor>
+    {!open&&suggestion&&<button type="button" onClick={()=>pick(suggestion[0])}
+      className="flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+      <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{suggestion[1]}</span>
+    </button>}
     <PopoverContent align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
