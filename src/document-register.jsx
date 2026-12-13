@@ -67,8 +67,8 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    {!clinic&&<Heading title={reception||finance&&user.journal?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
-      {(reception||finance&&user.journal)&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
+    {!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
+      {(reception||finance&&managesClinics(user.role))&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
       {finance&&result.data?.finance_access?.issue&&<Button asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}

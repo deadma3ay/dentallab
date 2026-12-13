@@ -40,6 +40,21 @@ def exercise():
         from manufacturing import fixture
         users,context=fixture()
         send(context)
+    elif sys.argv[2:]==["--standard-office"]:
+        from journal_shift import toggle
+        f=setup()
+        toggle(f["lab"],False)
+        users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","technician")}
+        owner=users["email"]
+        for role in ("email","administrator"):
+            assert not users[role].session().get("journal")
+            users[role].request("journal",expect=403)
+        for index,title in enumerate(["Коронки для теста","Заказ другой клиники"]):
+            clinic=owner.request("clinic",dict(name=["Клиника «Орион»","Клиника «Север»"][index]))["id"]
+            owner.request("new-order",dict(title=title,clinic=clinic,source="digital",priority="normal",
+                due_on="2030-01-01",case_code="SYN-00"+str(index+1),doctor="Тестовый врач",
+                items=[dict(name="Коронка",teeth="11, 12",material="Цирконий",shade="A2",quantity="2",price="1500.50")]))
+        send({"standard":True})
     elif sys.argv[2:]==["--reception"]:
         from reception_fixture import fixture
         users,context=fixture()

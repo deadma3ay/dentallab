@@ -51,20 +51,20 @@ function ClinicPrices({clinic,setClinic}) {
     value={clinic} onValueChange={setClinic} options={[['base','Базовый прайс'],...rows.map(c=>[c.id,c.name])]} />}</Result>
 }
 
-export function Catalog({csrf,office=false,owner=true}) {
+export function Catalog({csrf,office=false,owner=true,journal=false}) {
   const [clinic,setClinic]=useState('base')
   const target=clinic==='base'?undefined:clinic
   return <>
     <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'}>
-      {office&&<Button variant="outline" asChild><a href="#/journal/new?fresh=1"><Plus/>Новый наряд</a></Button>}
+      {office&&<Button variant="outline" asChild><a href={journal?'#/journal/new?fresh=1':'#/orders/new'}><Plus/>Новый наряд</a></Button>}
       {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />Добавить позицию</a></Button>}
     </Heading>
     {office&&<div className="mb-4 flex flex-wrap items-end gap-3">
       <ClinicPrices clinic={clinic} setClinic={setClinic}/>
       {owner&&target&&<Button variant="outline" asChild><a href={'#/clinics/'+target+'?mode=pricing'}>Настроить тарифы</a></Button>}
     </div>}
-    <PriceTable key={clinic} clinic={target} office={office} owner={owner} csrf={csrf}/>
-    {office&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
+    <PriceTable key={clinic} clinic={target} office={office&&journal} owner={owner} csrf={csrf}/>
+    {office&&journal&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
   </>
 }
 
@@ -78,7 +78,7 @@ function PriceTable({clinic,office,owner,csrf}) {
       <Result state={search.state}>{data=><>
         {data.rows.length?<Table aria-label="Позиции каталога" className="min-w-[530px]">
           <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
-            <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+            <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead>{(office||owner)&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
             <TableCell>{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
@@ -87,7 +87,7 @@ function PriceTable({clinic,office,owner,csrf}) {
               {clinic&&<span className="block text-xs font-normal text-muted-foreground">
                 {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted?'Тариф клиники':'Базовый прайс'}
               </span>}</TableCell>
-            <TableCell className="text-right">
+            {(office||owner)&&<TableCell className="text-right">
               {office&&item.active&&<Button size="sm" variant="link" asChild>
                 <a href={'#/journal/new?work='+item.id+(clinic?'&clinic='+clinic:'')}>В наряд</a>
               </Button>}
@@ -95,7 +95,7 @@ function PriceTable({clinic,office,owner,csrf}) {
               {text:'Редактировать',href:'#/catalog/'+item.id,icon:Pencil},
               {text:item.active?'В архив':'Восстановить',icon:item.active?Archive:ArchiveRestore,
                 onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)},
-            ]} />}</TableCell>
+            ]} />}</TableCell>}
           </TableRow>)}</TableBody>
         </Table>:<Empty icon={Package} title={search.query?'Ничего не найдено':'Каталог пуст'} />}
         <CatalogPages search={search} count={data.count} />

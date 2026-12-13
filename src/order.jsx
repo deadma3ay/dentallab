@@ -61,7 +61,7 @@ export function Order({ id, params, user, csrf }) {
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
   const from = params.get('from')
-  const back = from === '#/' || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
+  const back = from === '#/' || (canManage&&from==='#/dashboard') || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
     user.journal?'#/journal/'+id:'#/orders'
   const save = (action, data, after) => update.send(action, { id, ...data }, async response => {
     await after?.(response)

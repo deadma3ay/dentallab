@@ -1,0 +1,96 @@
+"""Ordinary (journal disabled) lab. All requests use the disposable CGI peer."""
+from isolated_browser_client import button, expect, launch, session
+
+
+def run(pw,peer,folder):
+    f,visit,saved,errors,browser=session(pw,peer)
+    assert f["standard"]
+    p=None
+    first=["Наряды","Клиники","Прайс","Расчёты"]
+    def menu():
+        return p.get_by_role("navigation",name="Разделы",exact=True)
+    def links():
+        return menu().locator("a:visible")
+    def link(label):
+        return p.get_by_role("link",name=label,exact=True)
+    def show(label):
+        expect(p.get_by_role("heading",name=label,exact=True).first).to_be_visible()
+    def go(label):
+        menu().get_by_role("link",name=label,exact=True).click()
+        show(label)
+    def shot(name):
+        p.evaluate("()=>document.fonts.ready")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        p.screenshot(path=folder/("Dental-standard-office-"+name+".png"),animations="disabled")
+    try:
+        for role in ["email","administrator"]:
+            p=visit(role,"")
+            p.set_viewport_size(dict(width=1366,height=768))
+            print("UI",role,p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+            show("Наряды")
+            expect(links()).to_have_text(first)
+            expect(p.get_by_role("table",name="Заказы").locator("tbody tr")).to_have_count(2)
+            expect(p.get_by_text("№ 1 · Коронки для теста",exact=True)).to_be_visible()
+            expect(link("Новый наряд")).to_have_attribute("href","#/orders/new")
+            expect(button(menu(),"Лаборатория")).to_have_attribute("aria-expanded","false")
+            expect(link("Сообщения")).to_be_visible()
+            shot("owner" if role=="email" else "administrator")
+            button(p,"Управление").click()
+            expect(p.get_by_role("menuitem")).to_have_text(["Сотрудники","Настройки","Подписка","Поддержка"] if role=="email" else ["Поддержка"])
+            if role=="email":
+                shot("tools")
+            p.keyboard.press("Escape")
+            link("Сводка").click()
+            show("Сводка")
+            expect(link("Выручка и затраты")).to_have_count(int(role=="email"))
+            go("Прайс")
+            expect(p.get_by_role("table",name="Позиции каталога")).to_be_visible()
+            expect(link("Добавить позицию")).to_have_count(int(role=="email"))
+            expect(p.locator('a[href^="#/journal/"]')).to_have_count(0)
+            go("Расчёты")
+            link("Документы").click()
+            show("Документы")
+            expect(menu().locator("[aria-current=page]")).to_have_text("Расчёты")
+            button(menu(),"Лаборатория").click()
+            expect(links()).to_have_count(7 if role=="email" else 5)
+            if role=="email":
+                go("Склад")
+                expect(link("Поставщики")).to_be_visible()
+                expect(link("Закупки")).to_be_visible()
+                link("Закупки").click()
+                expect(menu().locator("[aria-current=page]")).to_have_text("Склад")
+            else:
+                expect(link("Производство")).to_have_count(0)
+                expect(link("Склад")).to_have_count(0)
+            go("Наряды")
+            p.reload()
+            expect(links()).to_have_count(7 if role=="email" else 5)
+            button(menu(),"Лаборатория").click()
+            link("Новый наряд").click()
+            show("Новый наряд")
+            p.set_viewport_size(dict(width=390,height=844))
+            button(p,"Открыть меню").click()
+            expect(links()).to_have_text(first)
+            if role=="email":
+                shot("phone")
+            go("Клиники")
+            expect(menu()).to_have_count(0)
+            print("PASS",role,"journal off, 4 links, preserved orders, summary, management, prices, documents, stock permissions and mobile",flush=True)
+            p.context.close()
+        p=visit("technician","")
+        expect(link("Производство")).to_be_visible()
+        expect(menu()).to_have_count(0)
+        expect(button(p,"Управление")).to_have_count(0)
+        assert not errors and not saved,(errors,saved)
+        print("PASS technician kept scoped navigation, no business writes",flush=True)
+    except Exception:
+        if p and not p.is_closed():
+            print("Failed",p.url,errors,p.locator("body").inner_text()[:750])
+            p.screenshot(path=folder/"Dental-standard-office-failure.png")
+        raise
+    finally:
+        browser.close()
+
+
+if __name__=="__main__":
+    launch(run)

@@ -207,17 +207,18 @@ function OfficeTools({owner,unread,section}) {
 
 function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout }) {
   const { setOpenMobile } = useSidebar()
+  // The desk is role-based. The journal flag only selects the order workflow.
+  const office=managesClinics(user.role)
   const links=user.role==='dispatcher'?[['logistics','Рейсы',Truck],...navigation.filter(([key])=>key==='support')]:
     user.role==='controller'?[['quality','На проверке',ClipboardList],...navigation.filter(([key])=>key==='support')]:
     navigation
   const active=user.role==='dispatcher'&&!route.section?'logistics':user.role==='controller'&&!route.section?'quality':user.journal&&route.section==='journal'?'':route.section
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
-    <SidebarContent>{user.journal?<OfficeMenu key={[user.lab_id,user.id,user.role].join(':')} user={user} route={route} close={()=>setOpenMobile(false)} />:<SidebarMenu aria-label="Разделы">
+    <SidebarContent>{office?<OfficeMenu key={[user.lab_id,user.id,user.role].join(':')} user={user} route={route} close={()=>setOpenMobile(false)} />:<SidebarMenu aria-label="Разделы">
       {links.filter(([key,,,restricted])=>key==='piecework'?user.piecework:key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
-          user.role==='administrator'?['','orders','clinics','messages','documents','logistics'].includes(key):
           (!restricted||user.role==='owner'))).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===active}>
           <a href={'#/'+key} aria-current={key===active?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
@@ -236,9 +237,9 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
         <DropdownMenuContent align="end" side="top" sideOffset={4} className="min-w-48">
           <DropdownMenuLabel><span className="block truncate">{user.name}</span><span className="block max-w-52 truncate text-xs font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
           <WorkspaceChoices {...{user,workspaces,staffWorkspaces,onWorkspace}}/>
-          {user.journal&&<>
+          {office&&(user.journal||user.support_operator)&&<>
             <DropdownMenuSeparator />
-            <DropdownMenuItem asChild><a href="#/orders">Прежний список заказов</a></DropdownMenuItem>
+            {user.journal&&<DropdownMenuItem asChild><a href="#/orders">Прежний список заказов</a></DropdownMenuItem>}
             {user.support_operator&&<DropdownMenuItem asChild><a href="#/support-desk">Очередь поддержки</a></DropdownMenuItem>}
           </>}
           <DropdownMenuSeparator /><DropdownMenuItem onSelect={onLogout}><LogOut />Выйти</DropdownMenuItem>
@@ -267,7 +268,9 @@ function Workspace({ session, route, refresh }) {
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
   const journal=user.journal&&(!section||section==='journal')
-  const crumbs = journal?'Наряды':user.journal&&Object.hasOwn(officeTitles,section)?officeTitles[section]:operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
+  const standard=clinical&&!user.journal
+  const standardList=standard&&!id&&['','journal','orders'].includes(section)
+  const crumbs = journal||standardList||standard&&section==='journal'?'Наряды':clinical&&Object.hasOwn(officeTitles,section)?officeTitles[section]:operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
     section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':user.role==='controller'?'На проверке':
     user.role==='dispatcher'?'Рейсы':accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
@@ -306,6 +309,11 @@ function Workspace({ session, route, refresh }) {
     else if (section==='suppliers'&&user.role==='purchaser')
       page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
+  } else if (standardList) {
+    page=<Orders params={params} office/>
+  } else if (standard&&section==='journal') {
+    page=id==='new'&&[...params.keys()].every(k=>k==='fresh')?<NewOrder user={user} csrf={csrf} params={params}/>:
+      <Problem>Для этой ссылки нужен журнал нарядов. <a className="underline" href="#/">Открыть наряды лаборатории</a></Problem>
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
@@ -331,8 +339,8 @@ function Workspace({ session, route, refresh }) {
       <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} scanner={summary.data?.cad} />
   } else if (section==='subscription' && owner) {
     page=<Subscription csrf={csrf} refreshSession={refresh} />
-  } else if (section==='catalog'&&user.journal&&!id) {
-    page=<Catalog office owner={owner} csrf={csrf}/>
+  } else if (section==='catalog'&&clinical&&!id) {
+    page=<Catalog office journal={!!user.journal} owner={owner} csrf={csrf}/>
   } else if (section==='catalog' && owner) {
     page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} />:<Catalog csrf={csrf} />
   } else if (section==='messages') {
@@ -343,7 +351,7 @@ function Workspace({ session, route, refresh }) {
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
-  } else if (section==='finance'&&user.journal&&!owner) {
+  } else if (section==='finance'&&clinical&&!owner) {
     page=<Documents user={user} params={params} reception />
   } else if (section==='finance' && owner) {
     page=id==='reconciliation'?<Reconciliation csrf={csrf} key={params.toString()} params={params} />:
@@ -363,7 +371,7 @@ function Workspace({ session, route, refresh }) {
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else if (user.journal&&!owner) {
     page=<Problem>Раздел недоступен для этого рабочего места. <a className="underline" href="#/">К нарядам</a></Problem>
-  } else page=<Dashboard office={owner&&user.journal} />
+  } else page=<Dashboard office={clinical} owner={owner} journal={!!user.journal} />
   async function onLogout() {
     await logout.send('logout',{},async()=>{
       if (courier) clearCourierStorage(user)
@@ -386,7 +394,7 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <WorkspaceTitle session={session} onWorkspace={onWorkspace} section={journal?'journal':section}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
-        {user.journal?<OfficeTools owner={owner} section={section} unread={summary.data?.unread??0}/>:
+        {clinical?<OfficeTools owner={owner} section={section} unread={summary.data?.unread??0}/>:
           <NotificationLink unread={summary.data?.unread??0} />}</header>
       <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>

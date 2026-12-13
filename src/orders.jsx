@@ -2,7 +2,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,7 +20,7 @@ import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, S
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
 
-export function Dashboard({office=false}) {
+export function Dashboard({office=false,owner=false,journal=false}) {
   const counts = useQuery('dashboard')
   const orders = useQuery('orders')
   const cards = [
@@ -31,9 +31,9 @@ export function Dashboard({office=false}) {
   ]
   return <>
     <Heading title={office?'Сводка':'Главная'} description="Заказы и сроки вашей лаборатории" back={office?'#/':undefined}>
-      {office?<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
-        <Button asChild variant="outline"><a href="#/production">Загрузка производства</a></Button>
-        <Button asChild><a href="#/journal/new?fresh=1"><Plus/>Новый наряд</a></Button></>:
+      {office?<>{owner&&<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
+        <Button asChild variant="outline"><a href="#/production">Загрузка производства</a></Button></>}
+        <Button asChild><a href={journal?'#/journal/new?fresh=1':newOrder}><Plus/>Новый наряд</a></Button></>:
         <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
     </Heading>
     <Result state={counts}>{data => <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -49,7 +49,7 @@ export function Dashboard({office=false}) {
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
         <Button size="sm" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
       </div>
-      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from="#/" />}</Result>
+      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from={office?'#/dashboard':'#/'} />}</Result>
     </section>
   </>
 }
@@ -81,7 +81,7 @@ function OrdersTable({ rows, from, sort, onSort }) {
 const filters = [['all','Все'],['new','Новые'],['work','В работе'],['ready','Готовые'],['closed','Завершённые']]
 const extraFilters = [['active','Активные'],['overdue','Просроченные'], ...Object.entries(statusLabels).filter(([key]) => !filters.some(([value]) => value === key))]
 
-export function Orders({ params, production=false,clinic }) {
+export function Orders({ params, production=false,clinic,office=false }) {
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -114,8 +114,9 @@ export function Orders({ params, production=false,clinic }) {
   },[query,initialQuery,params])
   const tabs = filters.some(([key]) => key === status) ? filters : [...filters, [status, extraFilters.find(([v]) => v === status)?.[1] ?? status]]
   return <>
-    {!clinic&&<Heading title={production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
-      {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
+    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+      {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
+      {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
@@ -206,7 +207,7 @@ export function NewOrder({ user, csrf, params }) {
     })
   }
   return <>
-    <Heading title="Новый заказ" description="Данные заказа и позиции для изготовления" back={back} />
+    <Heading title={isLabStaff&&!user.journal?'Новый наряд':'Новый заказ'} description="Данные заказа и позиции для изготовления" back={back} />
     <Result state={pickup}>{visit=><Result state={clinics}>{data => isLabStaff && !data.length
       ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
