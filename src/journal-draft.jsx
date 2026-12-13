@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, useQuery } from './api'
 import { Problem, Result, date } from './ui'
-import { catalogWork } from './journal-works'
+import { catalogWork, makeWork } from './journal-works'
+import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
 
 // Keep the editable body out of browser storage. Serialize saves and replay a lost
@@ -117,9 +118,39 @@ function SavedForm({initial,params,owner,csrf,reload}) {
   return <NewJournalOrder owner={owner} csrf={csrf} params={params} draft={draft} controls={controls} />
 }
 
+function IncomingEditor({row,...props}) {
+  const {draft}=props
+  const saved=draft.current
+  if (!saved.incoming_id||saved.incoming_revision===row.revision) return <NewJournalOrder {...props} incoming={row}/>
+  const proposal=row.proposal
+  function confirm(replace) {
+    const next={...saved,incoming_revision:row.revision}
+    if (replace) {
+      next.works=proposal.works.length?proposal.works.map(work=>makeWork(work)):[makeWork()]
+      next.due=proposal.due
+      next.plan={}
+    }
+    draft.update(next)
+  }
+  return <section className="panel max-w-4xl space-y-4 p-5">
+    <h2 className="text-xl font-semibold">Сверьте изменения в задании врача</h2>
+    <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{row.assignment}</p>
+    <div className="grid gap-4 md:grid-cols-2">
+      <AssignmentPreview works={saved.works||[saved]} due={saved.due} title="Мой черновик"/>
+      <AssignmentPreview {...proposal} title="Текущее задание"/>
+    </div>
+    <p className="text-sm text-muted-foreground">При заполнении заново заменятся все работы, их параметры, срок и план получения образцов. Можно оставить свой ввод и сверить поля вручную.</p>
+    <div className="flex flex-wrap gap-3">
+      <Button type="button" onClick={()=>confirm(false)}>Оставить мой ввод</Button>
+      {!!proposal.works.length&&<Button type="button" variant="outline" onClick={()=>confirm(true)}>Заполнить заново</Button>}
+    </div>
+    {props.controls}
+  </section>
+}
+
 function FromIncoming({id,...props}) {
   const state=useQuery('journal-scans',{id})
-  return <Result state={state}>{row=>row.ready?<NewJournalOrder {...props} incoming={row}/>:
+  return <Result state={state}>{row=>row.ready?<IncomingEditor {...props} row={row}/>:
     <section className="panel space-y-4 p-5">
       {row.order_id?<a className="table-link" href={'#/journal/'+row.order_id}>Комплект уже принят · наряд № {row.order_number}</a>:
         <a className="table-link" href={'#/messages/incoming?scan='+row.id}>Проверить файлы и задание врача</a>}

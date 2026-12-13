@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -69,21 +69,45 @@ export function ReceivedFiles({row}) {
   </div>
 }
 
-function Sender({rows,sender,clinic,setClinic,branch,setBranch,doctor,setDoctor}) {
-  const value=sender.trim().toLowerCase()
-  const digits=value.replace(/\D/g,'')
-  const matched=rows.filter(c=>value&&(c.email?.toLowerCase()===value||digits.length>=10&&c.phone?.replace(/\D/g,'')===digits))
-  function pick(id) {
+const matchReason={1:'Реквизиты клиники',2:'Телефон филиала',3:'Имя врача',4:'По принятому наряду'}
+
+function SenderMatches({sender,csrf,choose}) {
+  const params={sender}
+  const result=useQuery('journal-scan-match',params,0,csrf)
+  if (result.error) return <p className="text-sm text-muted-foreground">Не удалось сверить отправителя. Выберите клинику вручную.</p>
+  if (result.dataKey!==JSON.stringify(params)||!result.data?.rows.length) return null
+  return <section className="space-y-2 text-sm" aria-label="Совпадения по отправителю">
+    <p className="font-medium">{result.data.rows.length>1?'Уточните получателя':'Возможное совпадение'}</p>
+    <div className="grid gap-3 sm:grid-cols-2">{result.data.rows.map((row,i)=>
+      <Button key={i} variant="outline" type="button" className="h-auto min-w-0 items-start flex-col gap-1 whitespace-normal py-3 text-left [overflow-wrap:anywhere]"
+        onClick={()=>choose(row.clinic_id,row.branch_id,row.doctor_id)}>
+        <span className="max-w-full">{recipient(row)}</span>
+        <span className="max-w-full font-normal text-muted-foreground">
+          {[matchReason[row.priority],row.address,row.specialty,row.inn&&'ИНН '+row.inn].filter(Boolean).join(' · ')}
+        </span>
+      </Button>)}</div>
+    {result.data.more&&<p className="text-muted-foreground">Показаны первые шесть совпадений. Весь список клиник доступен ниже.</p>}
+  </section>
+}
+
+function Sender({rows,sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested}) {
+  const [query,search]=useState('')
+  const term=sender.trim()
+  useEffect(()=>{
+    if (clinic||term.length<3) return
+    const handle=setTimeout(()=>search(term),400)
+    return ()=>clearTimeout(handle)
+  },[term,clinic])
+  function pick(id,site='',person='',suggested=false) {
     setClinic(id)
-    setBranch('')
-    setDoctor('')
+    setBranch(site||'')
+    setDoctor(person||'')
+    setSuggested(suggested)
   }
   return <>
-    {!clinic&&matched.length>0&&<div className="flex flex-wrap items-center gap-2 text-sm">
-      Совпадения по контакту
-      {options(matched).map(([id,name])=><Button key={id} type="button" variant="outline" onClick={()=>pick(id)}>{name}</Button>)}
-    </div>}
-    <Choice label="Клиника" options={options(rows)} value={clinic} onValueChange={pick}/>
+    {!clinic&&term.length>=3&&term===query&&<SenderMatches sender={query} csrf={csrf}
+      choose={(id,site,person)=>pick(id,site,person,true)}/>}
+    <Choice label="Клиника" options={options(rows)} value={clinic} onValueChange={id=>pick(id)}/>
     {clinic&&<Recipient key={clinic} {...{clinic,branch,setBranch,doctor,setDoctor}}/>}
   </>
 }
@@ -112,13 +136,29 @@ async function hashes(files) {
   return list
 }
 
+const workTypes={bridge:'Мост',model:'Модель без зубов',single:'Отдельные изделия',kit:'Комплект',repair:'Ремонт'}
+
+export function AssignmentPreview({works,due,warnings=[],title}) {
+  return <section className="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm [overflow-wrap:anywhere]">
+    <h3 className="font-semibold">{title}</h3>
+    {works.map((work,index)=><div className="space-y-1" key={work.key||index}>
+      <p className="font-medium">{works.length>1&&(index+1)+'. '}{work.item?.name||'Работу нужно выбрать'}
+        {work.item?.sku&&' · '+work.item.sku}</p>
+      <p>{[workTypes[work.kind],work.fdi_entry||work.teeth?.length?'FDI '+(work.fdi_entry||work.teeth.join(', ')):'',
+        work.shade&&'Оттенок '+work.shade,work.material||work.item?.material,work.implant_system].filter(Boolean).join(' · ')}</p>
+    </div>)}
+    {due&&<p>Срок · {date(due)}</p>}
+    {!!warnings.length&&<ul className="space-y-1 text-amber-800">{warnings.map((line,i)=><li key={i}>{line}</li>)}</ul>}
+  </section>
+}
+
 function RequestText({expired}) {
   const message=expired?'Здравствуйте! Срок действия ссылки на сканы истёк. Пришлите, пожалуйста, новую ссылку на комплект.':
-    'Здравствуйте! Получили сканы. Уточните, пожалуйста, вид работы, номера зубов, материал, оттенок и желаемый срок.'
+    'Здравствуйте! Получили сканы. Пришлите, пожалуйста, задание по каждой работе. Укажите точное название из прайса или артикул.\n\nРабота: \nЗубы FDI: \nМатериал: \nОттенок: \nСрок: дд.мм.гггг'
   const [note,setNote]=useState('')
   return <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm">
     <strong>{expired?'Нужна новая ссылка':'Нет задания врача'}</strong>
-    <p>{message}</p>
+    <p className="whitespace-pre-line">{message}</p>
     <Button size="sm" variant="outline" type="button" onClick={async()=>{
       try { await navigator.clipboard.writeText(message);setNote('Скопировано. Отправьте запрос в переписку с врачом.') }
       catch { setNote('Выделите и скопируйте текст выше.') }
@@ -130,6 +170,16 @@ function RequestText({expired}) {
 function Receipt({csrf,row,refresh,duplicate}) {
   const clinics=useQuery('clinics')
   const [sender,setSender]=useState('')
+  const [suggested,setSuggested]=useState(false)
+  function changeSender(value) {
+    setSender(value)
+    if (suggested) {
+      setClinic('')
+      setBranch('')
+      setDoctor('')
+      setSuggested(false)
+    }
+  }
   const [channel,setChannel]=useState('mail')
   const [message,setMessage]=useState('')
   const [clinic,setClinic]=useState('')
@@ -196,10 +246,10 @@ function Receipt({csrf,row,refresh,duplicate}) {
       </div>:<>
         <div className="grid gap-4 sm:grid-cols-2">
           <Choice label="Канал" options={Object.entries(channels)} value={channel} onValueChange={setChannel}/>
-          <Field label="Отправитель" placeholder="Почта, телефон или имя" value={sender} maxLength={160} required onChange={e=>setSender(e.target.value)}/>
+          <Field label="Отправитель" placeholder="Почта, телефон или имя" value={sender} maxLength={160} required onChange={e=>changeSender(e.target.value)}/>
         </div>
         <Field label="Идентификатор сообщения" placeholder="Если известен" value={message} maxLength={512} onChange={e=>setMessage(e.target.value)}/>
-        <Result state={clinics}>{rows=><Sender rows={rows} {...{sender,clinic,setClinic,branch,setBranch,doctor,setDoctor}}/>}</Result>
+        <Result state={clinics}>{rows=><Sender rows={rows} {...{sender,csrf,clinic,setClinic,branch,setBranch,doctor,setDoctor,setSuggested}}/>}</Result>
         <p className="text-sm text-muted-foreground">Проверьте клинику и филиал. После регистрации они закрепляются за комплектом.</p>
       </>}
       <div className="field">
@@ -207,6 +257,13 @@ function Receipt({csrf,row,refresh,duplicate}) {
         <Textarea id="assignment" maxLength={2000} value={assignment} readOnly={!!row?.order_id} onChange={e=>setAssignment(e.target.value)}
           placeholder="Вид работы, номера зубов, материал, оттенок, срок. Без ФИО пациента."/>
       </div>
+      {!row?.order_id&&<details className="space-y-2 text-sm text-muted-foreground">
+        <summary className="cursor-pointer">Как заполнить наряд из текста</summary>
+        <p>Укажите каждое поле с новой строки. Для следующей работы начните с названия или артикула. Срок для всего наряда укажите один раз.</p>
+        <p className="whitespace-pre-line rounded-lg border p-3">{'Артикул: ZR-CROWN\nЗубы FDI: 11, 12\nОттенок: A2\nМатериал: Цирконий\nСрок: дд.мм.гггг'}</p>
+        <p>Работа подбирается по точному названию или артикулу. Проверьте результат перед приёмкой.</p>
+      </details>}
+      {row?.ready&&!dirty&&row.proposal&&<AssignmentPreview {...row.proposal} title="Данные для нового наряда"/>}
       {row&&!row.order_id&&!assignment.trim()&&<RequestText/>}
       {row?.expired&&<RequestText expired/>}
       {!row?.complete&&<>

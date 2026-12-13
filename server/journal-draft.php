@@ -136,8 +136,13 @@ function journalDraftBody(PDO $db,array $user,mixed $body): string {
     requireValue(is_array($body)&&isset($body['clinic']),'Выберите клинику.');
     $scope=clinicScope($db,$user,$body['clinic']);
     $raw=$body;
-    if (isset($raw['incoming_id'])) checkScanDraft($db,$user,$raw);
     $body=array_intersect_key($body,array_flip(['incoming_id','clinic','doctor','branch','due','mode','plan','pickup','reference','lead_id']));
+    if (isset($raw['incoming_id'])) {
+        $receipt=checkScanDraft($db,$user,$raw);
+        requireValue(($raw['incoming_revision']??null)===$receipt['revision'],
+            'Черновик составлен по прежней версии задания врача. Обновите страницу для сверки.',409);
+        $body['incoming_revision']=$receipt['revision'];
+    }
     if (($body['mode']??null)==='delivery'&&isset($raw['delivery_to']))
         $body['delivery_to']=draftDestination($db,$scope,$raw['delivery_to']);
     if (isset($raw['project_id'])) {
@@ -217,6 +222,12 @@ function clearJournalDraft(PDO $db,array $user,mixed $revision,bool $accepting=f
         // submit the previous selection while the author is editing a number.
         $draft=json_decode($deleted,true,32,JSON_THROW_ON_ERROR);
         requireValue(($draft['incoming_id']??null)===$incoming,'Исходник черновика изменился. Откройте его заново.',409);
+        if ($incoming) {
+            $current=query($db,'SELECT revision FROM scan_messages WHERE lab_id=? AND id=? AND order_id IS NULL',
+                [$user['lab_id'],$incoming])->fetchColumn();
+            requireValue($current&&($draft['incoming_revision']??null)===$current,
+                'Черновик составлен по прежней версии задания врача. Обновите страницу для сверки.',409);
+        }
         foreach ($draft['works']??[$draft] as $work)
             requireValue(!isset($work['fdi_entry']),'Сначала исправьте номера FDI в черновике.',409);
     }

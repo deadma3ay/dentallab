@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/scan-assignment.php';
 
 // One receipt per complete set. Never request a URL, guess work from a mesh
 // or mark a version suitable for production during reception.
@@ -16,6 +17,55 @@ function scanLink(array $data): string {
     if ($url!=='') requireValue(filter_var($url,FILTER_VALIDATE_URL)&&parse_url($url,PHP_URL_SCHEME)==='https'
         &&parse_url($url,PHP_URL_USER)===null&&!str_contains($url,'\\'),'Нужна полная ссылка HTTPS без логина и пароля.');
     return $url;
+}
+
+// Read-only suggestions. Never resolve a person from login addresses or
+// suggest a recipient from an unverified, still open scan receipt.
+function scanSenderMatches(PDO $db,array $user,array $data): array {
+    requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
+    $term=text($data,'sender','Отправитель',160,true);
+    if (preg_match('/<([^<>\s]+@[^<>\s]+)>$/uD',$term,$m)) $term=$m[1];
+    if (mb_strlen($term)<3) return ['rows'=>[],'more'=>false];
+    $phone=preg_match('/^\+?[\d ()\h.-]+$/uD',$term)?clinicPhoneKey($term):'';
+    $email=filter_var($term,FILTER_VALIDATE_EMAIL)?mb_strtolower($term):'';
+    $name=$email===''&&$phone===''&&preg_match('/\p{L}/u',$term)?mb_strtolower($term):'';
+    if ($name===''&&$email===''&&(strlen($phone)<10||strlen($phone)>15)) return ['rows'=>[],'more'=>false];
+    $sql=<<<'SQL'
+        WITH input AS (SELECT ?::uuid AS lab,?::text AS phone,?::text AS email,?::text AS name),
+        candidates AS (
+            SELECT c.id AS clinic_id,NULL::uuid AS branch_id,NULL::uuid AS doctor_id,1 AS priority
+            FROM clinics c JOIN input i ON i.lab=c.lab_id
+            WHERE (i.email<>'' AND dental_fold(c.email)=i.email)
+                OR (i.phone<>'' AND regexp_replace(regexp_replace(c.phone,'[^0-9]','','g'),'^[78]([0-9]{10})$','\1')=i.phone)
+                OR (i.name<>'' AND i.name IN (dental_fold(c.name),dental_fold(c.legal_name)))
+            UNION ALL
+            SELECT b.clinic_id,b.id,NULL,2
+            FROM clinic_branches b JOIN input i ON i.lab=b.lab_id
+            WHERE b.active AND i.phone<>''
+                AND regexp_replace(regexp_replace(b.phone,'[^0-9]','','g'),'^[78]([0-9]{10})$','\1')=i.phone
+            UNION ALL
+            SELECT d.clinic_id,NULL,d.id,3
+            FROM clinic_doctors d JOIN input i ON i.lab=d.lab_id
+            WHERE d.active AND i.name<>'' AND dental_fold(d.name)=i.name
+            UNION ALL
+            SELECT m.clinic_id,m.branch_id,o.doctor_id,4
+            FROM scan_messages m JOIN input i ON i.lab=m.lab_id
+            JOIN orders o ON o.lab_id=m.lab_id AND o.clinic_id=m.clinic_id AND o.id=m.order_id
+            WHERE (i.email<>'' AND dental_fold(regexp_replace(m.sender,'^.*<([^<> ]+)>$','\1'))=i.email)
+                OR (i.phone<>'' AND m.sender ~ '^[+0-9 ().-]+$'
+                   AND regexp_replace(regexp_replace(m.sender,'[^0-9]','','g'),'^[78]([0-9]{10})$','\1')=i.phone)
+        ), matches AS (
+            SELECT clinic_id,branch_id,doctor_id,min(priority) AS priority FROM candidates GROUP BY clinic_id,branch_id,doctor_id
+        )
+        SELECT m.*,c.name AS clinic_name,c.inn,b.name AS branch_name,b.address,d.name AS doctor_name,d.specialty
+        FROM matches m CROSS JOIN input i JOIN clinics c ON c.lab_id=i.lab AND c.id=m.clinic_id
+        LEFT JOIN clinic_branches b ON b.lab_id=c.lab_id AND b.clinic_id=c.id AND b.id=m.branch_id AND b.active
+        LEFT JOIN clinic_doctors d ON d.lab_id=c.lab_id AND d.clinic_id=c.id AND d.id=m.doctor_id AND d.active
+        WHERE (m.branch_id IS NULL OR b.id IS NOT NULL) AND (m.doctor_id IS NULL OR d.id IS NOT NULL)
+        ORDER BY m.priority,c.name,b.name,d.name,m.clinic_id,m.branch_id,m.doctor_id LIMIT 7
+        SQL;
+    $rows=query($db,$sql,[$user['lab_id'],$phone,$email,$name])->fetchAll();
+    return ['rows'=>array_slice($rows,0,6),'more'=>count($rows)>6];
 }
 
 function scanSenderScope(PDO $db,array $user,array $data): array {
@@ -53,7 +103,11 @@ function scanReceipt(PDO $db,string $lab,mixed $id): array {
 
 function incomingScans(PDO $db,array $user,array $params): array {
     $lab=$user['lab_id'];
-    if (isset($params['id'])) return scanReceipt($db,$lab,$params['id']);
+    if (isset($params['id'])) {
+        $row=scanReceipt($db,$lab,$params['id']);
+        if ($row['ready']) $row['proposal']=scanAssignment($db,$lab,$row['assignment']);
+        return $row;
+    }
     $page=filter_var($params['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000]]);
     requireValue($page!==false,'Проверьте номер страницы.');
     $offset=($page-1)*25;

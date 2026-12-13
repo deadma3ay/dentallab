@@ -201,10 +201,13 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
   const branches=useQuery('clinic-branches',{clinic,suggest_handover:1})
   const doctors=useQuery('clinic-doctors',{clinic})
   const saved=pickup&&draft.current.pickup!==pickup?{}:draft.current
-  const [reviewed,setReviewed]=useState(false)
+  const [approval,setApproval]=useState(null)
   const [doctor,setDoctor]=useState(incoming?.doctor_id||saved.doctor||(pickup&&presetDoctor)||'')
   const [branch,setBranch]=useState(incoming?.branch_id||saved.branch||(pickup&&presetBranch)||'')
-  const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||[makeWork(priceItem?{item:priceItem}:saved,!!pickup)])
+  // Seed the editable form only once. Never reapply parsed text over saved edits.
+  const proposal=incoming&&!saved.incoming_id?incoming.proposal:null
+  const [works,setWorks]=useState(()=>saved.works?.map(row=>makeWork(row))||
+    (proposal?.works.length?proposal.works.map(row=>makeWork(row)):[makeWork(priceItem?{item:priceItem}:saved,!!pickup)]))
   const [current,select]=useState(works[0].key)
   const [project,setProject]=useState(saved.project_id||null)
   function applyProject(row) {
@@ -214,7 +217,7 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
     setPlan({})
     setProject(row?.id||null)
   }
-  const [due,setDue]=useState(saved.due||'')
+  const [due,setDue]=useState(saved.due||proposal?.due||'')
   const [available,setAvailable]=useState(saved.available_at||'')
   const [lead,setLead]=useState(saved.lead_id||null)
   const check=useClinicReference(clinic,saved.reference)
@@ -233,7 +236,7 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
   },[branch,branches.data])
   useEffect(()=>{
     draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
-      ...(project&&{project_id:project}),...(incoming&&{incoming_id:incoming.id})})
+      ...(project&&{project_id:project}),...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision})})
   },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
@@ -245,7 +248,13 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
   const unitKeys=units.map(u=>u.key)
   const physical=kinds.some(k=>k==='physical'||k==='both')||works.some(w=>['physical','both'].includes(w.input))
   const hasScan=kinds.some(k=>k==='digital'||k==='both')
-  const ready=(!incoming||reviewed&&hasScan)&&!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
+  const sourceKey=incoming?JSON.stringify([incoming.revision,doctor,branch,due,works]):null
+  useEffect(()=>{
+    if (approval&&approval!==sourceKey) setApproval('')
+  },[approval,sourceKey])
+  const reviewed=!!sourceKey&&approval===sourceKey
+  const unresolved=incoming&&works.length>1&&works.some(row=>!hasWork(row))
+  const ready=(!incoming||reviewed&&hasScan&&!unresolved)&&!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
     due&&Object.keys(checked.issues).length===0&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
   return <>
@@ -272,9 +281,12 @@ function ClinicFields({incoming,priceItem,clinic,owner,csrf,draft,pickup,presetB
     {incoming&&<section className="space-y-3 border-y py-4">
       <h2 className="font-semibold">Задание врача</h2>
       <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{incoming.assignment}</p>
+      {!!incoming.proposal?.warnings.length&&<ul className="space-y-1 text-sm text-amber-800">{incoming.proposal.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
       <ReceivedFiles row={incoming}/>
-      <Label className="flex items-center gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setReviewed(v===true)}/>Скан получен и проверен</Label>
+      <Label className="flex items-center gap-2"><Checkbox checked={reviewed} onCheckedChange={v=>setApproval(v===true?sourceKey:null)}/>Скан, задание и состав наряда проверены</Label>
       <p className="text-sm text-muted-foreground">Перед началом работ согласуйте версии файлов в наряде.</p>
+      {approval!==null&&!reviewed&&<p className="text-sm text-amber-800">Данные наряда изменились. Сверьте их с заданием ещё раз.</p>}
+      {unresolved&&<Problem>Выберите работу для каждой строки или уберите лишние строки.</Problem>}
       {!!units.length&&!hasScan&&<Problem>Выберите скан как исходник хотя бы одной работы.</Problem>}
     </section>}
     {!pickup&&!incoming&&<DentalIntake clinic={clinic} csrf={csrf} projectId={project} filled={works.some(hasWork)}

@@ -221,6 +221,7 @@ try {
                 'journal-forecast'=>previewReadiness($db,$user,$data),
                 'journal-practice'=>previewPracticeOrder($db,$user,$data),
                 'journal-month-prepare'=>prepareMonthlyPdfs($db,$user,$data),
+                'journal-scan-match'=>scanSenderMatches($db,$user,$data),
                 'journal-scan-upload'=>uploadIncomingScan($db,$user,$_POST,$_FILES),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),
