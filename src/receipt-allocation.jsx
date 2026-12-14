@@ -12,7 +12,7 @@ export const paymentMethods={bank:'Банковский перевод',cash:'Н
 const today=()=>labDay(new Date())
 const amountText=cents=>(Number(cents)/100).toFixed(2)
 // Same precision and limit as money() on the server. Never round a typed payment.
-function paymentCents(value) {
+export function paymentCents(value) {
   const m=value.trim().match(/^(\d{1,8})(?:[.,](\d{1,2}))?$/)
   if (!m) return 0
   const n=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0'))

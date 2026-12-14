@@ -221,6 +221,10 @@ CREATE TABLE IF NOT EXISTS payments (
 -- New receipts can precede their invoice. Old payments retain their document.
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS order_id uuid;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS received_on date;
+-- BEGIN office_payment_details
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS office_method text,
+    ADD COLUMN IF NOT EXISTS office_note text;
+-- END office_payment_details
 DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='payments'::regclass AND conname='payment_basis') THEN
         ALTER TABLE payments ADD CONSTRAINT payment_order FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id);

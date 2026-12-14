@@ -4,6 +4,7 @@ require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
 require_once __DIR__.'/order-actions.php';
+require_once __DIR__.'/order-balances.php';
 require_once __DIR__.'/office-draft.php';
 require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
@@ -247,6 +248,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['invoice_id']=$invoice['id'];
             $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
         }
+        if ($user['role']==='owner'&&($included||$invoice||$order['handover_mode'])) {
+            $balances=officeBalances($db,$lab,[$order['id']]);
+            if (isset($balances[$order['id']])) $order['settlement']=$balances[$order['id']];
+        }
         if ($order['invoice_id']??false) {
             $doctor=$user['clinic_doctor_id']??null;
             if ($doctor&&!query($db,'SELECT 1 FROM documents d WHERE d.lab_id=? AND d.id=? AND '.doctorDocumentVisibility(),
@@ -369,8 +374,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $doc['related']=relatedDocuments($db,$doc);
             return $doc;
         }
-        $doc['payments'] = query($db,'SELECT amount,reference,created_at FROM payments
-            WHERE lab_id=? AND document_id=? ORDER BY id',[$lab,$doc['id']])->fetchAll();
+        $receiptInfo=$accountant||$user['role']==='owner'?
+            ',p.received_on,p.office_method,p.office_note,(SELECT o.number FROM orders o WHERE o.lab_id=p.lab_id AND o.id=p.order_id) AS order_number':'';
+        $doc['payments'] = query($db,"SELECT p.amount,p.reference,p.created_at $receiptInfo FROM payments p
+            WHERE p.lab_id=? AND p.document_id=? ORDER BY p.id",[$lab,$doc['id']])->fetchAll();
         $doc['can_cancel']=$user['role']==='owner'&&$doc['kind']==='invoice'&&$order['handover_mode']
             &&!$doc['cancelled_at']&&empty($doc['archived']);
         if ($doc['cancelled_at']) {
@@ -522,6 +529,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $status = text($params,'status','Статус',20);
     $shift=in_array($status,['attention','today'],true);
     if ($shift) manageClinic($user);
+    if ($status==='debt') owner($user);
     if (isset(STAGES[$status])) {
         $filter .= ' AND o.status=?';
         $scope[] = $status;
@@ -558,12 +566,19 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge";
-    if ($shift) {
+    if ($status==='debt') {
+        [$rows,$count,$debt]=officeDebtPage($db,$lab,$fields,$where,$scope,$sort,$offset);
+    } elseif ($shift) {
         [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset);
     } else {
         $rows=query($db,"SELECT $fields $where ORDER BY $sort LIMIT 20 OFFSET $offset",
             $clinic?[$user['id'],...$scope]:$scope)->fetchAll();
         $count=(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn();
+    }
+    if ($user['role']==='owner'&&$status!=='debt'&&$rows) {
+        $balances=officeBalances($db,$lab,array_column($rows,'id'));
+        foreach ($rows as &$row) if (isset($balances[$row['id']])) $row['settlement']=$balances[$row['id']];
+        unset($row);
     }
     if (canManageClinic($user)) {
         attachIntakeFlags($db,$user['lab_id'],$rows);
@@ -578,6 +593,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     return [
         'rows'=>$rows,
         'count'=>$count,'doctor'=>$doctor,
+        ...(isset($debt)?['debt'=>$debt]:[]),
         ...($worker?['worker_name'=>orderWorkerName($db,$lab,$worker)]:[]),
     ];
 }
@@ -1053,6 +1069,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action === 'warranty-report') return warrantyReport($db,$user,$data);
     if ($action === 'warranty-decision') return warrantyDecision($db,$user,$data);
     if ($action === 'warranty-photo-add') return warrantyPhotoAdd($db,$user,$data);
+    if ($action === 'office-order-payment') return officeOrderPayment($db,$user,$data);
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
     if ($action==='payment-transfer-reverse') return reverseInvoiceTransfer($db,$user,$data);

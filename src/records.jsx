@@ -12,6 +12,7 @@ import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
 import { CancelInvoice, CancelledInvoice } from './invoice-cancellation'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
+import { paymentMethods } from './receipt-allocation'
 import { InvoiceAdvances } from './clinic-advances'
 import { CadHealth } from './cad-health'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
@@ -203,7 +204,7 @@ export function Document({ id, user, csrf, params }) {
   const result = useQuery('document',version?{id,version}:{id})
   const from=params.get('from')??''
   const back=user.journal&&journalReturn(from)?from:user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
-    isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+    isClinicActivityPath(from)||/^#\/(?:documents|finance|orders|dashboard)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot
@@ -252,7 +253,11 @@ export function Document({ id, user, csrf, params }) {
         <CardContent>
           {doc.corrections?.length>0&&<p className="mb-2 text-sm text-muted-foreground">Начислено с корректировками {rub(doc.effective_total)}</p>}
           {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
-          {doc.payments.length>0&&<ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex justify-between gap-3 py-2" key={p.reference}><span>{p.reference} · {date(p.created_at)}</span><strong>{rub(p.amount)}</strong></li>)}</ul>}
+          {doc.payments.length>0&&<ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex flex-wrap justify-between gap-3 py-2" key={p.reference}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{p.reference} · {p.received_on?date(p.received_on):date(p.created_at)}
+              {p.order_number&&<span className="block text-muted-foreground">Наряд № {p.order_number}{p.office_method&&' · '+paymentMethods[p.office_method]}</span>}
+              {p.office_note&&<span className="block text-muted-foreground">{p.office_note}</span>}
+            </span><strong>{rub(p.amount)}</strong></li>)}</ul>}
           {doc.payment_refunds?.length>0&&<ul className="divide-y border-t text-sm">
             {doc.payment_refunds.map(refund=><li key={refund.reference} className="flex flex-wrap justify-between gap-3 py-2">
               <div>

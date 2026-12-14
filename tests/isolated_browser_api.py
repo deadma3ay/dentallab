@@ -180,6 +180,10 @@ def exercise():
         from pickup_receipts import browser_fixture
         users=browser_fixture()
         send({"ok":True})
+    elif sys.argv[2:]==["--office-debt"]:
+        from office_debt import fixture
+        users,context=fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--office-attention"]:
         from office_attention import fixture
         users,context=fixture(setup())

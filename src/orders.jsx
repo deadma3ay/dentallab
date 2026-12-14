@@ -5,6 +5,7 @@ import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { OneTimePrice } from './one-time-price'
+import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
@@ -112,7 +113,20 @@ function OfficeAction({row,from}) {
   return <a className="mt-1 block py-1 text-sm font-semibold text-primary hover:underline" href={href}>{label}</a>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter }) {
+function OrderAmount({row,from}) {
+  const bill=row.settlement
+  if (!bill) return row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)
+  const title=bill.grouped?'В сводном счёте':bill.invoice_id?'По счёту':'Начислено'
+  return <div className="space-y-1">
+    {bill.invoice_id?<a className="table-link" href={'#/documents/'+bill.invoice_id+'?from='+encodeURIComponent(from)}>
+      {rub(bill.amount)}</a>:<span>{rub(bill.amount)}</span>}
+    {(bill.grouped||Number(row.total)!==bill.amount)&&<span className="block text-xs font-normal text-muted-foreground">{title}</span>}
+    <span className="block text-xs font-medium text-muted-foreground">{bill.balance>0?'Долг '+rub(bill.balance):
+      bill.balance<0?'Переплата '+rub(-bill.balance):bill.amount>0?'Оплачено':'Без оплаты'}</span>
+  </div>
+}
+
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -125,7 +139,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       </TableHead>
       <TableHead className="text-right">Сумма</TableHead><TableHead className={office?'w-28':'w-16'}><span className="sr-only">Действия</span></TableHead>
     </TableRow></TableHeader>
-    <TableBody>{rows.map(row => <TableRow key={row.id}>
+    <TableBody>{rows.map(row => <TableRow key={row.id} className={onPay&&row.settlement?.balance>0?'with-order-payment':''}>
       <TableCell className="min-w-36 max-w-64 whitespace-normal [overflow-wrap:anywhere]">
         <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
         <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
@@ -155,11 +169,14 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}
         {row.today_reason&&<span className="mt-1 block whitespace-normal text-foreground">{todayLabels[row.today_reason]}</span>}
       </TableCell>
-      <TableCell className="fin-value text-right">{row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)}</TableCell>
+      <TableCell className="fin-value text-right"><OrderAmount row={row} from={from}/></TableCell>
       <TableCell><div className="flex items-center justify-end gap-1">
+        <OrderPaymentButton row={row} onPay={onPay}/>
         {office&&<PrintButton row={row} print={print} office/>}
         <Actions label={'Действия заказа № ' + row.number} items={[
           {text:'Открыть заказ',icon:Eye,href:route(row.id,from)},
+          ...(onPay&&row.settlement?.balance>0&&row.settlement.invoice_id?[{text:'Открыть счёт',icon:Files,
+            href:'#/documents/'+row.settlement.invoice_id+'?from='+encodeURIComponent(from)}]:[]),
           ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
         ]}/>
       </div></TableCell>
@@ -174,10 +191,11 @@ const extraFilters = [['active','Активные'],['overdue','Просроче
 
 const officeFilters={...clearedFilters,sample_state:''}
 const officeTabs=[['active','В работе'],['today','Сегодня'],['attention','Нужно действие'],['all','Все']]
+const ownerTabs=[...officeTabs.slice(0,-1),['debt','С долгом'],officeTabs.at(-1)]
 const officeChoices=[['unplanned','Нужен план'],['work','На производстве'],...filters.filter(([v])=>v!=='all'&&v!=='work'),
   ...extraFilters.filter(([v])=>v!=='active')]
 
-export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false }) {
+export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf }) {
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -187,6 +205,8 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const page = Math.max(1, Number(params.get('page')) || 1)
   const doctorId = params.get('doctor_id')??''
   const [query, setQuery] = useState(initialQuery)
+  const [payment,setPayment]=useState(null)
+  const [recorded,setRecorded]=useState(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterStatus, setFilterStatus] = useState(status)
   const [filterSort, setFilterSort] = useState(sort)
@@ -223,7 +243,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     if (page>last) change({page:last},true)
   },[office,page,result.data,result.dataKey])
   const choices=office?officeChoices:extraFilters
-  const primary=office?officeTabs:filters
+  const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
@@ -235,6 +255,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
+    {owner&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
     <section className="panel" aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, клиника, врач, исполнитель или номер работы':'Номер, клиника, врач или номер работы'} />
@@ -258,6 +279,9 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
         <TabsList className={office?'line-tabs office-tabs':'line-tabs'} aria-label="Статус заказа">{tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value={status}>
       <Result state={result}>{data => <>
+        {owner&&data.debt!=null&&<div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-5 py-3 text-sm">
+          <span>Нарядов с долгом · {data.count}</span><strong className="fin-value">К оплате {rub(data.debt)}</strong>
+        </div>}
         {office&&initialQuery&&status!=='all'&&<div className="flex flex-wrap items-center gap-x-3 border-b px-5 py-2 text-sm">
           Найдено в этой вкладке · {data.count}
           <Button size="sm" variant="link" onClick={()=>change({status:'all',page:1})}>Искать во всех статусах</Button>
@@ -273,7 +297,8 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           message="Проверьте выбранные фильтры и текст поиска."/>:
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
-          <OrdersTable office={office} owner={owner} sampleFilter={sample_state} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
+          !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
+          <OrdersTable office={office} owner={owner} onPay={owner?setPayment:undefined} sampleFilter={sample_state} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">
@@ -285,6 +310,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
         </TabsContent>
       </Tabs>
     </section>
+    {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={result.refresh} onRecorded={setRecorded}/>}
   </>
 }
 

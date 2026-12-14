@@ -130,9 +130,10 @@ INSERT INTO document_revisions (lab_id,document_id,revision,snapshot,total,valid
     ('10000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',
      1,'{"title":"Synthetic historical snapshot"}',22000,'2090-01-01T10:00:00Z','30000000-0000-4000-8000-000000000001');
 UPDATE documents SET revision=2 WHERE id='50000000-0000-4000-8000-000000000001';
-INSERT INTO payments (lab_id,document_id,amount,reference,author_id) VALUES
+INSERT INTO payments (lab_id,document_id,amount,reference,author_id,order_id,received_on,office_method,office_note) VALUES
     ('10000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',
-     10000,'Synthetic partial payment','30000000-0000-4000-8000-000000000001');
+     10000,'Synthetic partial payment','30000000-0000-4000-8000-000000000001',
+     '40000000-0000-4000-8000-000000000001','2090-01-03','card','Synthetic receipt note');
 INSERT INTO cad_series (id,lab_id,order_id,title,format,current_version) VALUES
     ('70000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',
      '40000000-0000-4000-8000-000000000001','Synthetic model','obj',1),

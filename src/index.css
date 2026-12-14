@@ -265,7 +265,7 @@
 @media (max-width: 520px) {
   [data-slot="tabs-list"].office-tabs { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; padding: 0 10px; }
   .office-tabs [data-slot="tabs-trigger"] { height: 44px; }
-  .office-tabs [data-slot="tabs-trigger"]:nth-child(5) { grid-column: 1 / -1; }
+  .office-tabs [data-slot="tabs-trigger"]:nth-child(5):last-child { grid-column: 1 / -1; }
 }
 .line-tabs [data-slot="tabs-trigger"][data-state="active"]::after { position: absolute; content: ""; height: 2px; inset: auto 0 0; background: var(--primary); opacity: 1; }
 [data-slot="table-head"] { height: 40px; padding-inline: 8px; color: var(--table-heading); background: var(--muted); font-size: 12px; font-weight: 650; }
@@ -319,6 +319,10 @@
   .office-orders td:nth-child(5)::before { content: "Срок · "; }
   .office-orders td:nth-child(6) { grid-area: total; }
   .office-orders td:nth-child(7) { grid-area: actions; }
+  .office-orders tr.with-order-payment {
+    grid-template-areas: "title title" "clinic clinic" "state state" "worker worker" "due total" "actions actions";
+  }
+  .office-orders .with-order-payment td:nth-child(7) > div > :first-child { margin-right: auto; }
 }
 .month-orders { container-type: inline-size; }
 .month-orders td[data-slot] { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }

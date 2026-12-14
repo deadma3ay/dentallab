@@ -23,7 +23,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     $money=$finance?'COALESCE(inv.due,charges.amount+COALESCE(adj.delta,0)-COALESCE(cash.paid,0)-COALESCE(credits.paid,0),0)':'NULL::bigint';
     $ledger=$finance?'LEFT JOIN (SELECT order_id,sum(amount) AS amount FROM order_charges
             WHERE lab_id=(SELECT lab FROM input) GROUP BY order_id) charges ON charges.order_id=o.id
-        LEFT JOIN ('.journalInvoiceShares(false,$single||$term!=='').') inv ON inv.order_id=o.id
+        LEFT JOIN ('.journalInvoiceShares(false,$single||$term!=='',$owner).') inv ON inv.order_id=o.id
         LEFT JOIN dental_released_adjustments adj ON adj.lab_id=o.lab_id AND adj.order_id=o.id
         LEFT JOIN (SELECT order_id,sum(amount) AS paid FROM payments WHERE lab_id=? AND document_id IS NULL GROUP BY order_id)
             cash ON cash.order_id=o.id

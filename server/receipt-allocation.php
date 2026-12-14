@@ -28,22 +28,23 @@ function invoiceOrderAllocations(PDO $db,string $lab,string $order): array {
 // One invoice may cover several orders. Reserve earmarked credits first, then
 // settle the remaining orders by number. An overpayment belongs to the invoice
 // and is displayed once, on its anchor order. Refunds cannot consume item credits.
-function journalInvoiceShares(bool $oneClinic,bool $onlyCandidates=false): string {
+function journalInvoiceShares(bool $oneClinic,bool $onlyCandidates=false,bool $includeOfficePeriods=false): string {
     // Narrow the set of whole invoices, never the positions used to split one.
     // A hit on a non-anchor order must still account for its neighbours' payments.
     $scope=$onlyCandidates?' AND d.order_id IN (SELECT COALESCE(b.anchor_order_id,c.id)
         FROM candidates c LEFT JOIN dental_current_coverage b ON b.lab_id=c.lab_id AND b.order_id=c.id)':'';
-    $base=documentScopeSql("AND d.kind='invoice' AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
-        SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))".
+    $periodFilter=$includeOfficePeriods?'':" AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
+        SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))";
+    $base=documentScopeSql("AND d.kind='invoice'".$periodFilter.
         ($oneClinic?' AND o.clinic_id=?':'').$scope);
     $bill=EFFECTIVE_DOCUMENT_TOTAL;
     $paid=APPLIED_DOCUMENT_PAYMENTS;
     $cash=APPLIED_DOCUMENT_CASH;
     return "WITH invoices AS (
-        SELECT d.id,d.lab_id,d.order_id AS anchor,d.number AS invoice_number,d.pay_due_on,
+        SELECT d.id,d.lab_id,d.order_id AS anchor,d.number AS invoice_number,d.pay_due_on,d.revision,
             $bill AS amount,$bill-$paid AS due,$cash AS cash $base
     ), shares AS (
-        SELECT f.*,o.id AS order_id,o.number,
+        SELECT f.*,o.id AS order_id,o.number,b.order_id IS NOT NULL AS grouped,
             CASE WHEN b.order_id IS NULL THEN f.amount ELSE b.amount+COALESCE((
                 SELECT sum(c.delta) FROM invoice_corrections c WHERE c.lab_id=f.lab_id AND c.invoice_id=f.id AND c.order_id=o.id
             ),0) END AS value,
@@ -56,7 +57,7 @@ function journalInvoiceShares(bool $oneClinic,bool $onlyCandidates=false): strin
             sum(direct) OVER (PARTITION BY id ORDER BY number ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)))) AS room
         FROM shares
     )
-    SELECT id,order_id,invoice_number,pay_due_on,value AS amount,
+    SELECT id,order_id,invoice_number,pay_due_on,value AS amount,revision,grouped,amount AS invoice_total,due AS invoice_due,
         CASE WHEN due<0 AND order_id=anchor THEN due ELSE LEAST(room,GREATEST(0,due-COALESCE(
             sum(room) OVER (PARTITION BY id ORDER BY number ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),0))) END AS due
     FROM rooms";

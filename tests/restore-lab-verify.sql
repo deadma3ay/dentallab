@@ -145,6 +145,9 @@ DO $$ BEGIN
             AND contents=convert_to('Synthetic owner','UTF8') AND encode(sha256(contents),'hex')=sha256)
         OR (SELECT sum(total) FROM document_revisions) IS DISTINCT FROM 22000
         OR (SELECT sum(amount) FROM payments) IS DISTINCT FROM 10000
+        OR NOT EXISTS(SELECT 1 FROM payments p JOIN documents d ON d.id=p.document_id AND d.lab_id=p.lab_id
+            WHERE p.order_id=d.order_id AND p.received_on='2090-01-03' AND p.office_method='card'
+                AND p.office_note='Synthetic receipt note')
         OR NOT EXISTS(SELECT 1 FROM scan_messages m JOIN scan_message_keys k ON k.message_id=m.id AND k.lab_id=m.lab_id
             JOIN cad_series s ON s.incoming_id=m.id AND s.lab_id=m.lab_id
             JOIN cad_versions v ON v.series_id=s.id AND v.lab_id=m.lab_id

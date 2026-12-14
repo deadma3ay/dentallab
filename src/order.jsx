@@ -1,4 +1,5 @@
 import { OrderPrices } from './order-prices'
+import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OrderSamples } from './samples'
 import { pointLabel } from './delivery-point'
 import { ruleText, workTotal } from './journal-amounts'
@@ -124,6 +125,7 @@ function OfficeRequest({order,owner,busy,accept,price,refresh}) {
 }
 
 export function Order({ id, params, user, csrf }) {
+  const [recorded,setRecorded]=useState(null)
   const result = useQuery('order', { id })
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
@@ -178,6 +180,7 @@ export function Order({ id, params, user, csrf }) {
         }))} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
+      {isOwner&&recorded?.id===id&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
       <IntakeDecision order={order}/>
       {canManage&&tab==='main'&&<OfficeRequest order={order} owner={isOwner} busy={update.pending} refresh={result.refresh}
         price={()=>setShowPricing(true)} accept={()=>save('status',{status:'accepted',inquiry_version:order.inquiry.version})}/>}
@@ -275,7 +278,7 @@ export function Order({ id, params, user, csrf }) {
         </Table>
         <div className="flex justify-end border-t px-5 py-4">
           {order.unpriced?<span className="text-sm font-medium">Итог после оценки всех позиций</span>:
-            <OrderTotals order={order} />}
+            <OrderTotals order={order} csrf={csrf} refresh={result.refresh} onRecorded={setRecorded} />}
         </div>
       </TabsContent>
       <TabsContent value="work">
@@ -457,7 +460,9 @@ function MaterialChangeCell({ snapshot }) {
     </small></>:'Без материала'}</TableCell>
 }
 
-function OrderTotals({ order }) {
+function OrderTotals({ order,csrf,refresh,onRecorded }) {
+  const [payment,setPayment]=useState(null)
+  const bill=order.settlement
   const billing=order.invoice_breakdown
   const rows=[['Стоимость работ и позиций',order.total]]
   const delta=order.items.reduce((sum,i)=>sum+(i.canceled_at?0:Number(i.price_adjustment||0)),0)
@@ -470,13 +475,24 @@ function OrderTotals({ order }) {
   if (order.invoice_total!==false) {
     if (Number(order.invoice_adjustment)) rows.push(['Корректировка по сводному счёту',order.invoice_adjustment])
     const label=order.period_billed?'Сумма заказа в сводном счёте':'Итого по счёту'
-    rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id}>{label}</a>:label,order.invoice_total])
+    rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id+'?from='+encodeURIComponent(location.hash)}>{label}</a>:label,order.invoice_total])
   }
-  return <dl className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1 text-sm">
+  if (bill) {
+    if (!bill.invoice_id) rows.push(['Начислено',bill.amount])
+    if (bill.balance<bill.amount) rows.push(['Зачтено',bill.amount-bill.balance])
+    if (bill.balance!==0) rows.push([bill.balance>0?'Долг по наряду':'Переплата',Math.abs(bill.balance)])
+  }
+  return <div className="min-w-0">
+    <dl className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1 text-sm">
     {rows.map(([label,amount],index)=><div className="contents" key={index}>
       <dt className="text-muted-foreground">{label}</dt><dd className="fin-value text-right font-semibold">{rub(amount)}</dd>
     </div>)}
-  </dl>
+    </dl>
+    {bill&&<div className="mt-2 flex justify-end text-sm font-medium">
+      {bill.balance===0&&bill.amount>0?'Оплачено':<OrderPaymentButton row={order} onPay={setPayment}/>}
+    </div>}
+    {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={refresh} onRecorded={onRecorded}/>}
+  </div>
 }
 
 function OperationForm({ onSave, pending, error, reserved, timer }) {
