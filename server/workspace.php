@@ -731,15 +731,24 @@ function attachOrderTeam(PDO $db,array $user,array &$rows): void {
     $scope=[$lab,'{'.implode(',',array_column($rows,'id')).'}'];
     $tasks=query($db,orderTeamSql(false).' ORDER BY order_id,prior_open,step_number,item_id,assignee,step',[...$scope,...$scope]);
     $teams=[];
+    $open=[];
     foreach ($tasks as $task) {
         $id=$task['order_id'];
+        if ($task['task_id']&&$task['state']!=='done') $open[$id]=$id;
         unset($task['order_id'],$task['number']);
         $teams[$id][]=$task;
     }
+    $gaps=orderSupplyGaps($db,$user,$open);
     $paused=[];
     foreach ($rows as &$row) {
         $row['team']=array_values(array_filter($teams[$row['id']]??[],
             static fn($task)=>$row['status']!=='canceled'||$task['state']==='done'));
+        if ($gaps) {
+            foreach ($row['team'] as &$step) {
+                if (isset($gaps[$step['task_id']])) $step['supply_gaps']=$gaps[$step['task_id']];
+            }
+            unset($step);
+        }
         if (!empty($row['paused'])||!empty($row['production_paused_at'])) $paused[]=$row['id'];
     }
     unset($row);

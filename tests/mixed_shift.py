@@ -37,6 +37,14 @@ def exercise(f):
     assert [t["scan_ready"] for t in tasks()] == [True,True]
     assert [t["samples_ready"] for t in tasks()] == [True,False]
     assert [t["reserved_quantity"] for t in tasks()] == [2000,0]
+    for who in (admin,lab):
+        steps={t["item_teeth"]:t for t in who.request("journal",id=order)["team"]}
+        assert "supply_gaps" not in steps["11"]
+        gap,=steps["12"]["supply_gaps"]
+        if who is lab:
+            assert gap["missing"]==2000 and gap["material_id"]==material
+        else:
+            assert set(gap)=={"need_by","expected_on"} and not gap["expected_on"]
     tech.request("production-start",first)
     tech.request("production-finish",dict(first,quantity="2"))
     lab.request("production-quality",dict(order_id=order,item_id=a,checked=True))
@@ -63,6 +71,7 @@ def exercise(f):
         lab.request("purchase-check",receipt,key=key)
     assert batch()["status"] == "partial" and not batch()["waiting_orders"] and len(batch()["receipts"]) == 1
     assert tasks()[0]["reserved_quantity"] == 2000
+    assert not any(t.get("supply_gaps") for t in card()["team"])
     tech.request("production-start",second)
     pause = tech.request("production-task-pause", dict(second,reason="Ожидание согласования"))
     extra = tech.request("production-reserve-request",dict(second,material_revision=0,quantity="0.4",reason="Уточнение формы"))

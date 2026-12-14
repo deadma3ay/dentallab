@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/order-supplies.php';
 
 // Shared by the two order registers. Self-service scanning tasks are
 // intentionally unassigned until a technician scans the package.
@@ -25,6 +26,7 @@ function officeNextAction(bool $owner): string {
                 WHEN o.needs_plan THEN 'plan'
                 WHEN o.scan_state IN ('missing','replace') THEN 'source'
                 WHEN o.status='quality' THEN 'quality'
+                WHEN ".ORDER_SHORT_MATERIAL." THEN 'stock'
                 WHEN ".ORDER_VACANCY." THEN 'assign' END":'';
     $intake=$owner?"WHEN o.unpriced THEN 'price'":"WHEN o.unpriced THEN NULL";
     $help=$owner?"WHEN o.help_needed THEN 'help'":'';

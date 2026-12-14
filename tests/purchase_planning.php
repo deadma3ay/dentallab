@@ -76,10 +76,30 @@ try {
         FROM generate_series(11,12) n RETURNING id::text",[$lab,$o['id'],$item])->fetchAll(PDO::FETCH_COLUMN);
     buildProductionPlan($db,$owner,$o,true);
     checked($alerts()['production_deficit']===6000&&$alerts()['required']===5000&&$draft()===5000,'Demand after confirmation');
+    [$head,$tail]=array_column(productionMaterialQueue($db,$lab,$id),'id');
+    $gaps=fn($user)=>orderSupplyGaps($db,$user,[$o['id']]);
+    $front=['role'=>'administrator']+$owner;
+    $status=$gaps($owner);
+    checked($status[$head][0]['expected_on']===$today&&$status[$head][0]['deliveries'][0]['id']===$first
+        &&$status[$head][0]['scheduled']===3000&&$status[$tail][0]['scheduled']===1000
+        &&$status[$tail][0]['expected_on']===null,'The same four grams must not promise two three-gram crowns');
+    checked(array_keys($gaps($front)[$head][0])===['need_by','expected_on']&&$gaps($front)[$head][0]['expected_on']===$today
+        &&!$gaps(['role'=>'clinic']+$owner),'Only task-level timing at reception');
+    $page=readWorkspace($db,$owner,'orders',['status'=>'attention']);
+    checked(count($page['rows'])===1&&$page['rows'][0]['office_action']==='stock','Owner sees unresolved stock');
+    checked(!readWorkspace($db,$front,'orders',['status'=>'attention'])['count'],'Administrator cannot resolve stock');
     $save($purchaser,['pack_quantity'=>'2.5']);
     $saved=stockRead($db,$purchaser,'material',['id'=>$id])['suppliers'][0];
     checked(!$saved['auto_limit']&&$saved['pack_quantity']===2500,'Pack change must clear owner limits');
     $second=preparePurchase($db,$lab,$supplier);
+    checked($gaps($owner)[$tail][0]['expected_on']===null,'Prepared list does not cover the shortage');
+    $db->exec('SAVEPOINT test_arrivals');
+    procurementWrite($db,$purchaser,'purchase-sent',['id'=>$second]);
+    procurementWrite($db,$purchaser,'purchase-arrival',['id'=>$second,'expected_on'=>$later,'revision'=>0,'note'=>'Остаток']);
+    $last=$gaps($owner)[$tail][0];
+    checked($last['expected_on']===$later&&$last['expected_on']>$last['need_by']
+        &&array_column($last['deliveries'],'amount')===[1000,2000],'Two deliveries combine only on the later date');
+    $db->exec('ROLLBACK TO test_arrivals');
     $save($owner,['pack_quantity'=>'7']);
     $batch=procurementRead($db,$owner,'purchase-batch',['id'=>$second]);
     checked((int)$batch['amount']===50000&&str_contains($batch['message'],'5 г (2 уп. по 2,5 г)'),'Frozen pack, amount and letter');
@@ -97,6 +117,8 @@ try {
     checked(!$alerts()['confirmed']&&$alerts()['unconfirmed']===2500&&$alerts()['production_deficit']===4500,
         'Partial receipt released tasks but remaining goods require a new date');
     blocked(fn()=>$arrival($owner,3,$today),409);
+    checked($gaps($owner)[$head][0]['missing']===1500&&$gaps($front)[$head][0]['expected_on']===null,
+        'Receipt reduces gap and cancels the previous date');
     $arrival($owner,4,$today);
     checked($alerts()['confirmed']===2500&&$alerts()['shortage']===4000&&$draft()===7000,'Only outstanding supply counted');
     // One paid line, two physical lots. Only the usable part may reopen work.
@@ -123,6 +145,8 @@ try {
         $reject($owner,$split([$parts[0],$bad+$parts[1]]),422);
     $post($owner,$approved);
     blocked(fn()=>$post($owner,$approved),409);
+    checked(!isset($gaps($owner)[$head])&&$gaps($owner)[$tail][0]['missing']===3000,
+        'Usable part clears the first crown only');
     $summary=procurementRead($db,$owner,'purchase-batch',['id'=>$first]);
     $entry=array_column($summary['receipts'],null,'waybill_number')['QA-3']['lines'][0];
     checked($entry['actual']===2000&&$entry['missing']===500&&$entry['cost']===20050

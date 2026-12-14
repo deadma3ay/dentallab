@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/order-supplies.php';
 require_once __DIR__.'/production-lots.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/manufacturing.php';
@@ -190,9 +191,8 @@ function productionMaterialQueue(PDO $db,string $lab,string $material): array {
     return query($db,"SELECT t.id,t.order_id,t.technician_id,t.material_revision,t.name,t.started_at,t.reserved_quantity,
         o.number,t.required_quantity-t.reserved_quantity AS missing FROM dental_production_demands t
         JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
-        WHERE t.lab_id=? AND t.material_id=? AND t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
-            AND o.status IN ('accepted','modeling','production','quality')
-        ORDER BY (o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position",[$lab,$material])->fetchAll();
+        WHERE t.lab_id=? AND t.material_id=? AND ".PRODUCTION_DEMAND_OPEN."
+        ORDER BY ".PRODUCTION_ALLOCATION_ORDER,[$lab,$material])->fetchAll();
 }
 
 function allocateProductionMaterial(PDO $db,array $user,string $material,bool $notifyTechnicians=true,?string $silentTask=null): array {

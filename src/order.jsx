@@ -128,7 +128,7 @@ function OfficeRequest({order,owner,busy,accept,price,refresh}) {
 
 export function Order({ id, params, user, csrf }) {
   const [recorded,setRecorded]=useState(null)
-  const result = useQuery('order', { id })
+  const result = useQuery('order', { id },user.role==='owner'&&params.get('tab')==='stock'?30000:0)
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
   const availableTabs=['chat','work','files','docs','logistics','history',...(user.role==='owner'?['stock','costs']:[]),...(canViewWarranty?['warranty']:[])]

@@ -121,6 +121,7 @@ function OfficeAction({row,from,owner,filter}) {
     plan:['Составить план',card+'&tab=work'],
     assign:['Назначить техника',card+'&tab=work'],
     reserve:['Рассмотреть запрос материала','#/production?order='+row.id+'&from='+encodeURIComponent(from)],
+    stock:['Проверить материалы',card+'&tab=stock'],
     quality:['Проверить работу',card+'&tab=work'],
     scan:['Проверить скан',card+'&tab=files'],
     source:[row.scan_state==='replace'?'Заменить скан':'Добавить скан',card+'&tab=files'],

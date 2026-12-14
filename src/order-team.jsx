@@ -1,4 +1,5 @@
-import { taskBlocker } from './task-status'
+import { qty, taskBlocker } from './task-status'
+import { date } from './ui'
 import { workerMatch } from './worker-search'
 
 const states={started:'В работе',paused:'Приостановлено',assigned:'Назначено',free:'Без исполнителя',scan:'По бирке',done:'Выполнено'}
@@ -27,14 +28,25 @@ export function executionSummary(row) {
   return row.team?.some(t=>t.prior_open)?'Ждём предыдущую операцию':''
 }
 
-function stepLabel(order,t,item) {
+export function supplyTiming(gap) {
+  if (!gap.expected_on) return gap.scheduled?'Для остатка дата не подтверждена':'Дата поставки не подтверждена'
+  return 'Ждём '+date(gap.expected_on)+(gap.expected_on>gap.need_by?' · позже срока '+date(gap.need_by):'')
+}
+
+function gapText(gap) {
+  const material=gap.name?gap.name+' · не хватает '+qty(gap.missing)+' '+gap.unit:'Ожидает материал'
+  return material+' · '+supplyTiming(gap)
+}
+
+function stepLabel(order,t,item,includeGaps=true) {
   const progress=order.team_progress?.[t.task_id]
   const teeth=Array.isArray(item?.teeth)?item.teeth.join(', '):item?.teeth
-  const step=[t.step,item?.name,teeth].filter(Boolean).join(' · ')
+  const gaps=t.supply_gaps??[]
+  const step=[t.step,item?.name,teeth,...(includeGaps?gaps.map(gapText):[])].filter(Boolean).join(' · ')
   if (!progress||t.prior_open) return step
   const reason=taskBlocker({...progress,assignee:t.assignee,started_at:['started','paused'].includes(t.state),
     task_paused_at:t.state==='paused'})
-  if (reason==='Нужен исполнитель'||reason==='Задание на паузе') return step
+  if (reason==='Нужен исполнитель'||reason==='Задание на паузе'||(gaps.length&&(!reason||reason==='Не хватает материала'))) return step
   return [step,reason||(['assigned','scan'].includes(t.state)?'Можно начать':'')].filter(Boolean).join(' · ')
 }
 
@@ -83,24 +95,31 @@ export function OrderTeam({order,detail=false,search=''}) {
   }
   const items=detail?new Map((order.items??[]).map(item=>[String(item.id),item])):null
   const multiple=multipleItems(tasks)
-  const step=t=>detail?stepLabel(order,t,items.get(t.item_id)):rowStep(order,t,multiple)
+  const step=(t,includeGaps=true)=>stepLabel(order,t,detail?items.get(t.item_id):multiple?{teeth:t.item_teeth}:null,includeGaps)
   const lines=Object.keys(states).flatMap(state=>{
     const people=new Map()
     for (const t of visible.filter(t=>t.state===state&&!t.prior_open)) {
       const key=t.worker||t.assignee
-      if (!people.has(key)) people.set(key,{person:t.assignee,steps:new Set()})
-      people.get(key).steps.add([step(t),t.pause_reason].filter(Boolean).join(' · '))
+      if (!people.has(key)) people.set(key,{person:t.assignee,steps:new Set(),waiting:[]})
+      const person=people.get(key)
+      const label=[step(t,false),t.pause_reason].filter(Boolean).join(' · ')
+      if (t.supply_gaps?.length) person.waiting.push({label,task:t})
+      else person.steps.add(label)
     }
-    return [...people].map(([key,{person,steps}])=>({state,key,person,steps:[...steps].join(detail?'\n':', ')}))
+    return [...people].map(([key,{person,steps,waiting}])=>({state,key,person,waiting,steps:[...steps].join(detail?'\n':', ')}))
   })
   const later=[...new Set(visible.filter(t=>t.prior_open).map(t=>
     [step(t),t.assignee||states[t.state]].filter(Boolean).join(' · ')))]
   return <span className="grid gap-1.5 whitespace-normal text-sm leading-5 [overflow-wrap:anywhere]">
     {paused&&<span className="font-medium">Наряд приостановлен{order.pause_reason&&' · '+order.pause_reason}</span>}
     {!lines.length&&later.length>0&&<span className="font-medium">Ждём предыдущую операцию</span>}
-    {lines.map(({state,key,person,steps})=><span key={state+'-'+key} className="block">
+    {lines.map(({state,key,person,steps,waiting})=><span key={state+'-'+key} className="block">
       <span className="block font-medium">{person||states[state]}</span>
-      <span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>
+      {steps&&<span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>}
+      {waiting.map(({task,label})=><span key={task.task_id} className="mt-1 block text-xs text-muted-foreground">
+        {person&&states[state]+' · '}{label}
+        {task.supply_gaps.map((gap,i)=><span key={i} className="block text-amber-800">{gapText(gap)}</span>)}
+      </span>)}
     </span>)}
     {!!later.length&&<span className="block whitespace-pre-line text-xs text-muted-foreground">
       Дальше · {later.join(detail?'\n':', ')}

@@ -253,6 +253,10 @@ def exercise():
         from office_attention import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--office-supply"]:
+        from office_supply_browser import fixture,receive
+        users,context=fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--task-help"]:
         from task_help import fixture
         users,context=fixture(setup())
@@ -332,6 +336,10 @@ def exercise():
             continue
         if waits and data.get("simulation")=="receive":
             resolve_stock(users["email"],context)
+            send({"ready":True})
+            continue
+        if sys.argv[2:]==["--office-supply"] and data.get("simulation") in ("part","rest"):
+            receive(users,context,data["simulation"])
             send({"ready":True})
             continue
         if routing and data.get("simulation")=="valid":

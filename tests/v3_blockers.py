@@ -103,6 +103,7 @@ CASES = {
     "production_lots.py": "PR15 ST02",
     "contract_work.py": "UX 3.2 (external production)",
     "task_supplies.php": "UX 3.2 (per-material consumption sources)",
+    "purchase_planning.php": "ST09 (confirmed supplies across orders and partial receipts)",
     "usage_corrections.php": "UX 3.2 (stock corrections)",
     "manufacturing.py": "UX 3.2 (model, run and material cost)",
     "journal_warranty.py": "PR19",

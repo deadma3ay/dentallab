@@ -61,6 +61,7 @@ function attachTaskSupplies(PDO $db,array $user,array &$tasks): void {
     }
     foreach ($tasks as &$task) {
         $task['extra_materials']=$byTask[$task['id']]??[];
+        if ($user['role']==='owner') $task['primary_expired_short']=$task['expired_short'];
         foreach ($task['extra_materials'] as $s) if ($s['expired_short']) $task['expired_short']=true;
     }
 }

@@ -21,6 +21,7 @@ def run(pw,peer,folder):
         return d
     try:
         p=visit("email","journal")
+        print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         expect(p.get_by_role("row")).to_have_count(3)
         expect(p.get_by_role("row").nth(1)).to_contain_text("Нехватка материала")
         expect(p.get_by_role("row").nth(1)).to_contain_text("Олег · замещает Елена")

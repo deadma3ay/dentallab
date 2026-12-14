@@ -70,12 +70,16 @@ try {
     checked(!str_contains(json_encode($queue()),'cost_unit'),'Worker sees price');
     checked($row['reserved_quantity']===2000&&array_column($row['extra_materials'],'reserved_quantity')===[250,0],'Partial reservation');
     checked((int)productionMaterialQueue($db,$lab,$b)[0]['missing']===750,'Short demand not visible');
+    $gaps=fn()=>orderSupplyGaps($db,$owner,[$order])[$tid]??[];
+    checked(array_column($gaps(),'missing')===[750,1000],'Independent shortage of both extra supplies');
     checked((int)query($db,"SELECT count(*) FROM purchase_orders WHERE lab_id=? AND status='draft'",[$lab])->fetchColumn()===2,'Expected two purchase drafts');
     blocked(fn()=>$command('start'),409);
     $receipt($b,'B2','1.25','20');
+    checked(array_column($gaps(),'material_id')===[$c],'Only the remaining shortage stays in the order');
     $notices=fn()=>(int)query($db,"SELECT count(*) FROM notifications WHERE lab_id=? AND type='task_material_reserved'",[$lab])->fetchColumn();
     checked($notices()===0,'Premature task notice');
     $receipt($c,'C','2','5');
+    checked(!$gaps(),'The last receipt clears the warning');
     checked($notices()===1&&array_column($task()['extra_materials'],'reserved_quantity')===[1000,1000],'All components covered');
     $change=['material_revision'=>0,'previous_material_id'=>$b,'material_id'=>$b,'quantity'=>'0.8','reason'=>'QA'];
     blocked(fn()=>$command('material-change',['material_id'=>$a]+$change),422);
