@@ -5,7 +5,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { WorkFields, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
+import { WorkFields, catalogWork, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
+import { OfficeClinic, OfficeAssignment } from './office-input'
 import { ReceivedFiles } from './incoming-scans'
 import { DirectScan } from './direct-scan'
 import { DentalIntake } from './dental-projects'
@@ -21,66 +22,17 @@ export const priceSources={doctor:'Тариф врача',contract:'Догово
 const choices=rows=>rows.map(row=>[row.id,rows.some(other=>other.id!==row.id&&other.name===row.name)
   ?[row.name,row.specialty||row.address||row.inn,row.id.slice(0,6)].filter(Boolean).join(' · '):row.name])
 
-function DoctorStart({recent,pick}) {
-  const [term,setTerm]=useState('')
-  const [query,setQuery]=useState('')
-  useEffect(()=>{
-    const timer=setTimeout(()=>setQuery(term.trim()),180)
-    return ()=>clearTimeout(timer)
-  },[term])
-  const search=useRef(null)
-  function navigate(event) {
-    if (event.nativeEvent.isComposing||event.altKey||event.metaKey||event.ctrlKey||!term.trim()) return
-    const input=search.current
-    if (event.key==='Escape') {
-      event.preventDefault()
-      setTerm('')
-      input.focus()
-      return
-    }
-    // Only the results mounted for the current text can be selected. A new
-    // keystroke removes the previous query, including during the debounce.
-    const options=Array.from(event.currentTarget.querySelectorAll('[data-doctor-result]'))
-    if (event.key==='Enter'&&event.repeat) { event.preventDefault();return }
-    if (event.key==='Enter'&&event.target===input) {
-      event.preventDefault()
-      if (options.length===1) options[0].click()
-      else options[0]?.focus()
-      return
-    }
-    if (!options.length||!['ArrowDown','ArrowUp'].includes(event.key)) return
-    event.preventDefault()
-    const index=options.indexOf(event.target)
-    const next=index<0?(event.key==='ArrowDown'?0:options.length-1):index+(event.key==='ArrowDown'?1:-1)
-    const target=options[next]||input
-    target.focus()
-  }
-  return <div className="space-y-2 border-t pt-4" onKeyDown={navigate}>
-    <Label htmlFor="doctor-lookup">Найти врача</Label>
-    <Input ref={search} id="doctor-lookup" type="search" autoComplete="off" maxLength={100} value={term}
-      placeholder="Фамилия врача, клиника или ИНН" onChange={event=>setTerm(event.target.value)} />
-    {term.trim()?query===term.trim()&&<DoctorMatches key={query} query={query} pick={pick} />:<DoctorOptions results={recent} pick={pick} />}
-  </div>
-}
-
-function DoctorMatches({query,pick}) {
-  const found=useQuery('journal-suggestions',{q:query})
-  return <DoctorOptions results={found} pick={pick} searching />
-}
-
-function DoctorOptions({results,pick,searching=false}) {
+function RecentRecipients({results,pick}) {
   return <Result state={results}>{data=><div className="flex flex-wrap gap-2">
-      {!searching&&data.clinics?.length>0&&<>
+      {data.clinics?.length>0&&<>
         <p className="w-full text-sm text-muted-foreground">Недавние клиники</p>
         {data.clinics.map(c=><Button variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]"
-          key={c.id} onClick={()=>pick({clinic_id:c.id,id:''})}>
+          key={c.id} onClick={()=>pick(c.id)}>
           {[c.name,c.inn&&'ИНН '+c.inn,data.clinics.some(x=>x.id!==c.id&&x.name===c.name)&&c.id.slice(0,6)].filter(Boolean).join(' · ')}
         </Button>)}
       </>}
-      {!searching&&data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние врачи</p>}
-      {searching&&!data.doctors.length&&<p className="text-sm text-muted-foreground">Врач не найден. Уточните фамилию или выберите клинику.</p>}
-      {searching&&data.doctors.length>1&&<p role="status" className="w-full text-sm text-muted-foreground">Выберите врача и проверьте клинику. Стрелки перемещают фокус, Enter подтверждает выбор.</p>}
-      {data.doctors.map(d=><Button data-doctor-result={searching?d.id:undefined} variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" key={d.id} onClick={()=>pick(d)}>
+      {data.doctors.length>0&&<p className="w-full text-sm text-muted-foreground">Недавние врачи</p>}
+      {data.doctors.map(d=><Button variant="outline" type="button" className="h-auto min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" key={d.id} onClick={()=>pick(d.clinic_id,d.id)}>
         {[d.name,d.specialty,d.clinic,d.inn&&'ИНН '+d.inn,data.doctors.some(x=>x.id!==d.id&&x.name===d.name&&x.clinic===d.clinic)&&d.id.slice(0,6)].filter(Boolean).join(' · ')}
       </Button>)}
     </div>}</Result>
@@ -89,16 +41,10 @@ function DoctorOptions({results,pick,searching=false}) {
 export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,incoming}) {
   const clinics=useQuery('clinics')
   const recent=useQuery('journal-suggestions')
-  const clinicField=useRef(null)
   const [pickup,setPickup]=useState(()=>incoming?null:params.get('pickup')||draft.current.pickup||null)
   const [clinic,setClinic]=useState(incoming?.clinic_id||draft.current.clinic||((pickup||priceItem)&&params.get('clinic'))||'')
   const focusClinic=useRef(false)
-  useEffect(()=>{
-    if (focusClinic.current&&clinicField.current) {
-      focusClinic.current=false
-      clinicField.current.focus()
-    }
-  },[clinic,clinics.data])
+  useEffect(()=>{if (clinic&&clinics.data) focusClinic.current=false},[clinic,clinics.data])
   const [fromPrice,setFromPrice]=useState(priceItem)
   const [scan,setScan]=useState(null)
   const canAttach=!incoming&&!pickup&&!draft.current.project_id&&(!fromPrice||!!clinic)
@@ -109,44 +55,46 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
     if (canAttach&&!scan&&!draft.busy&&!draft.error) setScan({files:Array.from(e.dataTransfer.files)})
   }
   const [next,setNext]=useState('')
-  function changeClinic(value,keep=false) {
+  function changeClinic({value,doctor},keep=false) {
     if (pickup&&clinic&&value!==clinic) {
       setPickup(null)
       if (!draft.id) window.history.replaceState(window.history.state,'','#/journal/new?fresh=1')
     }
     const works=(draft.current.works||[]).filter(row=>row.item).map(({item,kind,teeth,quantity})=>makeWork({item,kind,teeth,quantity}))
-    draft.current=keep&&works.length?{clinic:value,works}:{clinic:value}
+    draft.current={clinic:value,doctor:doctor||'',...(keep&&works.length&&{works})}
     if (clinic) setFromPrice(null)
     setNext('')
     setClinic(value)
   }
-  const clinicSelect=<Result state={clinics}>{rows=>rows.length?
-        <Choice disabled={!!incoming} triggerRef={clinicField} label="Клиника" options={choices(rows)} value={clinic} onValueChange={value=>{
-          if (clinic&&value!==clinic) setNext(value)
-          else if (!clinic) changeClinic(value)
-        }} />:
-        <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
+  function start(value,doctor) {
+    focusClinic.current=true
+    changeClinic({value,doctor})
+  }
+  const clinicSelect=changeDoctor=><Result state={clinics}>{rows=>rows.length?
+    <OfficeClinic journal clinics={rows} csrf={csrf} selected={clinic} disabled={!!incoming}
+      restoreFocus={!!clinic&&focusClinic.current} pick={(value,doctor)=>{
+        if (!clinic) start(value,doctor)
+        else if (clinic!==value) setNext({value,doctor})
+        else if (doctor) changeDoctor(doctor)
+      }}/>:
+    <a className="table-link" href="#/clinics">Добавить клинику</a>}</Result>
   return <>
-    <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description="Работа, исходники и выдача">
+    <Heading title="Новый наряд" back={incoming?'#/messages/incoming?scan='+incoming.id:pickup?'#/logistics/'+pickup:'#/'} description={!clinic?'Начните с фамилии врача или названия клиники':undefined}>
       {canAttach&&<DirectScan draft={draft} csrf={csrf} selection={scan} select={setScan} disabled={disabled}/>}
     </Heading>
     <fieldset disabled={draft.busy} className="order-entry panel min-w-0 space-y-4 p-4 sm:p-5"
       onDragOver={e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()}} onDrop={dropFiles}>
       {controls}
       {!clinic&&fromPrice&&<p className="text-sm">Из прайса · <strong>{fromPrice.name}</strong></p>}
-      {!clinic&&clinicSelect}
-      {!clinic&&<DoctorStart recent={recent} pick={row=>{
-        draft.current={clinic:row.clinic_id,doctor:row.id}
-        focusClinic.current=true
-        setClinic(row.clinic_id)
-      }} />}
+      {!clinic&&clinicSelect()}
+      {!clinic&&<RecentRecipients results={recent} pick={start}/>}
       {clinic&&<ClinicFields clinicSelect={clinicSelect} incoming={incoming} key={clinic} priceItem={fromPrice} clinic={clinic} owner={owner} csrf={csrf} draft={draft} recent={recent.data?.works}
         pickup={pickup} presetBranch={pickup?params.get('branch')||draft.current.branch:null}
         presetDoctor={pickup?params.get('doctor')||draft.current.doctor:null} />}
       <Dialog open={!!next} onOpenChange={open=>{if(!open)setNext('')}}>
         <DialogContent>
           <DialogHeader><DialogTitle>Сменить клинику?</DialogTitle>
-            <DialogDescription>Номер клиники, врач, филиал, забор, контакты, описание работ, комментарии, исходники, оттенок и срок будут очищены. Можно оставить только работы, количество и номера зубов. Разовые цены сбросятся. Тариф пересчитается для новой клиники.</DialogDescription>
+            <DialogDescription>Номер клиники, прежний врач, текст задания, филиал, забор, контакты, описание работ, комментарии, исходники, оттенок и срок будут очищены. Можно оставить только работы, количество и номера зубов. Разовые цены сбросятся. Тариф пересчитается для новой клиники.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={()=>setNext('')}>Отмена</Button>
@@ -196,7 +144,7 @@ function ReferenceField({check}) {
   const {input,reference,change,result,confirmed,confirm,retry}=check
   return <div className="min-w-0 space-y-2">
     <div className="field sm:max-w-sm">
-      <Label htmlFor="clinic-reference">Номер клиники</Label>
+      <Label htmlFor="clinic-reference">Номер работы в клинике</Label>
       <Input id="clinic-reference" ref={input} value={reference} autoComplete="off" maxLength={80}
         placeholder="Если есть · без ФИО пациента" onChange={event=>change(event.target.value)} />
     </div>
@@ -237,6 +185,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
     setProject(row?.id||null)
   }
   const [due,setDue]=useState(saved.due||proposal?.due||'')
+  const [assignment,setAssignment]=useState(saved.assignment||'')
   const [available,setAvailable]=useState(saved.available_at||'')
   const [lead,setLead]=useState(saved.lead_id||null)
   const [title,setTitle]=useState(saved.title||'')
@@ -258,9 +207,9 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
     if (!branch&&branches.data?.length===1) setBranch(branches.data[0].id)
   },[branch,branches.data])
   useEffect(()=>{
-    draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...extra,...delivery.payload,plan,pickup,reference,...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
+    draft.update({clinic,doctor,branch,works:works.map(draftWork),due,mode,...extra,...delivery.payload,plan,pickup,reference,...(assignment&&{assignment}),...(lead&&{lead_id:lead}),...(available&&{available_at:available}),
       ...(project&&{project_id:project}),...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision})})
-  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming,title,priority])
+  },[draft,clinic,doctor,branch,works,due,mode,to,plan,pickup,reference,lead,available,project,incoming,title,priority,assignment])
   const unavailable=!!(branch&&branches.data&&!branches.data.some(row=>row.id===branch))
   const archived=!!(doctor&&doctors.data&&!doctors.data.some(row=>row.id===doctor))
   const site=unavailable?'':branch
@@ -285,15 +234,28 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
   const ready=(!incoming||reviewed&&hasScan&&!unresolved)&&!!branches.data&&!unavailable&&(!branches.data.length||site)&&delivery.ready(site,branches.data)&&(!physical||mappedSamples(plan,unitKeys,kinds))&&
     due&&!checked.invalidWork&&!checked.invalidFdi&&rows.length>0
   const ids=[...new Set(rows.map(row=>row.catalog_id))].join(',')
+  function changeDoctor(value) {
+    if (doctor===value) return
+    setDoctor(value)
+    if (plan.mode==='existing') setPlan({mode:'existing'})
+  }
+  const blank=!incoming&&!project&&works.length===1&&!hasWork(works[0])
+  function fillAssignment(lines,date) {
+    if (!blank||!lines.length) return
+    const next=lines.map(({catalog,basis,teeth,shade,material,implant_system})=>{
+      const work=catalogWork(catalog,!!pickup)
+      return makeWork({...work,kind:basis||work.kind,teeth:teeth?teeth.split(' '):[],shade,material,implant_system})
+    })
+    setWorks(next)
+    select(next[0].key)
+    if (date&&!due) setDue(date)
+  }
   return <>
     <div className="entry-layout">
     <div className="entry-details grid content-start gap-4 sm:grid-cols-2">
-      <div className="col-span-full min-w-0">{clinicSelect}</div>
+      <div className="col-span-full min-w-0">{clinicSelect(changeDoctor)}</div>
       <Result state={doctors}>{rows=>rows.length?
-        <Choice disabled={!!incoming?.doctor_id} label="Врач" value={archived?'':doctor} onValueChange={v=>{
-          setDoctor(v)
-          if (plan.mode==='existing') setPlan({mode:'existing'})
-        }} options={choices(rows)} />:
+        <Choice disabled={!!incoming?.doctor_id} label="Врач" value={archived?'':doctor} onValueChange={changeDoctor} options={choices(rows)} />:
         <a className="table-link" href={'#/clinics/'+clinic+'?mode=doctors'}>Добавить врача</a>}</Result>
       <Result state={branches}>{rows=>rows.length?
         <Choice disabled={!!incoming?.branch_id} label="Филиал" value={site} onValueChange={v=>{setBranch(v);setPlan({});if (to) delivery.setTo({...to,confirmed:false})}} options={choices(rows)} />:
@@ -321,6 +283,12 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       </div>
     </div>
     <div className="entry-work space-y-4">
+    {blank?<OfficeAssignment journal clinic={clinic} doctor={archived?'':doctor} csrf={csrf} value={assignment}
+      due={due} onChange={setAssignment} apply={fillAssignment}/>:assignment&&<details className="text-sm">
+        <summary className="cursor-pointer text-primary">Текст задания врача</summary>
+        <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{assignment}</p>
+        <Button type="button" size="sm" variant="ghost" onClick={()=>setAssignment('')}>Убрать текст из черновика</Button>
+      </details>}
     {incoming&&<section className="space-y-3 border-y py-4">
       <h2 className="font-semibold">Задание врача</h2>
       <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{incoming.assignment}</p>
@@ -353,7 +321,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       details={{...extra,...(incoming&&{incoming_id:incoming.id,incoming_revision:incoming.revision,incoming_reviewed:reviewed}),
         branch:site,...delivery.payload,works:pricedRows,due_on:due,lead_id:lead,...check.payload,...(project&&{project_id:project}),
         ...(physical?{samples:samplePayload(plan,unitKeys,kinds)}:{}),handover_mode:mode}} />:
-      <p className="text-sm text-muted-foreground">Для расчёта выберите врача и работу из каталога.</p>}
+      !doctor||archived?<p className="text-sm text-muted-foreground">{ids||assignment?'Для точного расчёта выберите врача.':'Для расчёта выберите врача и работу из каталога.'}</p>:null}
   </>
 }
 

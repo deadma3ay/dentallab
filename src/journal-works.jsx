@@ -209,7 +209,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
       </div>
       <ToothGrid key={w.key} teeth={teeth} toggle={toggle} disabled={!!entryError}/>
     </div>}
-    <Choice label="Исходник" value={input} onValueChange={v=>selectInput(v)}
+    <Choice label="Что передаёт клиника" value={input} onValueChange={v=>selectInput(v)}
       options={[...sources,...(!locked&&kind==='single'?[['custom','Указать по изделиям']]:[])]} />
     {input==='custom'&&<div className="grid gap-3 sm:grid-cols-2">{units.map(u=>
       <Choice key={u} label={u} options={sources} value={custom[u]||'digital'}

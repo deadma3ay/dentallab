@@ -25,9 +25,9 @@ def run(pw,peer,folder):
     def field(name):
         return p.get_by_label(name,exact=True)
     def enter(name,teeth,shade):
-        field("Найти врача").fill(name)
-        expect(p.locator("[data-doctor-result]")).to_have_count(1)
-        field("Найти врача").press("Enter")
+        field("Клиника").fill(name)
+        expect(p.get_by_role("option")).to_have_count(1)
+        field("Клиника").press("Enter")
         expect(p.get_by_role("combobox",name="Врач",exact=True)).to_have_value(re.compile(re.escape(name)))
         field("Срок").fill(f["due"])
         if name=="Смирнова":
@@ -136,7 +136,7 @@ def run(pw,peer,folder):
         expect(field("Срок")).to_have_value(".".join(reversed(f["due"].split("-"))))
         button(p,"Удалить черновик").click()
         button(p.get_by_role("dialog"),"Удалить").click()
-        expect(field("Найти врача")).to_be_visible()
+        expect(field("Клиника")).to_be_visible()
         drafts()
         expect(panel.get_by_role("link",name="Продолжить")).to_have_count(1)
         panel.get_by_role("link",name="Продолжить").click()

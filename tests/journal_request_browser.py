@@ -119,9 +119,9 @@ def run(pw,peer,folder):
     try:
         p=visit("administrator","journal/new?fresh=1")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        doctor=p.get_by_label("Найти врача",exact=True)
+        doctor=p.get_by_label("Клиника",exact=True)
         doctor.fill("Смирнова")
-        expect(p.locator("[data-doctor-result]")).to_have_count(1)
+        expect(p.get_by_role("option")).to_have_count(1)
         doctor.press("Enter")
         p.get_by_label("Срок",exact=True).fill(f["due"])
         work=p.get_by_label("Работа из прайса",exact=True)

@@ -26,7 +26,7 @@ def run(pw,peer,folder):
         return p.url
     def fresh():
         p.goto(ORIGIN+"/#/journal/new?fresh=1")
-        expect(field("Найти врача")).to_be_visible()
+        expect(field("Клиника")).to_be_visible()
     def pick(text,num):
         button(p,"Прикрепить сканы").click()
         dialog.get_by_label("Отправитель",exact=True).fill("Смирнова")
@@ -41,9 +41,9 @@ def run(pw,peer,folder):
             name="scan.stl",mimeType="application/octet-stream",buffer=payload.encode()))
         button(dialog,"Проверить комплект" if text else "Сохранить во входящих").click()
     try:
-        field("Найти врача").fill("Смирнова")
-        expect(p.locator("[data-doctor-result]")).to_have_count(1)
-        field("Найти врача").press("Enter")
+        field("Клиника").fill("Смирнова")
+        expect(p.get_by_role("option")).to_have_count(1)
+        field("Клиника").press("Enter")
         choose(p,"Филиал","Центральный")
         field("Срок").fill("2031-02-11")
         p.locator("#clinic-reference").fill("LAB-17")
@@ -132,9 +132,9 @@ def run(pw,peer,folder):
         expect(button(dialog,"Оставить мои работы")).to_have_count(0)
         p.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
-        field("Найти врача").fill("Смирнова")
-        expect(p.locator("[data-doctor-result]")).to_have_count(1)
-        field("Найти врача").press("Enter")
+        field("Клиника").fill("Смирнова")
+        expect(p.get_by_role("option")).to_have_count(1)
+        field("Клиника").press("Enter")
         choose(p,"Филиал","Центральный")
         add(p,"Коронка ZrO₂","Выбрать")
         field("Зубы FDI").fill("22")

@@ -42,7 +42,7 @@ function matchedTitle(title,terms,fold) {
 // the typed text even if the laboratory uses a designation outside the list.
 export function Combobox({ id, label, options, value, defaultValue='', name, disabled, required,
   triggerRef, placeholder, onValueChange, editable=false, swatches=false, onExpand, note,
-  onSearchChange, pending=false, emptyMessage, confirmMultiple=false, ...inputProps }) {
+  onSearchChange, pending=false, emptyMessage, confirmMultiple=false, restoreFocus=false, ...inputProps }) {
   const listId = useId()
   const anchor = useRef(null)
   const input = useRef(null)
@@ -152,6 +152,9 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     input.current?.focus({preventScroll:true})
     restoring.current=false
   }
+  // Selecting a recipient expands the journal form and moves this control.
+  // Restore keyboard focus without opening a second popup over the next field.
+  useLayoutEffect(()=>{if (restoreFocus) focusInput()},[restoreFocus])
   // Picking leaves the field focused. Select the committed label after React
   // writes it, so the next typed or pasted query replaces the previous choice.
   useLayoutEffect(()=>{

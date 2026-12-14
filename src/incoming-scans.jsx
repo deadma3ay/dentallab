@@ -250,6 +250,13 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
       </>}
       <div className="field">
         <Label htmlFor="assignment">Задание врача</Label>
+        {!row&&!assignment&&direct?.fixed.assignment?.trim()&&direct.fixed.clinic===clinic&&
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {direct.fixed.assignment.length<=2000?<><Button type="button" size="sm" variant="outline"
+              onClick={()=>setAssignment(direct.fixed.assignment)}>Взять задание из наряда</Button>
+              <span>После сохранения этот текст увидят сотрудники с доступом к входящим.</span></>:
+              <span>Для входящих выберите из задания до 2 000 знаков.</span>}
+          </div>}
         <Textarea id="assignment" maxLength={2000} value={assignment} readOnly={!!row?.order_id} onChange={e=>setAssignment(e.target.value)}
           placeholder="Вид работы, номера зубов, материал, оттенок, срок. Без ФИО пациента."/>
       </div>

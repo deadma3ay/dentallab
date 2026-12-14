@@ -13,31 +13,44 @@ function officeDraftScope(PDO $db,array $user): array {
 
 // Read-only suggestions. Neither search terms nor the original assignment
 // belong in URLs, order history, messages, customer documents or a shared list.
-function officeDoctorSearch(PDO $db,array $user,array $params): array {
-    [$lab]=officeDraftScope($db,$user);
-    $q=text($params,'q','Фамилия врача',100,true);
-    return query($db,"SELECT d.id,d.name,d.specialty,c.id AS clinic_id,c.name AS clinic,c.inn
-        FROM clinic_doctors d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id
-        WHERE d.lab_id=? AND d.active AND strpos(dental_fold(d.name),dental_fold(?))>0
-        ORDER BY strpos(dental_fold(d.name),dental_fold(?)),d.name,c.name,d.id LIMIT 30",
-        [$lab,$q,$q])->fetchAll();
+function entrySearchScope(PDO $db,array $user,bool $journal): string {
+    if (!$journal) return officeDraftScope($db,$user)[0];
+    requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
+    return $user['lab_id'];
 }
 
-function officeAssignmentPreview(PDO $db,array $user,array $params): array {
+function officeDoctorSearch(PDO $db,array $user,array $params,bool $journal=false): array {
+    $lab=entrySearchScope($db,$user,$journal);
+    $q=str_replace('ё','е',mb_strtolower(text($params,'q','Фамилия врача',100,true)));
+    $words=preg_split('/\s+/u',$q,5,PREG_SPLIT_NO_EMPTY);
+    requireValue((bool)$words,'Укажите фамилию врача или клинику.');
+    // All parts must describe the same doctor and clinic. A clinic alone
+    // is already selectable from the local list in the ordinary form.
+    $target=$journal?"concat_ws(' ',d.name,d.specialty,c.name,c.inn)":"d.name";
+    $match=implode(' AND ',array_fill(0,count($words),"strpos(replace(dental_fold($target),'ё','е'),?)>0"));
+    return query($db,"SELECT d.id,d.name,d.specialty,c.id AS clinic_id,c.name AS clinic,c.inn
+        FROM clinic_doctors d JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id
+        WHERE d.lab_id=? AND d.active AND $match
+        ORDER BY nullif(strpos(replace(dental_fold(d.name),'ё','е'),?),0),d.name,c.name,d.id LIMIT 30",
+        [$lab,...$words,$q])->fetchAll();
+}
+
+function officeAssignmentPreview(PDO $db,array $user,array $params,bool $journal=false): array {
     require_once __DIR__.'/scan-assignment.php';
-    officeDraftScope($db,$user);
+    entrySearchScope($db,$user,$journal);
     [$lab,$clinic]=clinicScope($db,$user,id($params['clinic']??null));
-    $result=scanAssignment($db,$lab,text($params,'assignment','Задание врача',4000,true));
+    $doctor=portalDoctor($db,$user,$clinic,$params);
+    $result=scanAssignment($db,$lab,text($params,'assignment','Задание врача',4000,true),$journal);
     $ids=[];
     foreach ($result['works'] as $work) if ($work['item']) $ids[]=$work['item']['id'];
     if (!$ids) return $result;
-    // Use the ordinary work order's clinic tariff and plan revision. A price
+    // Use the price picker's clinic tariff and plan revision. A price
     // in the pasted text is never a quote. Registration rechecks the tariff.
     $sql=catalogPriceQuery(false,false,true);
     $rows=query($db,"$sql WHERE i.lab_id=? AND i.active AND i.id=ANY(?::uuid[])",
         [$clinic,$lab,'{'.implode(',',$ids).'}'])->fetchAll();
     $catalog=array_column($rows,null,'id');
-    $rates=portalRates($db,$lab,$clinic,portalDoctor($db,$user,$clinic,$params),$ids);
+    $rates=portalRates($db,$lab,$clinic,$doctor,$ids);
     $grant=officeDiscountGrant($db,$user);
     foreach ($result['works'] as &$work) {
         if (!$work['item']) continue;

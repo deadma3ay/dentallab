@@ -95,7 +95,7 @@ def run(pw,peer,folder):
         p.wait_for_url(re.compile(r"#/journal/new\?draft=[0-9a-f-]{36}$"))
         personal=p.url
         button(p,"Отложить и начать новый").click()
-        expect(field("Найти врача")).to_be_visible()
+        expect(field("Клиника")).to_be_visible()
         button(p,"Мои черновики").click()
         shelf=p.get_by_role("dialog",name="Мои черновики")
         expect(shelf).to_contain_text("Смирнова")

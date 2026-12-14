@@ -16,9 +16,9 @@ def run(pw,peer,folder):
     def start(page):
         def field(name):
             return page.get_by_label(name,exact=True)
-        field("Найти врача").fill("Смирнова")
-        expect(page.locator("[data-doctor-result]")).to_have_count(1)
-        field("Найти врача").press("Enter")
+        field("Клиника").fill("Смирнова")
+        expect(page.get_by_role("option")).to_have_count(1)
+        field("Клиника").press("Enter")
         choose(page,"Филиал","Центральный")
         field("Срок").fill("2031-02-11")
         add(page,"Коронка ZrO₂","Выбрать")

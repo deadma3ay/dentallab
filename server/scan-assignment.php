@@ -10,7 +10,7 @@ function scanAssignmentFields(string $assignment): array {
     $groups=[];
     $fields=[];
     $dates=[];
-    $skipped=false;
+    $skipped=$price=false;
     $parts=preg_split('/\R|;(?=\h*\p{L})/u',$assignment);
     foreach ($parts as $part) {
         $part=trim($part);
@@ -34,6 +34,10 @@ function scanAssignmentFields(string $assignment): array {
             continue;
         }
         if (!$key) {
+            if (preg_match('/^(?:цена|сумма|стоимость|тариф)\s*[:=]/iu',$part)) {
+                $price=true;
+                continue;
+            }
             $skipped=true;
             continue;
         }
@@ -54,7 +58,7 @@ function scanAssignmentFields(string $assignment): array {
         $fields[$key]=isset($fields[$key])?'':$value;
     }
     if ($fields) $groups[]=$fields;
-    return [$groups,$dates,$skipped];
+    return [$groups,$dates,$skipped,$price];
 }
 
 function scanAssignmentCatalog(PDO $db,string $lab,array $groups): array {
@@ -83,8 +87,8 @@ function scanAssignmentCatalog(PDO $db,string $lab,array $groups): array {
     return $matches;
 }
 
-function scanAssignment(PDO $db,string $lab,string $assignment): array {
-    [$groups,$dates,$skipped]=scanAssignmentFields($assignment);
+function scanAssignment(PDO $db,string $lab,string $assignment,bool $reviewKind=false): array {
+    [$groups,$dates,$skipped,$price]=scanAssignmentFields($assignment);
     $result=['works'=>[],'due'=>'','warnings'=>[]];
     if (count($groups)>20) {
         $result['warnings'][]='Больше 20 работ. Проверьте состав и разделите задание вручную.';
@@ -99,6 +103,7 @@ function scanAssignment(PDO $db,string $lab,string $assignment): array {
         }
         if (!$result['due']) $result['warnings'][]='Сверьте срок. Нужна одна действующая дата.';
     }
+    if ($price) $result['warnings'][]='Цена из сообщения не применяется. Сумму считаем по прайсу.';
     if ($skipped) $result['warnings'][]='Часть текста не перенесена. Сверьте задание целиком.';
     $matches=scanAssignmentCatalog($db,$lab,$groups);
     foreach ($groups as $position=>$fields) {
@@ -116,9 +121,11 @@ function scanAssignment(PDO $db,string $lab,string $assignment): array {
             $result['warnings'][]=$label.'проверьте конструкцию и выберите работу вручную.';
             $item=$fixed=$kind=null;
         } elseif (!$kind&&!$fixed) {
-            $result['warnings'][]=$label.'в прайсе нет фиксированного типа. Проверьте конструкцию.';
+            $result['warnings'][]=$label.'уточните конструкцию для расчёта.';
         }
         $work=['item'=>$item,'kind'=>$kind??$fixed??'single','teeth'=>[]];
+        // A fallback for an empty row is not a doctor's explicit choice.
+        if ($reviewKind) $work['requested_kind']=$kind;
         if (isset($fields['teeth'])) {
             $fdi=$fields['teeth'];
             $teeth=preg_split('/[\s,;]+/u',$fdi);

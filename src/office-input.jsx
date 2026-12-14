@@ -36,29 +36,32 @@ function useSuggestions(action,csrf,term,clinic,doctor) {
     {...state,retry:()=>{setState(null);setAttempt(n=>n+1)}}:{pending:true}
 }
 
-export function OfficeClinic({clinics,csrf,selected,pick,disabled}) {
+export function OfficeClinic({clinics,csrf,selected,pick,disabled,journal=false,restoreFocus=false}) {
   const [term,setTerm]=useState('')
   const q=fold(term)
-  const {pending,value=[],error}=useSuggestions('office-doctor-search',csrf,q)
+  const {pending,value=[],error}=useSuggestions(journal?'journal-doctor-search':'office-doctor-search',csrf,q)
   const matching=clinics.filter(c=>q.split(/\s+/).every(word=>fold(c.name+' '+(c.inn||'')).includes(word)))
-  const names=new Set()
-  const repeated=new Set()
+  const names=new Map()
+  const identifiers=new Map()
   for (const c of clinics) {
-    if (names.has(c.name)) repeated.add(c.name)
-    names.add(c.name)
+    names.set(c.name,(names.get(c.name)||0)+1)
+    const key=c.name+'|'+c.inn
+    identifiers.set(key,(identifiers.get(key)||0)+1)
   }
-  const options=matching.map(c=>[c.id,repeated.has(c.name)?c.name+' · '+(c.inn?'ИНН '+c.inn:c.id.slice(0,6)):c.name])
+  const labels=new Map(clinics.map(c=>[c.id,[c.name,names.get(c.name)>1&&c.inn&&'ИНН '+c.inn,
+    identifiers.get(c.name+'|'+c.inn)>1&&c.id.slice(0,6)].filter(Boolean).join(' · ')]))
+  const options=matching.map(c=>[c.id,labels.get(c.id)])
   const doctors=value.filter(d=>clinics.some(c=>c.id===d.clinic_id))
   for (const d of doctors) {
     const same=doctors.some(other=>other.id!==d.id&&other.name===d.name&&other.clinic_id===d.clinic_id)
-    options.push(['doctor-'+d.id,[d.name,d.specialty,d.clinic,repeated.has(d.clinic)&&d.inn&&'ИНН '+d.inn,
+    options.push(['doctor-'+d.id,[d.name,d.specialty,labels.get(d.clinic_id),
       same&&d.id.slice(0,6)].filter(Boolean).join(' · ')])
   }
-  return <Choice required label="Клиника" name="clinic" value={selected} disabled={disabled}
-    placeholder="Название или фамилия врача" maxLength={100}
-    options={options} onSearchChange={setTerm} confirmMultiple pending={pending&&!matching.length}
+  return <Choice required label="Клиника" name="clinic" value={selected} disabled={disabled} restoreFocus={restoreFocus}
+    placeholder="Название, ИНН или фамилия врача" maxLength={100}
+    options={options} onSearchChange={setTerm} confirmMultiple pending={pending}
     note={error?'Поиск врачей временно недоступен. Выберите клинику.':
-      doctors.length>1?'Сверьте врача и клинику. Выберите нужную строку.':undefined}
+      doctors.length&&options.length>1?'Сверьте врача и клинику. Выберите нужную строку.':undefined}
     emptyMessage="Не нашли клинику или врача. Проверьте написание."
     onValueChange={key=>{
       const doctor=doctors.find(d=>'doctor-'+d.id===key)
@@ -67,14 +70,15 @@ export function OfficeClinic({clinics,csrf,selected,pick,disabled}) {
     }}/>
 }
 
-function prepare(work,catalog) {
-  const row={catalog,teeth:work.teeth.join(' ')}
+function prepare(work,catalog,basis) {
+  const row={catalog,teeth:work.teeth.join(' '),...(basis&&{basis})}
+  const kind=basis||catalog.journal_kind
   const skipped=[]
-  if (catalog.journal_kind==='model'&&row.teeth) {
+  if (kind==='model'&&row.teeth) {
     skipped.push('Номера зубов не применяются к модели.')
     row.teeth=''
   }
-  for (const [key,mode] of Object.entries(workFields(catalog))) {
+  for (const [key,mode] of Object.entries(workFields(catalog,kind))) {
     const value=work[key]
     if (!value) continue
     if (mode==='hidden') skipped.push(fieldNames[key]+' «'+value+'» не используется для этой работы.')
@@ -85,15 +89,17 @@ function prepare(work,catalog) {
   return {row,skipped}
 }
 
-function Proposal({proposal,clinic,doctor,due,apply}) {
+function Proposal({proposal,clinic,doctor,due,apply,journal}) {
   const [chosen,select]=useState({})
+  const [kinds,setKinds]=useState({})
   const {works,warnings}=proposal
   const lines=works.map((work,i)=>{
     const catalog=chosen[i]||work.item
-    return catalog?prepare(work,catalog):null
+    const basis=journal&&catalog?.journal_kind==='ask'&&(kinds[i]||work.requested_kind)
+    return catalog?prepare(work,catalog,basis):null
   })
   const resolved=works.length>0&&lines.every(Boolean)
-  const needsKind=resolved&&lines.some(l=>l.row.catalog.journal_kind==='ask')
+  const needsKind=resolved&&lines.some(l=>l.row.catalog.journal_kind==='ask'&&!l.row.basis)
   const review=resolved&&!needsKind?officeReview(lines.map(l=>l.row)):null
   const pairs=useToothReview(resolved&&!needsKind?lines.map(l=>l.row):[])
   const conflict=lines.some(l=>l?.skipped.length)
@@ -113,28 +119,34 @@ function Proposal({proposal,clinic,doctor,due,apply}) {
           <span>{line.row.catalog.price?rub(line.row.catalog.price)+' / '+line.row.catalog.unit:'Нужна оценка'}</span>
         </div>}
         {details&&<p>{details}</p>}
+        {journal&&line?.row.catalog.journal_kind==='ask'&&<Choice label={'Конструкция для работы № '+(i+1)}
+          value={line.row.basis||''} options={[[ 'single','Отдельные изделия' ],[ 'bridge','Мост' ],[ 'model','Модель без зубов' ],[ 'kit','Комплект' ],[ 'repair','Ремонт' ]]}
+          onValueChange={value=>setKinds(prev=>({...prev,[i]:value}))}/>}
         {line?.skipped.map(note=><p key={note} className="text-amber-900">{note}</p>)}
         {(!line||line.skipped.length>0||chosen[i])&&<QuickWork clinic={clinic} doctor={doctor}
-          label={'Уточнить работу № '+(i+1)} onAdd={([item])=>select(current=>({...current,[i]:item}))}/>}
+          label={'Уточнить работу № '+(i+1)} onAdd={([item])=>{
+            select(current=>({...current,[i]:item}))
+            setKinds(prev=>({...prev,[i]:null}))
+          }}/>}
       </div>
     })}
     {conflict&&<p className="text-amber-900">Подберите подходящую работу или уточните текст задания. Несовпадающие данные не перенесены.</p>}
     {review?.problem&&<Problem>{review.problem}</Problem>}
     <ToothReview check={pairs}/>
     {pairs.message&&<p>Исправьте номера зубов в тексте задания выше.</p>}
-    {resolved&&!conflict&&!review?.problem&&!pairs.blocked&&<div className="flex flex-wrap items-center gap-3">
+    {resolved&&(!journal||!needsKind)&&!conflict&&!review?.problem&&!pairs.blocked&&<div className="flex flex-wrap items-center gap-3">
       <Button type="button" onClick={()=>apply(lines.map(l=>({...portalRow(l.row.catalog),...l.row})),proposal.due)}>Заполнить наряд</Button>
       <span>{needsKind?'Выберите единицу расчёта в наряде.':review.ready?'Итого по прайсу · '+rub(review.total):'Проверьте параметры и сумму перед приёмкой.'}</span>
     </div>}
   </div>
 }
 
-export function OfficeAssignment({clinic,doctor,csrf,value,onChange,hasRows,due,apply}) {
+export function OfficeAssignment({clinic,doctor,csrf,value,onChange,hasRows,due,apply,journal=false}) {
   const id=useId()
   const [open,setOpen]=useState(!!value)
   const [warning,warn]=useState('')
   const term=hasRows?'':value.trim()
-  const state=useSuggestions('office-assignment',csrf,term,clinic,doctor)
+  const state=useSuggestions(journal?'journal-assignment':'office-assignment',csrf,term,clinic,doctor)
   if (!open) return <Button type="button" variant="outline" size="sm" onClick={()=>setOpen(true)}>
     <ClipboardPaste/>Вставить задание врача
   </Button>
@@ -153,11 +165,11 @@ export function OfficeAssignment({clinic,doctor,csrf,value,onChange,hasRows,due,
         else warn('')
       }}
       onChange={e=>{warn('');onChange(e.target.value)}}/>
-    <p id={id+'-hint'} className="text-sm text-muted-foreground">Без имени пациента. Текст хранится только в вашем черновике.
-      {hasRows?' Работы уже добавлены. Исправляйте их в форме ниже.':' Укажите название из прайса или артикул.'}</p>
+    <p id={id+'-hint'} className="text-sm text-muted-foreground">Без имени пациента. Текст виден только вам в черновике.
+      {hasRows?' Работы уже добавлены. Исправляйте их в форме ниже.':!term?' Укажите название из прайса или артикул.':''}</p>
     <Problem>{warning||state.error}</Problem>
     {state.error&&<Button variant="outline" type="button" onClick={state.retry}>Повторить поиск</Button>}
     {state.pending&&<p role="status" className="text-sm text-muted-foreground">Сверяем с прайсом…</p>}
-    {state.value&&<Proposal key={JSON.stringify([term,doctor])} proposal={state.value} clinic={clinic} doctor={doctor} due={due} apply={apply}/>}
+    {state.value&&<Proposal key={JSON.stringify([term,doctor])} proposal={state.value} clinic={clinic} doctor={doctor} due={due} apply={apply} journal={journal}/>}
   </section>
 }

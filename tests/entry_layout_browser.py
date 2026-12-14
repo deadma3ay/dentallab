@@ -9,9 +9,9 @@ def run(pw,peer,folder):
     print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
     try:
         p.set_viewport_size(dict(width=1366,height=768))
-        search=p.get_by_label("Найти врача",exact=True)
+        search=p.get_by_label("Клиника",exact=True)
         search.fill("Смирнова")
-        expect(p.locator("[data-doctor-result]")).to_have_count(1)
+        expect(p.get_by_role("option")).to_have_count(1)
         search.press("Enter")
         expect(p.get_by_role("combobox",name="Клиника")).to_be_focused()
         choose(p,"Филиал","Центральный")

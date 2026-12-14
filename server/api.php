@@ -222,6 +222,8 @@ try {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'office-doctor-search'=>officeDoctorSearch($db,$user,$data),
                 'office-assignment'=>officeAssignmentPreview($db,$user,$data),
+                'journal-doctor-search'=>officeDoctorSearch($db,$user,$data,true),
+                'journal-assignment'=>officeAssignmentPreview($db,$user,$data,true),
                 'journal-forecast'=>previewReadiness($db,$user,$data),
                 'journal-practice'=>previewPracticeOrder($db,$user,$data),
                 // Lists of excluded UUIDs can exceed the query string limit.
