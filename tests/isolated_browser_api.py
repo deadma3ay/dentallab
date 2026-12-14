@@ -62,6 +62,10 @@ def exercise():
         from journal_assignment_browser import fixture
         users,context=fixture()
         send(context)
+    elif sys.argv[2:]==["--journal-scan"]:
+        from journal_scan_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--scan-replacement"]:
         from scan_replacement_browser import fixture
         users,context=fixture()
@@ -180,6 +184,10 @@ def exercise():
         from pickup_receipts import browser_fixture
         users=browser_fixture()
         send({"ok":True})
+    elif sys.argv[2:]==["--legacy-lookup"]:
+        from legacy_lookup import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:] in (["--order-lookup"],["--journal-lookup"]):
         from order_lookup import fixture
         from journal_shift import toggle

@@ -73,7 +73,11 @@ def exercise():
         help_id=ctx["help"],answer="Используйте последний скан"))
     assert queue()["count"]==21 and queue(worker=worker)["count"]==0
     assert not queue(status="today")["rows"][0]["help_needed"]
+    assert ids(queue(admin,"all",q="тЕХНИК СМЕНЫ"))==[order]
+    assert not clinic.request("orders",q="Техник смены")["count"]
     owner.request("status",dict(id=order,status="canceled"))
+    assert not queue(admin,"all",q="Техник смены")["count"]
+    assert ids(queue(admin,"all",q="для примерки"))==[order]
     assert queue(status="today")["count"]==0
     print("PASS action priority across pages, worker + query, reply and cancellation",flush=True)
 

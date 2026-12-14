@@ -3,6 +3,8 @@ import { workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
 import { IntakeDecision, CollectionReview } from './auto-intake'
+import { CadFiles } from './cad'
+import { useCadTransfer } from './cad-transfer'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
@@ -30,7 +32,7 @@ import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
 import { journalShortcut } from './help'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
-import { OrderLookup } from './order-lookup'
+import { OrderLookup, PreviousOrder, hasClinicNumber } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
@@ -375,11 +377,16 @@ function ControlDate({row}) {
   </span>
 }
 
+function firstScan(row) {
+  return row.active&&!row.paused&&row.missing_source&&row.source==='digital'&&!row.has_files&&
+    (row.command==='source'||(row.command==='open'&&row.responsible==='Владелец'&&!row.pending_quality))
+}
+
 function ownerStep(row) {
   if (!row.active||row.command!=='open'||row.responsible!=='Владелец') return ''
   if (row.cad_blocked_count>0) return 'согласовать скан'
   if (row.allow_partial_handoff&&row.pending_quality) return 'проверить изделие'
-  if (row.missing_source) return row.has_files?'проверить файлы':'проверить исходник'
+  if (row.missing_source) return row.has_files?'проверить файлы':''
   if (row.status==='quality') return 'проверить качество'
   return row.unassigned?'назначить техника':''
 }
@@ -410,11 +417,11 @@ function Stage({row,list=false}) {
     row.active&&row.unassigned_samples?'Связать с забором':
     row.active&&row.awaiting_review?'Проверить слепок':row.active&&row.rejected_sample?'Нужна замена':
     row.active&&row.missing_sample?'Ждём слепок':
-    row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':'Нужен исходник'):
+    row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':row.has_files?'Скан на проверке':'Ждём скан из клиники'):
     row.shortage?'Дефицит материала':row.paused?'Приостановлено':executionSummary(row)||statusLabels[row.status]
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
     <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':
-      ownerStep(row)?'Ждём владельца · '+ownerStep(row):row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
+      firstScan(row)?null:ownerStep(row)?'Ждём владельца · '+ownerStep(row):row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
     {row.next_pickup&&<span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
       {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
 }
@@ -434,7 +441,7 @@ function RowCommands({row,focus,print}) {
   })
   return <div className="journal-commands">
     <Button size="sm" variant="outline" asChild>
-      <a {...jump('action')}>{row.next_action}</a>
+      <a {...jump('action')}>{firstScan(row)?'Добавить скан':row.next_action}</a>
     </Button>
     <PrintButton row={row} print={print}/>
     {(acts||payment)&&<DropdownMenu>
@@ -469,11 +476,12 @@ function JournalList({rows,view,focus,selection,print}) {
           <TableCell className={'relative max-w-60 whitespace-normal '+(selection.active?'!pl-10':'')}>
             {selection.active&&selection.box(row,'absolute left-3 top-1/2 -translate-y-1/2')}
             <a className="table-link" {...bind(row)} title={['№ '+row.number,row.clinic,row.doctor,row.case_code,row.prior_case,row.clinic_reference].filter(Boolean).join(' · ')}>
-              № {row.number}{row.legacy_number&&' / '+row.legacy_number} · {row.clinic}</a>
+              № {row.number} · {row.clinic}</a>
+            <PreviousOrder row={row}/>
             <span className={muted}>{row.doctor}{row.doctor&&row.case_code?' · ':''}
               {row.case_code&&<bdi className="whitespace-nowrap">{row.case_code}</bdi>}
-              {compact&&row.clinic_reference&&((row.doctor||row.case_code?' · ':'')+row.clinic_reference)}</span>
-            {!compact&&row.clinic_reference&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
+              {compact&&hasClinicNumber(row)&&((row.doctor||row.case_code?' · ':'')+row.clinic_reference)}</span>
+            {!compact&&hasClinicNumber(row)&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
             {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
@@ -500,10 +508,11 @@ function JournalList({rows,view,focus,selection,print}) {
       <div className="space-y-2 break-words p-4 text-sm">
         <a {...bind(row)} className="block">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
+        <PreviousOrder row={row}/>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
         {!!row.team?.length&&<OrderTeam order={row}/>}
-        {(row.case_code||row.legacy_number)&&<p className={muted}>{[row.case_code,row.legacy_number&&'прежний № '+row.legacy_number].filter(Boolean).join(' · ')}</p>}
-        {row.clinic_reference&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
+        {row.case_code&&<p className={muted}>{row.case_code}</p>}
+        {hasClinicNumber(row)&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
         </a>
@@ -541,7 +550,7 @@ function useCardTarget(target,row) {
     const key=row.id+':'+target
     if (visited.current===key) return
     const destinations={clarify:'question','await-answer':'question',documents:'documents',
-      samples:'samples','sample-return':'samples',fitting:'fitting',open:'status'}
+      samples:'samples','sample-return':'samples',fitting:'fitting',open:firstScan(row)?'action':'status'}
     if (!row.active&&!row.warranty&&row.act_count<row.handoff_count) destinations.open=destinations.documents='act'
     const name=target==='action'?(destinations[row.command]||'action'):
       target==='payment'&&row.command==='payment'?'action':target
@@ -636,9 +645,9 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       <div data-part="samples" tabIndex={-1} className="empty:hidden"><OrderSamples order={order} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} /></div>
       {owner&&order.active&&!order.paused&&order.source==='digital'&&order.missing_source&&
         !['source','files'].includes(order.command)&&<details>
-          <summary className="mb-2 cursor-pointer font-semibold text-primary">Проверить цифровой исходник</summary>
+          <summary className="mb-2 cursor-pointer font-semibold text-primary">{order.has_files?'Проверить скан':'Добавить скан'}</summary>
           <NextAction row={{...order,command:order.has_files?'files':'source',next_action:order.scan_state==='replace'?'Заменить скан':order.has_files?'Проверить файлы':'Проверить исходник'}}
-            csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+            owner={owner} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
         </details>}
       {order.handoffs.length>0&&<div data-part="acts" tabIndex={-1} className="space-y-3">
       {!order.warranty&&<h3 className="font-semibold">Акты сдачи</h3>}
@@ -731,6 +740,36 @@ function CancelRemainder({row,csrf,refresh}) {
   </details>
 }
 
+function JournalScan({row,owner,csrf,refresh}) {
+  const action=useMutation(csrf)
+  const [checked,confirm]=useState(false)
+  const {jobs}=useCadTransfer()
+  const busy=jobs[row.id]?.pending
+  const manual=owner&&!row.has_files&&row.command==='source'
+  return <section aria-label="Скан из клиники" className="min-w-0 space-y-3">
+    <h3 className="font-semibold">{row.has_files?'Проверьте скан':'Скан из клиники'}</h3>
+    {!row.has_files&&<p className={muted}>{owner?'Выберите файл с компьютера или телефона. После загрузки проверьте его и согласуйте для работы.':
+      'Выберите файл с компьютера или телефона. После загрузки его проверит владелец лаборатории.'}</p>}
+    <CadFiles inline orderId={row.id} csrf={csrf} onChange={refresh}/>
+    {manual&&<details className="text-sm">
+      <summary className="cursor-pointer py-2 font-medium text-primary">Скан уже проверен в другой программе</summary>
+      <form className="space-y-3 pt-2" onSubmit={event=>{
+        event.preventDefault()
+        if (checked&&!busy&&!action.pending) action.send('production-source',
+          {order_id:row.id,reference:fields(event.currentTarget).reference},refresh)
+      }}>
+        <Field name="reference" required maxLength={240} label="Ссылка на скан или его номер в программе"
+          onChange={()=>confirm(false)} disabled={busy||action.pending}/>
+        <Label className="items-start leading-normal"><Checkbox checked={checked} disabled={busy||action.pending}
+          onCheckedChange={v=>confirm(v===true)}/>Я проверил скан, он подходит для этой работы</Label>
+        <Problem>{action.error}</Problem>
+        <Button type="submit" disabled={!checked||busy||action.pending}>Подтвердить проверку</Button>
+      </form>
+    </details>}
+    {row.has_files&&<a className="table-link text-sm" href={'#/orders/'+row.id+'?tab=files'}>Все файлы наряда</a>}
+  </section>
+}
+
 function NextAction({row,owner,csrf,refresh}) {
   const action=useMutation(csrf)
   const [checked,setChecked]=useState(false)
@@ -803,6 +842,8 @@ function NextAction({row,owner,csrf,refresh}) {
   if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>
   if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
   if (row.command==='assign') return <Assign id={id} csrf={csrf} refresh={refresh} />
+  if (row.command==='source'||firstScan(row)||owner&&row.command==='files'&&row.scan_state!=='replace'&&row.source==='digital')
+    return <JournalScan row={row} owner={owner} csrf={csrf} refresh={refresh}/>
   if (row.command==='files') return <Button asChild><a href={'#/orders/'+id+'?tab=files'}>{row.next_action}</a></Button>
   if (!row.active&&row.handoff_count>0&&!row.warranty&&row.command==='open') return null
   if (row.command==='documents') return <Button asChild><a href={'#/orders/'+id+'?tab=docs'}>Открыть документы</a></Button>
@@ -818,7 +859,6 @@ function NextAction({row,owner,csrf,refresh}) {
     event.preventDefault()
     const input=fields(event.currentTarget)
     const [name,body]={
-      source:['production-source',{order_id:id,reference:input.reference}],
       quality:['production-quality',{order_id:id,checked,...reviewProof(inspecting,answers)}],
       'check-item':['production-quality',{order_id:id,checked,item_id:checkId,...reviewProof(inspecting,answers)}],
       handoff:['journal-handoff',{id,item_ids:selected.map(i=>i.id),recipient:input.recipient,handed_on:input.handed_on,
@@ -826,13 +866,11 @@ function NextAction({row,owner,csrf,refresh}) {
     }[row.command]
     if (ready&&checked) action.send(name,body,refresh)
   }
-  const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю',
-    source:'Исходник проверен и подходит для работы'}[row.command]
+  const confirm={quality:'Качество всех изделий проверено','check-item':'Качество выбранного изделия проверено',handoff:'Указанные изделия переданы получателю'}[row.command]
   return <form className="panel space-y-3 p-4" onSubmit={submit}>
     {row.total>0&&row.accrual_basis==='ready'&&['quality','check-item','handoff'].includes(row.command)&&
       <p className="text-sm text-muted-foreground">{row.first_charged_on?'Стоимость уже начислена. Повторного начисления не будет.':
         'Весь наряд будет начислен после проверки последнего изделия.'}</p>}
-    {row.command==='source'&&<Field name="reference" required maxLength={240} label="Ссылка или номер проверенного исходника" />}
     {row.command==='check-item'&&<Choice label="Изделие для проверки" options={row.items.filter(i=>i.needs_check).map(i=>
       [i.id,workTitle(i)])} value={checkId} onValueChange={v=>{setCheckId(v);setChecked(false)}} />}
     {inspection&&<ReviewFields items={inspecting} answers={answers} onChange={values=>{setAnswers(values);setChecked(false)}}/>}

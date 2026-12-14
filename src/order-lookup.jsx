@@ -15,6 +15,21 @@ export function OrderLookup({value,choose}) {
   </div>
 }
 
+// A number on a paper order can recur in another clinic and year. Keep
+// the original digits (including zeros) next to the new working number.
+export function PreviousOrder({row}) {
+  if (!row.legacy_number) return null
+  const number=String(row.legacy_number).replace(/^№\s*/,'')
+  return <span data-previous-order="" className="mt-1 block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">
+    Прежний № {number}{row.legacy_year&&' · '+row.legacy_year+' г.'}{row.prior_case&&<>
+      {' · '}<bdi className="inline-block max-w-full">{row.prior_case}</bdi></>}
+  </span>
+}
+
+export function hasClinicNumber(row) {
+  return !!row.clinic_reference&&row.clinic_reference!==row.legacy_number?.replace(/^№\s*/,'')
+}
+
 export function OrderWork({row}) {
   const w=row.work
   if (!w) return null

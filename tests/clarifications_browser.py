@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="doctor-question-",ignore_cleanup_errors
     received.screenshot(path=str(folder/"Dental-clarify-answer.png"))
     button(sheet,"Принять заказ").click()
     expect(button(sheet,"Принять заказ")).to_have_count(0)
-    expect(sheet).to_contain_text("Нужен исходник")
+    expect(sheet).to_contain_text("Ждём скан")
     after=read("order")
     if waits:
         assert read("journal")["waits"][0]["closed_reason"]=="ended"

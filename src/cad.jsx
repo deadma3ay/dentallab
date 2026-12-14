@@ -38,7 +38,7 @@ function ScanPicker({label,disabled,accept}) {
   </div>
 }
 
-export function CadFiles({ orderId,csrf,onChange,staff=false }) {
+export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
   const result=useQuery('cad-files',{order:orderId})
   const {jobs,send}=useCadTransfer()
   const job=jobs[orderId]
@@ -57,7 +57,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
     data.set('order',orderId)
     send(orderId,data,result.data.files.map(row=>row.version_id))
   }
-  return <section className="space-y-4 p-5">
+  return <section className={inline?'min-w-0 space-y-3':'space-y-4 p-5'}>
     {staff&&<Heading title="Исходники задания" back="#/production" />}
     <TransferStatus order={orderId} onRefresh={()=>{result.refresh();onChange?.()}} />
     <Result state={result}>{data=>{
@@ -71,22 +71,22 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
       const needsReplacement=rows=>!staff&&data.editable&&rows[0].decision==='rejected'&&!rows.some(v=>v.decision==='approved')
       const rejected=groups.filter(needsReplacement)
       const uploadForm=data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
-        <div className="form-grid">
+        <div className={inline?'min-w-0 space-y-3':'form-grid'}>
           {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
             options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
           <ScanPicker label="Файл STL, PLY или OBJ до 20 МБ" disabled={uploading} accept=".stl,.ply,.obj"/>
         </div>
-        <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':'Загрузить исходник'}</Button>
+        <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':inline?'Загрузить скан':'Загрузить исходник'}</Button>
       </form>:null
       const viewing=data.viewer&&data.files.find(row=>row.version_id===selected)
       return <>
-        <ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>
+        {!inline&&<ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>}
         {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
           <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
             <ScanView first={viewing} files={data.files} />
           </Suspense>
         </Dialog>}
-        {!data.can_upload&&data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. Сообщите владельцу лаборатории.</p>}
+        {!data.can_upload&&data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. {data.can_review?'Повторите загрузку позже.':'Сообщите владельцу лаборатории.'}</p>}
         {rejected.map(([row])=><section key={row.version_id} aria-label={'Замена '+row.title+'.'+row.format}
           className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
           <h3 className="font-semibold">Нужна замена · {row.title}.{row.format}</h3>
@@ -100,11 +100,11 @@ export function CadFiles({ orderId,csrf,onChange,staff=false }) {
             <Button type="submit" disabled={uploading}><Upload/>Загрузить замену</Button>
           </form>}
         </section>)}
-        {rejected.length&&uploadForm?<details>
-          <summary className="mb-3 cursor-pointer text-sm font-medium text-primary">Загрузить другой исходник</summary>
+        {(rejected.length||inline&&current.length)&&uploadForm?<details>
+          <summary className="mb-3 cursor-pointer text-sm font-medium text-primary">{inline?'Добавить ещё один скан':'Загрузить другой исходник'}</summary>
           {uploadForm}
         </details>:uploadForm}
-        {!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
+        {!inline&&!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
         {groups.map(rows=>{
           const previous=rows[0].decision==='rejected'?rows.find(row=>row.decision==='approved'):null
           return <Card className="gap-3 shadow-none" key={rows[0].id}>

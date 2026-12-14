@@ -42,11 +42,10 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
 
     $searchJoin=$searchWhere='';
     if ($term!=='') {
-        // Use the UTF-8 ctype for Cyrillic even on a C-locale restore. Keep
-        // the deterministic fallback on hosts without this system collation.
-        $unicode=$db->query("SELECT to_regcollation('pg_catalog.\"C.utf8\"') IS NOT NULL")->fetchColumn();
+        $fold=orderSearchFold($db);
         $fields="concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes,lead.lead_name)";
-        $haystack=$unicode?"lower($fields COLLATE pg_catalog.\"C.utf8\")":"dental_fold($fields)";
+        $haystack=$fold($fields);
+        $worker=$fold('t.assignee');
         // Match compound phrases across work names and SKUs as well as a single FDI number.
         $searchJoin="JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
@@ -57,9 +56,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             OR o.id IN (SELECT t.order_id FROM production_tasks t
                 JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
                 WHERE t.lab_id=(SELECT lab FROM input) AND line.canceled_at IS NULL
-                    AND NOT t.outsourced AND strpos(dental_fold(t.assignee),(SELECT term FROM input))>0)
-            OR o.id IN (SELECT t.order_id FROM trial_work_transfers t JOIN trial_archive_orders a
-                ON a.lab_id=t.lab_id AND a.batch_number=t.batch_number AND a.external_key=t.external_key
+                    AND NOT t.outsourced AND strpos($worker,(SELECT term FROM input))>0)
+            OR o.id IN (SELECT t.order_id ".ORDER_HISTORY_JOIN."
                 WHERE t.lab_id=(SELECT lab FROM input)
                 AND strpos(dental_fold(concat_ws(' ',a.legacy_number,t.prior_case,t.external_key)),(SELECT term FROM input))>0)
             OR (inp.term ~ '^[1-4][1-8]$' AND inp.term=ANY(regexp_split_to_array(i.teeth,'[ ,]+'))))";
@@ -280,11 +278,11 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             FROM logistics_requests l WHERE l.lab_id=f.scope_lab AND l.order_id=f.id AND l.status<>'canceled'
             ORDER BY (l.status IN ('on_way','picked_up')) DESC,(l.status IN ('scheduled','new')) DESC,
                 CASE WHEN l.status IN ('scheduled','new') THEN l.visit_date END,l.visit_date DESC,l.window_from DESC,l.id LIMIT 1) AS movement,
-        tr.prior_case,archive.legacy_number
+        ".ORDER_HISTORY_FIELDS."
         FROM details f
-        LEFT JOIN trial_work_transfers tr ON tr.lab_id=f.scope_lab AND tr.order_id=f.id
-        LEFT JOIN trial_archive_orders archive ON archive.lab_id=tr.lab_id AND archive.batch_number=tr.batch_number
-            AND archive.external_key=tr.external_key)
+        LEFT JOIN trial_work_transfers t ON t.lab_id=f.scope_lab AND t.order_id=f.id
+        LEFT JOIN trial_archive_orders a ON a.lab_id=t.lab_id AND a.batch_number=t.batch_number
+            AND a.external_key=t.external_key)
     SELECT count(*) AS count,COALESCE(sum(GREATEST(balance,0)),0) AS debt,
         EXISTS(SELECT 1 FROM open_waits) AS has_waits,
         (SELECT jsonb_agg(to_jsonb(p)-'scope_lab'-'wait_id'-'wait_late' ORDER BY row_no) FROM page p) AS rows FROM found",

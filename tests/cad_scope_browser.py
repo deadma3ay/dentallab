@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="order-notes-",ignore_cleanup_errors=Tru
     expect(zone).to_contain_text("Коронка ZrO₂ · 11")
     expect(zone).not_to_contain_text("Коронка ZrO₂ · 12")
     expect(zone.get_by_role("button",name="Сдать")).to_be_disabled()
-    expect(dialog.get_by_role("link",name="Проверить CAD")).to_have_attribute("href","#/orders/"+f["order"]+"?tab=files")
+    expect(dialog.get_by_role("link",name="Все файлы наряда")).to_have_attribute("href","#/orders/"+f["order"]+"?tab=files")
     check(p,zone)
     p.set_viewport_size(dict(width=1440,height=1150))
     dialog.screenshot(path=folder/"Dental-cad-scope-handoff.png",animations="disabled")

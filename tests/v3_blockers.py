@@ -95,6 +95,7 @@ CASES = {
     "office_attention.py": "06 (ordinary order actions by role and local day)",
     "office_debt.py": "T18 (ordinary invoice balances and payment by order)",
     "order_lookup.py": "03 (order number, work, SKU and exact tooth before pagination)",
+    "legacy_lookup.py": "03 U03 (same old number in two clinics, years and visibility)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "contract_work.py": "UX 3.2 (external production)",

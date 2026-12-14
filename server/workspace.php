@@ -510,7 +510,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $scope[]=$doctorId;
     }
     $search = text($params,'q','Поиск',100);
-    $filter.=orderSearchFilter($search,canManageClinic($user),$scope);
+    $filter.=orderSearchFilter($db,$lab,$search,canManageClinic($user),$scope);
     $status = text($params,'status','Статус',20);
     $shift=in_array($status,['attention','today'],true);
     if ($shift) manageClinic($user);

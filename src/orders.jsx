@@ -1,7 +1,7 @@
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
-import { OrderLookup, OrderWork, useOrderReturn } from './order-lookup'
+import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
@@ -143,6 +143,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
     <TableBody>{rows.map(row => <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)} className={onPay&&row.settlement?.balance>0?'with-order-payment':''}>
       <TableCell className="min-w-36 max-w-64 whitespace-normal [overflow-wrap:anywhere]">
         <a data-order-link={row.id} className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
+        <PreviousOrder row={row}/>
         {office&&<OrderWork row={row}/>}
         <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
