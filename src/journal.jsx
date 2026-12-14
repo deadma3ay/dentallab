@@ -20,7 +20,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
-import { OrderTeam, executionSummary, itemExecution } from './order-team'
+import { CompactTeam, OrderTeam, executionSummary, itemExecution } from './order-team'
 import { guided, TechnicianDecision } from './dispatch'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
@@ -486,10 +486,12 @@ function JournalList({rows,view,focus,selection,print,search}) {
             {!compact&&hasClinicNumber(row)&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
-            {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
-            {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row} search={search}/></span>}
+            {compact?<CompactTeam order={row} search={search} href={link(row.id)} onClick={event=>focus.remember(event,row)}/>:<>
+              {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
+              {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row} search={search}/></span>}
+              {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
+            </>}
             <HelpLink row={row}/>
-            {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
           </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
           <TableCell><div><Stage row={row} list /></div><ActLink row={row} focus={focus}/></TableCell>

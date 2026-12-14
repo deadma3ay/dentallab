@@ -24,6 +24,16 @@ def history(p,folder,mode,search,f):
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         if width>320:
             p.screenshot(path=folder/f"Dental-history-{mode}-{width}.png",animations="disabled")
+    if mode=="journal":
+        p.set_viewport_size(dict(width=1366,height=768))
+        button(p,"Вид").click()
+        p.get_by_role("menuitemradio",name="Компактная").click()
+        prev=job("previous").locator("td:nth-child(2) a").first
+        expect(prev).to_contain_text("Выполнено · Фёдоров Пётр")
+        expect(prev).to_have_attribute("title",re.compile("Техник смены"))
+        expect(job("current")).to_contain_text("Фёдоров Пётр")
+        expect(job("current")).not_to_contain_text("Выполнено · Фёдоров Пётр")
+        print("PASS compact previous and current workers",flush=True)
     pick.click()
     expect(search).to_have_value("")
     expect(job("previous")).to_have_count(0)

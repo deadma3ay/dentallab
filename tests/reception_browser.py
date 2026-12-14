@@ -26,6 +26,7 @@ def run(pw,peer,folder):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
     try:
         p=desktop("email")
+        print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         first=["Наряды","Клиники","Прайс","Расчёты"]
         expect(links()).to_have_text(first)
         rows=p.get_by_role("table",name="Наряды").locator("tbody tr")
@@ -56,6 +57,17 @@ def run(pw,peer,folder):
         print("Full rows",count,flush=True)
         shot("journal")
         assert count>=12
+        summary=rows.first.locator("td:nth-child(2) a").first
+        expect(summary).to_contain_text("Техник смены")
+        expect(summary).to_contain_text("Готово 0/2")
+        expect(summary).to_have_attribute("title",re.compile("Назначено · Изготовить коронку"))
+        assert summary.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        assert summary.get_attribute("href")==rows.first.locator("a[data-journal-id]").get_attribute("href")
+        summary.click()
+        expect(p.get_by_role("dialog",name="Наряд № 16",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(p.get_by_role("dialog")).to_have_count(0)
+        expect(p.locator("table.journal-compact")).to_be_visible()
         check_size()
         button(menu(),"Лаборатория").click()
         expect(links()).to_have_text(first[:2]+["Производство","Склад","Логистика"]+first[2:])

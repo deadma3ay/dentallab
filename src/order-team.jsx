@@ -38,6 +38,29 @@ function stepLabel(order,t,item) {
   return [step,reason||(['assigned','scan'].includes(t.state)?'Можно начать':'')].filter(Boolean).join(' · ')
 }
 
+// A compact row leaves one line below the work title. Keep all steps
+// available on the link and in the card, with matching staff first.
+export function CompactTeam({order,search,href,onClick}) {
+  const match=workerMatch(search)
+  const paused=order.production_paused_at||order.paused
+  const tasks=(order.team||[]).map(t=>paused&&t.state==='started'?{...t,state:'paused'}:t)
+  const priority=t=>t.prior_open?4:t.state==='started'?0:t.state==='paused'?1:t.state==='done'?3:2
+  const sorted=tasks.sort((a,b)=>Number(match(b.assignee))-Number(match(a.assignee))||priority(a)-priority(b))
+  const current=sorted.filter(t=>(!t.prior_open&&t.state!=='done')||match(t.assignee))
+  const people=[...new Set((current.length?current:sorted).map(t=>t.assignee||states[t.state]))]
+  const progress=order.active&&order.item_count>1?'Готово '+order.checked_count+'/'+order.item_count:''
+  const name=people[0]||order.lead_name
+  if (!name&&!progress) return null
+  const first=sorted[0]
+  const role=first?.prior_open?'Дальше · ':first?.state==='done'&&first.assignee?'Выполнено · ':''
+  const summary=[name&&role+name,people.length>1?'Ещё '+(people.length-1):'',progress].filter(Boolean).join(' · ')
+  const details=[...new Set(sorted.map(t=>[t.assignee,states[t.state],t.step].filter(Boolean).join(' · ')))]
+  if (order.lead_name) details.unshift('Главный техник · '+order.lead_name)
+  if (progress) details.push(progress)
+  return <a className="block truncate text-xs text-muted-foreground hover:text-primary hover:underline"
+    href={href} onClick={onClick} title={details.join('\n')}>{summary}</a>
+}
+
 export function OrderTeam({order,detail=false,search=''}) {
   if (!order.team) return null
   const paused=order.production_paused_at||order.paused
