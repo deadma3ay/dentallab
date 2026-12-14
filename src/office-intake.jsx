@@ -302,7 +302,7 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
       <Button asChild size="sm" variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
         <span><Paperclip/>Прикрепить сканы
           <input type="file" multiple accept=".stl,.ply,.obj" aria-label="Прикрепить сканы" aria-describedby={id} disabled={busy}
-            className="absolute inset-0 size-full cursor-pointer opacity-0" onChange={e=>{add(e.target.files);e.target.value=''}}/>
+            className="absolute -inset-px size-[calc(100%+2px)] cursor-pointer opacity-0" onChange={e=>{add(e.target.files);e.target.value=''}}/>
         </span>
       </Button>
       {children}
