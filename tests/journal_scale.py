@@ -136,6 +136,14 @@ def lookup_series(samples, secret):
             if label == "item":
                 assert all(row["work"]["code"] == "ZR-CROWN" for row in rows)
                 assert [int(r["number"]) for r in rows] == list(range(20, 0, -1))
+                for row in rows:
+                    bill=row["settlement"]
+                    assert bill["invoice_id"] and bill["amount"]==900000
+                    assert bill["balance"]==(600000 if int(row["number"])%10==0 else 0)
+            if label == "team":
+                assert [int(r["number"]) for r in rows] == list(range(10000, 9980, -1))
+                assert all(len(r["team"])==4 and "settlement" not in r for r in rows)
+                assert all(t["assignee"]=="QA 2" for r in rows for t in r["team"])
             if status == "debt":
                 assert data["debt"] == expected * 600000
             if not attempt:

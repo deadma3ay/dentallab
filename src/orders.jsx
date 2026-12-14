@@ -127,7 +127,7 @@ function OrderAmount({row,from}) {
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay,remember }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay,remember,search }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -151,7 +151,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       {showTeam&&<TableCell className="min-w-36 max-w-56">
         {['new','waiting'].includes(row.status)&&(row.needs_plan||row.unpriced)?
           <span className="block whitespace-normal text-sm">Владелец<small className="block text-muted-foreground">
-            {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:<OrderTeam order={row}/>}
+            {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:<OrderTeam order={row} search={search}/>}
       </TableCell>}
       <TableCell className={showTeam?'max-w-48 whitespace-normal':''}><Status value={row.status} />
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
@@ -312,7 +312,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} sampleFilter={sample_state} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} sampleFilter={sample_state} search={initialQuery} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">

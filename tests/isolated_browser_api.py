@@ -199,6 +199,10 @@ def exercise():
         from office_debt import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--worker-history"]:
+        from order_lookup import staff_fixture
+        users,context=staff_fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--worker-lookup"]:
         from production_handover import prepare
         from production_dispatch import create

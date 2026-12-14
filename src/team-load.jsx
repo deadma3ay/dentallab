@@ -4,29 +4,29 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { useQuery } from './api'
 import { clearedFilters, workerLabel } from './assignment-filter'
+import { foldName as fold, workerMatch } from './worker-search'
 import { Empty, Result, SearchBox, date } from './ui'
 
 const pools={free:'Без исполнителя',scan:'По бирке'}
 const states=[['started','В работе'],['paused','На паузе'],['assigned','Назначено']]
-const fold=s=>s.toLocaleLowerCase('ru').replaceAll('ё','е')
 const nameOf=row=>pools[row.pool]||row.name
 const minutes=n=>[n>=60&&Math.floor(n/60)+' ч',n%60>0&&n%60+' мин'].filter(Boolean).join(' ')
 
 // Mount the request once per text search. Numbers and FDI codes stay local.
 export function WorkerSuggestions({value,select}) {
   const term=fold(value.trim())
-  if (!/^\p{L}[\p{L} .'-]*\p{L}$/u.test(term)) return null
+  if (!/^\p{L}[\p{L} .'-]*\p{L}[\p{L}\d .'-]*$/u.test(term)) return null
   return <WorkerMatches term={term} select={select}/>
 }
 
 function WorkerMatches({term,select}) {
   const {data}=useQuery('orders',{worker_options:'1'},30000)
-  const parts=term.split(/\s+/)
-  const matches=data?.filter(row=>parts.every(part=>fold(row.name).includes(part)))
+  const match=workerMatch(term)
+  const matches=data?.filter(row=>match(row.name))
   if (!matches?.length) return null
   const rank=row=>fold(row.name)===term?0:fold(row.name).startsWith(term)?1:2
-  return <div role="group" aria-label="Исполнители с открытыми нарядами" className="flex flex-wrap items-center gap-2 px-5 pb-3 text-sm">
-    <span className="text-muted-foreground">Открытые наряды</span>
+  return <div role="group" aria-label="Исполнители с открытыми нарядами" className="flex flex-wrap items-center gap-2 px-5 pb-3 text-sm [.toolbar+&]:pt-3">
+    <span className="text-muted-foreground">Наряды с незавершёнными заданиями</span>
     {matches.sort((a,b)=>rank(a)-rank(b)).slice(0,4).map(row=>
       <Button key={row.worker} type="button" size="sm" variant="secondary"
         className="h-auto min-h-9 min-w-0 max-w-full whitespace-normal py-2 text-left max-lg:min-h-11"
@@ -90,8 +90,8 @@ export function TeamLoad({select,orderLink=id=>'#/orders/'+id,onOpen}) {
       if (seen.has(row.name)) duplicates.add(row.name)
       seen.add(row.name)
     }
-    const term=fold(query.trim())
-    const matches=rows.filter(row=>fold(nameOf(row)).includes(term))
+    const match=workerMatch(query)
+    const matches=query.trim()?rows.filter(row=>match(nameOf(row))):rows
     return <div className="flex min-h-0 flex-col text-sm">
       <div className="space-y-3 border-b px-4 pb-4">
         <p className="text-muted-foreground">Нажмите на номер, чтобы открыть наряд, или на имя, чтобы увидеть все задания. Время включает задания в ожидании.</p>

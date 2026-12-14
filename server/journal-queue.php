@@ -31,6 +31,10 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             credits ON credits.order_id=o.id':'';
     $args=$scope;
     array_splice($args,3,0,[$viewer]);
+    if ($term!=='') {
+        $fold=orderSearchFold($db);
+        $performer=orderPerformerSearch($fold,$lab,$term,$args);
+    }
     if ($finance) array_push($args,$lab,$lab,$lab);
     // Locate the active order only inside the same filtered, authorised result.
     // An order that has left the queue cannot reveal its neighbours.
@@ -42,10 +46,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
 
     $searchJoin=$searchWhere='';
     if ($term!=='') {
-        $fold=orderSearchFold($db);
         $fields="concat_ws(' ',o.case_code,o.clinic_reference,c.name,o.doctor,o.title,i.works,i.codes,lead.lead_name)";
         $haystack=$fold($fields);
-        $worker=$fold('t.assignee');
         // Match compound phrases across work names and SKUs as well as a single FDI number.
         $searchJoin="JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             LEFT JOIN dental_order_leads lead ON lead.lab_id=o.lab_id AND lead.order_id=o.id
@@ -53,10 +55,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 string_agg(NULLIF(teeth,''),', ' ORDER BY id) AS teeth FROM order_items
                 WHERE lab_id=(SELECT lab FROM input) GROUP BY order_id) i ON i.order_id=o.id";
         $searchWhere="AND (o.number::text=inp.term OR strpos($haystack,inp.term)>0
-            OR o.id IN (SELECT t.order_id FROM production_tasks t
-                JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
-                WHERE t.lab_id=(SELECT lab FROM input) AND line.canceled_at IS NULL
-                    AND NOT t.outsourced AND strpos($worker,(SELECT term FROM input))>0)
+            OR $performer
             OR o.id IN (SELECT t.order_id ".ORDER_HISTORY_JOIN."
                 WHERE t.lab_id=(SELECT lab FROM input)
                 AND strpos(dental_fold(concat_ws(' ',a.legacy_number,t.prior_case,t.external_key)),(SELECT term FROM input))>0)

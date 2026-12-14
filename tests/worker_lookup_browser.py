@@ -1,6 +1,39 @@
-"""Worker shortcuts in both registers, on the disposable --worker-lookup peer."""
+"""Worker shortcuts and history on --worker-lookup or --worker-history peers."""
 import re
 from isolated_browser_client import button, expect, launch, session
+
+
+def history(p,folder,mode,search,f):
+    def job(key):
+        attr="data-journal-id" if mode=="journal" else "data-order-link"
+        link=p.locator(f'a[{attr}="{f[key]}"]:visible')
+        return link if mode=="journal" and p.viewport_size["width"]<1024 else link.locator("xpath=ancestor::tr[1]")
+    expect(job("previous")).to_contain_text("Техник смены")
+    expect(job("previous")).not_to_contain_text("Фёдоров Пётр")
+    search.fill("петр ФЕД")
+    group=p.get_by_role("group",name="Исполнители с открытыми нарядами")
+    pick=button(group,"Фёдоров Пётр · 1")
+    expect(pick).to_be_visible()
+    for width in (1366,390,320):
+        p.set_viewport_size(dict(width=width,height=864))
+        expect(job("previous")).to_contain_text("Выполнено · Моделирование")
+        expect(job("previous")).to_contain_text("Фёдоров Пётр")
+        expect(job("previous")).to_contain_text("Техник смены")
+        expect(job("current")).to_contain_text("Назначено · Моделирование")
+        expect(job("void")).to_have_count(0)
+        assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        if width>320:
+            p.screenshot(path=folder/f"Dental-history-{mode}-{width}.png",animations="disabled")
+    pick.click()
+    expect(search).to_have_value("")
+    expect(job("previous")).to_have_count(0)
+    expect(job("current")).to_contain_text("Фёдоров Пётр")
+    button(p,"Исполнители").click()
+    sheet=p.get_by_role("dialog",name="Загрузка техников")
+    sheet.get_by_role("searchbox",name="Найти исполнителя").fill("Петр фед")
+    expect(button(sheet,"Открыть наряды · Фёдоров Пётр")).to_be_visible()
+    expect(button(sheet,"Открыть наряды · Техник смены")).to_have_count(0)
+    print("PASS",mode,"reverse parts, е/ё, completed and current, only one open, sheet filter",flush=True)
 
 
 def run(pw,peer,folder):
@@ -10,6 +43,10 @@ def run(pw,peer,folder):
             p=visit(role,mode)
             print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
             search=p.get_by_role("searchbox",name="Найти наряд" if mode=="journal" else "Поиск заказов")
+            if "previous" in f:
+                history(p,folder,mode,search,f)
+                p.close()
+                continue
             group=p.get_by_role("group",name="Исполнители с открытыми нарядами")
             requests=[]
             p.on("request",lambda req: requests.append(req.url) if "worker_options=" in req.url else None)

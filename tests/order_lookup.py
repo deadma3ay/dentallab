@@ -26,6 +26,55 @@ def fixture(f):
     return users,dict(one=one,many=many)
 
 
+def staff_fixture(f):
+    from office_attention import create
+    toggle(f["lab"],False)
+    users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","technician")}
+    owner=users["email"]
+    first=Client()
+    first.register("Фёдоров Пётр",owner.request("invite-technician",{})["token"],f["password"])
+    owner.request("production-template",dict(id=f["catalog"],steps=[
+        dict(name="Моделирование",technician_id=first.session()["id"],minutes=15),
+        dict(name="Полировка",technician_id=users["technician"].session()["id"],minutes=10)]))
+    today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    def job(title):
+        order=create(owner,f,title,today)
+        owner.request("status",dict(id=order,status="accepted"))
+        owner.request("production-source",dict(order_id=order,reference="SCAN-"+order))
+        return order
+    previous=job("Коронка для полировки")
+    task,=first.request("production-queue",order=previous)
+    cmd=dict(order_id=previous,id=task["id"])
+    first.request("production-start",cmd)
+    first.request("production-finish",cmd)
+    current=job("Коронка для моделирования")
+    void=job("Отменённая работа")
+    owner.request("status",dict(id=void,status="canceled"))
+    toggle(f["lab"],True)
+    return users,dict(previous=previous,current=current,void=void)
+
+
+def staff_search(f,clinic):
+    users,rows=staff_fixture(f)
+    owner,admin=users["email"],users["administrator"]
+    ids={rows["previous"],rows["current"]}
+    for who in (owner,admin):
+        person,=[x for x in who.request("orders",worker_options=1) if x["name"]=="Фёдоров Пётр"]
+        assert person["orders"]==1
+        for action in ("orders","journal"):
+            def found(term,**params):
+                result=who.request(action,status="all",filter="all",q=term,**params)
+                assert result["count"]==len(result["rows"])
+                return {r["id"] for r in result["rows"]}
+            assert found("ФЕДОР")==found("петр фёд")==found("ФЁДОРОВ  ПЕТР")==ids
+            assert found("федор",worker=person["worker"])=={rows["current"]}
+            assert not found("Федоров смены")
+    assert not clinic.request("orders",q="Федор")["count"]
+    clinic.request("orders",worker_options=1,expect=403)
+    clinic.request("journal",q="пётр",expect=403)
+    print("PASS both registers, е/ё, reverse name parts, no combined names, active versus done, canceled and clinic scope",flush=True)
+
+
 def exercise():
     f=setup()
     users,rows=fixture(f)
@@ -72,6 +121,7 @@ def exercise():
         result=admin.request("journal",filter="all",q=q)
         assert result["count"]==n,(q,result["count"])
     print("PASS shared explicit number and tooth syntax in the journal",flush=True)
+    staff_search(f,clinic)
 
 
 if __name__=="__main__":

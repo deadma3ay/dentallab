@@ -36,7 +36,7 @@ function journalInvoiceShares(bool $oneClinic,bool $onlyCandidates=false,bool $i
     $periodFilter=$includeOfficePeriods?'':" AND (o.handover_mode IS NOT NULL OR NOT EXISTS(
         SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id))";
     $base=documentScopeSql("AND d.kind='invoice'".$periodFilter.
-        ($oneClinic?' AND o.clinic_id=?':'').$scope);
+        ($oneClinic?' AND o.clinic_id=?':'').$scope,selectInvoicesFirst:$onlyCandidates);
     $bill=EFFECTIVE_DOCUMENT_TOTAL;
     $paid=APPLIED_DOCUMENT_PAYMENTS;
     $cash=APPLIED_DOCUMENT_CASH;

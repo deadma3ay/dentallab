@@ -1,4 +1,5 @@
 import { taskBlocker } from './task-status'
+import { workerMatch } from './worker-search'
 
 const states={started:'В работе',paused:'Приостановлено',assigned:'Назначено',free:'Без исполнителя',scan:'По бирке',done:'Выполнено'}
 
@@ -37,12 +38,16 @@ function stepLabel(order,t,item) {
   return [step,reason||(['assigned','scan'].includes(t.state)?'Можно начать':'')].filter(Boolean).join(' · ')
 }
 
-export function OrderTeam({order,detail=false}) {
+export function OrderTeam({order,detail=false,search=''}) {
   if (!order.team) return null
   const paused=order.production_paused_at||order.paused
   const tasks=order.team.map(t=>({...t,state:paused&&t.state==='started'?'paused':t.state}))
   const pending=tasks.filter(t=>t.state!=='done')
-  const visible=detail||!pending.length?tasks:pending
+  // Keep the current assignee visible alongside the completed step that
+  // matched the search. Do not expand the entire history in the register.
+  const match=workerMatch(search)
+  const visible=detail||!pending.length?tasks:
+    search?tasks.filter(t=>t.state!=='done'||match(t.assignee)):pending
   if (!visible.length) {
     if (['new','waiting','accepted','modeling','production'].includes(order.status)) return <span className="text-sm text-muted-foreground">Не назначен</span>
     return <span className="text-sm text-muted-foreground">Нет данных</span>

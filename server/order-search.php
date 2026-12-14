@@ -39,6 +39,38 @@ function orderSearchFold(PDO $db): Closure {
     return static fn(string $sql): string=>$unicode?"lower($sql COLLATE pg_catalog.\"C.utf8\")":"dental_fold($sql)";
 }
 
+// The picker accepts parts of the same person's name in any order. Keep
+// text search consistent in both registers, including timers without tasks.
+function orderPerformerSearch(Closure $fold,string $lab,string $term,array &$scope): string {
+    $parts=preg_split('/\s+/u',trim($term),4,PREG_SPLIT_NO_EMPTY);
+    if (!$parts) return 'false';
+    $person=static function(string $column) use($fold,$parts): string {
+        $words=[];
+        foreach ($parts as $part) {
+            $name=$fold($column);
+            $needle=$fold('?::text');
+            if (preg_match('/[её]/iu',$part)) {
+                $name="replace($name,'ё','е')";
+                $needle="replace($needle,'ё','е')";
+            }
+            $words[]="strpos($name,$needle)>0";
+        }
+        return implode(' AND ',$words);
+    };
+    // Build the matching sets once. Canceled orders keep finished work
+    // only, exactly as in attachOrderTeam. Never combine different workers.
+    array_push($scope,$lab,...$parts);
+    array_push($scope,$lab,$lab,...$parts);
+    return "(o.id IN (SELECT t.order_id FROM production_tasks t
+        JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
+        WHERE t.lab_id=? AND line.canceled_at IS NULL AND NOT t.outsourced AND ".$person('t.assignee')."
+            AND (t.finished_at IS NOT NULL OR t.order_id NOT IN (
+                SELECT job.id FROM orders job WHERE job.lab_id=? AND job.status='canceled')))
+        OR (o.status<>'canceled' AND o.id IN (
+            SELECT t.order_id FROM operation_timers t JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
+            WHERE t.lab_id=? AND t.ended_at IS NULL AND ".$person('u.name').')))';
+}
+
 // Apply the same predicates before the register count, queue classification,
 // debt sum and pagination. Staff search must not become a name oracle for clinics.
 function orderSearchFilter(PDO $db,string $lab,string $term,bool $staff,array &$scope): string {
@@ -48,10 +80,13 @@ function orderSearchFilter(PDO $db,string $lab,string $term,bool $staff,array &$
     $fold=orderSearchFold($db);
     $matches=static fn(string $sql): string=>"strpos(".$fold($sql).",".$fold('?::text').")>0";
     $header=$matches("concat_ws(' ',o.number,o.title,o.case_code,o.clinic_reference,o.doctor,c.name)");
-    $where=" AND ($header OR EXISTS (
+    $scope[]=$term;
+    $where=" AND ($header";
+    if ($staff) $where.=' OR '.orderPerformerSearch($fold,$lab,$term,$scope);
+    $where.=" OR EXISTS (
         SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
             AND (".$matches('i.name');
-    array_push($scope,$term,$term);
+    $scope[]=$term;
     if ($staff) {
         $where.=' OR '.$matches('i.sku');
         $scope[]=$term;
@@ -62,19 +97,9 @@ function orderSearchFilter(PDO $db,string $lab,string $term,bool $staff,array &$
     }
     $where.='))';
     if ($staff) {
-        // A correlated status test here would re-read the technician and
-        // timer tables for every order. Build the two matching sets once.
-        $where.=" OR o.id IN (SELECT t.order_id FROM production_tasks t
-            JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
-            WHERE t.lab_id=? AND i.canceled_at IS NULL AND NOT t.outsourced AND ".$matches('t.assignee')."
-                AND (t.finished_at IS NOT NULL OR t.order_id NOT IN (
-                    SELECT job.id FROM orders job WHERE job.lab_id=? AND job.status='canceled')))
-            OR (o.status<>'canceled' AND o.id IN (
-                SELECT t.order_id FROM operation_timers t JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
-                WHERE t.lab_id=? AND t.ended_at IS NULL AND ".$matches('u.name').'))';
         $where.=" OR o.id IN (SELECT t.order_id ".ORDER_HISTORY_JOIN."
             WHERE t.lab_id=? AND ".$matches("concat_ws(' ',a.legacy_number,t.prior_case,t.external_key)").')';
-        array_push($scope,$lab,$term,$lab,$lab,$term,$lab,$term);
+        array_push($scope,$lab,$term);
     }
     return $where.')';
 }

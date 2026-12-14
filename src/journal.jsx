@@ -285,7 +285,7 @@ function Registry({id,route,user,csrf,storage}) {
         {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
           query={query} matches={data.archive} total={data.archive_count} size={data.archive_size}
           csrf={csrf} onUpdate={reg.refresh}/>}
-        {data.rows.length?<JournalList print={print} rows={data.rows} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {data.rows.length?<JournalList print={print} rows={data.rows} search={query} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
           {data.count>30&&<div className="flex items-center gap-3">
@@ -460,7 +460,7 @@ function RowCommands({row,focus,print}) {
   </div>
 }
 
-function JournalList({rows,view,focus,selection,print}) {
+function JournalList({rows,view,focus,selection,print,search}) {
   const {compact,columns}=view
   const bind=row=>({
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
@@ -487,7 +487,7 @@ function JournalList({rows,view,focus,selection,print}) {
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
             {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
-            {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row}/></span>}
+            {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row} search={search}/></span>}
             <HelpLink row={row}/>
             {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
           </TableCell>
@@ -512,7 +512,7 @@ function JournalList({rows,view,focus,selection,print}) {
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         <PreviousOrder row={row}/>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
-        {!!row.team?.length&&<OrderTeam order={row}/>}
+        {!!row.team?.length&&<OrderTeam order={row} search={search}/>}
         {row.case_code&&<p className={muted}>{row.case_code}</p>}
         {hasClinicNumber(row)&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
         <p>{description(row)}</p>

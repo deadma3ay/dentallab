@@ -754,9 +754,19 @@ function orderCounts(PDO $db,array $scope,string $filter): array {
         FROM orders o WHERE o.lab_id=? $filter",$scope)->fetch();
 }
 
-function documentScopeSql(string $filter,bool $withHistory=false): string {
+function documentScopeSql(string $filter,bool $withHistory=false,bool $selectInvoicesFirst=false): string {
     if (!$withHistory) $filter=' AND d.cancelled_at IS NULL '.$filter;
-    return "FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id
+    $from='FROM documents d JOIN orders o ON o.id=d.order_id AND o.lab_id=d.lab_id';
+    $where="WHERE d.lab_id=? $filter";
+    if ($selectInvoicesFirst) {
+        // Keep the candidate semi-join ahead of the per-document payment sums.
+        // OFFSET 0 prevents PostgreSQL from flattening this subquery. The
+        // candidate is a whole invoice, including non-visible period members.
+        $from="FROM (SELECT d.lab_id,d.order_id,d.id,d.kind,d.number,d.revision,d.pay_due_on,d.total
+            $from $where OFFSET 0) d";
+        $where='';
+    }
+    return "$from
         LEFT JOIN LATERAL (SELECT sum(p.amount) FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) paid ON true
         LEFT JOIN LATERAL (SELECT sum(r.amount) FROM payment_refunds r WHERE r.lab_id=d.lab_id AND r.document_id=d.id) refunded ON true
         LEFT JOIN LATERAL (SELECT sum(t.amount) FROM payment_transfers t WHERE t.lab_id=d.lab_id AND t.target_id=d.id) incoming ON true
@@ -770,7 +780,7 @@ function documentScopeSql(string $filter,bool $withHistory=false): string {
             WHERE x.lab_id=d.lab_id AND COALESCE(b.anchor_order_id,x.order_id)=d.order_id AND d.kind='invoice'
         ) credits) advances ON true
         LEFT JOIN LATERAL (SELECT sum(c.delta) AS delta FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) correction ON true
-        WHERE d.lab_id=? $filter";
+        $where";
 }
 
 function invoiceTotals(PDO $db,string $base,array $scope): array {

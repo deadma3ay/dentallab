@@ -12,17 +12,15 @@ require __DIR__ . '/receipt-allocation.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/support.php';
 require __DIR__ . '/support-operations.php';
-// The initial session, list and team overview share all identity and authorisation checks.
+// Both registers and the team overview share the normal identity and role checks.
 // Load manufacturing, files and document writers only for other endpoints,
 // including full journal cards (which can include reviews, lots and receipts).
-$teamRead=($_GET['action']??null)==='orders'&&!isset($_GET['clinic'])
-    &&(isset($_GET['workload'])||isset($_GET['worker_options']));
 $initialRead=($_SERVER['REQUEST_METHOD']??'')==='GET'&&(
-    in_array($_GET['action']??'session',['session','journal-question-state'],true)
+    in_array($_GET['action']??'session',['session','orders','journal-question-state'],true)
     ||(($_GET['action']??null)==='journal'&&!isset($_GET['id']))
-    ||$teamRead
 );
-if ($initialRead&&$teamRead) require_once __DIR__.'/production-pause.php';
+if ($initialRead&&($_GET['action']??null)==='orders'&&isset($_GET['workload']))
+    require_once __DIR__.'/production-pause.php';
 if (!$initialRead) {
     require __DIR__ . '/backup.php';
     require __DIR__ . '/lab-export.php';
