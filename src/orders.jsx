@@ -89,12 +89,19 @@ function SampleStep({row,from,filter}) {
 
 const todayLabels={due:'Срок сегодня',visit:'Визит сегодня',handed:'Выдан сегодня',fitting:'Примерка сегодня',task:'Срок задания сегодня'}
 
-function OfficeAction({row,from,owner,sampleFilter}) {
+function OfficeAction({row,from,owner,filter}) {
   const action=row.office_action
   const card=route(row.id,from)
   const style="mt-1 block py-1 text-sm font-semibold text-primary hover:underline"
-  // Two packages in one order may need different checks. An explicit
-  // package filter should still lead straight to the matching package.
+  // A chosen filter takes the user to that part of the order, even when
+  // the usual next step would be different. The card enforces permissions.
+  const sampleFilter=filter?.sample_state
+  const needPlan=<a href={card} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>
+  if (filter?.status==='unplanned'&&row.needs_plan) return needPlan
+  const scan=<a href={card+'&tab=files'} className="mt-1 block text-xs font-medium text-primary hover:underline">
+    {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
+      owner?'Проверить скан':'Ждём владельца · проверить скан':row.scan_state==='verified'?'Скан проверен':scanLabels.missing}</a>
+  if (filter?.scan_state&&filter.scan_state===row.scan_state&&!['source','scan'].includes(action)) return scan
   const sampleActions=['receive','review','replace','incident','reschedule','link']
   if (sampleActions.includes(action)&&sampleActions.includes(sampleFilter)&&action!==sampleFilter&&row.sample_states?.includes(sampleFilter)) {
     return <SampleStep row={row} from={from} filter={sampleFilter}/>
@@ -102,11 +109,8 @@ function OfficeAction({row,from,owner,sampleFilter}) {
   if (!action) {
     if (row.waiting_since) return <a className="mt-1 block text-xs text-muted-foreground hover:underline" href={card}>Ждём ответ врача</a>
     if (row.production_paused_at||row.unpriced) return null
-    if (row.needs_plan) return <a href={card} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>
-    if (row.scan_state&&row.scan_state!=='verified') return <a href={card+'&tab=files'}
-      className="mt-1 block text-xs font-medium text-primary hover:underline">
-      {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
-        owner?'Проверить скан':'Ждём владельца · проверить скан':scanLabels.missing}</a>
+    if (row.needs_plan) return needPlan
+    if (row.scan_state&&row.scan_state!=='verified') return scan
     return <SampleStep row={row} from={from} filter={sampleFilter}/>
   }
   const intake=row.missing_fields?'Уточнить данные':row.answer_received?'Проверить ответ':row.needs_plan?'Нужен план':'Проверить заявку'
@@ -146,7 +150,7 @@ function OrderAmount({row,from}) {
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay,remember,search }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -174,7 +178,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       </TableCell>}
       <TableCell className={showTeam?'max-w-48 whitespace-normal':''}><Status value={row.status} />
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
-        {showTeam?<OfficeAction row={row} from={from} owner={owner} sampleFilter={sampleFilter}/>:
+        {showTeam?<OfficeAction row={row} from={from} owner={owner} filter={filter}/>:
         row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
           className="mt-1 block text-xs font-medium text-primary hover:underline">
           {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?'Скан на проверке':'Загрузить скан'}</a>}
@@ -327,7 +331,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} sampleFilter={sample_state} search={initialQuery} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">
