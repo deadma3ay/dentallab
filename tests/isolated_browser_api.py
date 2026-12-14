@@ -266,6 +266,8 @@ def exercise():
                 items=[dict(catalog_id=f["catalog"],quantity=1,teeth="11",shade="A2")]))
             if key=="work":
                 owner.request("status",dict(id=order["id"],status="accepted"))
+            else:
+                owner.request("order-cancel",dict(id=order["id"],reason="Создали по ошибке"))
             rows[key]=owner.request("order",id=order["id"])["number"]
         send(rows)
     elif sys.argv[2:]==["--office-supply"]:

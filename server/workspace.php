@@ -997,7 +997,9 @@ function orderRemovalOptions(PDO $db,array $user,array &$rows): void {
     foreach ($rows as &$row) {
         $row['can_cancel']=in_array('canceled',$row['next']??($stages[$row['status']]??[]),true);
         $row['can_delete']=false;
-        if ($row['can_cancel']&&in_array($row['status'],['new','waiting','accepted'],true)) $candidates[]=$row['id'];
+        if ($row['status']==='canceled'||($row['can_cancel']&&in_array($row['status'],['new','waiting','accepted'],true))) {
+            $candidates[]=$row['id'];
+        }
     }
     unset($row);
     if (!$candidates) return;
@@ -1009,6 +1011,8 @@ function orderRemovalOptions(PDO $db,array $user,array &$rows): void {
         $checks[]="NOT EXISTS (SELECT 1 FROM $table x WHERE x.lab_id=o.lab_id AND x.order_id=o.id)";
     }
     $checks[]='NOT EXISTS (SELECT 1 FROM orders x WHERE x.lab_id=o.lab_id AND x.reference_duplicate_of=o.id)';
+    $checks[]="NOT EXISTS (SELECT 1 FROM order_events e WHERE e.lab_id=o.lab_id AND e.order_id=o.id
+        AND e.status IN ('modeling','production','quality','ready','transferred','delivered','closed'))";
     $allowed=query($db,"SELECT o.id FROM orders o WHERE o.lab_id=? AND o.id=ANY(?::uuid[])
         AND NOT o.warranty AND ".implode(' AND ',$checks),[$user['lab_id'],'{'.implode(',',$candidates).'}'])->fetchAll(PDO::FETCH_COLUMN);
     $allowed=array_fill_keys($allowed,true);
@@ -1019,7 +1023,9 @@ function deleteMistakenOrder(PDO $db,array $user,array $order): array {
     manageClinic($user);
     $rows=[$order];
     orderRemovalOptions($db,$user,$rows);
-    requireValue($rows[0]['can_delete'],'У наряда есть связанные записи. Используйте отмену наряда.',409);
+    $blocked=$order['status']==='canceled'?'Отменённый наряд связан с рабочей историей. Удалить его нельзя.':
+        'У наряда есть связанные записи. Используйте отмену наряда.';
+    requireValue($rows[0]['can_delete'],$blocked,409);
     $scope=[$user['lab_id'],$order['id']];
     try {
         query($db,'INSERT INTO deleted_order_numbers(lab_id,number,deleted_by) VALUES (?,?,?)',
@@ -1030,7 +1036,7 @@ function deleteMistakenOrder(PDO $db,array $user,array $order): array {
         query($db,'DELETE FROM order_events WHERE lab_id=? AND order_id=?',$scope);
         query($db,'DELETE FROM orders WHERE lab_id=? AND id=?',$scope);
     } catch (PDOException $e) {
-        if ($e->getCode()==='23503') throw new RequestError('У наряда есть связанные записи. Используйте отмену наряда.',409);
+        if ($e->getCode()==='23503') throw new RequestError($blocked,409);
         throw $e;
     }
     return ['ok'=>true];

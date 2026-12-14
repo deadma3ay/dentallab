@@ -4,9 +4,10 @@ from isolated_browser_client import button, expect, launch, session
 def run(pw, peer, folder):
     rows, visit, _, errors, browser = session(pw, peer)
     try:
-        p = visit("administrator", "orders")
+        p = visit("administrator", "orders?status=canceled")
         print("UI", p.locator('script[src*="assets/index-"]').get_attribute("src"), flush=True)
         button(p, f'Действия заказа № {rows["mistake"]}').click()
+        expect(p.get_by_role("menuitem",name="Отменить наряд")).to_have_count(0)
         p.get_by_role("menuitem",name="Удалить наряд").click()
         dialog = p.get_by_role("dialog")
         button(dialog,"Вернуться").click()

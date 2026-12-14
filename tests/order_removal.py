@@ -26,6 +26,11 @@ if __name__ == "__main__":
     card = admin.request("order", **target)
     assert card["can_delete"]
     clinic.request("order-delete", target, expect=403)
+    admin.request("order-cancel", dict(target, reason="Создали по ошибке"))
+    canceled = admin.request("order", **target)
+    assert canceled["status"] == "canceled" and canceled["can_delete"] and not canceled["can_cancel"]
+    row, = admin.request("orders", status="canceled", q="Ошибочный наряд")["rows"]
+    assert row["can_delete"] and not row["can_cancel"]
     admin.request("order-delete", target)
     admin.request("order", expect=404, **target)
     second = create("Наряд на отмену")
@@ -47,6 +52,7 @@ if __name__ == "__main__":
     order = owner.request("order", **target)
     assert order["status"] == "canceled" and order["history"][0]["cancellation_reason"] == "Дубликат"
     assert not order["can_cancel"] and not order["can_delete"]
+    owner.request("order-delete", target, expect=409)
     toggle(f["lab"], True)
     assert owner.request("journal", **target)["cancellation_reason"] == "Дубликат"
     print("OK delete, preserved number, permissions, cancel with reason and journal history")
