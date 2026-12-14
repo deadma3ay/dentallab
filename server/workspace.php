@@ -170,7 +170,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action === 'settings') {
         owner($user);
-        $seller=query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance FROM labs WHERE id=?',[$lab])->fetch();
+        $seller=query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance,viewer_enabled FROM labs WHERE id=?',[$lab])->fetch();
         return $seller+reserveRuleSettings($db,$lab)+['bank_version'=>labBankVersion($lab,$seller)];
     }
     if ($action === 'order') {
@@ -921,7 +921,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data,$written);
-            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat','clinic-scan-prepare','clinic-scan-clear'],true)) syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat','clinic-scan-prepare','clinic-scan-clear','settings-viewer'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;
@@ -1062,6 +1062,13 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     }
     if ($action==='settings-start') return saveLabStart($db,$user,$data);
     if ($action==='settings-bank') return saveInvoiceBank($db,$user,$data);
+    if ($action==='settings-viewer') {
+        owner($user);
+        requireValue(is_bool($data['enabled']??null),'Укажите, нужен ли просмотр сканов.');
+        $enabled=query($db,'UPDATE labs SET viewer_enabled=? WHERE id=? RETURNING viewer_enabled',
+            [$data['enabled']?'true':'false',$lab])->fetchColumn();
+        return ['viewer_enabled'=>$enabled];
+    }
     if ($action === 'settings') {
         $saved=saveParty($db,$user,'lab',$data);
         return ['ok'=>true,'bank_version'=>$saved['bank_version']];

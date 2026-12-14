@@ -142,7 +142,8 @@ export function useOfficeDraft(initial,csrf,body) {
     transferMesh(data,csrf,controller.signal,n=>{if(current()) setPercent(n)},'office-draft-upload').then(result=>{
       if (!current()) return
       active.current=null
-      const files=batch.files.map(item=>item===next?{key:item.key,name:item.name,size:item.size,id:result.id}:item)
+      const files=batch.files.map(item=>item===next?
+        {key:item.key,name:result.name||item.name,size:item.size,id:result.id,sha256:result.sha256}:item)
       if (files.some(item=>item.file)) cache.set(batch.key,files)
       else cache.delete(batch.key)
       setBatch({...batch,files})
@@ -174,7 +175,7 @@ export function useOfficeDraft(initial,csrf,body) {
       if (!draft.error) draft.flush()
     }
   },[draft,!!body])
-  const progress={pending:!!next&&digital,clinic,error,percent,current:next?.name,retry:()=>setError(''),
+  const progress={pending:!!next&&digital,clinic,error,percent,current:next?.name,retry:()=>setError(''),draftId:draft.id,
     done:batch.files.filter(item=>item.id).length}
   return {draft,files:batch.files,missing,changeFiles,release,progress}
 }

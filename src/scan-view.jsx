@@ -7,18 +7,16 @@ import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/c
 import { Choice, Loading, Problem } from './ui'
 import { cadDownloadUrl } from './api'
 
-const name=row=>row.title+'.'+row.format+' · версия '+row.version
+const name=row=>row.title+'.'+row.format+(row.officeDraft?' · черновик':' · версия '+row.version)
 const views=[['front','Спереди'],['top','Сверху'],['side','Сбоку']]
 const colors=['#d7e5ff','#f5bd8d']
 
-const downloadUrl=row=>row.incoming?
-  '/api.php?action=journal-scan-download&incoming='+encodeURIComponent(row.incoming)+'&id='+encodeURIComponent(row.version_id):
-  cadDownloadUrl(row)
-
 async function readFile(row,signal) {
-  const response=await fetch(downloadUrl(row),
+  const response=await fetch(cadDownloadUrl(row),
     {signal,cache:'no-store',credentials:'same-origin',redirect:'error'})
-  if (!response.ok) throw new Error('Версия недоступна. Проверьте подключение и права на файл.')
+  if (!response.ok) throw new Error(row.officeDraft&&response.status===404?
+    'Скан больше не доступен в черновике. Возможно, файл убрали или наряд уже зарегистрирован.':
+    'Версия недоступна. Проверьте подключение и права на файл.')
   const buffer=await response.arrayBuffer()
   if (buffer.byteLength!==Number(row.bytes)||buffer.byteLength>20971520) throw new Error('Неверный размер файла.')
   const digest=await crypto.subtle.digest('SHA-256',buffer)
@@ -193,7 +191,9 @@ function LoadSurface({first,second}) {
     }
     load().catch(e=>{if (!cancel.signal.aborted) setError(e.message||'Ошибка загрузки')})
     return ()=>cancel.abort()
-  },[first,second,attempt])
+  // Progress from the next upload can render the form many times per second.
+  // Remount for a different file or pair, never restart an unchanged download.
+  },[attempt])
   if (error) return <><Problem>{error}</Problem><Button variant="outline" onClick={()=>{setError('');setAttempt(attempt+1)}}>Повторить</Button></>
   return parts?<Surface parts={parts} />:<Loading />
 }
@@ -213,13 +213,13 @@ export function ScanView({first,files,onSelect}) {
       <DialogDescription>Исходные координаты без совмещения и пересчёта единиц. Проверьте ориентацию и масштаб в CAD.</DialogDescription>
     </DialogHeader>
     {onSelect&&files.length>1&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-      <Button size="sm" variant="outline" className="max-lg:min-h-11" disabled={!index} onClick={()=>move(-1)}>Назад</Button>
+      <Button type="button" size="sm" variant="outline" className="max-lg:min-h-11" disabled={!index} onClick={()=>move(-1)}>Назад</Button>
       <span aria-live="polite">{index+1} из {files.length}</span>
-      <Button size="sm" variant="outline" className="max-lg:min-h-11" disabled={index===files.length-1} onClick={()=>move(1)}>Далее</Button>
+      <Button type="button" size="sm" variant="outline" className="max-lg:min-h-11" disabled={index===files.length-1} onClick={()=>move(1)}>Далее</Button>
     </div>}
     {others.length>0&&<Choice label="Вторая модель" value={overlay} onValueChange={setOverlay}
       options={[[ 'none','Без наложения' ],...others.map(row=>[row.version_id,name(row)])]} />}
-    <LoadSurface key={first.version_id+':'+overlay} first={first} second={second} />
-    <Button asChild size="sm" variant="outline"><a href={downloadUrl(first)}>Скачать оригинал</a></Button>
+    <LoadSurface key={[first,second].filter(Boolean).map(row=>cadDownloadUrl(row)+':'+row.sha256).join('|')} first={first} second={second} />
+    <Button asChild size="sm" variant="outline"><a href={cadDownloadUrl(first)}>Скачать оригинал</a></Button>
   </DialogContent>
 }

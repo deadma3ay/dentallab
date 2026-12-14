@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Paperclip, X } from 'lucide-react'
+import { Download, Paperclip, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { readFdi } from './fdi'
@@ -7,7 +7,8 @@ import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
 import { Choice, Field, Problem, rub } from './ui'
 import { distributeAdjustment, oneTimeCents, percentText, percentValue, priceTargets, ruleText } from './journal-amounts'
-import { api } from './api'
+import { api, cadDownloadUrl } from './api'
+import { ScanDialog } from './scan-dialog'
 
 // Use the very same count for the editable row, the total and the submit action.
 export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
@@ -278,6 +279,14 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
 export function EntryScans({files,change,busy,progress,children,onInvalid}) {
   const id=useId()
   const [message,updateMessage]=useState('')
+  const [selected,select]=useState(null)
+  // Only checked files from this employee's saved draft have an original.
+  // Local selections and unsubmitted clinic files never get a download URL.
+  const stored=progress.draftId?files.filter(file=>file.id).map(file=>{
+    const dot=file.name.lastIndexOf('.')
+    return {officeDraft:progress.draftId,version_id:file.id,title:file.name.slice(0,dot),
+      format:file.name.slice(dot+1).toLowerCase(),bytes:file.size,sha256:file.sha256}
+  }):[]
   function setMessage(text) {
     updateMessage(text)
     onInvalid?.(!!text)
@@ -308,11 +317,23 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
       {children}
       <span className="text-muted-foreground" id={id}>Перетащите сюда STL, PLY или OBJ до 20 МБ каждый.</span>
     </div>
-    {!!files.length&&<ul>{files.map(file=><li key={file.name} className="flex items-center gap-2">
-      <span>{file.name}</span>
-      <Button type="button" size="icon-sm" variant="ghost" aria-label={'Убрать '+file.name} disabled={busy}
-        onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}><X/></Button>
-    </li>)}</ul>}
+    {selected&&<ScanDialog files={stored.filter(file=>file.sha256)} selected={selected} select={select}/>}
+    {!!files.length&&<ul aria-label="Прикреплённые сканы" className="divide-y border-y">{files.map(file=>{
+      const saved=stored.find(s=>s.version_id===file.id)
+      return <li key={file.key||file.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <span className="min-w-0 font-medium">{file.name}</span>
+        {saved&&<div className="col-span-full row-start-2 flex flex-wrap items-center gap-1.5 sm:col-span-1 sm:row-start-auto">
+          {saved.sha256&&<Button type="button" variant="outline" size="sm" className="max-lg:min-h-11 max-sm:px-2"
+            aria-label={'Открыть 3D · '+file.name} onClick={()=>select(file.id)}>Открыть 3D</Button>}
+          <Button asChild size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2">
+            <a href={cadDownloadUrl(saved)} aria-label={'Скачать '+file.name}><Download/>Скачать</a>
+          </Button>
+        </div>}
+        <Button type="button" size="icon-sm" className="col-start-2 row-start-1 max-lg:size-11 sm:col-start-3" variant="ghost"
+          aria-label={'Убрать '+file.name} disabled={busy}
+          onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}><X/></Button>
+      </li>
+    })}</ul>}
     {!!files.length&&<div role="status" className="space-y-2">
       {!progress.clinic?<p>Выберите клинику, чтобы сохранить сканы.</p>:progress.error?<div className="flex flex-wrap items-center gap-2">
         <p className="text-destructive">{progress.error}</p>

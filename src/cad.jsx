@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Download, Paperclip, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { ScanDialog } from './scan-dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -13,10 +13,6 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
 const fileSize=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
-const ScanView=lazy(()=>import('./scan-view').then(module=>({default:module.ScanView})).catch(()=>({
-  default:()=> <DialogContent><DialogTitle>Просмотр недоступен</DialogTitle>
-    <p>Проверьте связь и перезагрузите страницу. Оригинал доступен в списке файлов.</p></DialogContent>,
-})))
 
 function ScanPicker({label,disabled,accept}) {
   const id=useId()
@@ -60,15 +56,10 @@ export function TaskScans({task,children}) {
   const [selected,setSelected]=useState(null)
   return <Result state={result}>{data=>{
     const files=data.files.map(file=>({...file,task_id:task.id}))
-    const viewing=data.viewer&&files.find(row=>row.version_id===selected)
     const source=data.task_source
     if (!source||(!files.length&&!source.reference)) return <Problem>Скан пока недоступен. Обновите задания и проверьте состояние работы.</Problem>
     return <>
-      {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
-        <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
-          <ScanView first={viewing} files={files} onSelect={setSelected} />
-        </Suspense>
-      </Dialog>}
+      {data.viewer&&<ScanDialog files={files} selected={selected} select={setSelected}/>}
       <p className="text-sm text-muted-foreground">{source.pinned?'Для начатой операции сохранена версия на момент старта.':'Согласовано для этого задания'}</p>
       {files.length?<ScanRows data={{...data,files}} view={setSelected} task/>:
         <p className="break-words rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">Скан в другой программе · {source.reference}</p>}
@@ -152,14 +143,9 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
         </div>
         <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':inline?'Загрузить скан':'Загрузить исходник'}</Button>
       </form>:null
-      const viewing=data.viewer&&data.files.find(row=>row.version_id===selected)
       return <>
         {!inline&&<ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>}
-        {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
-          <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
-            <ScanView first={viewing} files={data.files} onSelect={together?setSelected:undefined} />
-          </Suspense>
-        </Dialog>}
+        {data.viewer&&<ScanDialog files={data.files} selected={selected} select={setSelected} step={together}/>}
         {!data.can_upload&&data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. {data.can_review?'Повторите загрузку позже.':'Сообщите владельцу лаборатории.'}</p>}
         {rejected.map(([row])=><section key={row.version_id} aria-label={'Замена '+row.title+'.'+row.format}
           className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">

@@ -47,7 +47,14 @@ function uploadOfficeScan(PDO $db,array $user,array $params,array $files,bool $c
     else manageClinic($user);
     [$path,$size,$format,$title,$digest]=cadUploadInfo($files);
     $target=officeScanTarget($db,$user,$params,$title,$format,$digest,$clinic);
-    if (isset($target['id'])) return $target;
+    // Both the first upload and a replay must provide the same viewer data.
+    // A clinic submission is not an office draft and never uses this link.
+    $preview=[];
+    if (!$clinic) {
+        $viewer=query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
+        $preview=['name'=>$title.'.'.$format,'sha256'=>$viewer?$digest:null];
+    }
+    if (isset($target['id'])) return $target+$preview;
     cadValidateUpload($db,$user['lab_id'],$target['scope'][2],$path,$format,$size);
     $db->beginTransaction();
     try {
@@ -58,7 +65,7 @@ function uploadOfficeScan(PDO $db,array $user,array $params,array $files,bool $c
         $target=officeScanTarget($db,$current,$params,$title,$format,$digest,$clinic);
         if (isset($target['id'])) {
             $db->commit();
-            return $target;
+            return $target+$preview;
         }
         cadCheckCapacity($db,$user['lab_id'],$target['scope'][2],$size);
         $insert=$db->prepare('INSERT INTO office_draft_scans
@@ -74,11 +81,37 @@ function uploadOfficeScan(PDO $db,array $user,array $params,array $files,bool $c
             $id=$insert->fetchColumn();
         } finally { if (is_resource($stream)) fclose($stream); }
         $db->commit();
-        return ['id'=>$id,'duplicate'=>false];
+        return ['id'=>$id,'duplicate'=>false]+$preview;
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
         throw $e;
     }
+}
+
+// A draft is private even from other people who can manage this clinic.
+// Check the current selection on every read, including links in another tab.
+function downloadOfficeScan(PDO $db,array $user,array $params): never {
+    $scope=officeDraftScope($db,$user);
+    $row=query($db,"SELECT s.title,s.format,s.bytes,s.sha256,s.payload
+        FROM office_draft_scans s JOIN office_drafts d USING(lab_id,author_id,draft_id)
+        WHERE s.lab_id=? AND s.author_id=? AND s.draft_id=? AND s.id=?
+            AND d.body->>'clinic_batch' IS NULL AND d.body->>'source'='digital'
+            AND COALESCE(d.body->>'pickup','')='' AND s.clinic_id=(d.body->>'clinic')::uuid
+            AND jsonb_exists(d.body->'scan_keys',s.scan_key::text)",
+        [...$scope,id($params['draft']??null),id($params['id']??null)])->fetch();
+    requireValue((bool)$row,'Скан недоступен. Проверьте, остался ли он в черновике.',404);
+    $input=$row['payload'];
+    $hash=hash_init('sha256');
+    requireValue(is_resource($input)&&hash_update_stream($hash,$input)===(int)$row['bytes']
+        &&hash_equals($row['sha256'],hash_final($hash))&&rewind($input),
+        'Не удалось прочитать скан. Прикрепите файл заново.',409);
+    $name=$row['title'].'.'.$row['format'];
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="dental-draft.'.$row['format'].'"; filename*=UTF-8\'\''.rawurlencode($name));
+    header('Content-Length: '.$row['bytes']);
+    fpassthru($input);
+    fclose($input);
+    exit;
 }
 
 function officeRegistrationScans(PDO $db,array $user,array $data): array {

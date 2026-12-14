@@ -1,14 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { ScanDialog } from './scan-dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { RequestText } from './scan-request'
-import { api, useQuery } from './api'
+import { api, cadDownloadUrl, useQuery } from './api'
 import { Choice, Field, Heading, Problem, Result, date } from './ui'
 
-const ScanView=lazy(()=>import('./scan-view').then(m=>({default:m.ScanView})))
 const inbox='#/messages/incoming'
 const path=id=>inbox+'?scan='+encodeURIComponent(id)
 const channels={manual:'Вручную',mail:'Почта',whatsapp:'WhatsApp'}
@@ -54,17 +53,12 @@ function Queue({page}) {
 export function ReceivedFiles({row}) {
   const [selected,select]=useState(null)
   const files=row.files.map(f=>({...f,version_id:f.id,incoming:row.id}))
-  const viewing=files.find(f=>f.id===selected)
   return <div className="space-y-2">
-    {viewing&&row.viewer&&<Dialog open onOpenChange={open=>{if(!open) select(null)}}>
-      <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
-        <ScanView first={viewing} files={files}/>
-      </Suspense>
-    </Dialog>}
+    {row.viewer&&<ScanDialog files={files} selected={selected} select={select}/>}
     {files.map(f=><div key={f.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-sm">
       <span className="min-w-0 grow basis-full [overflow-wrap:anywhere] sm:basis-28">{f.title}.{f.format}</span>
       {row.viewer&&<Button type="button" size="sm" variant="outline" onClick={()=>select(f.id)}>Открыть 3D</Button>}
-      <Button asChild variant="outline" size="sm"><a href={'/api.php?action=journal-scan-download&incoming='+row.id+'&id='+f.id}>
+      <Button asChild variant="outline" size="sm"><a href={cadDownloadUrl(f)}>
         <Download/>Скачать</a></Button>
     </div>)}
   </div>

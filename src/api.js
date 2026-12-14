@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 let activeWorkspace = null
 
 export function cadDownloadUrl(row) {
+  if (row.officeDraft) return '/api.php?action=office-draft-download&draft='+encodeURIComponent(row.officeDraft)+'&id='+encodeURIComponent(row.version_id)
+  if (row.incoming) return '/api.php?action=journal-scan-download&incoming='+encodeURIComponent(row.incoming)+'&id='+encodeURIComponent(row.version_id)
   return '/api.php?action=cad-download&id='+encodeURIComponent(row.version_id)+
     (row.task_id?'&task='+encodeURIComponent(row.task_id):'')
 }

@@ -182,10 +182,12 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
         return ['page'=>$page,'count'=>$count,'rows'=>$rows];
     }
     $row=query($db,"SELECT d.draft_id,d.revision,d.updated_at,d.body,
-        (SELECT COALESCE(json_agg(json_build_object('key',s.scan_key,'id',s.id,'name',s.title||'.'||s.format,'size',s.bytes)),'[]')
+        (SELECT COALESCE(json_agg(json_build_object('key',s.scan_key,'id',s.id,'name',s.title||'.'||s.format,
+            'size',s.bytes,'sha256',CASE WHEN l.viewer_enabled THEN s.sha256 END)),'[]')
         FROM office_draft_scans s WHERE s.lab_id=d.lab_id AND s.author_id=d.author_id AND s.draft_id=d.draft_id
             AND s.clinic_id=(d.body->>'clinic')::uuid) AS scans
-        FROM office_drafts d WHERE d.lab_id=? AND d.author_id=? AND d.draft_id=? AND d.body->>'clinic_batch' IS NULL",
+        FROM office_drafts d JOIN labs l ON l.id=d.lab_id
+        WHERE d.lab_id=? AND d.author_id=? AND d.draft_id=? AND d.body->>'clinic_batch' IS NULL",
         [...$scope,id($params['draft'])])->fetch();
     requireValue((bool)$row,'Черновик недоступен. Возможно, по нему уже создали наряд.',404);
     $body=json_decode($row['body'],false,12,JSON_THROW_ON_ERROR);

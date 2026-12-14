@@ -118,6 +118,9 @@ def run(pw,peer,folder):
         choose(p,"Оттенок","A2")
         expect(region).to_contain_text(re.compile(r"2 изделия на 9\s*000,00"))
         expect(p.locator("body")).to_contain_text("lower.stl — Ошибка связи")
+        expect(button(p,"Открыть 3D · upper.stl")).to_be_visible()
+        expect(button(p,"Открыть 3D · lower.stl")).to_have_count(0)
+        expect(p.get_by_role("link",name="Скачать lower.stl")).to_have_count(0)
         expect(button(region,"Принять наряд")).to_be_disabled()
         expect(button(region,"Отложить")).to_be_disabled()
         assert not saved

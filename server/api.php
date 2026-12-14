@@ -184,6 +184,7 @@ try {
             if ($action === 'warranty-photo') streamWarrantyPhoto($db,$user,$_GET);
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
             if ($action==='journal-scan-download') downloadIncomingScan($db,$user,$_GET);
+            if ($action==='office-draft-download') downloadOfficeScan($db,$user,$_GET);
             if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
             if ($action === 'courier-route-pdf') courierRoutePdf($db,$user,$_GET);
             $result = readWorkspace($db,$user,$action,$_GET);

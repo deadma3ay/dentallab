@@ -139,7 +139,9 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
         }} />
         {saved&&!mutation.error&&<p role="status" className="mt-2 text-right text-sm text-muted-foreground">Реквизиты сохранены</p>}
       </CardContent>
-    </Card><ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} policy={lab.reserve_rule} /></>}</Result>
+    </Card>
+    <ScanViewerSetting csrf={csrf} initial={lab.viewer_enabled}/>
+    <ReserveAllowance csrf={csrf} initial={lab.production_reserve_allowance} policy={lab.reserve_rule} /></>}</Result>
     {journal&&<Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Пробный импорт</CardTitle>
         <CardDescription>Загрузите обезличенные наряды и сверьте остатки клиник в отдельной копии.</CardDescription></CardHeader>
@@ -157,6 +159,27 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
       <CardContent><Button variant="outline" asChild><a href="/api.php?action=lab-export" download><Download />Скачать архив ZIP</a></Button></CardContent>
     </Card>
   </>
+}
+
+function ScanViewerSetting({csrf,initial}) {
+  const [enabled,setEnabled]=useState(initial)
+  const mutation=useMutation(csrf)
+  return <Card role="region" aria-label="Просмотр сканов в 3D" className="mt-4 max-w-3xl shadow-none">
+    <CardHeader>
+      <CardTitle>Просмотр сканов в 3D</CardTitle>
+      <CardDescription>Открывайте сканы прямо в Dental. Каждый сотрудник увидит только доступные ему файлы. Скачивать оригиналы можно и без просмотра.</CardDescription>
+    </CardHeader>
+    <CardContent className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p role="status" className="text-sm font-medium">{enabled?'Просмотр включён':'Просмотр выключен'}</p>
+        <Button type="button" className="max-lg:min-h-11" variant={enabled?'outline':'default'} disabled={mutation.pending}
+          onClick={()=>mutation.send('settings-viewer',{enabled:!enabled},result=>setEnabled(result.viewer_enabled))}>
+          {mutation.pending?'Сохраняем…':enabled?'Выключить 3D':'Включить 3D'}
+        </Button>
+      </div>
+      <Problem>{mutation.error}</Problem>
+    </CardContent>
+  </Card>
 }
 
 function ReserveAllowance({ csrf,initial,policy }) {

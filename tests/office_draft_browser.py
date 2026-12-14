@@ -1,5 +1,7 @@
 """Ordinary draft recovery. Requires the disposable peer with --office-draft."""
+import hashlib
 import re
+import struct
 import uuid
 
 
@@ -65,21 +67,41 @@ def fixture():
     upload(content=b"bad",status=422)
     upload(status=409,scan_key=token())
     upload(status=409,selection=token())
-    first=upload()["id"]
+    initial=upload()
+    first=initial["id"]
+    assert initial["sha256"]==hashlib.sha256(mesh).hexdigest()
     admin.request("cad-download",id=first,expect=404)
-    assert upload()==dict(id=first,duplicate=True)
+    assert upload()==dict(initial,duplicate=True)
+    download="office-draft-download"
+    address=dict(id=first,draft=d["draft_id"])
+    def original(scan,content):
+        url=ORIGIN+"/api.php?action="+download+"&draft="+d["draft_id"]+"&id="+scan
+        with admin.http.open(url,timeout=10) as response:
+            assert response.headers["Content-Type"]=="application/octet-stream"
+            assert response.headers["Cache-Control"]=="no-store"
+            assert "attachment;" in response.headers["Content-Disposition"]
+            assert int(response.headers["Content-Length"])==len(content)
+            assert response.read()==content
+    original(first,mesh)
+    owner.request(download,**address,expect=404)
+    tech.request(download,**address,expect=403)
+    admin.request(download,draft=token(),id=first,expect=404)
+    admin.request(download,draft=d["draft_id"],id=token(),expect=404)
     other=mesh.replace(b"vertex 1",b"vertex 4")
     upload(content=other,status=409)
     state=admin.request(read,draft=d["draft_id"])
-    assert state["scans"]==[dict(id=first,name="top.stl",size=len(mesh),key=keys[0])]
+    assert state["scans"]==[dict(id=first,name="top.stl",size=len(mesh),key=keys[0],sha256=initial["sha256"])]
+    assert state["revision"]==d["revision"]
     assert "top.stl" not in str(admin.request(read))
     data=dict(form,draft_id=d["draft_id"],draft_revision=d["revision"],office_scans=[first])
     admin.request("new-order",data,expect=409)
     second=upload(i=1,content=other)["id"]
+    original(second,other)
     admin.request("new-order",dict(data,office_scans=[second,first]),expect=409)
     data.update(office_scans=[first,second])
     code=token()
     result=admin.request("new-order",data,key=code)
+    admin.request(download,**address,expect=404)
     assert result["scan_count"]==2 and admin.request("new-order",data,key=code)==result
     files=owner.request("cad-files",order=result["id"])["files"]
     assert len(files)==2 and all(r["decision"]=="pending" for r in files)
@@ -89,11 +111,34 @@ def fixture():
             assert response.read()==(mesh if r["title"]=="top" else other)
     upload(status=404)
     d=admin.request(save,dict(body=source))
-    upload()
+    settings=owner.request("settings")
+    assert settings["viewer_enabled"] is True
+    for denied in (admin,tech):
+        denied.request("settings-viewer",dict(enabled=False),expect=403)
+    owner.request("settings-viewer",dict(enabled="false"),expect=422)
+    request_key=token()
+    for _ in range(2):
+        assert owner.request("settings-viewer",dict(enabled=False),key=request_key)==dict(viewer_enabled=False)
+    assert owner.request("settings")==dict(settings,viewer_enabled=False)
+    binary=b"Dental".ljust(80,b"\x00")+struct.pack("<I12fH",1,0,0,1,0,0,0,1,0,0,0,1,0,0)
+    hidden=upload(content=binary)
+    assert hidden["sha256"] is None
+    assert admin.request(read,draft=d["draft_id"])["scans"][0]["sha256"] is None
+    original(hidden["id"],binary)
+    assert owner.request("settings-viewer",dict(enabled=True))==dict(viewer_enabled=True)
+    assert owner.request("settings")==settings
+    print("PASS owner alone can set 3D, repeated command, bank and stock settings unchanged",flush=True)
+    assert admin.request(read,draft=d["draft_id"])["scans"][0]["sha256"]==hashlib.sha256(binary).hexdigest()
     d=admin.request(save,dict(d,body=dict(source,scan_keys=[],file_count=0)))
+    admin.request(download,draft=d["draft_id"],id=hidden["id"],expect=404)
     assert not admin.request(read,draft=d["draft_id"])["scans"]
     upload(status=409)
     admin.request(clear,d)
+    d=admin.request(save,dict(body=source))
+    removed=upload()["id"]
+    admin.request(clear,d)
+    admin.request(download,draft=d["draft_id"],id=removed,expect=404)
+    print("PASS draft originals byte exact including binary STL, viewer setting, private scope, revoked on removal, deletion and registration",flush=True)
     print("PASS private draft uploads, validation, deduplication, removal, stale keys, atomic registration, pending review and byte match",flush=True)
     return users,dict(change=admin.request(save,dict(body=body))["draft_id"])
 
@@ -134,6 +179,45 @@ def run(pw,peer,folder):
         saved_state()
         link=p.url
         assert "#/orders/new?draft=" in link
+        scans=p.get_by_role("list",name="Прикреплённые сканы")
+        def preview(width,restored=False):
+            p.set_viewport_size(dict(width=width,height=820))
+            expect(scans).to_be_visible()
+            expect(scans.get_by_role("link")).to_have_count(2)
+            assert scans.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            if width<1024:
+                assert scans.evaluate("el=>[...el.querySelectorAll('button,a')].every(b=>b.offsetHeight>=44)")
+                assert button(scans,"Убрать top.stl").bounding_box()["y"]<button(scans,"Открыть 3D · top.stl").bounding_box()["y"]
+            scans.screenshot(path=folder/f"Dental-draft-files-{width}.png",animations="disabled")
+            first=scans.get_by_role("link",name="Скачать top.stl").get_attribute("href")
+            second=scans.get_by_role("link",name="Скачать bottom.stl").get_attribute("href")
+            assert first!=second and all("office-draft-download&draft="+link.split("draft=")[1]+"&id=" in url for url in (first,second))
+            button(scans,"Открыть 3D · top.stl").click()
+            viewer=p.get_by_role("dialog")
+            def verify(name,url):
+                expect(viewer).to_contain_text(name+" · черновик")
+                expect(viewer.locator("canvas")).to_be_visible()
+                expect(viewer.get_by_role("link",name="Скачать оригинал")).to_have_attribute("href",url)
+                assert viewer.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            verify("top.stl",first)
+            expect(viewer).to_contain_text("1 из 2")
+            if width==1366:
+                choose(p,"Вторая модель","bottom.stl · черновик")
+                expect(viewer.locator("canvas")).to_be_visible()
+                expect(viewer.get_by_role("slider",name=re.compile("Видимость первой модели"))).to_be_visible()
+            button(viewer,"Далее").click()
+            verify("bottom.stl",second)
+            expect(viewer.get_by_role("combobox",name="Вторая модель")).to_have_value("Без наложения")
+            expect(viewer).to_contain_text("2 из 2")
+            if restored:
+                viewer.screenshot(path=folder/f"Dental-draft-view-{width}.png",animations="disabled")
+            button(viewer,"Назад").click()
+            verify("top.stl",first)
+            p.keyboard.press("Escape")
+            expect(viewer).to_have_count(0)
+            expect(accept).to_be_enabled()
+            assert p.url==link and not saved
+        preview(1366)
         button(p,"Отложить").click()
         p.get_by_role("button",name=re.compile("Мои черновики.*1")).click()
         modal=p.get_by_role("dialog",name="Мои черновики")
@@ -151,6 +235,27 @@ def run(pw,peer,folder):
         expect(accept).to_be_enabled()
         expect(button(p,"Убрать top.stl")).to_be_visible()
         expect(button(p,"Убрать bottom.stl")).to_be_visible()
+        owner=visit("email","settings")
+        controls=owner.get_by_role("region",name="Просмотр сканов в 3D")
+        button(controls,"Выключить 3D").click()
+        expect(controls).to_contain_text("Просмотр выключен")
+        owner.reload()
+        expect(button(controls,"Включить 3D")).to_be_enabled()
+        owner.set_viewport_size(dict(width=320,height=810))
+        assert controls.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        controls.screenshot(path=folder/"Dental-draft-setting-320.png",animations="disabled")
+        p.reload()
+        expect(p.locator("body")).to_contain_text("Сканов в черновике · 2 из 2")
+        expect(scans.get_by_role("button",name=re.compile("Открыть 3D"))).to_have_count(0)
+        expect(scans.get_by_role("link",name="Скачать top.stl")).to_be_visible()
+        button(controls,"Включить 3D").click()
+        expect(controls).to_contain_text("Просмотр включён")
+        owner.reload()
+        expect(button(controls,"Выключить 3D")).to_be_enabled()
+        owner.set_viewport_size(dict(width=1366,height=768))
+        controls.screenshot(path=folder/"Dental-draft-setting-1366.png",animations="disabled")
+        owner.close()
+        print("PASS owner setting on desktop and phone, off retains original, changes survive reload",flush=True)
         p.reload()
         expect(p.locator("body")).to_contain_text("Сканов в черновике · 2 из 2")
         expect(button(p,"Убрать top.stl")).to_be_visible()
@@ -158,6 +263,9 @@ def run(pw,peer,folder):
         expect(field("Оттенок")).to_have_value("A2")
         expect(field("Материал")).to_have_value("Диоксид циркония")
         expect(accept).to_be_enabled()
+        preview(390,True)
+        preview(320,True)
+        print("PASS open both draft scans before registration, original URLs, resume and reload, 1366/390/320, no accidental save",flush=True)
         check(p,p.locator("form.order-entry"),folder,"restored","office-draft")
         print("PASS revised tariff warning and deletion, resume clinic, branch, doctor, FDI, shade, reference, due date and both files, six sizes",flush=True)
         other=visit("administrator",link.split("#/")[1])
@@ -176,6 +284,11 @@ def run(pw,peer,folder):
         expect(p.get_by_role("table",name="Позиции заказа").locator("tbody tr")).to_have_count(2)
         assert len([r for r in saved if r[1]=="new-order"])==1
         expect(p.locator("body")).to_contain_text("Загружено сканов · 2 из 2")
+        button(other,"Открыть 3D · bottom.stl").click()
+        stale=other.get_by_role("dialog")
+        expect(stale).to_contain_text("Скан больше не доступен в черновике")
+        expect(stale.locator("canvas")).to_have_count(0)
+        other.keyboard.press("Escape")
         p.goto(link)
         expect(p.locator("body")).to_contain_text("Черновик недоступен")
         assert not errors,errors
