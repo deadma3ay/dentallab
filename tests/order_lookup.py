@@ -59,6 +59,9 @@ def exercise():
     clinic=Client()
     clinic.register("Клиника",owner.request("invite",dict(id=f["clinic"]))["token"],f["password"])
     assert "work" not in search("зуб 21",clinic)["rows"][0]
+    assert search("Винир",clinic)["count"]==1
+    assert search("zr-crown",clinic)["count"]==0 and search("zr-crown",admin)["count"]==1
+    print("PASS clinic can search own work by name and FDI, SKU search is staff-only",flush=True)
     other=Client()
     other.register("Другая лаборатория",owner_token(),f["password"])
     for q in ("винир","№ 11","зуб 11","zr-crown"):

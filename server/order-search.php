@@ -28,8 +28,12 @@ function orderSearchFilter(string $term,bool $staff,array &$scope): string {
     if ($target=orderSearchTarget($term)) return restrictOrderTarget($target,$scope);
     $where=" AND (strpos(dental_fold(concat_ws(' ',o.number,o.title,o.case_code,o.clinic_reference,o.doctor,c.name)),dental_fold(?))>0
         OR EXISTS (SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
-            AND (strpos(dental_fold(i.name),dental_fold(?))>0 OR strpos(dental_fold(i.sku),dental_fold(?))>0";
-    array_push($scope,$term,$term,$term);
+            AND (strpos(dental_fold(i.name),dental_fold(?))>0";
+    array_push($scope,$term,$term);
+    if ($staff) {
+        $where.=' OR strpos(dental_fold(i.sku),dental_fold(?))>0';
+        $scope[]=$term;
+    }
     if (preg_match('/^[1-4][1-8]$/D',$term)) {
         $where.=' OR '.ORDER_FDI_MATCH;
         $scope[]=$term;
