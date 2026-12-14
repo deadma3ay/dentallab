@@ -6,6 +6,7 @@ require_once __DIR__.'/dental-projects.php';
 require_once __DIR__.'/readiness.php';
 require_once __DIR__.'/production-dispatch.php';
 require_once __DIR__.'/journal-queue.php';
+require_once __DIR__.'/order-search.php';
 require_once __DIR__.'/clarifications.php';
 require_once __DIR__.'/order-waits.php';
 require_once __DIR__.'/order-leads.php';
@@ -719,7 +720,9 @@ function journalRows(PDO $db,array $user,array $params): array {
     $filter=$params['filter']??'open';
     $day=journalToday();
     $lab=$user['lab_id'];
-    $term=clinicReferenceKey(text($params,'q','Поиск',100));
+    $raw=text($params,'q','Поиск',100);
+    $target=orderSearchTarget($raw);
+    $term=$target?'':clinicReferenceKey($raw);
     $page=min(100000,max(1,(int)($params['page']??1)));
     $offset=($page-1)*30;
     $where=match ($filter) {
@@ -741,6 +744,7 @@ function journalRows(PDO $db,array $user,array $params): array {
         $offset=0;
     }
     $worker=$single?null:orderAssignmentFilter($user,$params,$scope,$extra);
+    if ($target) $extra.=restrictOrderTarget($target,$scope);
     if (!$single) scanFilter($user,$params,$scope,$extra);
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);

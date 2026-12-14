@@ -59,6 +59,7 @@ def run(pw,peer,folder):
         link(p,"Назад").click()
         expect(search).to_have_value("примерки")
         expect(registry(p)).to_contain_text("Найдено в этой вкладке · 0")
+        expect(link(p,"Открыть наряд")).to_be_focused()
         expect(reply).to_have_count(0)
         button(p,"Искать во всех статусах").click()
         expect(tab(p,"Все")).to_have_attribute("aria-selected","true")

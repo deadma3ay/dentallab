@@ -1,6 +1,7 @@
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
+import { OrderLookup, OrderWork, useOrderReturn } from './order-lookup'
 import { TeamLoadButton } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
@@ -126,7 +127,7 @@ function OrderAmount({row,from}) {
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,sampleFilter,onPay,remember }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -139,9 +140,10 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       </TableHead>
       <TableHead className="text-right">Сумма</TableHead><TableHead className={office?'w-28':'w-16'}><span className="sr-only">Действия</span></TableHead>
     </TableRow></TableHeader>
-    <TableBody>{rows.map(row => <TableRow key={row.id} className={onPay&&row.settlement?.balance>0?'with-order-payment':''}>
+    <TableBody>{rows.map(row => <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)} className={onPay&&row.settlement?.balance>0?'with-order-payment':''}>
       <TableCell className="min-w-36 max-w-64 whitespace-normal [overflow-wrap:anywhere]">
-        <a className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
+        <a data-order-link={row.id} className="table-link" href={route(row.id, from)}>№ {row.number} · {row.title}</a>
+        {office&&<OrderWork row={row}/>}
         <div className="mt-1 text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
       </TableCell>
       <TableCell className="whitespace-normal">{row.clinic}{row.doctor&&<small className="block text-muted-foreground">{row.doctor}</small>}</TableCell>
@@ -195,7 +197,7 @@ const ownerTabs=[...officeTabs.slice(0,-1),['debt','С долгом'],officeTabs
 const officeChoices=[['unplanned','Нужен план'],['work','На производстве'],...filters.filter(([v])=>v!=='all'&&v!=='work'),
   ...extraFilters.filter(([v])=>v!=='active')]
 
-export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf }) {
+export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf,position }) {
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -217,8 +219,11 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const activeFilters={worker,assignment,scan_state,sample_state}
   const filtered=worker||assignment||scan_state||sample_state
   const [teamFilter,setTeamFilter]=useState(activeFilters)
-  const result = useQuery('orders', { q: initialQuery, status, sort, page, doctor_id:doctorId,clinic,
-    worker:worker||undefined,assignment:assignment||undefined,scan_state:scan_state||undefined,sample_state:sample_state||undefined }, office?30000:0)
+  const filtersForPage={ q: initialQuery, status, sort, page, doctor_id:doctorId,clinic,
+    worker:worker||undefined,assignment:assignment||undefined,scan_state:scan_state||undefined,sample_state:sample_state||undefined }
+  const result = useQuery('orders',filtersForPage,office?30000:0)
+  const current=result.dataKey===JSON.stringify(filtersForPage)?result.data:null
+  const {root,remember,rememberRow,fallback,clear,outside}=useOrderReturn(position,here,current?.rows)
   const change = (updates, replace=false) => {
     const next = new URLSearchParams(params)
     for (const [k,v] of Object.entries(updates)) {
@@ -255,10 +260,10 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
-    {owner&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
-    <section className="panel" aria-label="Реестр заказов">
+    {owner&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
+    <section className="panel" ref={root} aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox value={query} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, клиника, врач, исполнитель или номер работы':'Номер, клиника, врач или номер работы'} />
+        <SearchBox value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'} />
         <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
           <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
           <SheetContent side="right" className="w-full sm:max-w-sm">
@@ -275,6 +280,12 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           </SheetContent>
         </Sheet>
       </form>
+      <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
+      {outside&&<div role="status" className="border-y bg-muted px-5 py-3 text-sm">
+        {outside.paid&&status==='debt'?'Долг по наряду № '+outside.number+' погашен.':
+          'Наряда № '+outside.number+' больше нет на этой странице.'}{' '}
+        <a className="table-link" ref={fallback} href={route(outside.id,here)}>Открыть наряд</a>
+      </div>}
       <Tabs value={status} onValueChange={value => change({ status: value, page: 1 })} className="gap-0">
         <TabsList className={office?'line-tabs office-tabs':'line-tabs'} aria-label="Статус заказа">{tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value={status}>
@@ -283,7 +294,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           <span>Нарядов с долгом · {data.count}</span><strong className="fin-value">К оплате {rub(data.debt)}</strong>
         </div>}
         {office&&initialQuery&&status!=='all'&&<div className="flex flex-wrap items-center gap-x-3 border-b px-5 py-2 text-sm">
-          Найдено в этой вкладке · {data.count}
+          <span aria-live="polite">Найдено в этой вкладке · {data.count}</span>
           <Button size="sm" variant="link" onClick={()=>change({status:'all',page:1})}>Искать во всех статусах</Button>
         </div>}
         {filtered&&<div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-5 py-2 text-sm">
@@ -298,7 +309,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} onPay={owner?setPayment:undefined} sampleFilter={sample_state} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} sampleFilter={sample_state} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">
@@ -310,7 +321,11 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
         </TabsContent>
       </Tabs>
     </section>
-    {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={result.refresh} onRecorded={setRecorded}/>}
+    {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={result.refresh}
+      onRecorded={receipt=>{
+        rememberRow(payment,receipt.amount===payment.settlement.balance)
+        setRecorded(receipt)
+      }}/>}
   </>
 }
 

@@ -65,11 +65,11 @@ const OFFICE_TODAY = "CASE
         AND t.finished_at IS NULL AND i.canceled_at IS NULL) THEN 'task'
 END";
 
-function officeQueuePage(PDO $db,array $user,string $status,string $fields,string $where,array $scope,string $sort,int $offset): array {
+function officeQueuePage(PDO $db,array $user,string $status,string $fields,string $where,array $scope,string $sort,int $offset,string $exact): array {
     $attention=$status==='attention';
     $field=$attention?'office_action':'today_reason';
     $reason=$attention?officeNextAction($user['role']==='owner'):OFFICE_TODAY;
-    $first=$attention?"(o.office_action='help') DESC,":'';
+    $first=$exact.($attention?"(o.office_action='help') DESC,":'');
     $eligible=$attention?"o.status NOT IN ('closed','canceled','transferred')":"o.status<>'canceled'";
     // Apply the authorised search scope first. Derive and count the queue
     // before LIMIT, in the same snapshot even when the last row disappears.

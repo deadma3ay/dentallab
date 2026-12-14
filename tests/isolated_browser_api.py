@@ -180,6 +180,13 @@ def exercise():
         from pickup_receipts import browser_fixture
         users=browser_fixture()
         send({"ok":True})
+    elif sys.argv[2:] in (["--order-lookup"],["--journal-lookup"]):
+        from order_lookup import fixture
+        from journal_shift import toggle
+        f=setup()
+        users,context=fixture(f)
+        if sys.argv[2]=="--journal-lookup": toggle(f["lab"],True)
+        send(context)
     elif sys.argv[2:]==["--office-debt"]:
         from office_debt import fixture
         users,context=fixture(setup())

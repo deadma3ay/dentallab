@@ -30,6 +30,7 @@ import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
 import { journalShortcut } from './help'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
+import { OrderLookup } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
@@ -235,7 +236,7 @@ function Registry({id,route,user,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} placeholder="Найти наряд или техника"
+          <SearchBox label="Найти наряд" value={term} maxLength={100} placeholder="Наряд, зуб, работа, техник"
             onChange={event=>{setTerm(event.target.value);navigate()}} />
           <Sheet open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
             <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
@@ -253,6 +254,7 @@ function Registry({id,route,user,csrf,storage}) {
           {view.menu}
         </div>
       </div>
+      <OrderLookup value={term} choose={value=>{setTerm(value);setQuery(value);navigate()}}/>
       {shortcut&&<div className="flex flex-wrap items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
         Перейти к действию
         <Button size="sm" variant="link" asChild><a href={shortcut.href}

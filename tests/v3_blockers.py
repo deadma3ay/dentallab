@@ -94,6 +94,7 @@ CASES = {
     "task_help.py": "06 (technician questions, pause and owner reply)",
     "office_attention.py": "06 (ordinary order actions by role and local day)",
     "office_debt.py": "T18 (ordinary invoice balances and payment by order)",
+    "order_lookup.py": "03 (order number, work, SKU and exact tooth before pagination)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "contract_work.py": "UX 3.2 (external production)",

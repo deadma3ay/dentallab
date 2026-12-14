@@ -4,6 +4,7 @@ require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
 require_once __DIR__.'/order-actions.php';
+require_once __DIR__.'/order-search.php';
 require_once __DIR__.'/order-balances.php';
 require_once __DIR__.'/office-draft.php';
 require_once __DIR__.'/blank-allocation.php';
@@ -509,23 +510,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $scope[]=$doctorId;
     }
     $search = text($params,'q','Поиск',100);
-    if ($search !== '') {
-        $filter .= " AND (strpos(dental_fold(concat_ws(' ',o.number,o.title,o.case_code,o.doctor,c.name)),dental_fold(?))>0";
-        $scope[] = $search;
-        if (canManageClinic($user)) {
-            $filter.=" OR EXISTS (SELECT 1 FROM production_tasks t
-                JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
-                WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND i.canceled_at IS NULL
-                    AND (o.status<>'canceled' OR t.finished_at IS NOT NULL)
-                    AND NOT t.outsourced AND strpos(dental_fold(t.assignee),dental_fold(?))>0)
-                OR EXISTS (SELECT 1 FROM operation_timers t JOIN users u ON u.lab_id=t.lab_id AND u.id=t.author_id
-                    WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.ended_at IS NULL
-                    AND o.status<>'canceled' AND strpos(dental_fold(u.name),dental_fold(?))>0)";
-            $scope[]=$search;
-            $scope[]=$search;
-        }
-        $filter.=')';
-    }
+    $filter.=orderSearchFilter($search,canManageClinic($user),$scope);
     $status = text($params,'status','Статус',20);
     $shift=in_array($status,['attention','today'],true);
     if ($shift) manageClinic($user);
@@ -558,6 +543,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
+    $exact=preg_match('/^[0-9]{1,10}$/D',$search)?'(o.number='.(int)$search.') DESC,':'';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
     $fields="o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
             ".ORDER_SCAN_STATE." AS scan_state,
@@ -567,11 +553,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge";
     if ($status==='debt') {
-        [$rows,$count,$debt]=officeDebtPage($db,$lab,$fields,$where,$scope,$sort,$offset);
+        [$rows,$count,$debt]=officeDebtPage($db,$lab,$fields,$where,$scope,$exact.$sort,$offset);
     } elseif ($shift) {
-        [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset);
+        [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset,$exact);
     } else {
-        $rows=query($db,"SELECT $fields $where ORDER BY $sort LIMIT 20 OFFSET $offset",
+        $rows=query($db,"SELECT $fields $where ORDER BY $exact $sort LIMIT 20 OFFSET $offset",
             $clinic?[$user['id'],...$scope]:$scope)->fetchAll();
         $count=(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn();
     }
@@ -581,6 +567,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         unset($row);
     }
     if (canManageClinic($user)) {
+        attachOrderWork($db,$lab,$search,$rows);
         attachIntakeFlags($db,$user['lab_id'],$rows);
         foreach ($rows as &$row) {
             if (!isset($row['sample_states'])) unset($row['sample_states']);

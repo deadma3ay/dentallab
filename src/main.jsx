@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings as Gear, Tags, Users, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
@@ -252,6 +252,7 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
 
 function Workspace({ session, route, refresh }) {
   const { user,csrf } = session
+  const orderPosition=useRef(null)
   const [clinicSearch,setClinicSearch]=useState({q:'',page:1})
   const logout = useMutation(csrf)
   const owner = user.role==='owner'
@@ -311,14 +312,14 @@ function Workspace({ session, route, refresh }) {
       page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (standardList) {
-    page=<Orders params={params} office owner={owner} csrf={csrf} drafts={!user.portal_pricing}/>
+    page=<Orders params={params} office owner={owner} csrf={csrf} drafts={!user.portal_pricing} position={orderPosition}/>
   } else if (standard&&section==='journal') {
     page=id==='new'&&[...params.keys()].every(k=>k==='fresh')?<NewOrder user={user} csrf={csrf} params={params}/>:
       <Problem>Для этой ссылки нужен журнал нарядов. <a className="underline" href="#/">Открыть наряды лаборатории</a></Problem>
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic'),params.get('draft')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
-      else page=<Orders params={params} office={clinical} owner={owner} csrf={csrf} />
+      else page=<Orders params={params} office={clinical} owner={owner} csrf={csrf} position={clinical?orderPosition:null} />
   } else if (section==='production' && owner) {
     page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
   } else if (section==='technicians' && owner) {

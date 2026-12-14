@@ -56,6 +56,9 @@ def exercise():
     assert debt(page=2)["debt"]==1800000 and not debt(page=2)["rows"]
     assert debt(doctor_id=f["doctors"][1])["debt"]==500000
     assert debt(q="Первая")["debt"]==400000
+    assert debt(q="зуб 21")["debt"]==1800000 and debt(q="зуб 11")["debt"]==0
+    assert debt(q="Коронка")["count"]==3 and debt(q="№ 2")["debt"]==400000
+    assert debt(q="2")["rows"][0]["id"]==a
     clinic=Client()
     clinic.register("Клиника",owner.request("invite",dict(id=f["clinic"]))["token"],f["password"])
     part=payload(single,"3000","П001")
@@ -124,6 +127,11 @@ def exercise():
     item=next(r for r in summary["rows"] if r["id"]==handed)
     assert item["settlement"]["by_work"] and item["settlement"]["invoice_id"] is None
     assert summary["debt"]==1170000==int(owner.request("journal",filter="debt")["debt"])
+    matched=debt(q="zr-crown")
+    assert matched["count"]==1 and matched["debt"]==900000
+    assert matched["rows"][0]["id"]==handed and matched["rows"][0]["work"]["others"]==1
+    assert debt(q="Коронка")["debt"]==1170000
+    print("PASS two matching crowns on one order count as one debt",flush=True)
     owner.request(pay,dict(part,id=handed,reference="П010"),expect=409)
     print("PASS unbilled handoff matches the journal and rejects ordinary payment",flush=True)
 
