@@ -2,7 +2,7 @@ import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sample
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
-import { TeamLoadButton } from './team-load'
+import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { OneTimePrice } from './one-time-price'
@@ -248,16 +248,17 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     const last=Math.max(1,Math.ceil(result.data.count/20))
     if (page>last) change({page:last},true)
   },[office,page,result.data,result.dataKey])
+  function selectWorker(value) {
+    setQuery('')
+    change({...value,q:'',doctor_id:'',status:'all',page:1,sort:'due',sample_state:''})
+  }
   const choices=office?officeChoices:extraFilters
   const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
       {drafts&&<OfficeDraftList/>}
-      {office&&<TeamLoadButton onSelect={value=>{
-        setQuery('')
-        change({...value,q:'',doctor_id:'',status:'all',page:1,sort:'due',sample_state:''})
-      }}/>}
+      {office&&<TeamLoadButton orderLink={id=>route(id,here)} onSelect={selectWorker}/>}
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
@@ -282,6 +283,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
         </Sheet>
       </form>
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
+      {office&&!clinic&&<WorkerSuggestions value={query} select={selectWorker}/>}
       {outside&&<div role="status" className="border-y bg-muted px-5 py-3 text-sm">
         {outside.paid&&status==='debt'?'Долг по наряду № '+outside.number+' погашен.':
           'Наряда № '+outside.number+' больше нет на этой странице.'}{' '}

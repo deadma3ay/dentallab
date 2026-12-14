@@ -3,6 +3,7 @@ import { ArrowRight, Clock3, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { useQuery } from './api'
+import { clearedFilters, workerLabel } from './assignment-filter'
 import { Empty, Result, SearchBox, date } from './ui'
 
 const pools={free:'Без исполнителя',scan:'По бирке'}
@@ -11,7 +12,37 @@ const fold=s=>s.toLocaleLowerCase('ru').replaceAll('ё','е')
 const nameOf=row=>pools[row.pool]||row.name
 const minutes=n=>[n>=60&&Math.floor(n/60)+' ч',n%60>0&&n%60+' мин'].filter(Boolean).join(' ')
 
-function LoadRow({row,duplicate,select}) {
+// Mount the request once per text search. Numbers and FDI codes stay local.
+export function WorkerSuggestions({value,select}) {
+  const term=fold(value.trim())
+  if (!/^\p{L}[\p{L} .'-]*\p{L}$/u.test(term)) return null
+  return <WorkerMatches term={term} select={select}/>
+}
+
+function WorkerMatches({term,select}) {
+  const {data}=useQuery('orders',{worker_options:'1'},30000)
+  const parts=term.split(/\s+/)
+  const matches=data?.filter(row=>parts.every(part=>fold(row.name).includes(part)))
+  if (!matches?.length) return null
+  const rank=row=>fold(row.name)===term?0:fold(row.name).startsWith(term)?1:2
+  return <div role="group" aria-label="Исполнители с открытыми нарядами" className="flex flex-wrap items-center gap-2 px-5 pb-3 text-sm">
+    <span className="text-muted-foreground">Открытые наряды</span>
+    {matches.sort((a,b)=>rank(a)-rank(b)).slice(0,4).map(row=>
+      <Button key={row.worker} type="button" size="sm" variant="secondary"
+        className="h-auto min-h-9 min-w-0 max-w-full whitespace-normal py-2 text-left max-lg:min-h-11"
+        onClick={()=>select({...clearedFilters,worker:row.worker})}>
+        <span className="[overflow-wrap:anywhere]">{workerLabel(row,data)} · {row.orders}</span><ArrowRight/>
+      </Button>)}
+  </div>
+}
+
+function JobLink({id,orderLink,onOpen,children}) {
+  if (!id) return children
+  return <a className="table-link inline-flex min-h-7 items-center gap-1 rounded-sm underline-offset-4 hover:underline max-lg:min-h-10"
+    href={orderLink(id)} onClick={onOpen}>{children}<ArrowRight className="size-3.5 shrink-0" aria-hidden="true"/></a>
+}
+
+function LoadRow({row,duplicate,select,orderLink,onOpen}) {
   const title=nameOf(row)+(duplicate?' · '+row.worker.slice(0,4):'')
   const open=(assignment='')=>select({worker:row.worker||'',assignment:row.pool||assignment,scan_state:''})
   return <li className="min-w-0 space-y-2.5 px-4 py-4 [overflow-wrap:anywhere]">
@@ -28,7 +59,9 @@ function LoadRow({row,duplicate,select}) {
         </span>
         <ArrowRight className="size-4 shrink-0 text-primary"/>
       </button>
-      {row.current_step&&<p className="text-sm font-medium">Сейчас · {row.current_step}{row.started>1&&' и ещё '+(row.started-1)}</p>}
+      {row.current_step&&<p className="text-sm font-medium">
+        <JobLink id={row.current_id} orderLink={orderLink} onOpen={onOpen}>Сейчас · {row.current_step}</JobLink>
+        {row.started>1&&' и ещё '+(row.started-1)}</p>}
       {!row.pool&&<div className="flex flex-wrap gap-2">
         {states.map(([key,label])=>row[key]>0&&<Button key={key} type="button" variant="secondary" size="sm"
           className="min-h-8 max-sm:min-h-10" aria-label={title+' · '+label+' · '+row[key]} onClick={()=>open(key)}>
@@ -37,7 +70,8 @@ function LoadRow({row,duplicate,select}) {
       </div>}
       <div className="space-y-1 text-sm text-muted-foreground">
         {row.due&&<p className={row.overdue?'font-medium text-amber-900':''}>
-          {row.overdue?'Срок прошёл':'Ближайший срок'} · {date(row.due)} · № {row.nearest}
+          {row.overdue?'Срок прошёл':'Ближайший срок'} · {date(row.due)} · <JobLink id={row.nearest_id}
+            orderLink={orderLink} onOpen={onOpen}>№ {row.nearest}</JobLink>
         </p>}
         {row.remaining>0&&<p className="flex items-center gap-1.5"><Clock3 className="size-3.5"/>Осталось по плану · {minutes(row.remaining)}</p>}
         {row.unknown>0&&<p>Заданий без оценки остатка · {row.unknown}</p>}
@@ -46,7 +80,7 @@ function LoadRow({row,duplicate,select}) {
   </li>
 }
 
-export function TeamLoad({select}) {
+export function TeamLoad({select,orderLink=id=>'#/orders/'+id,onOpen}) {
   const data=useQuery('orders',{workload:'1'},30000)
   const [query,search]=useState('')
   return <Result state={data}>{rows=>{
@@ -60,17 +94,18 @@ export function TeamLoad({select}) {
     const matches=rows.filter(row=>fold(nameOf(row)).includes(term))
     return <div className="flex min-h-0 flex-col text-sm">
       <div className="space-y-3 border-b px-4 pb-4">
-        <p className="text-muted-foreground">Нажмите на имя или статус, чтобы открыть наряды. Время включает задания в ожидании.</p>
+        <p className="text-muted-foreground">Нажмите на номер, чтобы открыть наряд, или на имя, чтобы увидеть все задания. Время включает задания в ожидании.</p>
         <SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/>
       </div>
       {matches.length?<ul aria-label="Загрузка по исполнителям" className="min-h-0 divide-y overflow-y-auto overscroll-contain bg-white">
-        {matches.map(row=><LoadRow key={row.worker||row.pool} row={row} duplicate={!!row.worker&&duplicates.has(row.name)} select={select}/>)}
+        {matches.map(row=><LoadRow key={row.worker||row.pool} row={row} duplicate={!!row.worker&&duplicates.has(row.name)}
+          select={select} orderLink={orderLink} onOpen={onOpen}/>)}
       </ul>:<p className="p-4" role="status">Исполнитель не найден</p>}
     </div>
   }}</Result>
 }
 
-export function TeamLoadButton({onSelect}) {
+export function TeamLoadButton({onSelect,orderLink}) {
   const [open,show]=useState(false)
   return <Sheet open={open} onOpenChange={show}>
     <SheetTrigger asChild><Button type="button" variant="outline"><Users/>Исполнители</Button></SheetTrigger>
@@ -79,7 +114,7 @@ export function TeamLoadButton({onSelect}) {
         <SheetTitle>Загрузка техников</SheetTitle>
         <SheetDescription>Открытые задания всей лаборатории</SheetDescription>
       </SheetHeader>
-      {open&&<TeamLoad select={value=>{show(false);onSelect(value)}}/>}
+      {open&&<TeamLoad orderLink={orderLink} onOpen={()=>show(false)} select={value=>{show(false);onSelect(value)}}/>}
     </SheetContent>
   </Sheet>
 }

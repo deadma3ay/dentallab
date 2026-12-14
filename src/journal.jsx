@@ -23,7 +23,7 @@ import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order
 import { OrderTeam, executionSummary, itemExecution } from './order-team'
 import { guided, TechnicianDecision } from './dispatch'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
-import { TeamLoadButton } from './team-load'
+import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { JournalDraft, DraftSwitcher, draftLink } from './journal-draft'
@@ -186,6 +186,9 @@ function Registry({id,route,user,csrf,storage}) {
     navigate()
   }
   const shortcut=journalShortcut(user,term)
+  function selectWorker(value) {
+    setTerm('');setQuery('');setFilter('open');setWait('');applyTeam(value)
+  }
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
   const [anchor,setAnchor]=useState(id)
@@ -215,9 +218,7 @@ function Registry({id,route,user,csrf,storage}) {
   },[current])
   return <>
     <Heading title="Наряды">
-      <TeamLoadButton onSelect={value=>{
-        setTerm('');setQuery('');setFilter('open');setWait('');applyTeam(value)
-      }}/>
+      <TeamLoadButton orderLink={link} onSelect={selectWorker}/>
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <DraftSwitcher/>
       <Button asChild><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
@@ -257,6 +258,7 @@ function Registry({id,route,user,csrf,storage}) {
         </div>
       </div>
       <OrderLookup value={term} choose={value=>{setTerm(value);setQuery(value);navigate()}}/>
+      <WorkerSuggestions value={term} select={selectWorker}/>
       {shortcut&&<div className="flex flex-wrap items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
         Перейти к действию
         <Button size="sm" variant="link" asChild><a href={shortcut.href}

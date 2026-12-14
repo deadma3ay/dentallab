@@ -700,16 +700,19 @@ function orderWorkload(PDO $db,array $user): array {
         SELECT worker,pool,max(assignee) AS name,count(DISTINCT order_id) AS orders,count(*) AS tasks,
             count(*) FILTER(WHERE state='started') AS started,count(*) FILTER(WHERE state='assigned') AS assigned,
             count(*) FILTER(WHERE state='paused') AS paused,
-            (array_agg('№ '||number||' · '||step ORDER BY due,number,step)
+            (array_agg('№ '||number||' · '||step ORDER BY due,number,step,order_id)
                 FILTER(WHERE state='started'))[1] AS current_step,
+            (array_agg(order_id ORDER BY due,number,step,order_id)
+                FILTER(WHERE state='started'))[1] AS current_id,
             sum(minutes) FILTER(WHERE minutes>0) AS remaining,
             count(*) FILTER(WHERE minutes IS NULL OR minutes<=0) AS unknown,
-            min(due) AS due,(array_agg(number ORDER BY due,number))[1] AS nearest
+            min(due) AS due,(array_agg(number ORDER BY due,number,order_id))[1] AS nearest,
+            (array_agg(order_id ORDER BY due,number,order_id))[1] AS nearest_id
         FROM jobs GROUP BY worker,pool
     )
     SELECT COALESCE(r.worker,g.worker) AS worker,COALESCE(r.name,g.name) AS name,g.pool,
         r.worker IS NOT NULL AS technician,COALESCE(g.orders,0) AS orders,COALESCE(g.tasks,0) AS tasks,
-        g.started,g.assigned,g.paused,g.current_step,g.remaining,g.unknown,g.due,g.nearest,
+        g.started,g.assigned,g.paused,g.current_step,g.current_id,g.remaining,g.unknown,g.due,g.nearest,g.nearest_id,
         g.due<(now() AT TIME ZONE dental_zone(?))::date AS overdue
     FROM groups g FULL JOIN roster r ON r.worker=g.worker
     ORDER BY g.due NULLS LAST,g.started DESC,name,worker,g.pool",[$lab,$lab,$lab,$lab])->fetchAll();

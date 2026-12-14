@@ -49,6 +49,8 @@ def exercise(f):
     original=active_people()["Техник смены"]
     before=load()
     assert before["Техник смены"]["current_step"]=="№ "+str(t["number"])+" · "+t["name"]
+    assert before["Техник смены"]["current_id"]==before["Техник смены"]["nearest_id"]==f["order"]
+    assert before["Техник Б"]["current_id"] is None and before["Техник Б"]["nearest_id"] is None
     assert before["Техник Б"]["tasks"]==0 and not before["Техник Б"]["current_step"]
     assert matches(original,"started")
     revision=t["assignment_revision"]

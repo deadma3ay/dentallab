@@ -5,6 +5,14 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
 const normalize = text => String(text).toLowerCase().replaceAll('ё','е')
+const layout='qwertyuiop[]asdfghjkl;\'zxcvbnm,.'
+const ru='йцукенгшщзхъфывапролджэячсмитьбю'
+// A keyboard mismatch can suggest an option, but must never silently
+// rewrite free text, identifiers or reference fields.
+function otherLayout(text,shade) {
+  const [from,to]=shade?[ru,layout]:[layout,ru]
+  return Array.from(text,c=>from.includes(c)?to[from.indexOf(c)]:c).join('')
+}
 
 // Keep the full label as the accessible name, including when a match only
 // covers part of a word. Never render catalogue text as markup.
@@ -52,24 +60,34 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const partial = editable && current && !options.some(([key])=>key===current) ? current : ''
   const search = query ?? partial
   const phrase = fold(search).trim()
-  const terms = phrase.split(/\s+/).filter(Boolean)
-  const filtered = pending ? [] : terms.length && !onSearchChange ? options.filter(([,title])=>{
+  let terms = phrase.split(/\s+/).filter(Boolean)
+  const match = parts => options.filter(([,title])=>{
     const words=fold(title)
-    return terms.every(part=>words.includes(part))
-  }) : options
+    return parts.every(part=>words.includes(part))
+  })
+  let filtered = pending ? [] : terms.length && !onSearchChange ? match(terms) : options
+  let alternative=false
+  if (editable && !pending && !onSearchChange && !filtered.length && phrase.length>=2) {
+    const alt=otherLayout(normalize(search).trim(),swatches)
+    if (alt!==phrase) {
+      const parts=alt.split(/\s+/).map(fold)
+      const matches=match(parts)
+      if (matches.length) { terms=parts;filtered=matches;alternative=true }
+    }
+  }
   // Keep the catalogue's order within each group. A short exact name must
   // win over a longer material that merely contains it (also Cyrillic А2).
   const rank = title => fold(title).trim()===phrase?0:fold(title).trimStart().startsWith(terms[0])?1:2
   const results = terms.length && !onSearchChange ?
     [...filtered].sort((a,b)=>rank(a[1])-rank(b[1])) : filtered
-  const completeOnTab = open && editable && query!==null && terms.length>0 &&
+  const completeOnTab = open && editable && !alternative && query!==null && terms.length>0 &&
     results.length===1 && results[0][0]!==current && !pending
   const replaceSelection = query===null && !partial && !!chosen
   const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
-  const canClear = !disabled && !!(editable ? partial : query)
+  const canClear = !disabled && !!(editable ? open ? current : partial : query)
   const highlighted = cursor ?? (query===null ? current : null)
   const active = highlighted===null ? -1 : results.findIndex(([key])=>key===highlighted)
-  const index = active<0 && terms.length && results.length && !(confirmMultiple&&results.length>1) ? 0 : active
+  const index = active<0 && !alternative && terms.length && results.length && !(confirmMultiple&&results.length>1) ? 0 : active
   const optionId = i => listId+'-'+i
   // Keep the search and results together above a phone keyboard. Let Radix
   // flip the menu only if its container really cannot scroll any farther.
@@ -246,6 +264,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
       className="relative max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
+      {alternative&&<p className="px-2.5 py-1.5 text-xs text-muted-foreground">Возможно, вы искали</p>}
       <div className={cn('@container',swatches&&'grid grid-cols-4 gap-1')}>
         {results.map(([key,title],i)=><button type="button" role="option" aria-label={title} aria-selected={current===key} key={key}
           id={optionId(i)} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}

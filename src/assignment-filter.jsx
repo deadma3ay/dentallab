@@ -10,6 +10,13 @@ export const sampleLabels={incident:'Проблема при передаче',r
   legacy_pickup:'Забор по заказу',legacy_received:'Получен по заказу'}
 export const clearedFilters={worker:'',assignment:'',scan_state:''}
 
+export function workerLabel({worker,name,example},workers) {
+  const others=workers.filter(w=>w.worker!==worker&&w.name===name)
+  if (!others.length) return name
+  const same=others.some(w=>w.example===example)
+  return name+' · наряд № '+example+(same?' · '+worker.slice(0,4):'')
+}
+
 export function assignmentSummary(value,name) {
   return [value.worker&&(name||'Нет открытых заданий'),
     value.assignment&&assignments.find(([id])=>id===value.assignment)?.[1],
@@ -21,12 +28,7 @@ export function AssignmentFilter({value,change,samples=false}) {
   const result=useQuery('orders',{worker_options:'1'})
   return <div className="space-y-4">
     <Result state={result}>{workers=>{
-      const options=workers.map(({worker,name,orders,example})=>{
-        const duplicate=workers.some(w=>w.worker!==worker&&w.name===name)
-        const sameExample=duplicate&&workers.some(w=>w.worker!==worker&&w.name===name&&w.example===example)
-        const hint=duplicate?' · наряд № '+example+(sameExample?' · '+worker.slice(0,4):''):''
-        return [worker,name+hint+' ('+orders+')']
-      })
+      const options=workers.map(row=>[row.worker,workerLabel(row,workers)+' ('+row.orders+')'])
       if (value.worker&&!workers.some(w=>w.worker===value.worker)) options.push([value.worker,'Нет открытых заданий'])
       return <Choice label="Исполнитель" options={[[ 'all','Все исполнители' ],...options]} value={value.worker||'all'}
         onValueChange={worker=>change({...value,worker:worker==='all'?'':worker,assignment:worker!=='all'&&withoutWorker(value.assignment)?'':value.assignment})}/>

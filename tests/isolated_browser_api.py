@@ -199,6 +199,15 @@ def exercise():
         from office_debt import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--worker-lookup"]:
+        from production_handover import prepare
+        from production_dispatch import create
+        from datetime import date, timedelta
+        f=setup()
+        owner,one,two,cmd=prepare(f)
+        soon=create(f,owner,["21"],due=(date.fromisoformat(f["due"])-timedelta(days=1)).isoformat())
+        users={"email":owner,"administrator":sign_in(f["administrator"],f["password"])}
+        send(dict(current=f["order"],nearest=soon["id"]))
     elif sys.argv[2:]==["--office-attention"]:
         from office_attention import fixture
         users,context=fixture(setup())
