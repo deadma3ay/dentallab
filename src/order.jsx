@@ -1,4 +1,5 @@
 import { RepeatWorks } from './repeat-works'
+import { OrderLabels } from './labels'
 import { OrderPrices } from './order-prices'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OrderSamples } from './samples'
@@ -242,6 +243,7 @@ export function Order({ id, params, user, csrf }) {
           <h2 className="font-[650]">Позиции</h2>
           <div className="flex flex-wrap gap-2">
             {canManage&&!user.journal&&!user.portal_pricing&&<RepeatWorks key={order.id} office order={order} csrf={csrf}/>}
+            {canManage&&<OrderLabels order={order}/>}
             {!order.warranty&&['new','waiting'].includes(order.status)&&<>
               {!order.handover_mode&&<AppendWorks order={order} owner={isOwner} csrf={csrf} showPlan={canManage}
                 disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>}

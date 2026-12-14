@@ -285,6 +285,13 @@ function clinicScope(PDO $db,array $user,mixed $requested): array {
     return $scope;
 }
 
+// The register and the technician's queue must follow the same live links.
+const PLACE_TAG_MATCH="(EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
+    WHERE b.lab_id=tagged.lab_id AND b.order_id=tagged.order_id AND b.item_id=tagged.id
+    AND b.shipment_id=?::uuid AND b.replaced_at IS NULL AND a.withdrawn_at IS NULL)
+    OR EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=tagged.lab_id AND d.order_id=tagged.order_id
+        AND d.item_id=tagged.id AND d.shipment_id=?::uuid AND d.released_at IS NULL))";
+
 // Older installations accepted free-form case codes. Never open a different
 // order because the technician can see only one of two matching codes.
 function productionCodeOrder(PDO $db,string $lab,string $code): ?string {
@@ -292,6 +299,18 @@ function productionCodeOrder(PDO $db,string $lab,string $code): ?string {
     $orders=query($db,'SELECT id FROM orders WHERE lab_id=? AND case_code=? LIMIT 2',
         [$lab,$code])->fetchAll(PDO::FETCH_COLUMN);
     return count($orders)===1?$orders[0]:null;
+}
+
+// Generate item codes from the stored ids (bigint), never from the position
+// in the visible list. A reprint must identify exactly the same item.
+function attachOrderLabels(PDO $db,array $user,array &$order): void {
+    if (!canManageClinic($user)||!in_array($order['status'],WORK_ORDER_STATUSES,true)) return;
+    $code=$order['case_code']??'';
+    if (productionCodeOrder($db,$user['lab_id'],$code)!==$order['id']) return;
+    $order['label_code']=$code;
+    foreach ($order['items'] as &$item) {
+        if (!$item['canceled_at']) $item['item_tag']=$code.'-I'.$item['id'];
+    }
 }
 
 function visibleOrder(PDO $db, array $user, mixed $orderId): array {

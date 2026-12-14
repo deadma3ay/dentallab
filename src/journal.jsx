@@ -35,7 +35,7 @@ import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './jour
 import { OrderLookup, PreviousOrder, hasClinicNumber } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
-import { OrderLabels } from './labels'
+import { OrderLabels, ScanTag } from './labels'
 import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
 import { ReviewDetails, ReviewFields, completeReview, reviewProof } from './quality-review'
@@ -73,6 +73,7 @@ function Registry({id,route,user,csrf,storage}) {
     return options.find(([key])=>(sessionStorage.getItem(storage)||saved)===key)?.[0]||'open'
   })
   const [term,setTerm]=useState(()=>sessionStorage.getItem(storage+'-term')||'')
+  const searchInput=useRef(null)
   const [wait,setWait]=useState(()=>{
     let saved
     try { saved=localStorage.getItem(storage+'-wait') } catch { /* Optional preference */ }
@@ -147,8 +148,10 @@ function Registry({id,route,user,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox label="Найти наряд" value={term} maxLength={100} placeholder="Наряд, зуб, работа, техник"
-            onChange={event=>{setTerm(event.target.value);navigate()}} />
+          <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Наряд, зуб, работа, техник"
+            onChange={event=>{setTerm(event.target.value);navigate()}}>
+            <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
+          </SearchBox>
           <Sheet open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
             <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
             <SheetContent side="right" className="w-full sm:max-w-sm">

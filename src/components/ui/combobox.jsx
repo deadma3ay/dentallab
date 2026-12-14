@@ -45,9 +45,11 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   onSearchChange, pending=false, emptyMessage, confirmMultiple=false, restoreFocus=false, ...inputProps }) {
   const listId = useId()
   const anchor = useRef(null)
+  const inlineList = useRef(null)
   const input = useRef(null)
   const restoring = useRef(false)
   const selectAfterPick = useRef(false)
+  const replaceOnType = useRef(false)
   const [local,setLocal] = useState(defaultValue ?? '')
   const [open,setOpen] = useState(false)
   const [query,setQuery] = useState(null)
@@ -83,7 +85,32 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const completeOnTab = open && editable && !alternative && query!==null && terms.length>0 &&
     results.length===1 && results[0][0]!==current && !pending
   const replaceSelection = query===null && !partial && !!chosen
+  function selectLabel(node) {
+    replaceOnType.current=true
+    node.select()
+  }
+  // Chromium may collapse select() to the start of the field after a
+  // pointer click, even when the list is already open (e.g. after Tab).
+  // Guard just the first insertion. Explicit caret navigation still edits
+  // the existing label. Native beforeinput also covers paste and mobile.
+  useLayoutEffect(()=>{
+    const node=input.current
+    if (!replaceSelection) {
+      replaceOnType.current=false
+      return
+    }
+    const prepare=event=>{
+      if (replaceOnType.current && !event.isComposing && node.selectionStart===node.selectionEnd)
+        node.select()
+      replaceOnType.current=false
+    }
+    node.addEventListener('beforeinput',prepare)
+    return ()=>node.removeEventListener('beforeinput',prepare)
+  },[replaceSelection])
   const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
+  // A short preset search fits in the form. Keep the actual options next
+  // to the field, including inside dialogs and behind a phone keyboard.
+  const inline = suggestions.length>0 && results.length===suggestions.length
   const canClear = !disabled && !!(editable ? open ? current : partial : query)
   const highlighted = cursor ?? (query===null ? current : null)
   const active = highlighted===null ? -1 : results.findIndex(([key])=>key===highlighted)
@@ -92,6 +119,25 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   // Keep the search and results together above a phone keyboard. Let Radix
   // flip the menu only if its container really cannot scroll any farther.
   const searching = open && !disabled && !!terms.length
+  useEffect(()=>{
+    if (!open || !inline) return
+    const outside=event=>{
+      if (anchor.current?.contains(event.target)||inlineList.current?.contains(event.target)) return
+      close()
+    }
+    // Let Escape dismiss the options before a surrounding Radix dialog.
+    const escape=event=>{
+      if (event.key==='Escape' && event.target===input.current && !event.isComposing) event.preventDefault()
+    }
+    document.addEventListener('pointerdown',outside,true)
+    document.addEventListener('focusin',outside,true)
+    document.addEventListener('keydown',escape,true)
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true)
+      document.removeEventListener('focusin',outside,true)
+      document.removeEventListener('keydown',escape,true)
+    }
+  },[open,inline])
   useLayoutEffect(()=>{
     if (!searching) return
     const reveal=()=>{
@@ -160,7 +206,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   useLayoutEffect(()=>{
     if (!selectAfterPick.current) return
     selectAfterPick.current=false
-    if (document.activeElement===input.current) input.current?.select()
+    if (document.activeElement===input.current) selectLabel(input.current)
   })
   function pick(key) {
     selectAfterPick.current=true
@@ -178,6 +224,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   function navigate(event) {
     if (event.nativeEvent.isComposing) return
     const key=event.key
+    if (['ArrowLeft','ArrowRight','Home','End'].includes(key)) replaceOnType.current=false
     if (key==='Tab') {
       // Do not trap focus. Shift+Tab, Escape, a click outside or ambiguous
       // input keep a custom designation exactly as typed.
@@ -205,7 +252,8 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     const next=key==='ArrowDown' ? (index+1)%results.length : index<=0 ? results.length-1 : index-1
     setCursor(results[next][0])
   }
-  return <Popover open={open && !disabled} onOpenChange={next=>next?show():close()}>
+  const inlineOpen = open && inline
+  return <Popover open={open && !disabled && !inline} onOpenChange={next=>next?show():close()}>
     <PopoverAnchor asChild>
       <div className="relative min-w-0" ref={anchor}>
         {!editable&&name&&<input type="hidden" name={name} disabled={disabled} value={chosen!==''?current:''}/>}
@@ -222,15 +270,15 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
             // that selection can collapse it on mouseup before typing starts.
             if (e.button===0 && replaceSelection && document.activeElement===e.currentTarget) {
               e.preventDefault()
-              e.currentTarget.select()
+              selectLabel(e.currentTarget)
             }
           }}
           onClick={e=>{
-            if (replaceSelection && !e.currentTarget.matches(':disabled')) e.currentTarget.select()
+            if (replaceSelection && !e.currentTarget.matches(':disabled')) selectLabel(e.currentTarget)
             show()
           }}
           onFocus={e=>{
-            if (!partial && chosen) e.currentTarget.select()
+            if (!partial && chosen) selectLabel(e.currentTarget)
             if (!restoring.current) show()
           }}
           onKeyDown={navigate}
@@ -251,20 +299,34 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         </button>
       </div>
     </PopoverAnchor>
-    {/* Keep the same space when focus leaves. A button under the pointer
-        must not move between pointerdown and click. */}
-    {suggestions.length>0&&<div className={cn("space-y-1",open&&'invisible')}>
-      {suggestions.map(([key,title])=><button key={key} type="button" aria-label={title} onClick={()=>pick(key)}
-        className="flex min-h-9 w-full items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-left text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11">
-        <CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>
+    {/* Keep identical hit targets on blur. Long lists use the scrollable
+        popover and leave room for the first three suggestions on close. */}
+    {suggestions.length>0&&<div ref={inlineList} id={inlineOpen?listId:undefined}
+      role={inlineOpen?'listbox':undefined} aria-label={inlineOpen?'Варианты · '+label:undefined}
+      className={cn("min-w-0 space-y-1 rounded-lg border bg-popover p-1",open&&!inline&&'invisible',inlineOpen&&'shadow-sm')}>
+      {alternative&&<p className="px-2 py-1 text-xs text-muted-foreground">Возможно, вы искали</p>}
+      {suggestions.map(([key,title],i)=><button key={key} type="button" aria-label={title}
+        id={inlineOpen?optionId(i):undefined} role={inlineOpen?'option':undefined}
+        aria-selected={inlineOpen?current===key:undefined} tabIndex={inlineOpen?-1:0}
+        onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
+        className={cn("flex min-h-9 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11",
+          (i===index||!inlineOpen)&&'bg-accent')}>
+        {!inlineOpen&&<CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>}
         <span className="min-w-0 [overflow-wrap:anywhere]">{matchedTitle(title,terms,fold)}</span>
+        {inlineOpen&&completeOnTab&&!swatches&&<kbd aria-hidden="true" className="ml-auto hidden shrink-0 rounded border bg-card px-1 text-xs text-muted-foreground lg:block">Tab</kbd>}
       </button>)}
+      {note&&<p className="p-2 text-xs text-muted-foreground">{note}</p>}
     </div>}
     {/* A portalled menu is outside the dialog's scroll lock. Keep wheel
         and touch events local without cancelling the browser's own scroll. */}
-    <PopoverContent ref={setList} align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
+    {!inline&&<PopoverContent ref={setList} align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
       onWheel={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()}
-      aria-label={'Варианты · '+label} onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
+      aria-label={'Варианты · '+label} onOpenAutoFocus={e=>{
+        e.preventDefault()
+        // Mounting the popup can collapse an existing selection to offset
+        // zero in Chromium. A new search must replace the committed label.
+        if (replaceSelection&&replaceOnType.current&&document.activeElement===input.current) input.current.select()
+      }} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
       className="relative max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
       {alternative&&<p className="px-2.5 py-1.5 text-xs text-muted-foreground">Возможно, вы искали</p>}
@@ -283,6 +345,6 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         {pending?'Ищу…':emptyMessage||(editable?'Нет совпадений. Можно оставить свой вариант.':'Нет совпадений')}
       </p>}
       {note&&<p className="p-2 text-xs text-muted-foreground">{note}</p>}
-    </PopoverContent>
+    </PopoverContent>}
   </Popover>
 }

@@ -36,20 +36,24 @@ export function PrintLabels({labels,title='Бирки'}) {
   const count=selected.length
   if (!labels.length) return null
   return <Dialog open={open} onOpenChange={v=>{setOpen(v);setOmit([])}}>
-    <DialogTrigger asChild><Button type="button" size="sm" variant="outline"><Printer />{title}</Button></DialogTrigger>
-    <DialogContent className="tag-print max-h-[90dvh] overflow-y-auto">
+    <DialogTrigger asChild><Button type="button" size="sm" className="max-lg:min-h-11" variant="outline"><Printer />{title}</Button></DialogTrigger>
+    <DialogContent className="tag-print flex max-h-[90dvh] flex-col overflow-hidden">
       <DialogHeader className="no-print"><DialogTitle>Печать бирок</DialogTitle>
         <DialogDescription>Отметьте нужные бирки. При повторной печати коды сохраняются.</DialogDescription>
+        {labels.length>2&&<Button type="button" variant="link" className="h-auto self-start px-0 max-lg:min-h-11"
+          onClick={()=>setOmit(count===labels.length?labels.map(l=>l.code):[])}>
+          {count===labels.length?'Снять все отметки':'Выбрать все'}
+        </Button>}
       </DialogHeader>
-      <div className="tag-list space-y-3">
+      <div className="tag-list min-h-0 space-y-3 overflow-y-auto overscroll-contain p-1">
         {labels.map(({code,title,subtitle})=><Label key={code} data-included={!omit.includes(code)}
           className="tag-sheet flex cursor-pointer items-center gap-2 rounded-lg border bg-white p-2 text-sm text-black">
-          <Checkbox className="no-print" aria-label={title} checked={!omit.includes(code)}
+          <Checkbox className="no-print" aria-label={[title,subtitle].filter(Boolean).join(' · ')} checked={!omit.includes(code)}
             onCheckedChange={v=>setOmit(v?omit.filter(x=>x!==code):[...omit,code])} />
           <TagBody code={code} title={title} subtitle={subtitle} />
         </Label>)}
       </div>
-      <DialogFooter className="no-print">
+      <DialogFooter className="no-print flex-row flex-wrap justify-end max-lg:[&_button]:min-h-11">
         <Button type="button" variant="outline" onClick={()=>setOpen(false)}>Закрыть</Button>
         <Button type="button" onClick={()=>window.print()} disabled={!count}><Printer />Печать · {count}</Button>
       </DialogFooter>
@@ -63,12 +67,21 @@ export function PrintLabels({labels,title='Бирки'}) {
 }
 
 export function OrderLabels({order}) {
-  if (!order.handover_mode||!isTag(order.case_code)||order.status==='canceled') return null
+  if (!isTag(order.label_code)||order.status==='canceled') return null
   const title='Наряд № '+order.number
-  const labels=[{code:order.case_code,title,subtitle:'Весь наряд'}]
-  for (const item of order.items) if (!item.canceled_at) labels.push({
-    code:order.case_code+'-I'+item.id,title,subtitle:[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')
+  const labels=[{code:order.label_code,title,subtitle:'Весь наряд'}]
+  for (const item of order.items) if (!item.canceled_at&&isTag(item.item_tag)) labels.push({
+    code:item.item_tag,title,subtitle:[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')
   })
+  const card=order.office_samples||order
+  for (const place of card.samples||[]) {
+    if (place.withdrawn_at||place.replaced||place.only_canceled||place.decision==='rejected'||
+        place.status==='canceled'||place.return_request) continue
+    const works=card.items.filter(i=>!i.canceled_at&&i.sample_ids?.split(',').includes(place.id))
+    if (!works.length) continue
+    const teeth=[...new Set(works.map(i=>i.teeth).filter(Boolean))].join(', ')
+    labels.push({code:placeTag(place.id),title,subtitle:['Слепки и модели · место '+place.number,teeth].filter(Boolean).join(' · ')})
+  }
   return <PrintLabels labels={labels} />
 }
 
@@ -149,11 +162,13 @@ function Camera({accept,validate}) {
 
 const isLegacyTag=value=>typeof value==='string'&&/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/iu.test(value)
 
-export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную',manualRef}) {
+export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную',manualRef,compact=false}) {
   const [open,setOpen]=useState(false)
   const manual=useRef(false)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button></DialogTrigger>
+    <DialogTrigger asChild>{compact?
+      <Button size="icon" className="size-8" variant="ghost" type="button" aria-label="Найти наряд по бирке" title="Найти наряд по бирке"><ScanLine /></Button>:
+      <Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button>}</DialogTrigger>
     <DialogContent onCloseAutoFocus={event=>{
       if (manual.current&&manualRef?.current) {
         event.preventDefault()

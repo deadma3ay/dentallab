@@ -335,13 +335,13 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {task.task_paused_at&&(!task.help||task.pauses[0].reason!=='Техник обратился к владельцу')&&
                 <p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
-              {technician&&!expanded&&<TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />}
+              {technician&&!expanded&&<TaskWork technician scanned={!!lookup} task={task} error={mutation.error} pending={mutation.pending} run={run} />}
               {technician&&!task.help&&<TaskHelp task={task} technician csrf={csrf} refresh={reload}/>}
               </>}</TableCell>
             </TableRow>
             {expanded&&<TableRow><TableCell colSpan={5}>
               <div className="space-y-3 whitespace-normal font-normal">
-                <TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />
+                <TaskWork technician scanned={!!lookup} task={task} error={mutation.error} pending={mutation.pending} run={run} />
                 <div className="flex flex-wrap gap-3">
                   {supplies(task).map(s=><ReserveLine key={s.material_id} task={{...task,...s}}
                     pending={mutation.pending} error={mutation.error} run={run} />)}
@@ -499,7 +499,7 @@ function FinishTime({automatic,started}) {
   </div>
 }
 
-function TaskWork({ task,pending,run,error,technician=false }) {
+function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
   const timer=task.elapsed_seconds!=null&&<ProductionTimer task={task}/>
@@ -514,7 +514,7 @@ function TaskWork({ task,pending,run,error,technician=false }) {
   const claim=technician&&!task.assignee&&task.work_dispatch==='scan'
   if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||task.no_admission||
     (!task.started_at&&shortages(task).length>0)||(!task.assignee&&!claim)) return timer
-  const quick=technician&&task.can_pause_task
+  const quick=technician&&(task.can_pause_task||scanned||!!task.started_at)
   return <>
   {task.started_at&&task.material_id&&!task.shift_pending&&<Manufacturing task={task} run={run} pending={pending} error={error}/>}
   {technician&&<RunHistory task={task}/>}

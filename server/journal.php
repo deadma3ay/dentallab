@@ -868,6 +868,7 @@ function journalRows(PDO $db,array $user,array $params): array {
             if ($showDebt&&($item['handoff_id']||$rows[0]['accrual_basis']==='ready')) $item['outstanding']=(int)($due[$item['id']]??0);
         }
         unset($item);
+        attachOrderLabels($db,$user,$rows[0]);
         $rows[0]['samples']=orderSamples($db,['id'=>$scope[1],'lab_id'=>$lab]);
         $rows[0]['transfer']=resumeHistory($db,$scope);
         $rows[0]['handoffs']=query($db,'SELECT id,recipient,handed_on FROM order_handoffs

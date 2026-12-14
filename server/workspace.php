@@ -201,6 +201,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+        attachOrderLabels($db,$user,$order);
         if (canManageClinic($user)&&officePhysicalOrder($order)) $order['office_samples']=officeSampleCard($db,$order);
         $order['history'] = query($db,"SELECT e.status,e.created_at,
             CASE WHEN e.status='accepted' AND d.outcome='accepted' THEN 'Автоприём · правило № '||d.revision

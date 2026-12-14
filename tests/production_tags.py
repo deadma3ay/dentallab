@@ -74,6 +74,8 @@ def shared_packages(f):
     card = admin.request("journal",id=order)
     items = [card["case_code"]+"-I"+str(i["id"]) for i in card["items"]]
     boxes = ["DLP-"+b["id"].replace("-","").upper() for b in card["samples"]]
+    for label in [items[0],items[1].lower(),*boxes]:
+        assert [r["id"] for r in admin.request("journal",q=label,filter="all")["rows"]]==[order]
     def queue(tag):
         return tech.request("production-queue",tag=tag)
     def approve(n):
@@ -127,13 +129,33 @@ def ordinary(f):
     tasks=tech.request("production-queue",tag=tag)
     assert len(tasks)==2 and all(t["order_id"]==first for t in tasks)
     assert not other.request("production-queue",tag=tag)
+    card=owner.request("order",id=first)
+    assert card["label_code"]==tag
+    labels={i["teeth"]:i["item_tag"] for i in card["items"]}
+    assert len(set(labels.values()))==2
+    for t in tasks:
+        code=labels[t["item_teeth"]]
+        assert t["item_tag"]==code and code==tag+"-I"+str(t["item_id"])
+        found,=owner.request("orders",q=code.lower())["rows"]
+        assert found["id"]==first and found["work"]["teeth"]==t["item_teeth"]
+        hit,=tech.request("production-queue",tag=code)
+        assert hit["id"]==t["id"] and hit["start_version"]
+        assert not other.request("production-queue",tag=code)
+        tech.request("production-start",dict(order_id=first,id=t["id"],tag=code,start_version="0"*64),expect=409)
+    tech.request("production-start",dict(order_id=first,id=tasks[0]["id"],tag=tasks[1]["item_tag"],
+        start_version=tasks[0]["start_version"]),expect=404)
     # A legacy duplicate outside the visible queue must not resolve to the first order.
     subprocess.run(["php8.5","-r",'''require "server/core.php";
         query(db(),"UPDATE orders SET case_code=? WHERE id=?",[$argv[1],$argv[2]]);''',tag,second],check=True)
     assert not tech.request("production-queue",tag=tag)
     assert "tag" not in preview() and preview()["arches"]==snapshot["arches"]
-    assert len(tech.request("production-queue",tag=str(snapshot["order_number"])))==2
-    print("PASS ordinary order code scope, ambiguity, number fallback, FDI without tag")
+    assert not tech.request("production-queue",tag=tasks[1]["item_tag"])
+    assert not owner.request("orders",q=tasks[1]["item_tag"])["rows"]
+    card=owner.request("order",id=first)
+    assert "label_code" not in card and all("item_tag" not in i for i in card["items"])
+    by_number=tech.request("production-queue",tag=str(snapshot["order_number"]))
+    assert len(by_number)==2 and not any(t["item_tag"] or t["case_code"] for t in by_number)
+    print("PASS ordinary order and item tags, stale or mismatched task, ambiguity, number fallback, FDI without tag")
 
 
 if __name__ == "__main__":

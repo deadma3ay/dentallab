@@ -286,11 +286,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
                 $scope[]=$match[2];
             }
         } elseif (preg_match('/^DLP-([0-9A-F]{32})$/D',$tag,$match)) {
-            $itemFilter="(EXISTS(SELECT 1 FROM sample_items b JOIN sample_assignments a USING(lab_id,order_id,shipment_id)
-                WHERE b.lab_id=tagged.lab_id AND b.order_id=tagged.order_id AND b.item_id=tagged.id
-                AND b.shipment_id=?::uuid AND b.replaced_at IS NULL AND a.withdrawn_at IS NULL)
-                OR EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=tagged.lab_id AND d.order_id=tagged.order_id
-                    AND d.item_id=tagged.id AND d.shipment_id=?::uuid AND d.released_at IS NULL))";
+            $itemFilter=PLACE_TAG_MATCH;
             array_push($scope,$match[1],$match[1]);
         } elseif (preg_match('/^[1-9][0-9]{0,18}$/D',$tag)) {
             $where.=' AND o.number::text=?';
@@ -325,7 +321,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             'reason',estimate.reason,'author',estimator.name) END AS time_estimate,
         i.unit AS item_unit,w.code AS work_code,w.dispatch AS work_dispatch,w.basis AS work_basis,
         COALESCE(dependencies.waiting,false) AS batch_waiting,
-        CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND o.handover_mode IS NOT NULL THEN
+        CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND (o.handover_mode IS NOT NULL OR t.technician_id IS NOT NULL) THEN
           encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.assignment_revision,t.material_revision,dependencies.inputs,
             CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN o.digital_source_ref END,
             CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN (SELECT jsonb_agg(v ORDER BY v.id)
@@ -392,6 +388,15 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             least(o.due_on+time '23:59',t.agreed_due_on+time '23:59',ft.finish_by),o.number,t.item_id,t.position $limit",
         $scope)->fetchAll();
     $replacements=[];
+    $labelCodes=[];
+    if ($queueOnly&&$user['role']==='technician') {
+        $codes=array_unique(array_filter(array_column($tasks,'case_code'),
+            static fn($code)=>preg_match('/^DL-[0-9A-F]{12}$/D',$code??'')));
+        // Check the whole laboratory once, including orders outside this queue.
+        if ($codes) $labelCodes=array_flip(query($db,'SELECT case_code FROM orders
+            WHERE lab_id=? AND case_code=ANY(?::text[]) GROUP BY case_code HAVING count(*)=1',
+            [$user['lab_id'],'{'.implode(',',$codes).'}'])->fetchAll(PDO::FETCH_COLUMN));
+    }
     $blockedOrders=array_unique(array_column(array_filter($tasks,fn($t)=>$t['cad_blocked']),'order_id'));
     if ($blockedOrders) {
         $replacements=array_flip(query($db,"SELECT o.id FROM orders o WHERE o.lab_id=? AND o.id=ANY(?::uuid[])
@@ -400,8 +405,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     foreach($tasks as &$task) {
         if ($task['cad_blocked']&&isset($replacements[$task['order_id']])) $task['cad_needs_replacement']=true;
         if ($queueOnly&&$user['role']==='technician') {
-            $task['item_tag']=$task['journal_order']&&$task['work_basis']!=='order'&&preg_match('/^DL-[0-9A-F]{12}$/D',$task['case_code']??'')
+            $task['item_tag']=$task['work_basis']!=='order'&&isset($labelCodes[$task['case_code']])
                 ?$task['case_code'].'-I'.$task['item_id']:null;
+            if (!isset($labelCodes[$task['case_code']])&&preg_match('/^DL-[0-9A-F]{12}$/D',$task['case_code']??''))
+                $task['case_code']=null;
         }
         unset($task['order_pause_offset']);
         if ($task['time_estimate']!==null) $task['time_estimate']=json_decode($task['time_estimate'],true,4,JSON_THROW_ON_ERROR);

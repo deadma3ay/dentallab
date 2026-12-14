@@ -4,6 +4,10 @@ declare(strict_types=1);
 // Both registers accept an unambiguous number or tooth as well as free text.
 // Always compare FDI codes as separate values, including old comma-separated lists.
 function orderSearchTarget(string $term): ?array {
+    if (preg_match('/^(DL-[0-9A-F]{12})(?:-I([1-9][0-9]{0,18}))?$/iD',$term,$m))
+        return ['tag',strtoupper($m[1]),$m[2]??null];
+    if (preg_match('/^DLP-([0-9A-F]{32})$/iD',$term,$m))
+        return ['place',$m[1]];
     if (preg_match('/^(?:прежний|старый)\s+№?\s*(\S.*)$/iuD',$term,$m))
         return ['legacy',$m[1]];
     if (preg_match('/^(?:№|#|наряд\s*№?)\s*([0-9]+)$/iuD',$term,$m))
@@ -25,6 +29,19 @@ const ORDER_HISTORY_FIELDS = "t.prior_case,a.legacy_number,left(t.plan#>>'{old,c
 function restrictOrderTarget(array $target,array &$scope): string {
     [$kind,$term]=$target;
     $scope[]=$term;
+    if ($kind==='tag') {
+        $where=" AND o.case_code=? AND o.status<>'canceled' AND NOT EXISTS
+            (SELECT 1 FROM orders duplicate WHERE duplicate.lab_id=o.lab_id AND duplicate.case_code=o.case_code AND duplicate.id<>o.id)";
+        if ($target[2]===null) return $where;
+        $scope[]=$target[2];
+        return $where.' AND EXISTS (SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
+            AND i.canceled_at IS NULL AND i.id::text=?)';
+    }
+    if ($kind==='place') {
+        $scope[]=$term;
+        return " AND o.status<>'canceled' AND EXISTS (SELECT 1 FROM order_items tagged
+            WHERE tagged.lab_id=o.lab_id AND tagged.order_id=o.id AND tagged.canceled_at IS NULL AND ".PLACE_TAG_MATCH.')';
+    }
     if ($kind==='number') return ' AND o.number::text=?';
     if ($kind==='legacy') return ' AND EXISTS (SELECT 1 '.ORDER_HISTORY_JOIN."
         WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND dental_fold(ltrim(a.legacy_number,'№ '))=dental_fold(?))";
@@ -76,7 +93,7 @@ function orderPerformerSearch(Closure $fold,string $lab,string $term,array &$sco
 function orderSearchFilter(PDO $db,string $lab,string $term,bool $staff,array &$scope): string {
     if ($term==='') return '';
     $target=orderSearchTarget($term);
-    if ($target&&($staff||$target[0]!=='legacy')) return restrictOrderTarget($target,$scope);
+    if ($target&&($staff||in_array($target[0],['number','tooth'],true))) return restrictOrderTarget($target,$scope);
     $fold=orderSearchFold($db);
     $matches=static fn(string $sql): string=>"strpos(".$fold($sql).",".$fold('?::text').")>0";
     $header=$matches("concat_ws(' ',o.number,o.title,o.case_code,o.clinic_reference,o.doctor,c.name)");
@@ -118,13 +135,13 @@ function attachOrderWork(PDO $db,string $lab,string $search,array &$rows): void 
         WHERE t.lab_id=? AND t.order_id IN ($in)",[$lab,...$ids])->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     $items=query($db,"WITH lines AS (
         SELECT i.order_id,i.id,i.name,i.teeth,i.shade,
-            CASE WHEN ".ORDER_FDI_MATCH." THEN 2 WHEN strpos(dental_fold(i.name),dental_fold(?))>0 THEN 1 ELSE 0 END AS relevance,
+            CASE WHEN i.id::text=? THEN 3 WHEN ".ORDER_FDI_MATCH." THEN 2 WHEN strpos(dental_fold(i.name),dental_fold(?))>0 THEN 1 ELSE 0 END AS relevance,
             CASE WHEN strpos(dental_fold(i.sku),dental_fold(?))>0 THEN i.sku END AS code,
             count(*) OVER (PARTITION BY i.order_id)-1 AS others
         FROM order_items i WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL
     ) SELECT DISTINCT ON (order_id) order_id,name,teeth,shade,code,others FROM lines
         ORDER BY order_id,relevance DESC,(code IS NOT NULL) DESC,id",
-        [$tooth,$term,$term,$lab,...$ids])->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+        [$target[2]??null,$tooth,$term,$term,$lab,...$ids])->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     foreach ($rows as &$row) {
         if (isset($items[$row['id']])) $row['work']=$items[$row['id']];
         if (isset($history[$row['id']])) $row+=$history[$row['id']];

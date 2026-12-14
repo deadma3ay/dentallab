@@ -2,6 +2,7 @@ import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sample
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
+import { ScanTag } from './labels'
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
 import { ReferenceField, useClinicReference } from './clinic-reference'
@@ -200,6 +201,7 @@ const officeChoices=[['unplanned','Нужен план'],['work','На прои�
   ...extraFilters.filter(([v])=>v!=='active')]
 
 export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf,position }) {
+  const searchInput=useRef(null)
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -266,7 +268,9 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     {owner&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     <section className="panel" ref={root} aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'} />
+        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
+          {office&&!clinic&&<ScanTag compact manualRef={searchInput} onRead={q=>{setQuery(q);change({q,page:1},true)}}/>}
+        </SearchBox>
         <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
           <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
           <SheetContent side="right" className="w-full sm:max-w-sm">

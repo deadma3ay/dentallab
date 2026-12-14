@@ -128,6 +128,12 @@ def run(pw,peer,folder):
         expect(material).to_be_focused()
         expect(materials.get_by_role("option")).to_have_count(1)
         expect(materials.get_by_role("textbox")).to_have_count(0)
+        # A short match lives inside the field, not in an overlay that can
+        # move away from the input while the order scrolls.
+        expect(row.get_by_role("listbox",name="Варианты · Материал")).to_be_visible()
+        assert materials.evaluate("e=>e.closest('.field').querySelector('input').value==='диокс'")
+        assert p.locator('[role="listbox"]').count()==1
+        assert material.evaluate("e=>e.getAttribute('aria-activedescendant')===document.querySelector('[role=option]').id")
         capture("materials",materials,1366)
         assert abs(materials.bounding_box()["width"]-material.bounding_box()["width"])<2
         p.screenshot(path=folder/"Dental-inline-material.png",animations="disabled")
@@ -212,6 +218,7 @@ def run(pw,peer,folder):
         expect(hint).to_have_count(0)
         material.click(position=dict(x=16,y=16))
         material.press_sequentially("диокс",delay=40)
+        expect(material).to_have_value("диокс")
         expect(option).to_be_visible()
         material.press("Tab")
         expect(material).to_have_value("Диоксид циркония")
@@ -245,6 +252,13 @@ def run(pw,peer,folder):
         expect(material).to_have_value("кер")
         expect(materials.get_by_role("option",name="Керамика",exact=True)).to_be_visible()
         expect(materials.get_by_role("option",name="Металлокерамика",exact=True)).to_be_visible()
+        # The price list adds a third match alongside the two presets.
+        matches=materials.get_by_role("option")
+        expect(matches).to_have_count(3)
+        material.press("ArrowDown")
+        expect(material).to_have_attribute("aria-activedescendant",matches.nth(1).get_attribute("id"))
+        material.press("ArrowUp")
+        expect(material).to_have_attribute("aria-activedescendant",matches.first.get_attribute("id"))
         field("Конструкция").click()
         expect(row.get_by_role("button",name="Керамика",exact=True)).to_be_visible()
         button(row,"Металлокерамика").click()
@@ -262,8 +276,18 @@ def run(pw,peer,folder):
         expect(option).to_be_in_viewport(ratio=0.99)
         assert materials.bounding_box()["y"]>=material.bounding_box()["y"]+material.bounding_box()["height"]-1
         p.screenshot(path=folder/"Dental-material-phone.png",animations="disabled")
-        option.click()
+        p.set_viewport_size(dict(width=390,height=380))
+        expect(option).to_be_in_viewport(ratio=.99)
+        assert 0<=option.bounding_box()["y"]-material.bounding_box()["y"]-material.bounding_box()["height"]<25
+        cdp=p.context.new_cdp_session(p)
+        cdp.send("Emulation.setTouchEmulationEnabled",dict(enabled=True))
+        box=option.bounding_box()
+        cdp.send("Input.dispatchTouchEvent",dict(type="touchStart",touchPoints=[dict(x=box["x"]+20,y=box["y"]+18)]))
+        cdp.send("Input.dispatchTouchEvent",dict(type="touchEnd",touchPoints=[]))
+        cdp.send("Emulation.setTouchEmulationEnabled",dict(enabled=False))
+        cdp.detach()
         expect(material).to_have_value("Диоксид циркония")
+        print("PASS inline диокс in the form, one matching list, keyboard highlight and touch selection at 390x380",flush=True)
         p.set_viewport_size(dict(width=1366,height=768))
         material.click()
         material.fill("диокс")

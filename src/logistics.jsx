@@ -17,7 +17,7 @@ import { PrintLabels, placeTag } from './labels'
 import { ShipmentChoices, ShipmentFields, ShipmentHistory, ShipmentList } from './logistics-shipments'
 import { ShipmentIncidents } from './shipment-incidents'
 import { VisitRoutingInputs } from './routing-inputs'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, managesClinics } from './ui'
 
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const visitTitle=row=>row.fitting_id?(row.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[row.kind]
@@ -223,7 +223,7 @@ export function LogisticsItem({ id, csrf, user }) {
     <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
       {row.fitting_id&&<Button asChild variant="outline"><a href={'#/orders/'+row.order_id}>К примерке</a></Button>}
       <Badge variant="outline">{states[row.status]}</Badge>
-      {row.status!=='canceled'&&(user.journal||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({
+      {row.status!=='canceled'&&(managesClinics(user.role)||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({
         code:placeTag(s.id), title:visitTitle(row)+' · место '+s.number,
         subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
       }))} />}

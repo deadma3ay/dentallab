@@ -22,7 +22,11 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if sys.argv[2:]==["--office-repeat"]:
+    if sys.argv[2:]==["--office-tags"]:
+        from office_tags_browser import fixture
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--office-repeat"]:
         from office_repeat_browser import fixture
         users,context=fixture()
         send(context)
