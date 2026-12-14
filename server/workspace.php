@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
+require_once __DIR__.'/order-actions.php';
 require_once __DIR__.'/office-draft.php';
 require_once __DIR__.'/blank-allocation.php';
 require_once __DIR__.'/contract-work.php';
@@ -519,6 +520,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $filter.=')';
     }
     $status = text($params,'status','Статус',20);
+    $shift=in_array($status,['attention','today'],true);
+    if ($shift) manageClinic($user);
     if (isset(STAGES[$status])) {
         $filter .= ' AND o.status=?';
         $scope[] = $status;
@@ -541,25 +544,32 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $filter.=" AND ($missingPlan)";
     }
     $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,o.handover_mode,o.warranty,".OFFICE_SAMPLE_STATES." AS sample_states,":'';
+    if ($user['role']==='owner') $planField.=ORDER_OWNER_HELP.' AS help_needed,';
     if ($clinic) $planField="EXISTS(SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id
         AND q.recipient_id=? AND q.state='waiting') AS reply_requested,";
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*20;
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
-    $rows=query($db,"SELECT o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
+    $fields="o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
             ".ORDER_SCAN_STATE." AS scan_state,
             o.production_paused_at,c.name AS clinic,$planField
             NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
-                AND i.no_charge AND i.canceled_at IS NULL) AS no_charge
-            $where ORDER BY $sort LIMIT 20 OFFSET $offset",$clinic?[$user['id'],...$scope]:$scope)->fetchAll();
+                AND i.no_charge AND i.canceled_at IS NULL) AS no_charge";
+    if ($shift) {
+        [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset);
+    } else {
+        $rows=query($db,"SELECT $fields $where ORDER BY $sort LIMIT 20 OFFSET $offset",
+            $clinic?[$user['id'],...$scope]:$scope)->fetchAll();
+        $count=(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn();
+    }
     if (canManageClinic($user)) {
         attachIntakeFlags($db,$user['lab_id'],$rows);
         foreach ($rows as &$row) {
-            if (isset($row['sample_states'])) $row['sample_states']=json_decode($row['sample_states'],true,4,JSON_THROW_ON_ERROR);
-            else unset($row['sample_states']);
+            if (!isset($row['sample_states'])) unset($row['sample_states']);
+            elseif (is_string($row['sample_states'])) $row['sample_states']=json_decode($row['sample_states'],true,4,JSON_THROW_ON_ERROR);
             unset($row['handover_mode'],$row['warranty']);
         }
         unset($row);
@@ -567,7 +577,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     attachOrderTeam($db,$user,$rows);
     return [
         'rows'=>$rows,
-        'count'=>(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn(),'doctor'=>$doctor,
+        'count'=>$count,'doctor'=>$doctor,
         ...($worker?['worker_name'=>orderWorkerName($db,$lab,$worker)]:[]),
     ];
 }

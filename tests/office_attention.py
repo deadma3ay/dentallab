@@ -1,0 +1,82 @@
+"""Ordinary order queues with synthetic staff, dates and technician question."""
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from journal_shift import setup, toggle
+from smoke import Client, owner_token
+from supply_roles import sign_in
+
+
+def create(owner,f,title,day):
+    return owner.request("new-order",dict(title=title,clinic=f["clinic"],branch=f["branch"],
+        source="digital",priority="normal",due_on=day,doctor_id=f["doctors"][0],
+        items=[dict(catalog_id=f["catalog"],teeth="21",shade="A2",quantity="1")]))["id"]
+
+
+def fixture(f):
+    toggle(f["lab"],False)
+    users={k:sign_in(f[k],f["password"]) for k in ("email","technician","administrator")}
+    owner,tech=users["email"],users["technician"]
+    today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
+    later=(today+timedelta(days=3)).isoformat()
+    order=create(owner,f,"Коронка для примерки",today.isoformat())
+    owner.request("status",dict(id=order,status="accepted"))
+    owner.request("production-source",dict(order_id=order,reference="SCAN-STD"))
+    task,=tech.request("production-queue",order=order)
+    question="Какой скан использовать для коронки?"
+    report=tech.request("production-help",dict(id=task["id"],order_id=order,
+        assignment_revision=task["assignment_revision"],question=question,started=False,paused=False))
+    intake=create(owner,f,"Новая заявка",later)
+    return users,dict(order=order,task=task["id"],help=report["help_id"],question=question,intake=intake,later=later)
+
+
+def exercise():
+    f=setup()
+    users,ctx=fixture(f)
+    owner,admin=users["email"],users["administrator"]
+    order=ctx["order"]
+    def queue(user=owner,status="attention",**params):
+        return user.request("orders",status=status,**params)
+    def ids(result):
+        return [r["id"] for r in result["rows"]]
+    assert ids(queue())==[order,ctx["intake"]]
+    assert ids(queue(admin))==[ctx["intake"]]
+    assert ids(queue(admin,"today"))==[order]
+    assert queue(status="today")["rows"][0]["today_reason"]=="due"
+    assert queue()["rows"][0]["office_action"]=="help"
+    assert queue(admin)["rows"][0]["office_action"]=="intake"
+    for mode in ("active","all","today","attention"):
+        assert ctx["question"] not in str(queue(status=mode))
+        assert "help_needed" not in str(queue(admin,mode))
+        assert ctx["question"] not in str(queue(admin,mode))
+    clinic=Client()
+    clinic.register("Клиника",owner.request("invite",dict(id=f["clinic"]))["token"],f["password"])
+    for mode in ("today","attention"):
+        clinic.request("orders",status=mode,expect=403)
+    assert "help_needed" not in str(clinic.request("orders"))
+    other=Client()
+    other.register("Другая лаборатория",owner_token(),f["password"])
+    assert queue(other)["count"]==queue(other,"today")["count"]==0
+    print("PASS owner, office, clinic, other lab and local deadline",flush=True)
+
+    worker=owner.request("orders",worker_options=1)[0]["worker"]
+    assert ids(queue(worker=worker,q="примерки"))==[order]
+    assert queue(worker=worker,q="заявка")["count"]==0
+    for i in range(20):
+        create(owner,f,"Работа "+str(i+1),ctx["later"])
+    first,second=queue(),queue(page=2)
+    assert first["count"]==second["count"]==22 and ids(first)[0]==order
+    assert len(ids(first))==20 and len(set(ids(first)+ids(second)))==22
+    assert queue(page=3)["count"]==22 and not ids(queue(page=3))
+    assert queue(admin)["count"]==21 and queue(status="today")["count"]==1
+    owner.request("production-help-reply",dict(id=ctx["task"],order_id=order,
+        help_id=ctx["help"],answer="Используйте последний скан"))
+    assert queue()["count"]==21 and queue(worker=worker)["count"]==0
+    assert not queue(status="today")["rows"][0]["help_needed"]
+    owner.request("status",dict(id=order,status="canceled"))
+    assert queue(status="today")["count"]==0
+    print("PASS action priority across pages, worker + query, reply and cancellation",flush=True)
+
+
+if __name__=="__main__":
+    exercise()

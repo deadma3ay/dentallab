@@ -175,9 +175,10 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, coordination=false, piecework=false, csrf, orderId,project }) {
+export function ProductionQueue({ technician=false, coordination=false, piecework=false, csrf, orderId,project,from }) {
   if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
-  return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId}/>
+  const back=orderId&&/^#\/(?:orders|dashboard)(?:\?|$)/.test(from||'')?from:undefined
+  return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId} back={back}/>
 }
 
 function taskRank(task) {
@@ -196,7 +197,7 @@ function NoTasks({code,legacy,valid,filtered,scoped}) {
   return <Empty title="Нет подходящих открытых заданий" message={filtered?'Выберите «Все открытые» в поле «Состояние».':undefined}/>
 }
 
-function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
+function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
@@ -230,7 +231,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
       reload()
     },reportAction(action)?undefined:reload)
   }
-  return <><Heading title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
+  return <><Heading back={back} title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
     <Button variant="outline" size="icon" className="max-lg:size-11" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>

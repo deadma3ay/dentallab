@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/cad-status.php';
+require_once __DIR__.'/order-actions.php';
 
 // Work out the queue and totals first. Load detailed positions, staff and
 // shipment history for the selected 30 orders only, in the same SQL snapshot.
@@ -84,12 +85,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     // The full journal is sorted by urgency for the lab. Only the action
     // filter narrows the queue to this workspace, before totals and paging.
     $mine='lead_id=viewer OR (overdue AND backup_id=viewer)';
-    $vacancy="EXISTS (SELECT 1 FROM production_tasks t
-        JOIN order_items oi ON oi.lab_id=t.lab_id AND oi.order_id=t.order_id AND oi.id=t.item_id
-        LEFT JOIN piecework_codes w ON w.lab_id=t.lab_id AND w.id=t.work_code_id
-        WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND oi.canceled_at IS NULL
-            AND NOT t.outsourced AND t.technician_id IS NULL AND t.assignee=''
-            AND t.finished_at IS NULL AND t.started_at IS NULL AND w.dispatch IS DISTINCT FROM 'scan')";
+    $vacancy=ORDER_VACANCY;
     $prioritize=$personal?"($mine) DESC NULLS LAST,":'';
     $helpNeeded=$owner?"o.id IN (SELECT h.order_id FROM dental_open_task_help h WHERE h.lab_id=(SELECT lab FROM input)
         AND h.answered_at IS NULL)":"false";

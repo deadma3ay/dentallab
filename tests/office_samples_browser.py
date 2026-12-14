@@ -41,7 +41,10 @@ def fixture():
     assert admin.request("new-order",request,key=key)["id"]==order
     def filtered(state):
         return [r["id"] for r in admin.request("orders",sample_state=state)["rows"]]
+    def actions():
+        return {r["id"]:r["office_action"] for r in admin.request("orders",status="attention")["rows"]}
     assert filtered("pickup")==[order] and not filtered("review")
+    assert order not in actions()
     admin.request("orders",sample_state="mistake",expect=422)
     doctor=Client()
     doctor.register("Смирнова",owner.request("invite",dict(id=clinic,clinic_doctor_id=f["doctors"][0]))["token"],f["password"])
@@ -67,6 +70,7 @@ def fixture():
             shipment_ids=[a["id"],b["id"]]))
     admin.request("order-sample-accept",box)
     assert filtered("receive")==filtered("review")==[order] and not filtered("pickup")
+    assert actions()[order]=="receive"
     assert not any(t["source_ready"] for t in tasks())
     tech.request("order-sample-review",dict(box,decision="approved",checked=True),expect=403)
     admin.request("order-sample-review",dict(box,decision="approved",checked=True))
@@ -81,6 +85,7 @@ def fixture():
 
     pending=admin.request("new-order",form)["id"]
     assert filtered("link")==[pending]
+    assert actions()[pending]=="link"
     later=admin.request("order",id=pending)["office_samples"]
     link=dict(id=pending,version=later["version"],samples=here)
     admin.request("order-sample-link",dict(link,version="old"),expect=409)

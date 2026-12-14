@@ -49,6 +49,9 @@ def exercise():
         return who.request("order",id=oid)
     def row(who):
         return next(r for r in who.request("orders")["rows"] if r["id"]==oid)
+    def action(who):
+        return next((r["office_action"] for r in who.request("orders",status="attention")["rows"] if r["id"]==oid),None)
+    assert action(admin)==action(owner)=="intake"
     admin.request("journal",expect=403)
     assert row(admin)["missing_fields"]==1 and "missing_fields" not in row(doctor)
     inquiry=card()["inquiry"]
@@ -65,6 +68,7 @@ def exercise():
     assert admin.request("order-clarify",question,key=key)==sent
     owner.request("order-clarify",question,expect=409)
     assert row(doctor)["reply_requested"] and row(admin)["waiting_since"]
+    assert action(owner) is None and action(admin) is None
     assert admin.request("journal-question-state",id=oid)["request_id"]==sent["id"]
     doctor.request("journal-question-state",id=oid,expect=403)
     assert card(doctor)["clarifications"][0]["question"]==question["question"]
@@ -81,6 +85,7 @@ def exercise():
     doctor.request("order-clarification-answer",reply)
     doctor.request("order-clarification-answer",reply,expect=409)
     assert not row(doctor)["reply_requested"] and row(admin)["answer_received"]
+    assert action(admin)=="intake"
     assert admin.request("journal-question-state",id=oid,watch=sent["id"])["answer"]["comment"]==reply["comment"]
     checked=card()
     assert checked["status"]=="new" and not checked["inquiry"]["missing"] and checked["total"]==480000
@@ -91,6 +96,7 @@ def exercise():
     admin.request("status",dict(id=oid,status="accepted",inquiry_version=checked["inquiry"]["version"]))
     job=card(owner)
     assert job["planned_production"] and len(job["tasks"])==1 and not job["tasks"][0]["source_ready"]
+    assert action(admin) is None and action(owner)=="source"
     assert job["clarifications"][0]["state"]=="answered"
     print("Ordinary intake OK. One recipient, missing fields, no duplicate, validated reply, payment and scan gates.")
 

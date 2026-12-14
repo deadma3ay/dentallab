@@ -320,7 +320,7 @@ function Workspace({ session, route, refresh }) {
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
       else page=<Orders params={params} office={clinical} owner={owner} />
   } else if (section==='production' && owner) {
-    page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} />
+    page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {
