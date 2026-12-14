@@ -175,6 +175,7 @@ def run(pw,peer,folder):
     print("PASS Enter creates a line, two crowns retain both lines after draft reload and acceptance.")
     print("PASS bridge 14 15 16, one unit 12000. Two crowns plus bridge accepted for 21000.")
     doctor=visit("doctor","orders/new")
+    doctor.get_by_text("Название, срочность и номер работы",exact=True).click()
     doctor.get_by_label("Название заказа").fill("Тест трёх звеньев")
     doctor.get_by_label("Срок",exact=True).fill(f["due"])
     add(doctor,"Мост","Добавить в заказ")

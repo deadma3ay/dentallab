@@ -210,9 +210,17 @@ function cadUploadInfo(array $files): array {
     return [$path,$size,$format,$title,$digest];
 }
 
+// A closed/offline clinic tab may not deliver its discard request. Remove
+// expired batches before charging any subsequent scan against lab storage.
+function expireClinicScans(PDO $db,string $lab): void {
+    query($db,"DELETE FROM office_drafts WHERE lab_id=? AND body->>'clinic_batch'='true'
+        AND updated_at<=now()-interval '24 hours'",[$lab]);
+}
+
 function cadValidateUpload(PDO $db,string $lab,string $scope,string $path,string $format,int $size): void {
     $settings=cadScannerConfig();
     requireValue($settings!==null,'Проверка файлов временно недоступна. Сообщите владельцу лаборатории.',503);
+    expireClinicScans($db,$lab);
     cadCheckCapacity($db,$lab,$scope,$size);
     validateMesh($path,$format,$size);
     scanCadMesh($path,$settings);

@@ -51,6 +51,7 @@ def run(pw,peer,folder):
     print("PASS single click with a custom material and open suggestion")
     print("PASS template changed. Retired value blocks save, missing material allows request only, complete work can be accepted.")
     d=visit("doctor","orders/new")
+    d.get_by_text("Название, срочность и номер работы",exact=True).click()
     d.get_by_label("Название заказа").fill("Комплект по согласованию")
     d.get_by_label("Срок",exact=True).fill(f["due"])
     add(d,"Комплект кап","Добавить в заказ")

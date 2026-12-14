@@ -22,7 +22,15 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if sys.argv[2:]==["--office-tags"]:
+    if sys.argv[2:] in (["--clinic-scans"],["--clinic-scans-ordinary"]):
+        from clinic_scans import fixture
+        from journal_shift import toggle
+        users,f=fixture()
+        ordinary=sys.argv[2]=="--clinic-scans-ordinary"
+        if ordinary:
+            toggle(f["lab"],False)
+        send({"due":f["due"],"ordinary":ordinary})
+    elif sys.argv[2:]==["--office-tags"]:
         from office_tags_browser import fixture
         users,context=fixture()
         send(context)

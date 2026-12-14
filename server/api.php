@@ -84,7 +84,8 @@ try {
     requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
     $action = $_GET['action'] ?? 'session';
     requireValue(is_string($action),'Неверное действие.',400);
-    if ($method==='POST'&&in_array($action,['cad-upload','journal-scan-upload','office-draft-upload'],true)) {
+    $scanUpload=in_array($action,['cad-upload','journal-scan-upload','office-draft-upload','clinic-scan-upload'],true);
+    if ($method==='POST'&&$scanUpload) {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE']??'','multipart/form-data;'),'Ожидается загрузка файла.',415);
         requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 20 МБ.',413);
     } elseif ($method === 'POST') {
@@ -217,7 +218,7 @@ try {
                     in_array($action,['payment','payment-transfer','advance-receive','advance-allocate','receipt-plan','receipt-confirm','charge-followup'],true),
                     'Действие недоступно бухгалтеру.',403);
             }
-            if (in_array($action,['cad-upload','journal-scan-upload','office-draft-upload'],true)) requireSubscriptionWrite($db,$user,$action,$_POST);
+            if ($scanUpload) requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=match ($action) {
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'office-doctor-search'=>officeDoctorSearch($db,$user,$data),
@@ -232,6 +233,7 @@ try {
                 'journal-scan-match'=>scanSenderMatches($db,$user,$data),
                 'journal-scan-upload'=>uploadIncomingScan($db,$user,$_POST,$_FILES),
                 'office-draft-upload'=>uploadOfficeScan($db,$user,$_POST,$_FILES),
+                'clinic-scan-upload'=>uploadOfficeScan($db,$user,$_POST,$_FILES,true),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),
             };

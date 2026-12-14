@@ -7,6 +7,7 @@ import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
 import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
+import { useClinicScans } from './clinic-scans'
 import { OneTimePrice } from './one-time-price'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
@@ -507,6 +508,9 @@ function OrderForm({ user, csrf, params,initial }) {
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
   const physical=simple&&!pickupId&&sourceKind==='physical'
   const digital=simple&&!pickupId&&sourceKind==='digital'
+  const clinicDigital=user.role==='clinic'&&!pickupId&&sourceKind==='digital'
+  const scans=useClinicScans(csrf,mutation)
+  const busy=mutation.pending||!!scans.upload||!!scans.uncertain
   const pieces=physical?rows.flatMap((row,index)=>{
     const {kind,teeth,quantity,error,valid}=entryLine(row)
     if (!valid||error) return []
@@ -605,7 +609,7 @@ function OrderForm({ user, csrf, params,initial }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (blocked||quote.blocked||!rows.length||simple&&review.problem) return
+    if (busy||blocked||quote.blocked||!rows.length||simple&&review.problem||clinicDigital&&scans.invalid) return
     const accept=simple&&event.nativeEvent.submitter?.value==='accept'
     if (accept&&!review.ready) return
     let units=0
@@ -645,7 +649,7 @@ function OrderForm({ user, csrf, params,initial }) {
     const first=rows[0].catalog?.name||form.name0.trim()
     const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
     if (simple) draft.lock(true)
-    mutation.send('new-order', { clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
+    const data={ clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
       ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
       ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
@@ -656,17 +660,21 @@ function OrderForm({ user, csrf, params,initial }) {
       ...(withSamples?{office_samples:officePayload(samples,keys,kinds)}:{}),
       ...(source==='physical'&&form.collect?{collection:{visit_date:form.visit_date,window_from:form.window_from,
         window_to:form.window_to,contact:form.collection_contact,shipment_count:form.shipment_count}}:{}),
-      ...(quote.data?{basket_version:quote.data.version}:{}) }, result => {
+      ...(quote.data?{basket_version:quote.data.version}:{}) }
+    const created=result=>{
       if (result.scan_count) transfer.attached(result.id,result.scan_count)
       release()
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
-    },failure=>{
+    }
+    const rejected=failure=>{
       draft.lock(false)
       if (failure.status===409&&failure.message.startsWith('Номер клиники')) {
         mutation.setError('')
         check.retry()
       }
-    })
+    }
+    if (clinicDigital&&scans.files.length) return scans.submit(data,created,rejected)
+    mutation.send('new-order',data,created,rejected)
   }
   return <>
     <Heading title={isLabStaff&&!user.journal?'Новый наряд':'Новый заказ'} description="Данные заказа и позиции для изготовления" back={back} />
@@ -675,7 +683,7 @@ function OrderForm({ user, csrf, params,initial }) {
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
         {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back} progress={progress}/>}
-        <fieldset disabled={mutation.pending} className="min-w-0 space-y-4">
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
         <Card className="gap-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
           <CardContent className="form-grid">
@@ -688,7 +696,7 @@ function OrderForm({ user, csrf, params,initial }) {
                 if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
               }} onChange={value=>{
                 setBranch(value);setSamples({mode:'pending'})
-              }} autoSingle={portal||simple}/>
+              }} autoSingle={portal||simple||user.role==='clinic'}/>
             </>}
             {!user.clinic_doctor_id&&<DoctorChoice key={(pickupId?visit.clinic_id:selectedClinic)+'/'+doctorChoice} clinic={pickupId?visit.clinic_id:selectedClinic}
               initial={manual?'manual':pickedDoctor??(pickupId?visit.requested_doctor_id:null)} initialName={doctorName} onName={setDoctorName}
@@ -699,9 +707,15 @@ function OrderForm({ user, csrf, params,initial }) {
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
                 if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing)) return askSwitch(true)
+                if (clinicDigital&&value==='physical') {
+                  if (scans.files.length) return askSwitch(true)
+                  scans.change([])
+                }
                 chooseSource(value);setSamples({mode:'pending'})
               }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
+            {clinicDigital&&<EntryScans files={scans.files} change={scans.change} busy={busy}
+              onInvalid={scans.setInvalid} progress={scans.progress}/>}
             {digital&&<>
               <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}>
                 <OfficeScanLink link={scanLink} change={setScanLink} files={files.length} ready={clinic&&draft.ready()}
@@ -719,8 +733,8 @@ function OrderForm({ user, csrf, params,initial }) {
             </div>}
             {simple&&sourceKind==='physical'&&files.length>0&&<p className="col-span-full text-sm text-amber-900">
               Выбран слепок. Сканы не загрузятся. Чтобы их приложить, вернитесь к варианту «Скан или файл».</p>}
-            <details className="col-span-full" open={!simple||!!(saved?.title||saved?.reference||saved?.priority==='urgent')&&formVersion===0}>
-            <summary className="cursor-pointer text-sm font-medium text-primary">Дополнительно</summary>
+            <details className="col-span-full" open={user.role!=='clinic'&&(!simple||!!(saved?.title||saved?.reference||saved?.priority==='urgent')&&formVersion===0)}>
+            <summary className="cursor-pointer text-sm font-medium text-primary">{user.role==='clinic'?'Название, срочность и номер работы':'Дополнительно'}</summary>
             <div className="form-grid pt-4">
             <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
             <Choice label="Приоритет" name="priority" value={urgency} onValueChange={setUrgency} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
@@ -778,27 +792,35 @@ function OrderForm({ user, csrf, params,initial }) {
             <Button type="button" size="sm" variant="outline" onClick={check.focus}>Проверить номер</Button>
           </>}
         </div>}
-        {!portal&&rows.some(r=>r.catalog)&&(rates.error||mutation.error)&&<Button variant="outline" type="button" onClick={()=>{rates.refresh();mutation.setError('')}}>Обновить расчёт</Button>}
+        {!busy&&!portal&&rows.some(r=>r.catalog)&&(rates.error||mutation.error&&!scans.failed)&&<Button variant="outline" type="button" onClick={()=>{rates.refresh();mutation.setError('')}}>Обновить расчёт</Button>}
+        {clinicDigital&&scans.invalid&&<p role="alert" className="text-sm text-destructive">Проверьте файлы в начале формы.</p>}
+        {scans.upload&&<p role="status" className="text-sm [overflow-wrap:anywhere]">{scans.upload.percent===100?'Проверяем':'Загружаем'} {scans.upload.current}. Оставьте страницу открытой.</p>}
         {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit
           review={review} pairs={pairs} onRefresh={()=>mutation.setError('')}
           busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
           source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
           waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex flex-wrap justify-end gap-2">
           {review&&!review.problem&&!pairs.blocked&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
-          <Button variant="outline" asChild><a href={back}>Отмена</a></Button>
-          <Button type="submit" disabled={mutation.pending||blocked||quote.blocked||!rows.length}>{mutation.pending ? 'Сохраняю…' : 'Создать заказ'}</Button>
+          {!busy&&<Button variant="outline" asChild><a href={back}>Отмена</a></Button>}
+          {scans.uncertain?<Button type="button" disabled={mutation.pending} onClick={scans.uncertain}>
+            {mutation.pending?'Проверяем…':'Проверить отправку'}</Button>:
+            <Button type="submit" disabled={busy||blocked||quote.blocked||!rows.length||clinicDigital&&scans.invalid}>
+              {scans.upload?'Отправляем сканы…':mutation.pending?'Сохраняю…':scans.failed?'Повторить отправку':'Создать заказ'}</Button>}
         </div>}
       </form>}
     </Result>}</Result>
     <Dialog open={switchSource} onOpenChange={askSwitch}>
       <DialogContent>
         <DialogHeader><DialogTitle>Перейти к слепку или модели?</DialogTitle>
-          <DialogDescription>Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.</DialogDescription>
+          <DialogDescription>{clinicDigital?'Уберём сканы из заказа. Выбранные работы сохранятся.':
+            'Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.'}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={()=>askSwitch(false)}>Отмена</Button>
           <Button onClick={()=>{
-            changeFiles([],0);setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
+            if (clinicDigital) scans.change([])
+            else changeFiles([],0)
+            setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
           }}>Перейти к слепку</Button>
         </DialogFooter>
       </DialogContent>

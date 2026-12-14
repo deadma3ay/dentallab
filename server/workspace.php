@@ -921,7 +921,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data,$written);
-            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat'],true)) syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat','clinic-scan-prepare','clinic-scan-clear'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;
@@ -1068,7 +1068,10 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='office-draft-save') return saveOfficeDraft($db,$user,$data);
     if ($action==='office-repeat') return repeatOfficeComposition($db,$user,$data);
     if ($action==='office-draft-clear') return clearOfficeDraft($db,$user,$data);
+    if ($action==='clinic-scan-prepare') return prepareClinicScans($db,$user,$data);
+    if ($action==='clinic-scan-clear') return clearClinicScans($db,$user,$data);
     if ($action === 'new-order') {
+        if (array_key_exists('clinic_scans',$data)) return registerClinicOrder($db,$user,$data,$written);
         // Consume once in the same transaction. A rejected registration leaves the draft intact.
         if (isset($data['draft_id'])||isset($data['draft_revision'])) {
             $scans=officeRegistrationScans($db,$user,$data);

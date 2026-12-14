@@ -7,6 +7,7 @@ from isolated_browser_client import launch, session, add, choose, check, button
 def run(pw,peer,folder):
     f,visit,saved,errors,browser=session(pw,peer)
     doctor=visit("doctor","orders/new")
+    doctor.get_by_text("Название, срочность и номер работы",exact=True).click()
     doctor.get_by_label("Название заказа").fill("Две работы из каталога")
     doctor.get_by_label("Срок",exact=True).fill(f["due"])
     print("UI",doctor.locator('script[src*="assets/index-"]').get_attribute("src"))

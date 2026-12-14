@@ -3,6 +3,7 @@ import hashlib
 import os
 import time
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 from smoke import mesh_upload
@@ -17,8 +18,7 @@ def fixture():
         raise RuntimeError("Requires disposable CGI test root")
     f=setup()
     subprocess.run(["php8.5","server/admin.php","viewer",f["lab"],"on"],check=True)
-    db=root/"scanner-fixture"
-    db.mkdir()
+    db=Path(tempfile.mkdtemp(prefix="scanner-fixture-",dir=root))
     for name in ("main","daily"):
         (db/(name+".cvd")).write_bytes(f"ClamAV-VDB:TEST:51:1:90:hash:sig:builder:{int(time.time())}".encode().ljust(512)+b"test")
     with (root/"server/private/cad-scanner.ini").open("x") as config:

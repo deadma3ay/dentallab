@@ -275,11 +275,15 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
   </section>
 }
 
-export function EntryScans({files,change,busy,progress,children}) {
+export function EntryScans({files,change,busy,progress,children,onInvalid}) {
   const id=useId()
-  const [message,setMessage]=useState('')
+  const [message,updateMessage]=useState('')
+  function setMessage(text) {
+    updateMessage(text)
+    onInvalid?.(!!text)
+  }
   function add(list) {
-    if (busy) return
+    if (busy||!list.length) return
     const next=[...files,...list]
     if (next.length>20) return setMessage('К наряду можно приложить до 20 сканов.')
     const invalid=next.find(file=>!/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>20*1024*1024)
@@ -315,8 +319,11 @@ export function EntryScans({files,change,busy,progress,children}) {
         <Button type="button" variant="outline" size="sm" onClick={progress.retry}>Повторить загрузку</Button>
       </div>:progress.pending?<p>{progress.percent===100?'Проверяем':'Сохраняем'} {progress.current}
         {progress.percent<100?' · '+progress.percent+' %':''}. Оставьте страницу открытой.</p>:
-        <p className="text-muted-foreground">Сканов в черновике · {progress.done} из {files.length}</p>}
+        <p className="text-muted-foreground">{progress.notice||('Сканов в черновике · '+progress.done+' из '+files.length)}</p>}
     </div>}
     <Problem>{message}</Problem>
+    {message&&onInvalid&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setMessage('')}>
+      {files.length?'Оставить только файлы из списка':'Продолжить без сканов'}
+    </Button>}
   </div>
 }

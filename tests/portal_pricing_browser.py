@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory(prefix="portal-rate-",ignore_cleanup_errors=Tru
     shared,_=login("shared")
     shared.goto(ORIGIN+"/#/orders/new")
     expect(shared.get_by_role("combobox",name="Филиал")).to_have_value(re.compile(re.escape("Центральный")))
+    shared.get_by_text("Название, срочность и номер работы",exact=True).click()
     shared.get_by_label("Название заказа").fill("Две коронки")
     shared.get_by_label("Срок",exact=True).fill(f["due"])
     pick(shared,"Смирнова")

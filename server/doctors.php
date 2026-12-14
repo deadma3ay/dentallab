@@ -106,6 +106,7 @@ function doctorRoute(array $user,string $method,string $action): void {
             'correction-pdf','warranty-claims','warranty-photo','inbox','order-chat','chat-photo','notifications','logistics','logistics-item',
             'cad-files','cad-download','fittings','pickup-bot-settings']:
         ['new-order','order-catalog','message','order-clarification-answer','warranty-report','warranty-photo-add','logistics-new',
+            'clinic-scan-prepare','clinic-scan-upload','clinic-scan-clear',
             'notification-read','notification-read-all','notification-settings','cad-upload','fitting-move','fitting-feedback',
             'pickup-bot-connect','pickup-bot-disconnect'];
     requireValue(in_array($action,$allowed,true),'В кабинете врача доступны только его заказы и связанные данные.',403);

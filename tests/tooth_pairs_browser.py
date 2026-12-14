@@ -21,6 +21,7 @@ def run(pw,peer,folder):
     expect(owner.locator('[aria-label="Разрешённые сочетания"]')).to_contain_text("P-ZR")
     print("PASS owner pair persisted and read from the other item")
     doctor=visit("doctor","orders/new")
+    doctor.get_by_text("Название, срочность и номер работы",exact=True).click()
     doctor.get_by_label("Название заказа").fill("Две работы из каталога")
     doctor.get_by_label("Срок",exact=True).fill(f["due"])
     for n,(name,teeth) in enumerate([("Коронка из циркония","14"),("Мост","14 15 16")],1):
