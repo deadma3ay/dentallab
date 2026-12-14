@@ -10,6 +10,8 @@ def run(pw, peer, folder):
         expect(p.get_by_role("menuitem",name="Отменить наряд")).to_have_count(0)
         p.get_by_role("menuitem",name="Удалить наряд").click()
         dialog = p.get_by_role("dialog")
+        footer = dialog.locator('[data-slot="dialog-footer"]')
+        assert abs(footer.bounding_box()["x"] - button(dialog,"Вернуться").bounding_box()["x"]) < 1
         button(dialog,"Вернуться").click()
         expect(p.get_by_text("Ошибка при вводе",exact=False)).to_be_visible()
         button(p, f'Действия заказа № {rows["mistake"]}').click()
