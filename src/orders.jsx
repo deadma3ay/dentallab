@@ -10,6 +10,7 @@ import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { useClinicScans } from './clinic-scans'
 import { OneTimePrice } from './one-time-price'
+import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
@@ -151,7 +152,7 @@ function OrderAmount({row,from}) {
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -197,6 +198,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
           ...(onPay&&row.settlement?.balance>0&&row.settlement.invoice_id?[{text:'Открыть счёт',icon:Files,
             href:'#/documents/'+row.settlement.invoice_id+'?from='+encodeURIComponent(from)}]:[]),
           ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
+          ...orderRemovalItems(row,onRemoval),
         ]}/>
       </div></TableCell>
     </TableRow>)}</TableBody>
@@ -227,6 +229,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const doctorId = params.get('doctor_id')??''
   const [query, setQuery] = useState(initialQuery)
   const [payment,setPayment]=useState(null)
+  const [removal,setRemoval]=useState(null)
   const [recorded,setRecorded]=useState(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterStatus, setFilterStatus] = useState(status)
@@ -281,6 +284,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
     {owner&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
+    {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
     <section className="panel" ref={root} aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
@@ -332,7 +336,9 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here} sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined}
+            onRemoval={office?setRemoval:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here}
+            sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
           <div className="flex gap-2">

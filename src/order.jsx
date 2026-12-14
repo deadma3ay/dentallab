@@ -1,4 +1,5 @@
 import { RepeatWorks } from './repeat-works'
+import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { OrderLabels } from './labels'
 import { OrderPrices } from './order-prices'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
@@ -140,7 +141,7 @@ export function Order({ id, params, user, csrf }) {
     else next.set('tab',value)
     window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
   }
-  const [showCancel, setShowCancel] = useState(false)
+  const [removal,setRemoval]=useState(null)
   const [showWait, setShowWait] = useState(false)
   const [showPause, setShowPause] = useState(false)
   const [timeEdit, setTimeEdit] = useState(null)
@@ -173,13 +174,13 @@ export function Order({ id, params, user, csrf }) {
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
       {order.original_order&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
-      {order.next.length > 0 && <Actions label="Сменить статус" disabled={update.pending}
-        items={order.next.map(value => ({
-          text: transitionLabels[value], icon: ArrowRight, danger: value==='canceled',
-          onSelect: () => value==='waiting' ? setShowWait(true) : value==='canceled' ? setShowCancel(true) : value==='accepted'&&order.intake?.requires_handover?
+      {(order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
+        items={[...order.next.filter(value=>value!=='canceled').map(value => ({
+          text: transitionLabels[value], icon: ArrowRight,
+          onSelect: () => value==='waiting' ? setShowWait(true) : value==='accepted'&&order.intake?.requires_handover?
             window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version,
               inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
-        }))} />}
+        })),...orderRemovalItems(order,setRemoval)]} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
       {isOwner&&recorded?.id===id&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
@@ -344,7 +345,9 @@ export function Order({ id, params, user, csrf }) {
       <TabsContent value="history">
         <Table aria-label="История заказа">
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
-          <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} /></TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
+          <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} />
+            {entry.cancellation_reason&&<p className="mt-1 whitespace-normal break-words text-sm">{entry.cancellation_reason}</p>}
+          </TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
         </Table>
         {Boolean(order.pause_history?.length)&&<section className="border-t" aria-label="Паузы производства">
           <h2 className="px-5 py-3 font-semibold">Паузы производства</h2>
@@ -416,14 +419,8 @@ export function Order({ id, params, user, csrf }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={showCancel} onOpenChange={setShowCancel}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Отменить заказ № {order.number}</DialogTitle><DialogDescription>Отмена сохранится в истории заказа.</DialogDescription></DialogHeader>
-        <DialogFooter><DialogClose asChild><Button variant="outline">Вернуться</Button></DialogClose>
-          <Button variant="destructive" disabled={update.pending} onClick={() => save('status',{status:'canceled'},()=>setShowCancel(false))}>Отменить заказ</Button></DialogFooter>
-        <Problem>{update.error}</Problem>
-      </DialogContent>
-    </Dialog>
+    {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf}
+      onDone={deleted=>{if(deleted)window.location.hash=back;else result.refresh()}}/>}
     <Dialog open={Boolean(timeEdit)} onOpenChange={open=>{if(!open)setTimeEdit(null)}}>
       {timeEdit&&<DialogContent>
         <DialogHeader><DialogTitle>Исправить фактическое время</DialogTitle><DialogDescription>{timeEdit.name}</DialogDescription></DialogHeader>

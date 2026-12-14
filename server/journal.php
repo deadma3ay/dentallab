@@ -787,6 +787,7 @@ function journalRows(PDO $db,array $user,array $params): array {
     $result=journalQueue($db,$scope,$finance,$single,$extra,$where,$offset,$params,$user['id']??null,$owner);
     $rows=json_decode($result['rows']??'[]',true,16,JSON_THROW_ON_ERROR);
     attachOrderTeam($db,$user,$rows);
+    orderRemovalOptions($db,$user,$rows);
     attachIntakeFlags($db,$lab,$rows);
     $requests=journalRequestChecks($db,$lab,array_column(array_filter($rows,static fn($r)=>
         $r['handover_mode']&&!$r['warranty']&&in_array($r['status'],['new','waiting'],true)),'id'));
@@ -876,6 +877,10 @@ function journalRows(PDO $db,array $user,array $params): array {
         $origin=claimOrigin($db,$scope);
         if ($origin) $rows[0]['original_order']=$origin;
         $rows[0]['recipient']=$rows[0]['handoffs'][0]['recipient']??null;
+        if ($rows[0]['status']==='canceled') {
+            $rows[0]['cancellation_reason']=query($db,"SELECT cancellation_reason FROM order_events
+                WHERE lab_id=? AND order_id=? AND status='canceled' ORDER BY id DESC LIMIT 1",$scope)->fetchColumn()?:null;
+        }
         $rows[0]['documents']=query($db,"SELECT id,kind,number,handoff_id FROM dental_current_documents
             WHERE lab_id=? AND (order_id=? OR (order_id=? AND kind='invoice')) ORDER BY id",
             [...$scope,documentBillingAnchor($db,...$scope)])->fetchAll();

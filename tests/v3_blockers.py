@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
+    "order_removal.py": "Delete mistaken orders and cancel with a reason",
     "lab_clock.py": "02 (local day, first launch and frozen history)",
     "invoice_bank.py": "02 07 T22 (bank setup, invoice issue and PDF integrity)",
     "finance_rights.py": "02 07 (independent accountant rights, revocation and document scope)",

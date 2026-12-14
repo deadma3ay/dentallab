@@ -175,7 +175,7 @@ function officeRoute(array $user,string $method,string $action): void {
         ['administrator','POST']=>[...$notifications,'clinic','clinic-directory','clinic-branch','clinic-branch-active','clinic-doctor','clinic-doctor-active',
             'office-doctor-search','office-assignment','journal-doctor-search','journal-assignment',
             'office-draft-save','office-draft-clear','office-draft-upload','office-repeat',
-            'new-order','order-catalog','status','message','order-clarify','order-clarification-record','order-clarification-withdraw',
+            'new-order','order-catalog','status','order-delete','order-cancel','message','order-clarify','order-clarification-record','order-clarification-withdraw',
             'clinic-chat-send','clinic-chat-read','order-note','logistics-new','shipment-incident','pickup-receipt-review',
             'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link','journal-sample-distribute','journal-lead',

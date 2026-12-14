@@ -253,6 +253,21 @@ def exercise():
         from office_attention import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--order-removal"]:
+        from journal_shift import toggle
+        f=setup()
+        toggle(f["lab"],False)
+        users={role:sign_in(f[role],f["password"]) for role in ("email","administrator")}
+        owner=users["email"]
+        rows={}
+        for key,title in (("mistake","Ошибка при вводе"),("work","Работа в производстве")):
+            order=owner.request("new-order",dict(title=title, clinic=f["clinic"], branch=f["branch"],
+                doctor_id=f["doctors"][0],source="digital",priority="normal",due_on="2031-02-01",
+                items=[dict(catalog_id=f["catalog"],quantity=1,teeth="11",shade="A2")]))
+            if key=="work":
+                owner.request("status",dict(id=order["id"],status="accepted"))
+            rows[key]=owner.request("order",id=order["id"])["number"]
+        send(rows)
     elif sys.argv[2:]==["--office-supply"]:
         from office_supply_browser import fixture,receive
         users,context=fixture(setup())

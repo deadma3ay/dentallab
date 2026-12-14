@@ -137,6 +137,13 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_clinic ON orders(lab_id, clinic_id, number DESC);
 CREATE INDEX IF NOT EXISTS orders_due ON orders(lab_id, status, due_on);
+CREATE TABLE IF NOT EXISTS deleted_order_numbers (
+    lab_id uuid NOT NULL REFERENCES labs(id),
+    number integer NOT NULL,
+    deleted_by uuid NOT NULL REFERENCES users(id),
+    deleted_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id, number)
+);
 CREATE TABLE IF NOT EXISTS order_items (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,
@@ -159,6 +166,7 @@ CREATE TABLE IF NOT EXISTS order_events (
     FOREIGN KEY (lab_id, order_id) REFERENCES orders(lab_id, id)
 );
 CREATE INDEX IF NOT EXISTS journal_order_closed ON order_events(lab_id,order_id,created_at DESC) WHERE status='closed';
+ALTER TABLE order_events ADD COLUMN IF NOT EXISTS cancellation_reason text;
 CREATE TABLE IF NOT EXISTS messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,

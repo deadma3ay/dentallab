@@ -203,7 +203,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
         attachOrderLabels($db,$user,$order);
         if (canManageClinic($user)&&officePhysicalOrder($order)) $order['office_samples']=officeSampleCard($db,$order);
-        $order['history'] = query($db,"SELECT e.status,e.created_at,
+        $reasonColumn=$clinic?'':'e.cancellation_reason,';
+        $order['history'] = query($db,"SELECT e.status,e.created_at,$reasonColumn
             CASE WHEN e.status='accepted' AND d.outcome='accepted' THEN 'Автоприём · правило № '||d.revision
                  ELSE u.name END AS author FROM order_events e JOIN users u ON e.author_id=u.id
             LEFT JOIN portal_intake_decisions d ON d.lab_id=e.lab_id AND d.order_id=e.order_id
@@ -347,7 +348,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
         if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']||$order['intake']['tooth_conflict']))
             $order['next']=array_values(array_diff($order['next'],['accepted']));
-        return $order;
+        $card=[$order];
+        orderRemovalOptions($db,$user,$card);
+        return $card[0];
     }
     if ($action === 'document') {
         $scope=[$lab,id($params['id']??null)];
@@ -592,6 +595,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         unset($row);
     }
     attachOrderTeam($db,$user,$rows);
+    orderRemovalOptions($db,$user,$rows);
     return [
         'rows'=>$rows,
         'count'=>$count,'doctor'=>$doctor,
@@ -953,15 +957,15 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
     }
 }
 
-function recordOrderEvent(PDO $db, array $user, string $order, string $status): string {
-    $event=query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status) VALUES (?,?,?,?) RETURNING id',
-        [$user['lab_id'],$order,$user['id'],$status])->fetchColumn();
+function recordOrderEvent(PDO $db, array $user, string $order, string $status, ?string $reason=null): string {
+    $event=query($db,'INSERT INTO order_events(lab_id,order_id,author_id,status,cancellation_reason) VALUES (?,?,?,?,?) RETURNING id',
+        [$user['lab_id'],$order,$user['id'],$status,$reason])->fetchColumn();
     if ($status==='new') scheduleOrderNotices($db,$user['lab_id'],$order);
     return 'order-event:'.$event;
 }
 
-function addEvent(PDO $db, array $user, string $order, string $status): void {
-    $key=recordOrderEvent($db,$user,$order,$status);
+function addEvent(PDO $db, array $user, string $order, string $status, ?string $reason=null): void {
+    $key=recordOrderEvent($db,$user,$order,$status,$reason);
     if (in_array($status,['new','waiting','accepted','ready','delivered','canceled'],true))
         notifyOrder($db,$user,$order,'order_'.$status,$key);
 }
@@ -977,6 +981,59 @@ function activeTimer(PDO $db, string $lab, string $order): array|false {
 function finishTimer(PDO $db, string $lab, string $order, string $result): void {
     query($db,'UPDATE operation_timers SET ended_at=clock_timestamp(),result=?
         WHERE lab_id=? AND order_id=? AND ended_at IS NULL',[$result,$lab,$order]);
+}
+
+function nextOrderNumber(PDO $db,string $lab): int {
+    return (int)query($db,'SELECT GREATEST(
+        (SELECT COALESCE(max(number),0) FROM orders WHERE lab_id=?),
+        (SELECT COALESCE(max(number),0) FROM deleted_order_numbers WHERE lab_id=?)
+        )+1',[$lab,$lab])->fetchColumn();
+}
+
+function orderRemovalOptions(PDO $db,array $user,array &$rows): void {
+    if (!$rows||!canManageClinic($user)) return;
+    $stages=$user['role']==='owner'?STAGES:ADMIN_ORDER_STAGES;
+    $candidates=[];
+    foreach ($rows as &$row) {
+        $row['can_cancel']=in_array('canceled',$row['next']??($stages[$row['status']]??[]),true);
+        $row['can_delete']=false;
+        if ($row['can_cancel']&&in_array($row['status'],['new','waiting','accepted'],true)) $candidates[]=$row['id'];
+    }
+    unset($row);
+    if (!$candidates) return;
+    $checks=[];
+    foreach (['production_tasks','operation_timers','operations','stock_reservations','stock_movements',
+        'documents','payments','logistics_requests','cad_series','scan_messages','messages','clinic_messages',
+        'order_lab_notes','order_clarifications','portal_intake_decisions','order_price_events','order_charges',
+        'order_handoffs','order_fittings','order_pause_events','trial_work_transfers','dental_projects'] as $table) {
+        $checks[]="NOT EXISTS (SELECT 1 FROM $table x WHERE x.lab_id=o.lab_id AND x.order_id=o.id)";
+    }
+    $checks[]='NOT EXISTS (SELECT 1 FROM orders x WHERE x.lab_id=o.lab_id AND x.reference_duplicate_of=o.id)';
+    $allowed=query($db,"SELECT o.id FROM orders o WHERE o.lab_id=? AND o.id=ANY(?::uuid[])
+        AND NOT o.warranty AND ".implode(' AND ',$checks),[$user['lab_id'],'{'.implode(',',$candidates).'}'])->fetchAll(PDO::FETCH_COLUMN);
+    $allowed=array_fill_keys($allowed,true);
+    foreach ($rows as &$row) $row['can_delete']=isset($allowed[$row['id']]);
+}
+
+function deleteMistakenOrder(PDO $db,array $user,array $order): array {
+    manageClinic($user);
+    $rows=[$order];
+    orderRemovalOptions($db,$user,$rows);
+    requireValue($rows[0]['can_delete'],'У наряда есть связанные записи. Используйте отмену наряда.',409);
+    $scope=[$user['lab_id'],$order['id']];
+    try {
+        query($db,'INSERT INTO deleted_order_numbers(lab_id,number,deleted_by) VALUES (?,?,?)',
+            [$user['lab_id'],$order['number'],$user['id']]);
+        query($db,"DELETE FROM notifications WHERE lab_id=? AND target='order' AND reference_id=?",$scope);
+        query($db,'DELETE FROM order_waits WHERE lab_id=? AND order_id=?',$scope);
+        query($db,'DELETE FROM order_items WHERE lab_id=? AND order_id=?',$scope);
+        query($db,'DELETE FROM order_events WHERE lab_id=? AND order_id=?',$scope);
+        query($db,'DELETE FROM orders WHERE lab_id=? AND id=?',$scope);
+    } catch (PDOException $e) {
+        if ($e->getCode()==='23503') throw new RequestError('У наряда есть связанные записи. Используйте отмену наряда.',409);
+        throw $e;
+    }
+    return ['ok'=>true];
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data,array &$written=[]): array {
@@ -1122,6 +1179,13 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
     $order = visibleOrder($db,$user,$data['id'] ?? null);
+    if ($action==='order-delete') return deleteMistakenOrder($db,$user,$order);
+    $cancellationReason=null;
+    if ($action==='order-cancel') {
+        $cancellationReason=text($data,'reason','Причина отмены',500,true);
+        $action='status';
+        $data['status']='canceled';
+    }
     if (in_array($action,['order-clarify','order-clarification-record','order-clarification-answer','order-clarification-withdraw'],true))
         return writeClarification($db,$user,$order,$action,$data);
     if ($action==='order-catalog') {
@@ -1255,7 +1319,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
                 foreach($materials as $material) allocateProductionMaterial($db,$user,$material);
             }
         }
-        addEvent($db,$user,$order['id'],$next);
+        addEvent($db,$user,$order['id'],$next,$cancellationReason);
     } elseif (in_array($action,['quote','order-price-override'],true)) {
         requireValue(!$order['handover_mode']||isJournalRequest($db,$order),'Тариф зафиксирован при приёмке наряда.',409);
         requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
@@ -1474,7 +1538,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         }
         $code=newCaseCode($db,$lab);
     }
-    $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
+    $number = nextOrderNumber($db,$lab);
     $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,clinic_reference,reference_duplicate_of,source,priority,total,branch_snapshot)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
             $doctorId,$doctor,$code,$reference,$previous,$source,$priority,$total,

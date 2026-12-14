@@ -85,7 +85,7 @@ function warrantyDecision(PDO $db,array $user,array $data): array {
         $due=optionalDate($data,'due_on','Срок переделки');
         requireValue($due!==null,'Укажите срок переделки.');
         $journal=(bool)$order['handover_mode'];
-        $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
+        $number=nextOrderNumber($db,$lab);
         $child=query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot,warranty)
             VALUES (?,?,?,?,?,?,?,?,?,\'normal\',0,?,true) RETURNING id',[$lab,$order['clinic_id'],$number,
                 'Гарантийная переделка заказа № '.$order['number'],$due,$order['doctor_id'],$order['doctor'],

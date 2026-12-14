@@ -1,4 +1,5 @@
 import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
+import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { RepeatWorks } from './repeat-works'
 import { explicitQuantity } from './work-kinds'
 import { workTotal, ruleText } from './journal-amounts'
@@ -59,6 +60,7 @@ function Registry({id,route,user,csrf,storage}) {
   const owner=user.role==='owner'
   const selection=useAssembly()
   const [paper,print]=useState(null)
+  const [removal,setRemoval]=useState(null)
   useEffect(()=>{if(id)print(null)},[id])
   useEffect(()=>{
     if (!id&&['print','pack'].includes(route.get('select'))) {
@@ -196,7 +198,9 @@ function Registry({id,route,user,csrf,storage}) {
         {data.archive?.length>0&&<ArchiveMatches key={JSON.stringify([query,data.archive[0].batch_number])}
           query={query} matches={data.archive} total={data.archive_count} size={data.archive_size}
           csrf={csrf} onUpdate={reg.refresh}/>}
-        {data.rows.length?<JournalList print={print} rows={data.rows} search={query} focus={focus} view={view} selection={selection} />:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {data.rows.length?<JournalList print={print} rows={data.rows} search={query} focus={focus} view={view} selection={selection}
+          onRemoval={setRemoval}/>:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
+        {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={reg.refresh}/>}
         {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
           {data.count>30&&<div className="flex items-center gap-3">
@@ -345,9 +349,10 @@ function canPay(row) {
   return Boolean(row.handover_mode&&!row.warranty&&row.balance>0)
 }
 
-function RowCommands({row,focus,print}) {
+function RowCommands({row,focus,print,onRemoval}) {
   const acts=row.handed_count>0&&!row.warranty
   const payment=canPay(row)&&row.command!=='payment'
+  const removal=orderRemovalItems(row,onRemoval)
   const jump=target=>({
     href:link(row.id)+'?focus='+target,
     onClick:event=>focus.remember(event,row),
@@ -357,7 +362,7 @@ function RowCommands({row,focus,print}) {
       <a {...jump('action')}>{firstScan(row)?'Добавить скан':row.next_action}</a>
     </Button>
     <PrintButton row={row} print={print}/>
-    {(acts||payment)&&<DropdownMenu>
+    {(acts||payment||removal.length>0)&&<DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" size="icon-sm" className="journal-icon" variant="outline"
           aria-label={'Ещё для наряда № '+row.number}><EllipsisVertical/></Button>
@@ -366,12 +371,15 @@ function RowCommands({row,focus,print}) {
         {acts&&<DropdownMenuItem asChild><a {...jump('acts')}><FileCheck2/>Акты сдачи</a></DropdownMenuItem>}
         {payment&&<DropdownMenuItem asChild><a {...jump('payment')}><Wallet/>Учесть оплату</a></DropdownMenuItem>}
         <DropdownMenuItem asChild><a {...jump('documents')}><Files/>Документы наряда</a></DropdownMenuItem>
+        {removal.map(({text,icon:Icon,onSelect})=><DropdownMenuItem key={text} variant="destructive" onSelect={onSelect}>
+          <Icon/>{text}
+        </DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>}
   </div>
 }
 
-function JournalList({rows,view,focus,selection,print,search}) {
+function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
   const {compact,columns}=view
   const bind=row=>({
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
@@ -414,7 +422,7 @@ function JournalList({rows,view,focus,selection,print,search}) {
             <InvoiceLink row={row}/>
           </TableCell>
           {columns.map(col=><TableCell key={col.key}><span title={col.format(row)}>{col.format(row)}</span></TableCell>)}
-          <TableCell><RowCommands row={row} focus={focus} print={print}/></TableCell>
+          <TableCell><RowCommands row={row} focus={focus} print={print} onRemoval={onRemoval}/></TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </div>
@@ -437,7 +445,7 @@ function JournalList({rows,view,focus,selection,print,search}) {
         </div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row}/></a>
-          <RowCommands row={row} focus={focus} print={print}/>
+          <RowCommands row={row} focus={focus} print={print} onRemoval={onRemoval}/>
         </div>
       </div>
     </li>)}</ul>
@@ -499,6 +507,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>
+      {order.cancellation_reason&&<p className="text-sm break-words">Причина отмены — {order.cancellation_reason}</p>}
       <HandoffStatus order={order} panel={panel}/>
       {order.handover_mode==='delivery'&&order.delivery_point&&<p className="text-sm [overflow-wrap:anywhere]">
         <strong>{order.alternate_delivery?'Выдача':'Доставка в филиал'}</strong> · {pointLabel(order.delivery_point)}
