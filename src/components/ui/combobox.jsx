@@ -39,6 +39,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const anchor = useRef(null)
   const input = useRef(null)
   const restoring = useRef(false)
+  const selectAfterPick = useRef(false)
   const [local,setLocal] = useState(defaultValue ?? '')
   const [open,setOpen] = useState(false)
   const [query,setQuery] = useState(null)
@@ -133,7 +134,15 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     input.current?.focus({preventScroll:true})
     restoring.current=false
   }
+  // Picking leaves the field focused. Select the committed label after React
+  // writes it, so the next typed or pasted query replaces the previous choice.
+  useLayoutEffect(()=>{
+    if (!selectAfterPick.current) return
+    selectAfterPick.current=false
+    if (document.activeElement===input.current) input.current?.select()
+  })
   function pick(key) {
+    selectAfterPick.current=true
     close()
     focusInput()
     change(key)

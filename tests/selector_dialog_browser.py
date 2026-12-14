@@ -42,6 +42,16 @@ def run(pw,peer,folder):
             assert page.evaluate("window.scrollY")==page_top
             last.click()
             expect(field).to_have_value("Условная единица (усл. ед.)")
+            expect(field).to_be_focused()
+            page.keyboard.insert_text("кило")
+            expect(field).to_have_value("кило")
+            expect(menu.get_by_role("option",name="Килограмм (кг)",exact=True)).to_be_in_viewport()
+            field.press("Enter")
+            assert field.evaluate("e=>new FormData(e.form).get('unit')")=="кг"
+            page.keyboard.insert_text("условная")
+            expect(field).to_have_value("условная")
+            last.click()
+            print("PASS",width,"replace selected unit after click and Enter without refocusing",flush=True)
             field.click(position=dict(x=10,y=16))
             expect(last).to_be_in_viewport(ratio=.95,timeout=2500)
             field.press_sequentially("кило",delay=40)
