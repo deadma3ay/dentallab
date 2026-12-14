@@ -1,3 +1,4 @@
+import { RepeatWorks } from './repeat-works'
 import { OrderPrices } from './order-prices'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OrderSamples } from './samples'
@@ -237,13 +238,16 @@ export function Order({ id, params, user, csrf }) {
             ['От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
             <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium [overflow-wrap:anywhere]">{value}</dd></div>)}
         </dl>
-        <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
-          {!order.warranty&&['new','waiting'].includes(order.status)&&<div className="flex flex-wrap gap-2">
-            {!order.handover_mode&&<AppendWorks order={order} owner={isOwner} csrf={csrf} showPlan={canManage}
-              disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>}
-            {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
-          </div>}
+          <div className="flex flex-wrap gap-2">
+            {canManage&&!user.journal&&!user.portal_pricing&&<RepeatWorks key={order.id} office order={order} csrf={csrf}/>}
+            {!order.warranty&&['new','waiting'].includes(order.status)&&<>
+              {!order.handover_mode&&<AppendWorks order={order} owner={isOwner} csrf={csrf} showPlan={canManage}
+                disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>}
+              {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
+            </>}
+          </div>
         </div>
         {places.length>0&&order.office_samples?.unaccepted&&<div className="space-y-2 px-5 pb-4 text-sm">
           {places.length===1?'Для новых работ будет использован тот же слепок.':<>

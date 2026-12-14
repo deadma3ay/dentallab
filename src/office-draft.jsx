@@ -8,6 +8,7 @@ import { editor } from './journal-draft'
 
 const FileContext=createContext(null)
 const link=id=>'#/orders/new?draft='+id
+export { link as officeDraftLink }
 
 // Only unfinished uploads need a browser File. Confirmed scans live in the
 // private draft and can be resumed from another device by the same employee.

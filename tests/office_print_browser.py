@@ -35,6 +35,7 @@ def run(pw,peer,folder):
                 for text in ("Проверить контактные точки","Схема FDI","Цирконий","SYN-001","A2","Номер работы в клинике","Код наряда",f["code"]):
                     expect(printed).to_contain_text(text)
                 assert sorted(printed.locator("td.font-bold").all_text_contents())==["11","12"]
+                expect(printed.locator("svg title")).to_have_text("Бирка "+f["code"])
                 assert "₽" not in p.locator("body").inner_text()
                 if index==1 and role=="administrator":
                     p.pdf(prefer_css_page_size=True,print_background=True,path=folder/"Dental-row-office.pdf")
@@ -47,7 +48,7 @@ def run(pw,peer,folder):
             p.get_by_role("menuitem",name="Документы заказа").click()
             expect(p.get_by_role("tab",name="Документы")).to_have_attribute("aria-selected","true")
             expect(p.get_by_role("link",name=re.compile("Заказ-наряд №"))).to_be_visible()
-            print("PASS",role,"accepted only, twice read-only, FDI 11+12, note, document link, revision 1",flush=True)
+            print("PASS",role,"accepted only, twice read-only, QR, FDI 11+12, note, document link, revision 1",flush=True)
         assert not errors,errors
         print("PASS no copy before acceptance, technician forbidden, immutable preview",flush=True)
     finally:

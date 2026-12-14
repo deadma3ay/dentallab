@@ -47,9 +47,10 @@ function workOrderPreview(PDO $db,array $order): array {
             $required=array_diff($kinds,['none']);
             $snapshot['source']=count($required)>1||in_array('both',$required,true)?'mixed':($required?reset($required):'none');
         }
-        $snapshot['tag']=$order['case_code'];
-        $snapshot=workOrderWithArches($snapshot);
     }
+    if (productionCodeOrder($db,$order['lab_id'],$order['case_code'])===$order['id'])
+        $snapshot['tag']=$order['case_code'];
+    $snapshot=workOrderWithArches($snapshot);
     return ['snapshot'=>$snapshot,'total'=>0,'preview_hash'=>documentVersion($snapshot,0)];
 }
 
@@ -65,7 +66,6 @@ function workOrderWithArches(array $snapshot): array {
 // must not issue a revision or change the hash of a document preview.
 function workOrderWorkingCopy(PDO $db,array $order): array {
     $snapshot=workOrderPreview($db,$order)['snapshot'];
-    if (!isset($snapshot['arches'])) $snapshot=workOrderWithArches($snapshot);
     $issued=query($db,"SELECT number,revision,snapshot FROM dental_current_documents
         WHERE lab_id=? AND order_id=? AND kind='work_order'",[$order['lab_id'],$order['id']])->fetch();
     if ($issued) {

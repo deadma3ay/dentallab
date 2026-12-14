@@ -22,7 +22,11 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if sys.argv[2:]==["--office-reference"]:
+    if sys.argv[2:]==["--office-repeat"]:
+        from office_repeat_browser import fixture
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--office-reference"]:
         from office_reference_browser import fixture
         users,context=fixture()
         send(context)
@@ -142,6 +146,8 @@ def exercise():
                     paper=owner.request("document-preview",**params,copy="1")
                     selected=[t["tooth"] for arch in paper["paper"]["arches"] for t in arch if t["selected"]]
                     assert sorted(selected)==[11,12] and paper["issued"]["revision"]==1
+                    assert preview["snapshot"]["arches"]==paper["paper"]["arches"]
+                    assert preview["snapshot"]["tag"]==paper["paper"]["tag"]==context["code"]
                     assert preview==owner.request("document-preview",**params)
         if sys.argv[2:]==["--order-entry"]:
             users["second"]=sign_in(f["email"],f["password"])

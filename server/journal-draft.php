@@ -51,6 +51,10 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
     $order=visibleOrder($db,$user,$data['id']??null);
     requireValue(!empty($order['handover_mode'])&&$order['status']!=='canceled',
         'Повтор доступен для неотменённых нарядов журнала.',409);
+    return compositionReview($db,$user,$order,true);
+}
+
+function compositionReview(PDO $db,array $user,array $order,bool $journal): array {
     $lab=$user['lab_id'];
     $clinic=$order['clinic_id'];
     $branch=json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
@@ -60,12 +64,16 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
             [$lab,$clinic,$id])->fetch()?:null):null;
     }
     $rows=query($db,"SELECT i.id::text AS id,i.name,i.catalog_item_id,i.teeth,i.shade,i.implant_system,i.material,i.input_kind,i.quantity,i.unit AS original_unit,i.work_content,
-        i.price_snapshot->>'kind' AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active,
+        COALESCE(i.entry_kind,i.price_snapshot->>'kind') AS kind,i.price_snapshot->>'work_number' AS work_number,c.journal_kind,c.active,
         c.name AS current_name,c.material AS current_material,c.implant_required,c.implant_hidden,c.shade_rule,c.material_rule,c.unit,c.sku
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL ORDER BY i.id",[$lab,$order['id']])->fetchAll();
     $review['items']=[];
     foreach ($rows as $item) {
+        if (!$journal) {
+            $review['items'][]=officeRepeatItem($item);
+            continue;
+        }
         $kind=$item['kind'];
         $item['reason']=match (true) {
             !$item['active']=>'Работа в архиве или отсутствует в каталоге',
@@ -81,6 +89,20 @@ function journalRepeatReview(PDO $db,array $user,array $data): array {
     return $review;
 }
 
+function checkRepeatSelection(array $review,array $data,array $ids): void {
+    requireValue(is_string($data['version']??null)&&hash_equals($review['version'],$data['version']),
+        'Изменились наряд, врач, филиал или каталог. Обновите состав и проверьте выбор.',409);
+    requireValue(is_bool($data['keep_doctor']??null)&&is_array($data['parameters']??null)
+        &&count($data['parameters'])===count($ids),'Проверьте параметры повтора.');
+}
+
+function repeatOptions(array $item): array {
+    $rules=workFieldRules($item,$item['kind']);
+    return array_values(array_filter(['shade','implant_system','material','work_content'],
+        fn($key)=>($item[$key]??'')!==''&&($rules[$key]??null)!=='hidden'&&
+            ($key!=='material'||$item['current_material']==='')));
+}
+
 function repeatJournalComposition(PDO $db,array $user,array $data): array {
     $review=journalRepeatReview($db,$user,$data);
     $ids=draftList($data['item_ids']??null,20);
@@ -88,12 +110,7 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
     $separate=($data['separate']??false)===true;
     requireValue($separate||!readJournalDraft($db,$user)['revision'],'У вас уже есть черновик. Обновите страницу для отдельного повтора.',409);
     $explicit=(bool)array_intersect(['version','parameters','keep_doctor'],array_keys($data));
-    if ($explicit) {
-        requireValue(is_string($data['version']??null)&&hash_equals($review['version'],$data['version']),
-            'Изменились наряд, врач, филиал или каталог. Обновите состав и проверьте выбор.',409);
-        requireValue(is_bool($data['keep_doctor']??null)&&is_array($data['parameters']??null)
-            &&count($data['parameters'])===count($ids),'Проверьте параметры повтора.');
-    }
+    if ($explicit) checkRepeatSelection($review,$data,$ids);
     $works=[];
     $matched=0;
     foreach ($review['items'] as $item) {
@@ -102,9 +119,7 @@ function repeatJournalComposition(PDO $db,array $user,array $data): array {
         requireValue(!$item['reason'],'Работа недоступна. Обновите состав и выберите другую позицию.',409);
         $kind=$item['kind'];
         $values=['shade'=>'','implant_system'=>'','material'=>'','work_content'=>''];
-        $rules=workFieldRules($item,$kind);
-        $available=array_keys(array_filter($values,fn($key)=>($item[$key]??'')!==''&&($rules[$key]??null)!=='hidden'&&
-            ($key!=='material'||$item['current_material']===''),ARRAY_FILTER_USE_KEY));
+        $available=repeatOptions($item);
         // Older clients submit only item_ids. A reviewed selection always specifies every item.
         $fields=$explicit?draftList($data['parameters'][$item['id']]??null,4):array_diff($available,['work_content']);
         requireValue(!array_diff($fields,$available)&&count(array_unique($fields))===count($fields),

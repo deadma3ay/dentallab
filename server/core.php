@@ -285,6 +285,15 @@ function clinicScope(PDO $db,array $user,mixed $requested): array {
     return $scope;
 }
 
+// Older installations accepted free-form case codes. Never open a different
+// order because the technician can see only one of two matching codes.
+function productionCodeOrder(PDO $db,string $lab,string $code): ?string {
+    if (!preg_match('/^DL-[0-9A-F]{12}$/D',$code)) return null;
+    $orders=query($db,'SELECT id FROM orders WHERE lab_id=? AND case_code=? LIMIT 2',
+        [$lab,$code])->fetchAll(PDO::FETCH_COLUMN);
+    return count($orders)===1?$orders[0]:null;
+}
+
 function visibleOrder(PDO $db, array $user, mixed $orderId): array {
     $sql = 'SELECT o.*, c.name AS clinic FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
         WHERE o.lab_id=? AND o.id=?';

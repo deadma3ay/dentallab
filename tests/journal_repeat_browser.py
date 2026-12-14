@@ -94,7 +94,8 @@ with tempfile.TemporaryDirectory(prefix="repeat-",ignore_cleanup_errors=True) as
         panel.screenshot(path=folder/("Dental-repeat"+name+".png"),animations="disabled")
     button(panel,"В новый наряд · 2").click()
     p.wait_for_url("**/#/journal/new?draft=*")
-    expect(button(p,"Принять наряд")).to_be_disabled()
+    expect(button(p,"Сохранить заявку")).to_be_disabled()
+    expect(button(p,"Принять наряд")).to_have_count(0)
     expect(p.locator("body")).to_contain_text(re.compile(r"10\s*400"))
     expect(button(p,"Удалить черновик")).to_be_enabled()
     body=get("journal-draft")["body"]

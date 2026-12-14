@@ -106,10 +106,43 @@ def shared_packages(f):
         tag=card["case_code"],number=card["number"],request=card["samples"][1]["request_id"],cmd=cmd)
 
 
+def ordinary(f):
+    import os
+    import subprocess
+    assert ORIGIN=="https://dental.invalid" and os.environ["PGHOST"].startswith("/tmp/dental-check-")
+    owner,tech=[sign_in(f[k],f["password"]) for k in ("email","technician")]
+    other=Client()
+    other.register("Техник другой смены",owner.request("invite-technician",{})["token"],f["password"])
+    job=dict(clinic=f["clinic"],doctor_id=f["doctors"][0],branch=f["branch"],priority="normal",source="digital",
+             title="Проверка кода",entry_units=True,accept_now=True,expected_total=900000,due_on="2031-02-11",
+             items=[dict(catalog_id=f["catalog"],catalog_price=450000,quantity=2,unit_mode="single",teeth="11 12",shade="A2")])
+    item=owner.request("catalog",q="ZR-CROWN",clinic=f["clinic"],doctor_id=f["doctors"][0],active="1")["rows"][0]
+    job["items"][0]["entry_revision"]=item["entry_revision"]
+    first=owner.request("new-order",job)["id"]
+    second=owner.request("new-order",job)["id"]
+    preview=lambda:owner.request("document-preview",kind="work_order",id=first)["snapshot"]
+    snapshot=preview()
+    tag=snapshot["tag"]
+    assert sorted(t["tooth"] for arch in snapshot["arches"] for t in arch if t["selected"])==[11,12]
+    tasks=tech.request("production-queue",tag=tag)
+    assert len(tasks)==2 and all(t["order_id"]==first for t in tasks)
+    assert not other.request("production-queue",tag=tag)
+    # A legacy duplicate outside the visible queue must not resolve to the first order.
+    subprocess.run(["php8.5","-r",'''require "server/core.php";
+        query(db(),"UPDATE orders SET case_code=? WHERE id=?",[$argv[1],$argv[2]]);''',tag,second],check=True)
+    assert not tech.request("production-queue",tag=tag)
+    assert "tag" not in preview() and preview()["arches"]==snapshot["arches"]
+    assert len(tech.request("production-queue",tag=str(snapshot["order_number"])))==2
+    print("PASS ordinary order code scope, ambiguity, number fallback, FDI without tag")
+
+
 if __name__ == "__main__":
     f = setup()
     try:
         exercise(f)
+        toggle(f["lab"],False)
+        ordinary(f)
+        toggle(f["lab"],True)
         users,ctx=shared_packages(f)
         tech=users["technician"]
         tech.request("production-start",ctx["cmd"])

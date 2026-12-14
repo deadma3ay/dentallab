@@ -11,6 +11,96 @@ function officeDraftScope(PDO $db,array $user): array {
     return [$user['lab_id'],$user['id']];
 }
 
+function officeRepeatReview(PDO $db,array $user,array $data): array {
+    officeDraftScope($db,$user);
+    $order=visibleOrder($db,$user,$data['id']??null);
+    requireValue(empty($order['handover_mode'])&&$order['status']!=='canceled',
+        'Выберите обычный наряд без отмены.',409);
+    return compositionReview($db,$user,$order,false);
+}
+
+function officeRepeatItem(array $item): array {
+    $item['reason']=null;
+    if (!$item['catalog_item_id']) {
+        // Historical manual entries have a unit, but no price snapshot.
+        $item['kind']=match($item['original_unit']) {
+            'шт.'=>'single','зв.'=>'bridge','компл.'=>'set','усл.'=>'service',default=>'',
+        };
+        $item['current_material']='';
+        $item['implant_hidden']=true;
+    } else {
+        $kind=$item['kind']??'';
+        $current=$item['journal_kind'];
+        $item['reason']=match(true) {
+            !$item['active']=>'Работа в архиве. Выберите замену в действующем прайсе.',
+            $item['original_unit']!==$item['unit']=>'В прайсе изменилась единица расчёта. Выберите работу заново.',
+            $kind!==''&&$kind!=='ask'&&$current!==$kind&&
+                !($current==='ask'&&in_array($kind,['single','bridge','model'],true))=>'В прайсе изменился вид конструкции. Выберите работу заново.',
+            default=>null,
+        };
+        // With an undecided historic type, leave the choice to the operator.
+        $item['kind']=$current==='ask'?($kind==='ask'?'':$kind):($current??'');
+    }
+    $item['options']=array_values(array_filter(repeatOptions($item),
+        fn($field)=>$field!=='work_content'||in_array($item['kind'],['kit','repair'],true)));
+    if ($item['teeth']!==''&&$item['kind']!=='model') $item['options'][]='teeth';
+    return $item;
+}
+
+// Start an independent, private draft. Do not copy the header, files, patient
+// reference, receiving state, historical prices or one-off exceptions.
+function repeatOfficeComposition(PDO $db,array $user,array $data): array {
+    $review=officeRepeatReview($db,$user,$data);
+    $ids=draftList($data['item_ids']??null,20);
+    requireValue($ids&&count(array_unique($ids))===count($ids),'Выберите изделия без повторов.');
+    checkRepeatSelection($review,$data,$ids);
+    $selected=array_values(array_filter($review['items'],fn($item)=>in_array($item['id'],$ids,true)));
+    requireValue(count($selected)===count($ids),'Состав наряда изменился. Проверьте выбранные изделия.',409);
+    $body=['clinic'=>$review['clinic'],'priority'=>'normal','source'=>'digital','samples'=>['mode'=>'pending'],'rows'=>[]];
+    if (!empty($review['branch']['active'])) $body['branch']=$review['branch']['id'];
+    if ($data['keep_doctor']&&!empty($review['doctor']['active'])) $body['doctor_id']=$review['doctor']['id'];
+    $catalog=[];
+    $previous=null;
+    foreach ($selected as $item) {
+        requireValue(!$item['reason'],'Работа недоступна. Обновите состав и выберите другую позицию.',409);
+        $fields=draftList($data['parameters'][$item['id']]??null,5);
+        requireValue(!array_diff($fields,$item['options'])&&count(array_unique($fields))===count($fields),
+            'Выберите доступные параметры изделия.');
+        $row=['count'=>(string)$item['quantity'],
+            'basis'=>$item['journal_kind']==='ask'||!$item['catalog_item_id']?$item['kind']:''];
+        if ($id=$item['catalog_item_id']) {
+            $row['catalog_id']=$id;
+            $catalog[]=$id;
+        } else {
+            $row['name']=$item['name'];
+            $row['price']='';
+        }
+        foreach (array_intersect($item['options'],$fields) as $field) $row[$field]=$item[$field];
+        // A row of crowns is stored as individual units. Restore one editable
+        // line only for adjacent, matching crowns with explicitly selected teeth.
+        $group=$id&&$item['kind']==='single'&&$row['count']==='1'&&isset($row['teeth'])&&
+            preg_match('/^[1-4][1-8]$/D',$row['teeth'])?array_diff_key($row,['teeth'=>true]):null;
+        $last=count($body['rows'])-1;
+        if ($group!==null&&$group===$previous&&!in_array($row['teeth'],explode(' ',$body['rows'][$last]['teeth']),true)) {
+            $body['rows'][$last]['teeth'].=' '.$row['teeth'];
+            $body['rows'][$last]['count']=(string)((int)$body['rows'][$last]['count']+1);
+        } else {
+            $row['key']=query($db,'SELECT gen_random_uuid()')->fetchColumn();
+            $body['rows'][]=$row;
+        }
+        $previous=$group;
+    }
+    $rates=portalRates($db,$user['lab_id'],$body['clinic'],$body['doctor_id']??null,$catalog);
+    foreach ($body['rows'] as &$row) if (isset($row['catalog_id'])) {
+        $rate=$rates[$row['catalog_id']];
+        $quote=officeQuote($rate['item'],$rate);
+        $row['shown_price']=$quote['price'];
+        $row['shown_revision']=$quote['entry_revision'];
+    }
+    unset($row);
+    return saveOfficeDraft($db,$user,['body'=>$body]);
+}
+
 // Read-only suggestions. Neither search terms nor the original assignment
 // belong in URLs, order history, messages, customer documents or a shared list.
 function entrySearchScope(PDO $db,array $user,bool $journal): string {

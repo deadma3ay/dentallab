@@ -277,8 +277,10 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             $where.=' AND o.id=?';
             $scope[]=$ids[0];
         } elseif (preg_match('/^(DL-[0-9A-F]{12})(?:-I([1-9][0-9]{0,18}))?$/D',$tag,$match)) {
-            $where.=' AND o.handover_mode IS NOT NULL AND o.case_code=?';
-            $scope[]=$match[1];
+            $resolved=productionCodeOrder($db,$user['lab_id'],$match[1]);
+            if (!$resolved) return [];
+            $where.=' AND o.id=?';
+            $scope[]=$resolved;
             if (isset($match[2])) {
                 $itemFilter='tagged.id::text=?';
                 $scope[]=$match[2];
