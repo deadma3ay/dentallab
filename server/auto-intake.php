@@ -85,8 +85,7 @@ function portalReviewReason(PDO $db,array $order,array $intake,array $rule,?arra
     if ($order['due_on']<journalToday()||$order['priority']==='urgent') return 'deadline';
     if ($rule['mode']==='delivery'&&!$order['branch_snapshot']) return 'branch';
     if ($order['source']==='physical'&&(!$collection||collectionExpired($collection))) return 'collection';
-    if (trim($order['case_code'])!==''&&query($db,'SELECT 1 FROM orders WHERE lab_id=? AND id<>? AND lower(trim(case_code))=lower(trim(?))',
-        [$order['lab_id'],$order['id'],$order['case_code']])->fetchColumn()) return 'duplicate';
+    if (matchingClinicOrders($db,$order['lab_id'],$order['clinic_id'],$order['clinic_reference'],$order['id'])) return 'duplicate';
     return null;
 }
 

@@ -16,7 +16,9 @@ import { inputLabels } from './samples'
 export function WorkOrderPaper({ snapshot, title }) {
   const { seller,client,items,operations }=snapshot
   const metadata=[['Лаборатория',seller.legal_name||seller.name],['Клиника',client.legal_name||client.name],
-    ['Филиал',snapshot.branch],['Врач',snapshot.doctor],[snapshot.tag?'Код наряда':'Номер работы в клинике',snapshot.case_code],
+    ['Филиал',snapshot.branch],['Врач',snapshot.doctor],
+    [snapshot.tag||/^DL-[A-F0-9]{12}$/.test(snapshot.case_code)?'Код наряда':'Номер работы в клинике',snapshot.case_code],
+    ['Номер работы в клинике',snapshot.clinic_reference],
     ['Главный техник',snapshot.lead_name],
     ['Срок',date(snapshot.due_on)],['От клиники',({digital:'Скан или файл',physical:'Слепок или модель',mixed:'Скан и слепок',none:'Без исходника'})[snapshot.source]],
     ['Приоритет',snapshot.priority==='urgent'?'Срочный':'Обычный']].filter(([,value])=>value)
@@ -27,7 +29,7 @@ export function WorkOrderPaper({ snapshot, title }) {
     </CardHeader>
     <CardContent className="space-y-5">
       <dl className="grid gap-3 text-sm sm:grid-cols-2">{metadata.map(([label,value])=><div key={label}>
-        <dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd>
+        <dt className="text-muted-foreground">{label}</dt><dd className="font-medium [overflow-wrap:anywhere]">{value}</dd>
       </div>)}</dl>
       {snapshot.instructions&&<div className="whitespace-pre-wrap break-words text-sm"><strong>Примечание</strong><p>{snapshot.instructions}</p></div>}
       {snapshot.arches&&<div className="overflow-x-auto text-sm"><strong>Схема FDI</strong>

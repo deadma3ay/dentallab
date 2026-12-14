@@ -49,6 +49,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     if ($action==='dental-projects') return dentalProjectList($db,$user,$params);
     if ($action==='office-draft') return readOfficeDraft($db,$user,$params);
+    if ($action==='order-reference') return journalReference($db,$user,$params);
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
@@ -179,6 +180,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order=$page[0];
         $scope = [$lab,$order['id']];
         unset($order['production_pause_total']);
+        if (!canManageClinic($user)) unset($order['reference_duplicate_of']);
         if ($user['role']==='owner') $order['pause_history']=query($db,'SELECT e.id,e.action,e.reason,e.created_at,u.name AS author
             FROM order_pause_events e JOIN users u ON u.id=e.author_id WHERE e.lab_id=? AND e.order_id=? ORDER BY e.id DESC',$scope)->fetchAll();
         $order['has_cad_files']=hasCadFiles($db,$order);
@@ -1426,10 +1428,30 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         requireValue(!$conflict,$conflict??'');
     }
     requireValue($total <= 10000000000,'Сумма заказа превышает допустимый предел.');
+    // The ordinary form historically submits the clinic's number as case_code.
+    // Internal callers with an acceptance supply an already allocated lab code.
+    $reference='';
+    $previous=null;
+    if ($acceptance) {
+        $code=text($data,'case_code','Код наряда',48,true);
+    } else {
+        $raw=text($data,'case_code','Номер работы в клинике',80);
+        if ($raw!==''&&canManageClinic($user)) {
+            $ref=confirmClinicReference($db,$user,['clinic'=>$clinic,'reference'=>$raw,
+                'reference_confirmation'=>$data['reference_confirmation']??null]);
+            $reference=$ref['reference'];
+            $previous=$ref['matches'][0]['id']??null;
+        } else {
+            // The clinic must not see the laboratory's matching cases. A
+            // repeated submission from a doctor stays subject to intake review.
+            $reference=normalizedClinicReference($raw);
+        }
+        $code=newCaseCode($db,$lab);
+    }
     $number = query($db,'SELECT COALESCE(max(number),0)+1 FROM orders WHERE lab_id=?',[$lab])->fetchColumn();
-    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
-            $doctorId,$doctor,text($data,'case_code','Код случая',48),$source,$priority,$total,
+    $order = query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,clinic_reference,reference_duplicate_of,source,priority,total,branch_snapshot)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
+            $doctorId,$doctor,$code,$reference,$previous,$source,$priority,$total,
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     if ($basket) insertPortalItems($db,$lab,$order,$basket['lines']);

@@ -22,7 +22,11 @@ def exercise():
     waits=sys.argv[2:]==["--journal-waits"]
     row_actions=sys.argv[2:]==["--row-actions"]
     branch_visits=sys.argv[2:]==["--branch-visits"]
-    if sys.argv[2:]==["--journal-input"]:
+    if sys.argv[2:]==["--office-reference"]:
+        from office_reference_browser import fixture
+        users,context=fixture()
+        send(context)
+    elif sys.argv[2:]==["--journal-input"]:
         from journal_input_browser import fixture
         users,context=fixture()
         send(context)
@@ -107,6 +111,7 @@ def exercise():
         users,context=fixture()
         send(context)
     elif sys.argv[2:] in (["--standard-office"],["--order-entry"],["--office-print"]):
+        context={"standard":True}
         from journal_shift import toggle
         f=setup()
         toggle(f["lab"],False)
@@ -127,7 +132,13 @@ def exercise():
                     owner.request("status",dict(id=created["id"],status="accepted"))
                     users["technician"].request("document-preview",**params,copy="1",expect=403)
                     preview=owner.request("document-preview",**params)
-                    owner.request("issue",dict(params,preview_hash=preview["preview_hash"],instructions="Проверить контактные точки"))
+                    issued=owner.request("issue",dict(params,preview_hash=preview["preview_hash"],instructions="Проверить контактные точки"))
+                    from base64 import b64encode
+                    with owner.http.open(ORIGIN+"/api.php?action=pdf&id="+issued["id"],timeout=20) as response:
+                        assert response.headers["Content-Type"]=="application/pdf"
+                        context["pdf"]=b64encode(response.read()).decode("ascii")
+                    context["code"]=preview["snapshot"]["case_code"]
+                    assert preview["snapshot"]["clinic_reference"]=="SYN-001"
                     paper=owner.request("document-preview",**params,copy="1")
                     selected=[t["tooth"] for arch in paper["paper"]["arches"] for t in arch if t["selected"]]
                     assert sorted(selected)==[11,12] and paper["issued"]["revision"]==1
@@ -143,7 +154,7 @@ def exercise():
             archived=owner.request("catalog-item",dict(name="Архив",sku="TEST-HIDE",unit="шт.",
                 price="100",material="Скрытая проба"))
             owner.request("catalog-active",dict(id=archived["id"],active=False))
-        send({"standard":True})
+        send(context)
     elif sys.argv[2:]==["--reception"]:
         from reception_fixture import fixture
         users,context=fixture()

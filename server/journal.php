@@ -146,7 +146,7 @@ function confirmPortalIntake(PDO $db,array $user,array $order,array $data,bool $
         $origin=json_decode($order['branch_snapshot']??'null',true,8,JSON_THROW_ON_ERROR);
         $destination=agreedDestination($db,$user,$order['clinic_id'],$origin['id']??null,$mode,$data);
         $code=trim($order['case_code']);
-        if ($code==='') $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
+        if ($code==='') $code=newCaseCode($db,$user['lab_id']);
         requireValue(!query($db,'SELECT 1 FROM orders WHERE lab_id=? AND handover_mode IS NOT NULL AND case_code=?',
             [$user['lab_id'],$code])->fetchColumn(),'В журнале уже есть наряд с таким кодом случая.',409);
         query($db,'UPDATE orders SET handover_mode=?,allow_partial_handoff=?,accrual_basis=?,accrual_revision=?,case_code=?
@@ -473,6 +473,32 @@ function clinicReferenceKey(string $value): string {
     return trim(preg_replace('/^№ *| +/u',' ',preg_replace('/\s+/u',' ',$value)));
 }
 
+// Called only inside the same lab lock that protects order numbering.
+function newCaseCode(PDO $db,string $lab): string {
+    do {
+        $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
+    } while (query($db,'SELECT 1 FROM orders WHERE lab_id=? AND case_code=? LIMIT 1',[$lab,$code])->fetchColumn());
+    return $code;
+}
+
+function normalizedClinicReference(string $raw): string {
+    $reference=clinicReferenceKey($raw);
+    requireValue($raw===''||($reference!==''&&!preg_match('/\p{C}/u',$raw)),'Проверьте номер работы в клинике.');
+    return $reference;
+}
+
+function matchingClinicOrders(PDO $db,string $lab,string $clinic,string $reference,?string $exclude=null): array {
+    if ($reference==='') return [];
+    // Older ordinary forms kept the external number in case_code. Do not
+    // interpret a system-issued label as a number supplied by the clinic.
+    return query($db,"SELECT id,number,case_code,doctor,due_on,status FROM orders
+        WHERE lab_id=? AND clinic_id=? AND id IS DISTINCT FROM ?::uuid AND (
+            (clinic_reference<>'' AND dental_fold(clinic_reference)=dental_fold(?))
+            OR (clinic_reference='' AND case_code<>'' AND case_code !~ '^DL-[0-9A-F]{12}$'
+              AND dental_fold(trim(regexp_replace(regexp_replace(case_code,'[[:space:]]+',' ','g'),'^ *№ *','')))=dental_fold(?)))
+        ORDER BY number DESC LIMIT 10",[$lab,$clinic,$exclude,$reference,$reference])->fetchAll();
+}
+
 function requireNewClinicWork(PDO $db,array $scope,string $reference,string $case=''): void {
     if ($reference===''&&$case==='') return;
     $prior=query($db,"SELECT 1 FROM clinic_openings c
@@ -484,16 +510,32 @@ function requireNewClinicWork(PDO $db,array $scope,string $reference,string $cas
 }
 
 function journalReference(PDO $db,array $user,array $params): array {
+    manageClinic($user);
     [$lab,$clinic]=clinicScope($db,$user,$params['clinic']??null);
-    $raw=text($params,'reference','Номер клиники',80);
-    $reference=clinicReferenceKey($raw);
-    requireValue($raw===''||($reference!==''&&!preg_match('/\p{C}/u',$raw)),'Проверьте номер клиники.');
+    $reference=normalizedClinicReference(text($params,'reference','Номер работы в клинике',80));
     // Orders are numbered monotonically. Another acceptance invalidates the previously shown list.
-    $matches=$reference===''?[]:query($db,"SELECT id,number,case_code,doctor,due_on FROM orders
-        WHERE lab_id=? AND clinic_id=? AND clinic_reference<>'' AND dental_fold(clinic_reference)=dental_fold(?)
-        ORDER BY number DESC LIMIT 10",[$lab,$clinic,$reference])->fetchAll();
+    $matches=matchingClinicOrders($db,$lab,$clinic,$reference);
+    if ($matches) {
+        // Show the actual works, even for two orders from the same doctor on
+        // the same date. There are at most ten orders, each with at most 20 lines.
+        $in=implode(',',array_fill(0,count($matches),'?'));
+        $lines=query($db,"SELECT order_id,name,teeth,shade FROM order_items
+            WHERE lab_id=? AND order_id IN ($in) AND canceled_at IS NULL ORDER BY order_id,id",
+            [$lab,...array_column($matches,'id')])->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_ASSOC);
+        foreach ($matches as &$row) $row['items']=$lines[$row['id']]??[];
+        unset($row);
+    }
     return ['reference'=>$reference,'matches'=>$matches,'confirmation'=>$matches?
-        hash('sha256',json_encode([$lab,$clinic,$reference,array_column($matches,'id')],JSON_THROW_ON_ERROR)):null];
+        hash('sha256',json_encode([$lab,$clinic,$reference,$matches],JSON_THROW_ON_ERROR)):null];
+}
+
+function confirmClinicReference(PDO $db,array $user,array $data): array {
+    // Recheck after acquiring the lab lock, including a previously empty search.
+    $ref=journalReference($db,$user,$data);
+    requireNewClinicWork($db,[$user['lab_id'],$data['clinic']],$ref['reference']);
+    if ($ref['matches']) requireValue(($data['reference_confirmation']??null)===$ref['confirmation'],
+        'Номер клиники уже есть в нарядах. Откройте найденный наряд или подтвердите, что это другая работа.',409);
+    return $ref;
 }
 
 function acceptJournalOrder(PDO $db,array $user,array $data): array {
@@ -516,16 +558,12 @@ function acceptJournalOrder(PDO $db,array $user,array $data): array {
     if (array_key_exists('expected_totals',$data))
         requireValue($data['expected_totals']===array_map(static fn($u,$i)=>$u['rate']['price']*$i['quantity']+
             ($u['rate']['adjustment']??0),$units,$items),'Суммы изделий изменились. Обновите расчёт.',409);
-    // writeWorkspace holds the lab row lock. Recheck even if the form reported no matches.
-    $ref=journalReference($db,$user,$data);
-    requireNewClinicWork($db,[$user['lab_id'],$first['clinic']],$ref['reference']);
-    if ($ref['matches']) requireValue(($data['reference_confirmation']??null)===$ref['confirmation'],
-        'Номер клиники уже есть в журнале. Проверьте совпадения и подтвердите отдельный случай.',409);
+    $ref=confirmClinicReference($db,$user,$data);
     $source=journalOrderSource($inputs);
     if (!array_intersect($inputs,['both','physical']))
         requireValue(empty($data['samples']),'Для этих работ не требуется получение образцов. Проверьте забор.');
     $destination=agreedDestination($db,$user,$first['clinic'],empty($data['branch'])?null:id($data['branch']),$mode,$data);
-    $code='DL-'.strtoupper(bin2hex(random_bytes(6)));
+    $code=newCaseCode($db,$user['lab_id']);
     $order=createOrder($db,$user,['clinic'=>$first['clinic'],'doctor_id'=>$first['doctor_id'],'branch'=>$data['branch']??null,
         'title'=>$title,'source'=>$source,'priority'=>$data['priority']??'normal','case_code'=>$code,'items'=>$items,'due_on'=>$data['due_on']??null],
         ['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$first['allow_partial_handoff'],'request'=>$request]);

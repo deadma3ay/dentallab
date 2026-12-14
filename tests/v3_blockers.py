@@ -42,6 +42,7 @@ CASES = {
     "work_fields.py": "04 (work parameters, incomplete submissions and repeat)",
     "delivery_point.py": "04 05 (independent pickup and final delivery)",
     "journal_repeat.py": "04 (repeat and reprice)",
+    "journal_reference.py": "04 (clinic number, distinct cases and competing saves)",
     "readiness_slots.php": "04 (shift capacity and skill validity)",
     "queue_time.py": "06 (remaining time and shared production steps)",
     "production_tags.py": "06 (case, item, package, shared operation and admission)",

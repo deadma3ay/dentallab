@@ -845,7 +845,7 @@ def main():
     assert len(owner.request("clinic-branches",clinic=clinic2))==2
     assert clinic_user.request("clinic-branches",clinic=clinic2)==[]
     clinic_user.request("clinic-branch",point,expect=403)
-    period_data=dict(draft,clinic=clinic2,items=[planned_line],source="physical")
+    period_data=dict(draft,clinic=clinic2,items=[planned_line],source="physical",case_code="PERIOD-001")
     owner.request("new-order",period_data,expect=422)
     owner.request("new-order",dict(period_data,clinic=clinic,branch=north),expect=404)
     visit_data=dict(pickup,clinic=clinic2,order_id="",branch=east,contact="",comment="")
@@ -933,7 +933,7 @@ def main():
     group=[]
     for index in range(1,6):
         manual_item=dict(draft["items"][0],price=f"{index * 100}.00",quantity=1)
-        member=owner.request("new-order",dict(draft,clinic=clinic,title=f"Сводный тест {index}",
+        member=owner.request("new-order",dict(draft,clinic=clinic,title=f"Сводный тест {index}",case_code=f"GROUP-{index}",
                       doctor="Врач сводного теста",items=[manual_item]))["id"]
         ready_one_off(owner,member)
         group.append(member)

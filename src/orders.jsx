@@ -4,6 +4,7 @@ import { OrderTeam } from './order-team'
 import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
+import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { OneTimePrice } from './one-time-price'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
@@ -491,7 +492,6 @@ function OrderForm({ user, csrf, params,initial }) {
   const [doctorName,setDoctorName]=useState(saved?.doctor||'')
   const [due,setDue]=useState(saved?.due||'')
   const [titleText,setTitleText]=useState(saved?.title||'')
-  const [reference,setReference]=useState(saved?.reference||'')
   const [urgency,setUrgency]=useState(saved?.priority||'normal')
   const portal=!!(user.journal||user.portal_pricing)
   const simple=isLabStaff&&!portal
@@ -517,6 +517,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const transfer=useCadTransfer()
   const doctorId=user.clinic_doctor_id||pickedDoctor||(pickedDoctor===null&&pickupId&&pickup.data?.requested_doctor_id)||''
   const clinic=pickupId?pickup.data?.clinic_id||saved?.clinic:selectedClinic
+  const check=useClinicReference(clinic,saved?.reference,{office:true,enabled:isLabStaff})
+  const {reference}=check
   const rates=useOfficeRates(rows,setRows,clinic,doctorId,!portal)
   function pickClinic(id,doctor=null,doctorLabel='') {
     if (selectedClinic&&selectedClinic!==id) {
@@ -559,14 +561,14 @@ function OrderForm({ user, csrf, params,initial }) {
     setManual(false)
     setTitleText('')
     setUrgency('normal')
-    setReference('')
+    check.change('')
     resetForm(v=>v+1)
     mutation.setError('')
     // The old clinic's activity page is no longer a valid return destination.
     if (from||params.has('clinic')) history.replaceState(history.state,'','#/orders/new'+(draft.id?'?draft='+draft.id:''))
   }
   const waitForLink=digital&&linkWait(scanLink,files.length)
-  const blocked=pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+  const blocked=!check.ready||pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
   function readAssignment(text) {
     const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
@@ -643,6 +645,7 @@ function OrderForm({ user, csrf, params,initial }) {
       ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
       ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
       source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
+      ...(check.confirmed?{reference_confirmation:check.payload.reference_confirmation}:{}),
       ...(accept?{accept_now:true}:{}),
       ...(accept||adjustment||items.some(item=>item.one_time)?{expected_total:review.total}:{}),
       ...(simple&&adjustment?{adjustment,expected_changes:review.lines.flatMap(line=>line.parts.map(p=>p.change))}:{}),
@@ -653,7 +656,13 @@ function OrderForm({ user, csrf, params,initial }) {
       if (result.scan_count) transfer.attached(result.id,result.scan_count)
       release()
       window.location.hash = route(result.id,isClinicActivityPath(from)?from:'')
-    },()=>draft.lock(false))
+    },failure=>{
+      draft.lock(false)
+      if (failure.status===409&&failure.message.startsWith('Номер клиники')) {
+        mutation.setError('')
+        check.retry()
+      }
+    })
   }
   return <>
     <Heading title={isLabStaff&&!user.journal?'Новый наряд':'Новый заказ'} description="Данные заказа и позиции для изготовления" back={back} />
@@ -711,11 +720,7 @@ function OrderForm({ user, csrf, params,initial }) {
             <div className="form-grid pt-4">
             <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
             <Choice label="Приоритет" name="priority" value={urgency} onValueChange={setUrgency} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
-            <div className="space-y-1">
-              <Field label="Номер работы в клинике" name="case_code" placeholder="Например, К-142" maxLength={48} aria-describedby="case-hint"
-                value={reference} onChange={e=>setReference(e.target.value)}/>
-              <p id="case-hint" className="text-xs text-muted-foreground">Если клиника присвоила свой номер, укажите его без ФИО пациента. Можно оставить пустым.</p>
-            </div>
+            <ReferenceField check={check}/>
             </div>
             </details>
             {user.role==='clinic'&&portal&&sourceKind==='physical'&&!pickupId&&
@@ -763,6 +768,12 @@ function OrderForm({ user, csrf, params,initial }) {
         </fieldset>
         <Problem>{mutation.error}</Problem>
         {rates.blocked&&<Problem>{rates.error}</Problem>}
+        {!check.ready&&<div aria-live="polite" className="flex flex-wrap items-center gap-2 text-sm">
+          {!clinic?'Сначала выберите клинику':!check.result?'Проверяем номер работы…':<>
+            <span>{check.result.error?'Не удалось проверить номер работы':'В клинике уже есть работа с таким номером'}</span>
+            <Button type="button" size="sm" variant="outline" onClick={check.focus}>Проверить номер</Button>
+          </>}
+        </div>}
         {!portal&&rows.some(r=>r.catalog)&&(rates.error||mutation.error)&&<Button variant="outline" type="button" onClick={()=>{rates.refresh();mutation.setError('')}}>Обновить расчёт</Button>}
         {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit
           review={review} pairs={pairs} onRefresh={()=>mutation.setError('')}

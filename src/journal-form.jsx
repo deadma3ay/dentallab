@@ -2,7 +2,7 @@ import { DeliveryChoice, useDelivery } from './delivery-point'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { ReferenceField, useClinicReference } from './clinic-reference'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WorkFields, catalogWork, checkWorks, draftWork, hasWork, makeWork, quantity } from './journal-works'
@@ -12,8 +12,8 @@ import { DirectScan } from './direct-scan'
 import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
-import { api, useMutation, useQuery } from './api'
-import { Choice, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { useMutation, useQuery } from './api'
+import { Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
 import { SamplePlan, samplePayload, mappedSamples } from './samples'
 import { OneTimePrice } from './one-time-price'
 import { estimate, percentText, percentValue, ruleText } from './journal-amounts'
@@ -105,63 +105,6 @@ export function NewJournalOrder({owner,csrf,draft,params,controls,priceItem,inco
       </Dialog>
     </fieldset>
   </>
-}
-
-function useClinicReference(clinic,initial) {
-  const [reference,setReference]=useState(initial||'')
-  const [result,setResult]=useState(null)
-  const [confirmed,confirm]=useState(false)
-  const [version,refresh]=useState(0)
-  const input=useRef(null)
-  const value=reference.trim()
-  useEffect(()=>{
-    if (!value) return
-    const controller=new AbortController()
-    const {signal}=controller
-    const timer=setTimeout(async()=>{
-      try {
-        const data=await api('journal-reference',{clinic,reference:value},{signal})
-        if (!signal.aborted) setResult(data)
-      } catch (error) {
-        if (!signal.aborted) setResult({error:error.message})
-      }
-    },220)
-    return ()=>{clearTimeout(timer);controller.abort()}
-  },[clinic,value,version])
-  function reset() {
-    setResult(null)
-    confirm(false)
-    refresh(n=>n+1)
-  }
-  return {input,reference,result,confirmed,confirm,
-    change:next=>{setReference(next);reset()},
-    retry:()=>{reset();input.current?.scrollIntoView({block:'center'});input.current?.focus()},
-    ready:!value||!!result?.matches&&(!result.matches.length||confirmed),
-    payload:{reference,reference_confirmation:confirmed?result?.confirmation:null}}
-}
-
-function ReferenceField({check}) {
-  const {input,reference,change,result,confirmed,confirm,retry}=check
-  return <div className="min-w-0 space-y-2">
-    <div className="field sm:max-w-sm">
-      <Label htmlFor="clinic-reference">Номер работы в клинике</Label>
-      <Input id="clinic-reference" ref={input} value={reference} autoComplete="off" maxLength={80}
-        placeholder="Если есть · без ФИО пациента" onChange={event=>change(event.target.value)} />
-    </div>
-    <div className="text-sm" aria-live="polite">
-      {reference.trim()&&!result&&<p className="text-muted-foreground">Проверяем номер…</p>}
-      {result?.error&&<><Problem>{result.error}</Problem><Button variant="outline" type="button" onClick={retry}>Повторить проверку</Button></>}
-      {!!result?.matches?.length&&<div className="space-y-3 rounded-lg border bg-muted/40 p-3">
-        <p className="font-medium">В этой клинике уже есть наряд с таким номером</p>
-        <ul className="space-y-2">{result.matches.map(row=><li key={row.id}>
-          <a className="table-link" href={'#/journal/'+row.id}>Открыть наряд № {row.number}</a>
-          <span className="text-muted-foreground"> · {row.doctor} · срок {date(row.due_on)} · {row.case_code}</span>
-        </li>)}</ul>
-        <Label className="flex items-center gap-2"><Checkbox checked={confirmed} onCheckedChange={v=>confirm(v===true)} />
-          Это отдельный случай</Label>
-      </div>}
-    </div>
-  </div>
 }
 
 function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,pickup,presetBranch,presetDoctor,recent}) {

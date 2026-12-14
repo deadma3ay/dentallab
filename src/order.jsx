@@ -230,9 +230,12 @@ export function Order({ id, params, user, csrf }) {
         <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
           {[['Клиника',order.clinic],...(order.branch?[['Филиал',order.branch.name+' · '+order.branch.address]]:[]),
             ...(order.result_point?[['Точка выдачи',pointLabel(order.result_point)]]:[]),
-            ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],[order.handover_mode?'Код наряда':'Номер работы в клинике',order.case_code || '—'],
+            ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],
+            [order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code || '—'],
+            ...(order.clinic_reference?[['Номер работы в клинике',<>{order.clinic_reference}
+              {canManage&&order.reference_duplicate_of&&<a className="table-link block" href={'#/orders/'+order.reference_duplicate_of}>Предыдущий наряд с этим номером</a>}</>]]:[]),
             ['От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
-            <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd></div>)}
+            <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium [overflow-wrap:anywhere]">{value}</dd></div>)}
         </dl>
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>

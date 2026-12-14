@@ -7,6 +7,10 @@ def run(pw,peer,folder):
     f,visit,_,errors,browser=session(pw,peer)
     try:
         assert f["standard"]
+        from base64 import b64decode
+        pdf=b64decode(f["pdf"],validate=True)
+        assert pdf.startswith(b"%PDF-") and re.fullmatch(r"DL-[A-F0-9]{12}",f["code"])
+        (folder/"Dental-issued-office.pdf").write_bytes(pdf)
         for role in ("administrator","email"):
             p=visit(role,"")
             print("UI",role,p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
@@ -28,7 +32,7 @@ def run(pw,peer,folder):
                 printed=p.locator("body > .single-paper")
                 p.emulate_media(media="print")
                 expect(printed).to_be_visible()
-                for text in ("Проверить контактные точки","Схема FDI","Цирконий","SYN-001","A2","Номер работы в клинике"):
+                for text in ("Проверить контактные точки","Схема FDI","Цирконий","SYN-001","A2","Номер работы в клинике","Код наряда",f["code"]):
                     expect(printed).to_contain_text(text)
                 assert sorted(printed.locator("td.font-bold").all_text_contents())==["11","12"]
                 assert "₽" not in p.locator("body").inner_text()

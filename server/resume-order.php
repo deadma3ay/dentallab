@@ -210,7 +210,7 @@ function resumeWork(PDO $db,array $user,array $data,bool $confirm): array {
     requireValue(hash_equals($version,text($data,'version','Версия сверки',64,true)),
         'Изменились условия переноса. Проверьте состав, сроки, тариф и доступный остаток заново.',409);
 
-    $created=createOrder($db,$user,$orderData+['case_code'=>'DL-'.strtoupper(bin2hex(random_bytes(6)))],$acceptance);
+    $created=createOrder($db,$user,$orderData+['case_code'=>newCaseCode($db,$user['lab_id'])],$acceptance);
     requireValue($created['total']===$total,'Стоимость заказа изменилась.',409);
     $id=$created['id'];
     $ids=[$lab,$id];

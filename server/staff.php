@@ -168,7 +168,7 @@ function officeRoute(array $user,string $method,string $action): void {
             'catalog','stock-units','inbox','clinic-chat','clinic-chat-threads','order-chat','order-notes','chat-photo','notifications','logistics','logistics-item','pickup-receipts',
             'documents','document','pdf','order-documents','document-orders','document-preview','billing-preparations','period-document-preview',
             'cad-files','cad-download','correction-pdf','journal','journal-archive','journal-archive-page','journal-question-state',
-            'office-draft','journal-quote','journal-draft','journal-repeat-preview','journal-suggestions','journal-reference','journal-leads','dental-projects',
+            'office-draft','order-reference','journal-quote','journal-draft','journal-repeat-preview','journal-suggestions','journal-reference','journal-leads','dental-projects',
             'journal-batch','journal-packing','journal-scans','journal-scan-download',
             'journal-month-documents','journal-month-zip',
             'order-sample-options','journal-sample-options','journal-sample-orders','journal-sample-distribution','fittings','receipt-targets'],

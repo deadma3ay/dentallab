@@ -89,7 +89,7 @@ function warrantyDecision(PDO $db,array $user,array $data): array {
         $child=query($db,'INSERT INTO orders(lab_id,clinic_id,number,title,due_on,doctor_id,doctor,case_code,source,priority,total,branch_snapshot,warranty)
             VALUES (?,?,?,?,?,?,?,?,?,\'normal\',0,?,true) RETURNING id',[$lab,$order['clinic_id'],$number,
                 'Гарантийная переделка заказа № '.$order['number'],$due,$order['doctor_id'],$order['doctor'],
-                $journal?'DL-'.strtoupper(bin2hex(random_bytes(6))):$order['case_code'],
+                newCaseCode($db,$lab),
                 $source,$order['branch_snapshot']])->fetchColumn();
         $lines=json_decode($claim['items'],true,8,JSON_THROW_ON_ERROR);
         if ($journal) {

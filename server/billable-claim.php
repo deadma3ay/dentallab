@@ -124,7 +124,7 @@ function acceptBillableClaim(PDO $db,array $user,array $claim,array $data,string
     $lab=$user['lab_id'];
     $created=createOrder($db,$user,['clinic'=>$order['clinic_id'],'doctor_id'=>$order['doctor_id'],'doctor'=>$order['doctor'],
         'title'=>'Платная переделка заказа № '.$order['number'],'priority'=>'normal','branch'=>$branch,'items'=>$items,
-        'source'=>array_diff($inputs,['physical'])?'digital':'physical','case_code'=>'DL-'.strtoupper(bin2hex(random_bytes(6))),
+        'source'=>array_diff($inputs,['physical'])?'digital':'physical','case_code'=>newCaseCode($db,$user['lab_id']),
         'due_on'=>$due],['units'=>$units,'handover_mode'=>$mode,'allow_partial_handoff'=>$plan['terms']['allow_partial_handoff']]);
     $child=$created['id'];
     requireValue($created['total']===$total,'Итог не совпадает с подтверждённым. Обновите расчёт.',409);
