@@ -77,11 +77,11 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
       if (matches.length) { terms=parts;filtered=matches;alternative=true }
     }
   }
-  // Keep the catalogue's order within each group. A short exact name must
-  // win over a longer material that merely contains it (also Cyrillic А2).
+  // Keep reference data in catalogue order. For presets show the base
+  // material before its longer variants, even if they arrive later.
   const rank = title => fold(title).trim()===phrase?0:fold(title).trimStart().startsWith(terms[0])?1:2
   const results = terms.length && !onSearchChange ?
-    [...filtered].sort((a,b)=>rank(a[1])-rank(b[1])) : filtered
+    [...filtered].sort((a,b)=>rank(a[1])-rank(b[1]) || (editable && !swatches ? a[1].length-b[1].length : 0)) : filtered
   const completeOnTab = open && editable && !alternative && query!==null && terms.length>0 &&
     results.length===1 && results[0][0]!==current && !pending
   const replaceSelection = query===null && !partial && !!chosen
@@ -107,10 +107,11 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     node.addEventListener('beforeinput',prepare)
     return ()=>node.removeEventListener('beforeinput',prepare)
   },[replaceSelection])
-  const suggestions = !disabled && partial && terms.length ? results.slice(0,3) : []
-  // A short preset search fits in the form. Keep the actual options next
-  // to the field, including inside dialogs and behind a phone keyboard.
-  const inline = suggestions.length>0 && results.length===suggestions.length
+  // A late catalogue response can change a single match into many. Keep
+  // the same list and hit targets in the form for the entire query.
+  const inline = !disabled && editable && terms.length>0
+  const inlineOpen = open && inline
+  const suggestions = inlineOpen ? results : inline && partial ? results.slice(0,3) : []
   const canClear = !disabled && !!(editable ? open ? current : partial : query)
   const highlighted = cursor ?? (query===null ? current : null)
   const active = highlighted===null ? -1 : results.findIndex(([key])=>key===highlighted)
@@ -121,7 +122,13 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
   const searching = open && !disabled && !!terms.length
   useEffect(()=>{
     if (!open || !inline) return
+    // Collapsing results on pointerdown moves the next field or button
+    // between press and release. Let that click land before closing.
+    let pressing=false
+    const press=()=>{ pressing=true }
+    const release=()=>{ pressing=false }
     const outside=event=>{
+      if (event.type==='focusin' && pressing) return
       if (anchor.current?.contains(event.target)||inlineList.current?.contains(event.target)) return
       close()
     }
@@ -129,11 +136,16 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     const escape=event=>{
       if (event.key==='Escape' && event.target===input.current && !event.isComposing) event.preventDefault()
     }
-    document.addEventListener('pointerdown',outside,true)
+    // On touch screens the focus-producing mousedown follows pointerup.
+    document.addEventListener('mousedown',press,true)
+    document.addEventListener('mouseup',release,true)
+    document.addEventListener('click',outside,true)
     document.addEventListener('focusin',outside,true)
     document.addEventListener('keydown',escape,true)
     return ()=>{
-      document.removeEventListener('pointerdown',outside,true)
+      document.removeEventListener('mousedown',press,true)
+      document.removeEventListener('mouseup',release,true)
+      document.removeEventListener('click',outside,true)
       document.removeEventListener('focusin',outside,true)
       document.removeEventListener('keydown',escape,true)
     }
@@ -146,7 +158,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
       const viewport=window.visualViewport
       const height=viewport?.height??window.innerHeight
       const available=height+(viewport?.offsetTop??0)-field.getBoundingClientRect().bottom
-      const room=Math.min(306,Math.floor(height/2))
+      const room=Math.min(inline ? 176 : 306,Math.floor(height/2))
       if (available>=room) return
       field.style.scrollMarginBottom=room+'px'
       field.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
@@ -155,11 +167,12 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     reveal()
     window.visualViewport?.addEventListener('resize',reveal)
     return ()=>window.visualViewport?.removeEventListener('resize',reveal)
-  },[searching])
+  },[searching,inline])
   // The portal mounts after the input. Wait for the list before revealing
   // a previous choice and keep scrolling local to the menu.
-  const [list,setList]=useState(null)
+  const [popup,setPopup]=useState(null)
   useLayoutEffect(()=>{
+    const list=inline ? inlineList.current : popup
     if (!open||!list) return
     if (index<=0) { list.scrollTop=0; return }
     const frame=requestAnimationFrame(()=>{
@@ -171,7 +184,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
       else if (bottom>list.scrollTop+list.clientHeight) list.scrollTop=bottom-list.clientHeight
     })
     return ()=>cancelAnimationFrame(frame)
-  },[open,index,listId,list,search])
+  },[open,index,listId,inline,popup,search,results.length])
   useEffect(()=>{
     if (!open) return
     const reveal=()=>input.current?.scrollIntoView({block:'nearest',inline:'nearest'})
@@ -252,7 +265,6 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     const next=key==='ArrowDown' ? (index+1)%results.length : index<=0 ? results.length-1 : index-1
     setCursor(results[next][0])
   }
-  const inlineOpen = open && inline
   return <Popover open={open && !disabled && !inline} onOpenChange={next=>next?show():close()}>
     <PopoverAnchor asChild>
       <div className="relative min-w-0" ref={anchor}>
@@ -299,12 +311,14 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         </button>
       </div>
     </PopoverAnchor>
-    {/* Keep identical hit targets on blur. Long lists use the scrollable
-        popover and leave room for the first three suggestions on close. */}
-    {suggestions.length>0&&<div ref={inlineList} id={inlineOpen?listId:undefined}
+    {(inlineOpen || suggestions.length>0)&&<div ref={inlineList} id={inlineOpen?listId:undefined}
       role={inlineOpen?'listbox':undefined} aria-label={inlineOpen?'Варианты · '+label:undefined}
-      className={cn("min-w-0 space-y-1 rounded-lg border bg-popover p-1",open&&!inline&&'invisible',inlineOpen&&'shadow-sm')}>
+      className={cn("relative min-w-0 space-y-1 rounded-lg border bg-popover p-1",
+        inlineOpen&&"max-h-40 overflow-y-auto overscroll-contain shadow-sm")}>
       {alternative&&<p className="px-2 py-1 text-xs text-muted-foreground">Возможно, вы искали</p>}
+      {!results.length&&<p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
+        {pending?'Ищу…':emptyMessage||'Нет совпадений. Можно оставить свой вариант.'}
+      </p>}
       {suggestions.map(([key,title],i)=><button key={key} type="button" aria-label={title}
         id={inlineOpen?optionId(i):undefined} role={inlineOpen?'option':undefined}
         aria-selected={inlineOpen?current===key:undefined} tabIndex={inlineOpen?-1:0}
@@ -319,7 +333,7 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
     </div>}
     {/* A portalled menu is outside the dialog's scroll lock. Keep wheel
         and touch events local without cancelling the browser's own scroll. */}
-    {!inline&&<PopoverContent ref={setList} align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
+    {!inline&&<PopoverContent ref={setPopup} align="start" sideOffset={5} collisionPadding={8} role="listbox" id={listId}
       onWheel={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()}
       aria-label={'Варианты · '+label} onOpenAutoFocus={e=>{
         e.preventDefault()
