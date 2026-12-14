@@ -22,7 +22,7 @@ const TASK_PAUSE_JOIN="LEFT JOIN LATERAL (
     WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
 ) p ON true";
 const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift','production-equipment','production-time-estimate',
-    'production-output','production-run'];
+    'production-output','production-run','production-help','production-help-dismiss'];
 
 // The target is expressed on the active timer, so neither kind of pause
 // consumes an estimate. Only the newest revision participates in scheduling.
@@ -64,8 +64,10 @@ function writeTaskPause(PDO $db,array $user,array $order,array $task,string $act
     requireValue((bool)$task['started_at'],'Сначала запустите таймер задания.',409);
     $current=$task['pauses'][0]??null;
     requireValue(($data['last_pause_id']??null)===($current['id']??null),'История пауз изменилась. Обновите задание.',409);
-    if ($action==='production-task-pause') {
-        requireValue($task['can_pause_task'],'Пауза задания не включена для лаборатории.',403);
+    if ($action==='production-task-pause'||$action==='production-help') {
+        // Reporting a problem also works in the standard production queue.
+        // Only writeTaskHelp supplies this action, after checking assignment.
+        requireValue($action==='production-help'||$task['can_pause_task'],'Пауза задания не включена для лаборатории.',403);
         requireValue(!$task['task_paused_at'],'Задание уже на паузе.',409);
         $reason=text($data,'reason','Причина паузы',300,true);
         if (($data['release_equipment']??false)===true) {
@@ -82,6 +84,81 @@ function writeTaskPause(PDO $db,array $user,array $order,array $task,string $act
         if ($task['equipment_name']!==null) resumeEquipment($db,$user,[$user['lab_id'],$order['id'],$task['id']],'resume');
     }
     return ['id'=>$task['id'],'pause_id'=>$pause];
+}
+
+// The administrator gets productionProgress before this query. The text is
+// private to the assigned technician and the owner, even on a scanned tag.
+function attachTaskHelp(PDO $db,array $user,array &$tasks,bool $history): void {
+    if (!$tasks) return;
+    $scope=[$user['lab_id'],'{'.implode(',',array_column($tasks,'id')).'}'];
+    $source=$history?'production_task_help':'dental_open_task_help';
+    $active=$history?'EXISTS (SELECT 1 FROM dental_open_task_help v WHERE v.id=h.id)':'true';
+    $where='';
+    if ($user['role']==='technician') {
+        $where=' AND h.author_id=?';
+        $scope[]=$user['id'];
+    }
+    $rows=query($db,"SELECT h.task_id,h.id,h.question,h.asked_at,a.name AS author,h.answer,h.answered_at,
+        b.name AS responder,h.dismissed_at,$active AS active,
+        floor(extract(epoch FROM COALESCE(h.answered_at,h.dismissed_at,statement_timestamp())-h.asked_at)/60)::int AS minutes
+        FROM $source h JOIN users a ON a.lab_id=h.lab_id AND a.id=h.author_id
+        LEFT JOIN users b ON b.lab_id=h.lab_id AND b.id=h.answered_by
+        WHERE h.lab_id=? AND h.task_id=ANY(?::uuid[]) $where ORDER BY h.asked_at DESC,h.id",$scope);
+    $positions=array_flip(array_column($tasks,'id'));
+    foreach ($rows as $row) {
+        $i=$positions[$row['task_id']];
+        if ($row['active']) $tasks[$i]['help']=$row;
+        elseif ($history) $tasks[$i]['help_history'][]=$row;
+    }
+}
+
+function writeTaskHelp(PDO $db,array $user,array $order,array $task,string $action,array $data): array {
+    $reply=$action==='production-help-reply';
+    requireValue($reply?$user['role']==='owner':($user['role']==='technician'&&$task['technician_id']===$user['id']),
+        'Вопрос доступен исполнителю и владельцу.',403);
+    $lab=$user['lab_id'];
+    $scope=[$lab,$order['id'],$task['id']];
+    $help=$task['help']??null;
+    $stale='Задание или вопрос изменились. Обновите список заданий.';
+    requireValue(!$task['item_canceled_at'],'Изделие отменено.',409);
+    if ($action==='production-help') {
+        requireValue(!$help&&($data['assignment_revision']??null)===$task['assignment_revision']
+            &&($data['started']??null)===(bool)$task['started_at']
+            &&($data['paused']??null)===(bool)$task['task_paused_at']
+            &&($data['last_pause_id']??null)===($task['pauses'][0]['id']??null),$stale,409);
+        $question=text($data,'question','Что мешает работе',300,true);
+        $pauseId=$task['task_paused_at']?$task['pauses'][0]['id']:null;
+        if ($task['started_at']&&!$pauseId) {
+            $pause=writeTaskPause($db,$user,$order,$task,'production-help',[
+                'reason'=>'Техник обратился к владельцу','last_pause_id'=>$data['last_pause_id']??null,
+                'release_equipment'=>$data['release_equipment']??false]);
+            $pauseId=$pause['pause_id'];
+        }
+        $id=query($db,'INSERT INTO production_task_help
+            (lab_id,order_id,task_id,author_id,assignment_revision,pause_id,question)
+            VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',
+            [...$scope,$user['id'],$task['assignment_revision'],$pauseId,$question])->fetchColumn();
+        requireValue((bool)$id,$stale,409);
+        notify($db,$lab,'task_help','task-help:'.$id,'production',$order['id']);
+    } else {
+        requireValue($help&&($data['help_id']??null)===$help['id'],$stale,409);
+        $id=$help['id'];
+        if ($reply) {
+            $answer=text($data,'answer','Ответ технику',300,true);
+            $updated=query($db,'UPDATE production_task_help SET answer=?,answered_by=?,answered_at=statement_timestamp()
+                WHERE lab_id=? AND order_id=? AND task_id=? AND id=? AND answered_at IS NULL AND dismissed_at IS NULL',
+                [$answer,$user['id'],...$scope,$id]);
+            requireValue($updated->rowCount()===1,$stale,409);
+            notify($db,$lab,'task_help_reply','task-help-reply:'.$id,'production',$order['id'],'account',$task['technician_id']);
+        } else {
+            requireValue(($data['answered']??null)===(bool)$help['answered_at'],$stale,409);
+            $updated=query($db,'UPDATE production_task_help SET dismissed_at=statement_timestamp()
+                WHERE lab_id=? AND order_id=? AND task_id=? AND id=? AND author_id=? AND dismissed_at IS NULL
+                AND answered_at IS NOT DISTINCT FROM ?::timestamptz',[...$scope,$id,$user['id'],$help['answered_at']]);
+            requireValue($updated->rowCount()===1,$stale,409);
+        }
+    }
+    return ['id'=>$task['id'],'help_id'=>$id];
 }
 
 function requireActiveProduction(array $order): void {

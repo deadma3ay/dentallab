@@ -1001,7 +1001,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     }
     if (in_array($action,['invite-accountant','accountant-invite-revoke','accountant-access','invite-staff','staff-invite-revoke','staff-access','staff-role-add','staff-receipt-access','staff-discount-access','staff-finance-access'],true))
         return officeAccessWrite($db,$user,$action,$data);
-    if (in_array($action,[...TECH_TASK_COMMANDS,...CONTRACT_COMMANDS,'production-plan','production-plan-position','production-source','production-assign',
+    if (in_array($action,[...TECH_TASK_COMMANDS,...CONTRACT_COMMANDS,'production-help-reply','production-plan','production-plan-position','production-source','production-assign',
         'production-quality','production-rework','production-material-change','production-reserve-review'],true))
         return productionWrite($db,$user,$action,$data);
     if ($action==='purchase-reply-review') return resolvePurchaseReply($db,$user,$data);

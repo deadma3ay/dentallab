@@ -417,6 +417,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         return productionProgress($tasks);
     }
     attachTaskShifts($db,$user,$tasks);
+    attachTaskHelp($db,$user,$tasks,!$queueOnly&&$order&&$user['role']==='owner');
     attachEquipment($db,$user,$tasks);
     attachTaskSupplies($db,$user,$tasks);
     attachMaterialOptions($db,$user,$tasks);
@@ -632,8 +633,10 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         throw new RequestError('Для этого изделия ещё не согласован исходник CAD.',409);
     if (!empty($task['shift_id'])&&in_array($action,TECH_TASK_COMMANDS,true))
         requireValue(($data['shift_id']??null)===$task['shift_id'],'Исполнитель сменился. Обновите задание.',409);
-    if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish','production-run'],true))
+    if ($task['equipment_name']!==null&&in_array($action,['production-equipment','production-task-pause','production-task-resume','production-finish','production-run','production-help'],true))
         requireValue(($data['equipment_version']??null)===$task['equipment']['version'],'Состояние оборудования изменилось. Обновите задание.',409);
+    if (in_array($action,['production-help','production-help-reply','production-help-dismiss'],true))
+        return writeTaskHelp($db,$user,$order,$task,$action,$data);
     if ($action==='production-time-estimate') return updateTimeEstimate($db,$user,$task,$data);
     if ($action==='production-equipment') return equipmentChange($db,$user,$order,$task,$data);
     if (in_array($action,['production-task-pause','production-task-resume'],true))
@@ -657,12 +660,14 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         }
         if ($task['work_code_id']) productionRate($db,$lab,$task['work_code_id'],$technician['id']??null,pieceworkDay());
         $free=($data['only_if_free']??false)===true?" AND technician_id IS NULL AND assignee=''":'';
-        $written=query($db,"UPDATE production_tasks SET assignee=?,technician_id=? WHERE lab_id=? AND id=?
+        $changed=($technician['id']??null)!==$task['technician_id'];
+        $revision=(int)$task['assignment_revision']+(int)$changed;
+        $written=query($db,"UPDATE production_tasks SET assignment_revision=?,assignee=?,technician_id=? WHERE lab_id=? AND id=?
             AND started_at IS NULL AND finished_at IS NULL $free",
-            [$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
+            [$revision,$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
         requireValue($written->rowCount()===1,'Задание уже изменено. Обновите наряд.',409);
-        if ($technician&&$technician['id']!==$task['technician_id'])
-            notify($db,$lab,'task','task:'.$taskId,'production',$order['id'],'account',$technician['id']);
+        if ($technician&&$changed)
+            notify($db,$lab,'task','task:'.$taskId.':'.$revision,'production',$order['id'],'account',$technician['id']);
         return ['id'=>$taskId];
     }
     requireActiveProduction($order);

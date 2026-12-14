@@ -1538,6 +1538,42 @@ CREATE OR REPLACE VIEW dental_reserve_authority AS
     LEFT JOIN users t ON t.lab_id=l.id AND t.id=p.reviewer_id
     LEFT JOIN users root ON root.lab_id=l.id AND root.id=COALESCE(t.login_user_id,t.id);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
+-- BEGIN production_task_help
+CREATE TABLE IF NOT EXISTS production_task_help (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    assignment_revision integer NOT NULL,
+    pause_id uuid REFERENCES production_task_pauses(id),
+    author_id uuid NOT NULL,
+    question text NOT NULL CHECK (length(btrim(question)) BETWEEN 1 AND 300),
+    asked_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    answered_by uuid,
+    answer text CHECK (length(btrim(answer)) BETWEEN 1 AND 300),
+    answered_at timestamptz,
+    dismissed_at timestamptz,
+    CHECK (num_nonnulls(answered_at,answered_by,answer) IN (0,3)),
+    FOREIGN KEY (lab_id,order_id,task_id) REFERENCES production_tasks(lab_id,order_id,id),
+    FOREIGN KEY (lab_id,author_id) REFERENCES users(lab_id,id),
+    FOREIGN KEY (lab_id,answered_by) REFERENCES users(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS help_by_order ON production_task_help(lab_id,order_id,task_id,asked_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS one_help_per_task_phase ON production_task_help
+    (task_id,assignment_revision,author_id,COALESCE(pause_id,task_id)) WHERE dismissed_at IS NULL;
+-- A question belongs to one assignment and, once started, to one pause.
+-- Resuming work, reassignment and cancellation retire both inbox entries.
+CREATE OR REPLACE VIEW dental_open_task_help AS
+    SELECT h.* FROM production_task_help h
+    JOIN production_tasks t ON (t.lab_id,t.order_id,t.id)=(h.lab_id,h.order_id,h.task_id)
+    JOIN order_items i ON (i.lab_id,i.order_id,i.id)=(t.lab_id,t.order_id,t.item_id)
+    JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+    WHERE h.dismissed_at IS NULL AND t.technician_id=h.author_id AND t.assignment_revision=h.assignment_revision
+        AND t.finished_at IS NULL AND i.canceled_at IS NULL AND o.status IN ('accepted','production','quality')
+        AND ((h.pause_id IS NULL AND t.started_at IS NULL) OR EXISTS (
+            SELECT 1 FROM production_task_pauses p WHERE p.id=h.pause_id AND p.task_id=h.task_id
+            AND p.lab_id=h.lab_id AND p.order_id=h.order_id AND p.ended_at IS NULL));
+-- END production_task_help
 CREATE OR REPLACE VIEW dental_reserve_inbox AS
     SELECT r.lab_id,r.order_id,r.task_id,r.material_id,r.id AS request_id,r.quantity,r.reason,r.requested_at,
         h.reviewer_id,h.revision AS rule_revision,d.material_revision,d.required_quantity,d.reserved_quantity,

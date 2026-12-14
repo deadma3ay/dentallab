@@ -278,7 +278,7 @@
   .tech-queue tr { padding: 12px 16px; }
   .tech-queue td[data-slot="table-cell"] { padding: 4px 0; }
   .tech-queue td:nth-child(3)::before { content: 'Срок · '; }
-  .tech-queue td:nth-child(4) { display: none; }
+  .tech-queue:not(.owner-queue) td:nth-child(4) { display: none; }
 }
 [data-slot="sheet-overlay"] { background: rgb(0 0 0 / 50%); }
 [data-slot="table-container"]:has(> .office-orders, > .order-price-history) { container-type: inline-size; }

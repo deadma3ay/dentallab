@@ -53,6 +53,13 @@ function notificationsFilter(array $user): array {
     $where.=" AND (wait_id IS NULL OR EXISTS (SELECT 1 FROM order_waits w JOIN labs l ON l.id=w.lab_id
         WHERE w.lab_id=notifications.lab_id AND w.id=notifications.wait_id AND l.journal_enabled AND w.closed_at IS NULL))";
     $scope=[$user['lab_id'],$user['id']];
+    $where.=" AND (type NOT IN ('task_help','task_help_reply') OR EXISTS (
+        SELECT 1 FROM dental_open_task_help h WHERE h.lab_id=notifications.lab_id AND h.order_id=notifications.reference_id
+        AND ((notifications.type='task_help' AND h.answered_at IS NULL AND notifications.event_key='task-help:'||h.id)
+            OR (notifications.type='task_help_reply' AND h.answered_at IS NOT NULL AND h.author_id=notifications.user_id
+                AND notifications.event_key='task-help-reply:'||h.id))))";
+    if ($user['role']!=='owner') $where.=" AND type<>'task_help'";
+    if ($user['role']!=='technician') $where.=" AND type<>'task_help_reply'";
     $where.=" AND (type<>'reserve_review' OR EXISTS (
         SELECT 1 FROM dental_reserve_inbox v WHERE v.lab_id=notifications.lab_id AND v.reviewer_id=notifications.user_id
             AND v.order_id=notifications.reference_id AND notifications.event_key='reserve-review:'||v.request_id||':'||v.rule_revision))

@@ -91,6 +91,7 @@ CASES = {
     "journal_receivers.php": "07 (payments after partial handoff)",
     "partial_handoff.py": "03 07 (independent handoff and act)",
     "task_pause.py": "06 (individual pauses)",
+    "task_help.py": "06 (technician questions, pause and owner reply)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
     "contract_work.py": "UX 3.2 (external production)",

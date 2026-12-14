@@ -29,6 +29,7 @@ const descriptions={
   scan_verified:'Скан для вашего задания проверен',
   task_material_changed:'Изменён план материала в задании',
   task_reserve_requested:'Запрошен дополнительный материал',
+  task_help:'Технику нужна помощь',task_help_reply:'Владелец ответил на ваш вопрос',
   reserve_review:'Согласовать расход сверх допуска',
   task_reserve_approved:'Дополнительный материал согласован',
   task_reserve_rejected:'Запрос дополнительного материала отклонён',

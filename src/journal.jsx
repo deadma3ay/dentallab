@@ -325,6 +325,12 @@ function documentPath(doc,order) {
 
 const paperLink='inline-flex items-center text-left text-primary font-medium hover:underline underline-offset-4 max-lg:min-h-11'
 
+function HelpLink({row}) {
+  if (!row.help_needed) return null
+  return <a className="table-link inline-flex items-center py-1 text-sm font-medium max-lg:min-h-11"
+    href={'#/production?order='+row.id} onClick={event=>event.stopPropagation()}>Ответить технику</a>
+}
+
 function InvoiceLink({row,detail=false}) {
   if (row.invoice_id) return <a className={paperLink} href={documentPath(row.invoice_id,detail&&row.id)}>Счёт № {row.invoice_number}</a>
   if (row.invoice_month) {
@@ -470,6 +476,7 @@ function JournalList({rows,view,focus,selection,print}) {
             <span>{description(row)}</span>
             {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
             {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row}/></span>}
+            <HelpLink row={row}/>
             {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
           </TableCell>
           <TableCell><ControlDate row={row}/></TableCell>
@@ -498,6 +505,7 @@ function JournalList({rows,view,focus,selection,print}) {
         <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
         </a>
+        <HelpLink row={row}/>
         {(row.handoff_count>0&&!row.warranty||row.invoice_id||row.invoice_month)&&<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <ActLink row={row} focus={focus}/><InvoiceLink row={row}/>
         </div>}
@@ -561,7 +569,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
     </div>}
     <Result state={card}>{order=><div ref={panel} className="space-y-4 p-4 sm:p-5">
       <div tabIndex={-1} data-part="status" className="flex flex-wrap justify-between gap-3">
-        <div><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}</div><div className="text-right"><Amount row={order} /></div>
+        <div><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}<HelpLink row={order}/></div><div className="text-right"><Amount row={order} /></div>
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>

@@ -10,7 +10,7 @@ const LAB_EXPORT_TABLES = [
     'packing_lists','packing_places',
     'doctor_rates','clinic_accrual_rules','clinic_intake_rules','portal_intake_decisions','journal_receipt_access','journal_discount_access','accountant_access','order_handoffs','ready_handoff_items','free_handoff_items','order_charges',
     'order_fittings','fitting_items','fitting_events',
-    'operation_timers','operation_time_corrections','production_tasks','production_task_supplies','manufacturing_outputs','manufacturing_blanks','manufacturing_runs','contract_jobs','production_quality_events','production_task_pauses','production_material_changes','production_reserve_requests','order_cost_entries',
+    'operation_timers','operation_time_corrections','production_tasks','production_task_supplies','manufacturing_outputs','manufacturing_blanks','manufacturing_runs','contract_jobs','production_quality_events','production_task_pauses','production_task_help','production_material_changes','production_reserve_requests','order_cost_entries',
     'documents','document_revisions','billing_preparations','period_invoice_orders','invoice_corrections','invoice_cancellations','payments','payment_transfers','payment_refunds',
     'monthly_document_sets','monthly_document_files',
     'clinic_advances','clinic_advance_moves','order_payment_allocations','order_allocation_reversals','clinic_receipt_voids',

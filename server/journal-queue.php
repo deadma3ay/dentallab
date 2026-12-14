@@ -91,6 +91,8 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             AND NOT t.outsourced AND t.technician_id IS NULL AND t.assignee=''
             AND t.finished_at IS NULL AND t.started_at IS NULL AND w.dispatch IS DISTINCT FROM 'scan')";
     $prioritize=$personal?"($mine) DESC NULLS LAST,":'';
+    $helpNeeded=$owner?"o.id IN (SELECT h.order_id FROM dental_open_task_help h WHERE h.lab_id=(SELECT lab FROM input)
+        AND h.answered_at IS NULL)":"false";
     $workFilter='true';
     if ($personal) {
         $manager=$owner?'true':'false';
@@ -107,6 +109,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
                 WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
             AND NOT EXISTS (SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id))";
         $workFilter="CASE
+            WHEN o.help_needed THEN true
             WHEN sp.awaiting_receipt OR sp.need_return THEN true
             WHEN o.handover_mode IS NOT NULL AND NOT o.warranty AND ($papers) THEN true
             WHEN NOT o.active THEN o.handover_mode IS NOT NULL AND ($money)>0
@@ -138,7 +141,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
     candidates AS MATERIALIZED (
         SELECT o.lab_id,o.id,o.number,o.status,o.due_on,o.planned_production,o.allow_partial_handoff,
             o.handover_mode,o.clinic_id,o.warranty,o.total,o.delivery_draft IS NOT NULL AS draft_ready,
-            o.source,o.digital_source_ref,o.production_paused_at IS NOT NULL AS paused,
+            o.source,o.digital_source_ref,o.production_paused_at IS NOT NULL AS paused,$helpNeeded AS help_needed,
             o.status NOT IN ('canceled','delivered','closed') AS active,inp.today,
             CASE WHEN inp.term='' THEN 0 WHEN o.number::text=inp.term THEN 3
                 WHEN dental_fold(o.case_code)=inp.term THEN 2
@@ -178,10 +181,10 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         SELECT DISTINCT ON (order_id) order_id,id,deadline,overdue,($mine) AS mine
         FROM open_waits WHERE $match ORDER BY order_id,$prioritize deadline,opened_at,id
     ), flags AS (
-        SELECT o.id,o.number,o.active,o.exact,o.today,o.due_on,fit.visit_date AS fitting_date,
+        SELECT o.id,o.number,o.active,o.exact,o.today,o.due_on,fit.visit_date AS fitting_date,o.help_needed,
             least(o.due_on,fit.visit_date) AS control_date,$money AS balance,
             ($workFilter) AS personal,w.id AS wait_id,CASE WHEN w.overdue THEN w.deadline END AS wait_late,
-            COALESCE(sp.awaiting_receipt OR sp.need_return,false) OR CASE
+            o.help_needed OR COALESCE(sp.awaiting_receipt OR sp.need_return,false) OR CASE
                 WHEN NOT o.active THEN false
                 WHEN w.id IS NOT NULL THEN true
                 WHEN least(o.due_on,fit.visit_date)<o.today OR o.status IN ('new','waiting','quality','ready')
@@ -204,7 +207,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         FROM candidates o LEFT JOIN fittings fit ON fit.order_id=o.id LEFT JOIN samples sp ON sp.order_id=o.id
         LEFT JOIN first_wait w ON w.order_id=o.id
         $ledger
-    ), found AS (SELECT id,number,active,exact,today,control_date,balance,attention,visit_today,wait_id,wait_late FROM flags WHERE $where),
+    ), found AS (SELECT id,number,active,exact,today,control_date,balance,attention,visit_today,wait_id,wait_late,help_needed FROM flags WHERE $where),
     indexed AS (SELECT id,row_number() OVER queue AS row_no,lag(id) OVER queue AS prev_id,lead(id) OVER queue AS next_id
         FROM found WINDOW queue AS (ORDER BY exact DESC,attention DESC,wait_late NULLS LAST,active DESC,control_date,number DESC)),
     selection AS (SELECT * FROM indexed ORDER BY row_no LIMIT 30 OFFSET $start),

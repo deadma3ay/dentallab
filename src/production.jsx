@@ -18,6 +18,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
+import { TaskHelp } from './task-help'
 import { operationUnitOptions } from './operation-billing'
 import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
@@ -213,7 +214,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
   },[code,valid])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
   const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
-  const result=useQuery('production-queue',params,technician||state==='estimate'?20000:0)
+  const result=useQuery('production-queue',params,20000)
   function reload() {
     result.refresh()
     bump(v=>v+1)
@@ -269,6 +270,10 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
         const rank=lookup?taskRank:task=>task.started_at?0:1
         visible.sort((a,b)=>rank(a)-rank(b))
       }
+      if (!lookup) {
+        const needsAction=t=>Boolean(t.help&&(technician?t.help.answer:!t.help.answer))
+        visible.sort((a,b)=>Number(needsAction(b))-Number(needsAction(a)))
+      }
       const byId=new Map(tasks.map(t=>[t.id,t]))
       const showFilters=!technician||!lookup||state!=='all'||tasks.length>3
       return <section className="panel">
@@ -282,7 +287,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
             ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
           ]} />
         </div>}
-        {visible.length?<Table className={technician?'tech-queue':undefined} aria-label="Производственные задания">
+        {visible.length?<Table className={technician?'tech-queue':'tech-queue owner-queue'} aria-label="Производственные задания">
           <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
             <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
@@ -316,6 +321,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
               {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
               {!technician&&!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
             </TableCell><TableCell className="whitespace-normal">{taskState(task,preparation)}
+              {task.help&&<TaskHelp task={task} technician={technician} csrf={csrf} refresh={reload}/>}
               {technician&&!task.started_at&&task.planned_minutes>0&&<small className="block text-muted-foreground">
                 По плану {task.planned_minutes} мин
               </small>}
@@ -325,9 +331,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId}) {
                 onConflict={message=>{mutation.setError(message);reload()}}/>
               <StationControl task={task} csrf={csrf} refresh={reload}/>
               <ShiftControl task={task} csrf={csrf} refresh={reload}/>
-              {task.task_paused_at&&<p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
+              {task.task_paused_at&&(!task.help||task.pauses[0].reason!=='Техник обратился к владельцу')&&
+                <p className="max-w-60 whitespace-normal break-words text-sm text-muted-foreground">{task.pauses[0].reason}</p>}
               {!expanded&&<ReserveControl task={task} pending={mutation.pending} error={mutation.error} run={run} reviewer={!technician} />}
               {technician&&!expanded&&<TaskWork technician task={task} error={mutation.error} pending={mutation.pending} run={run} />}
+              {technician&&!task.help&&<TaskHelp task={task} technician csrf={csrf} refresh={reload}/>}
               </>}</TableCell>
             </TableRow>
             {expanded&&<TableRow><TableCell colSpan={5}>
@@ -499,7 +507,7 @@ function TaskWork({ task,pending,run,error,technician=false }) {
     {timer}{task.started_at&&!task.task_paused_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
   </div>
   if (task.task_paused_at) return <div className="mt-2 flex flex-wrap items-center gap-2">
-    {timer}<Button type="button" variant="outline" disabled={pending||(task.equipment?.retry&&task.equipment?.busy)}
+    {timer}<Button type="button" variant={task.help?.answer?'default':'outline'} disabled={pending||(task.equipment?.retry&&task.equipment?.busy)}
       onClick={()=>run('production-task-resume',task,{last_pause_id:task.pauses[0].id})}><Play />Продолжить</Button>
   </div>
   const claim=technician&&!task.assignee&&task.work_dispatch==='scan'
@@ -635,6 +643,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
               <UsageCorrection key={s.material_id} task={{...task,...s}} order={order} csrf={csrf} refresh={refresh} />)}
           </div>
         </div>
+        <TaskHelp task={task} csrf={csrf} refresh={refresh} history/>
         {task.outsourced?<p className="text-sm text-muted-foreground">Внешнее производство · включено в цену изделия</p>:
         <p className="text-sm text-muted-foreground">
           Норма {task.planned_minutes} мин. · {task.assignee||'Исполнитель не назначен'}
