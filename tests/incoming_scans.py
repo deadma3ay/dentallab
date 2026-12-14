@@ -228,6 +228,8 @@ def verify(users,f):
     assert admin.request("journal",id=created["id"])["incoming_id"]==mid and read()["source_url"]==""
     files=owner.request("cad-files",order=created["id"])["files"]
     assert len(files)==2 and all(v["decision"]=="pending" for v in files)
+    assert [r["type"] for r in owner.request("notifications")["rows"]
+            if r["reference_id"]==created["id"] and r["type"].startswith("cad_")]==["cad_set_uploaded"]
     tasks=lambda: owner.request("order",id=created["id"])["tasks"]
     assert tasks() and not any(t["source_ready"] for t in tasks())
     for file in files:

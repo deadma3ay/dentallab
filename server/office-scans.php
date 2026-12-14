@@ -164,7 +164,8 @@ function attachOfficeScans(PDO $db,array $user,string $order,array $scans,array 
             fclose($input);
         } finally { fclose($output); }
         requireValue(hash_file('sha256',$path)===$scan['sha256'],'Файл изменился. Повторите загрузку.',409);
-        notifyOrder($db,$user,$order,'cad_uploaded','cad-upload:'.$id);
     }
+    if (count($scans)>1) notifyOrder($db,$user,$order,'cad_set_uploaded','cad-set-upload:'.$order);
+    elseif ($scans) notifyOrder($db,$user,$order,'cad_uploaded','cad-upload:'.$id);
     return count($scans);
 }

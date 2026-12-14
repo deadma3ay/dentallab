@@ -197,8 +197,13 @@ function LoadSurface({first,second}) {
   return parts?<Surface parts={parts} />:<Loading />
 }
 
-export function ScanView({first,files}) {
+export function ScanView({first,files,onSelect}) {
   const [overlay,setOverlay]=useState('none')
+  const index=files.findIndex(f=>f.version_id===first.version_id)
+  function move(delta) {
+    setOverlay('none')
+    onSelect(files[index+delta].version_id)
+  }
   const others=files.filter(f=>f.version_id!==first.version_id)
   const second=others.find(f=>f.version_id===overlay)
   return <DialogContent className="max-h-[94svh] overflow-y-auto sm:max-w-[920px]">
@@ -206,9 +211,14 @@ export function ScanView({first,files}) {
       <DialogTitle className="break-all pr-6">{name(first)}</DialogTitle>
       <DialogDescription>Исходные координаты без совмещения и пересчёта единиц. Проверьте ориентацию и масштаб в CAD.</DialogDescription>
     </DialogHeader>
+    {onSelect&&files.length>1&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <Button size="sm" variant="outline" className="max-lg:min-h-11" disabled={!index} onClick={()=>move(-1)}>Назад</Button>
+      <span aria-live="polite">{index+1} из {files.length}</span>
+      <Button size="sm" variant="outline" className="max-lg:min-h-11" disabled={index===files.length-1} onClick={()=>move(1)}>Далее</Button>
+    </div>}
     {others.length>0&&<Choice label="Вторая модель" value={overlay} onValueChange={setOverlay}
       options={[[ 'none','Без наложения' ],...others.map(row=>[row.version_id,name(row)])]} />}
-    <LoadSurface key={overlay} first={first} second={second} />
+    <LoadSurface key={first.version_id+':'+overlay} first={first} second={second} />
     <Button asChild size="sm" variant="outline"><a href={downloadUrl(first)}>Скачать оригинал</a></Button>
   </DialogContent>
 }

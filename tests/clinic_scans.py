@@ -72,15 +72,54 @@ def verify(users,f):
     view=owner.request("order",id=oid)
     assert view["status"]=="accepted" and view["total"]==840000
     assert len(view["tasks"])==2 and not any(t["source_ready"] for t in view["tasks"])
+    technician=users["technician"]
+    tasks=technician.request("production-queue",order=oid)
+    assert len(tasks)==2
+    work=dict(order_id=oid,id=tasks[0]["id"])
+    technician.request("production-start",work,expect=409)
+    assert not technician.request("cad-files",order=oid)["files"]
     files=admin.request("cad-files",order=oid)["files"]
     assert len(files)==2
     for file in files:
         assert file["decision"]=="pending"
         with doctor.http.open(ORIGIN+"/api.php?action=cad-download&id="+file["version_id"],timeout=15) as result:
             assert result.read()==(mesh if file["title"]=="upper" else lower_mesh)
-    for file in files:
-        owner.request("cad-decision",dict(id=file["version_id"],decision="approved"))
+    command="cad-approve-set"
+    latest=lambda:owner.request("cad-files",order=oid)
+    review=latest()
+    def notifications(actor):
+        return [r["type"] for r in actor.request("notifications")["rows"]
+                if r["reference_id"]==oid and r["type"].startswith("cad_")]
+    assert notifications(owner)==["cad_set_uploaded"]
+    payload=dict(order=oid,review_set=review["review_set"],confirmed=True)
+    assert all("set_author" not in file for file in review["files"])
+    for role in (admin,doctor,shared):
+        assert "review_set" not in role.request("cad-files",order=oid)
+        role.request(command,payload,expect=403)
+    owner.request(command,dict(payload,confirmed=False),expect=422)
+    owner.request(command,dict(payload,review_set="stale"),expect=409)
+    assert all(file["decision"]=="pending" for file in latest()["files"])
+    assert not any(t["source_ready"] for t in owner.request("order",id=oid)["tasks"])
+    approval=uid()
+    saved=owner.request(command,payload,key=approval)
+    assert saved["approved"]==[file["version_id"] for file in files]
+    assert owner.request(command,payload,key=approval)==saved
+    owner.request(command,payload,expect=409)
+    agreed=latest()
+    assert "review_set" not in agreed
+    assert all(file["decision"]=="approved" and file["decided_by"] and len(file["affected_names"])==2 for file in agreed["files"])
     assert all(t["source_ready"] for t in owner.request("order",id=oid)["tasks"])
+    assert owner.request("order",id=oid)["total"]==840000
+    assert notifications(doctor)==["cad_set_approved"]
+    assert sorted(notifications(admin))==["cad_set_approved","cad_set_uploaded"]
+    assert [r["version_id"] for r in technician.request("cad-files",order=oid)["files"]]==saved["approved"]
+    notices=[r for r in technician.request("notifications")["rows"] if r["type"]=="scan_verified" and r["reference_id"]==oid]
+    assert len(notices)==1
+    technician.request("production-start",work)
+    technician.request("production-finish",work)
+    print("PASS assigned technician blocked before review, one notice, exact approved versions, start and finish",flush=True)
+    print("PASS one notice for the whole upload and one for the decision, no extra on retry",flush=True)
+    print("PASS one approval, owner only, exact set, dated decisions per file, replay and two ready sources",flush=True)
     print("PASS private uploads, exact set, retry, price, auto intake, pending review and original bytes",flush=True)
     toggle(f["lab"],False)
     batch=shared.request(prep,dict(data,doctor="Врач",scan_keys=keys[:1]))
@@ -90,6 +129,21 @@ def verify(users,f):
     shared.request("new-order",dict(manual,doctor="Другой"),expect=409)
     result=shared.request("new-order",manual)
     assert result["scan_count"]==1 and owner.request("order",id=result["id"])["status"]=="new"
+    oid=result["id"]
+    assert notifications(owner)==["cad_uploaded"]
+    assert "review_set" not in latest()
+    mesh_upload(shared,oid,"lower.stl",lower_mesh)
+    ordinary=latest()
+    stale=dict(payload,order=oid,review_set=ordinary["review_set"])
+    mesh_upload(shared,oid,"bite.stl",mesh.replace(b"vertex 1",b"vertex 4"))
+    owner.request(command,stale,expect=409)
+    three=latest()
+    assert len(three["files"])==3 and all(file["decision"]=="pending" for file in three["files"])
+    owner.request("cad-decision",dict(id=three["files"][0]["version_id"],decision="approved"))
+    owner.request(command,dict(stale,review_set=three["review_set"]),expect=409)
+    assert "review_set" not in latest()
+    assert [file["decision"] for file in latest()["files"]]==["approved","pending","pending"]
+    print("PASS a new file and a separate review invalidate the set without changing remaining decisions",flush=True)
     batch=shared.request(prep,data)
     upload(shared,0)
     shared.request(clear,batch)

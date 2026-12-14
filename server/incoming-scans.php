@@ -285,5 +285,6 @@ function acceptIncomingScan(PDO $db,array $user,array $data,array $inputs,string
     requireValue($linked->rowCount()===count($row['files']),'Файлы комплекта изменились. Обновите страницу.',409);
     query($db,"UPDATE scan_messages SET order_id=?,accepted_at=now(),accepted_by=?,source_url='',revision=gen_random_uuid()
         WHERE lab_id=? AND id=?",[$order,$user['id'],...$scope]);
-    foreach ($row['files'] as $file) notifyOrder($db,$user,$order,'cad_uploaded','cad-upload:'.$file['id']);
+    if (count($row['files'])>1) notifyOrder($db,$user,$order,'cad_set_uploaded','cad-set-upload:'.$order);
+    elseif ($row['files']) notifyOrder($db,$user,$order,'cad_uploaded','cad-upload:'.$row['files'][0]['id']);
 }

@@ -142,6 +142,26 @@ function scanCadMesh(string $path,array $settings): void {
     } finally { fclose($guard); }
 }
 
+// A batch decision is only for the first, untouched set of digital inputs.
+// The review screen and the write path use the same snapshot. A replacement,
+// partial review or a change to the work must bring the owner back to the files.
+function cadFirstReview(array $order,array $rows,array $positions): ?string {
+    if ($order['source']!=='digital'||!in_array($order['status'],['new','waiting','accepted'],true)
+        ||$order['production_paused_at']||!empty($order['digital_source_ref'])
+        ||count($rows)<2||count($rows)>20||!$positions) return null;
+    foreach ($positions as $item) {
+        if ($item['assigned_delivery']||$item['quality_checked_at']) return null;
+    }
+    $files=[];
+    foreach ($rows as $row) {
+        if ($row['version']!==1||$row['current_version']!==1||$row['decision']!=='pending'
+            ||$row['review_items']!==null||$row['set_author']!==$rows[0]['set_author']) return null;
+        $files[]=[$row['version_id'],$row['sha256'],$row['title'],$row['format']];
+    }
+    return hash('sha256',json_encode([$order['lab_id'],$order['id'],$order['status'],$order['clinic_id'],
+        $order['doctor_id'],$order['planned_production'],$positions,$files],JSON_THROW_ON_ERROR));
+}
+
 function readCadFiles(PDO $db,array $user,array $params): array {
     $order=cadOrder($db,$user,$params['order']??null);
     $staff=$user['role']==='technician';
@@ -154,17 +174,19 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     $viewer=($staff||canManageClinic($user))&&(bool)query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
     $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,v.sha256,
         v.decision,v.uploaded_at,v.decided_at,v.decision_note,v.applied_items,author.name AS uploaded_by, reviewer.name AS decided_by,
-        v.review_items,v.scoped_at,v.scope_note,scoper.name AS scoped_by,
+        v.review_items,v.scoped_at,v.scope_note,scoper.name AS scoped_by,v.author_id AS set_author,
         EXISTS(SELECT 1 FROM cad_versions prev WHERE prev.lab_id=v.lab_id AND prev.series_id=v.series_id
             AND prev.version<v.version AND prev.decision='approved') AS has_previous
         FROM cad_series s JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id
         LEFT JOIN users scoper ON scoper.lab_id=v.lab_id AND scoper.id=v.scoped_by
         JOIN users author ON author.id=v.author_id LEFT JOIN users reviewer ON reviewer.id=v.decided_by
-        WHERE s.lab_id=? AND s.order_id=? $where ORDER BY s.title,v.version DESC",$scope)->fetchAll();
+        WHERE s.lab_id=? AND s.order_id=? $where ORDER BY s.title,s.id,v.version DESC",$scope)->fetchAll();
     $editable=(canManageClinic($user)||$user['role']==='clinic')&&cadMayChange($db,$order);
     $canReview=$user['role']==='owner'&&$editable;
     $started=$canReview&&cadWorkStarted($db,$order);
     $positions=!$staff&&$order['planned_production']?cadReviewPositions($db,$order):null;
+    $reviewSet=$canReview&&!$started&&count($rows)>1?
+        cadFirstReview($order,$rows,$positions??cadReviewPositions($db,$order)):null;
     $scopeAllowed=$canReview&&$order['source']==='digital'&&$positions&&$order['handover_mode']&&journalPilot($db,$user);
     $names=[];
     foreach($positions??[] as $item) $names[$item['id']]=$item['name'].($item['teeth']?' · '.$item['teeth']:'');
@@ -177,7 +199,7 @@ function readCadFiles(PDO $db,array $user,array $params): array {
             $row['review_items']=json_decode($row['review_items'],true,16,JSON_THROW_ON_ERROR);
             $row['scope_names']=array_map(fn($id)=>$names[$id]??'Позиция '.$id,$row['review_items']);
         } else unset($row['review_items'],$row['scoped_at'],$row['scope_note'],$row['scoped_by']);
-        unset($row['has_previous']);
+        unset($row['has_previous'],$row['set_author']);
         if (!$staff&&$row['applied_items']!==null) {
             $ids=json_decode($row['applied_items'],true,16,JSON_THROW_ON_ERROR);
             $row['affected_names']=array_map(static fn(string $id): string=>$names[$id]??'Позиция '.$id,$ids);
@@ -186,7 +208,7 @@ function readCadFiles(PDO $db,array $user,array $params): array {
         if (!$viewer) unset($row['sha256']);
     }
     unset($row);
-    return ['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
+    return ($reviewSet===null?[]:['review_set'=>$reviewSet])+['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
         'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$started,
         'review_positions'=>$selectable?$positions:null]+(canManageClinic($user)&&journalPilot($db,$user)?
             ['projects'=>dentalProjectHistory($db,$order),'project_clinic'=>$order['clinic_id']]:[]);
@@ -370,7 +392,26 @@ function scopeCadReview(PDO $db,array $user,array $data): array {
     return ['id'=>$v['id'],'item_ids'=>$ids,'paused'=>$paused->rowCount()];
 }
 
-function decideCadVersion(PDO $db,array $user,array $data): array {
+function approveFirstCadSet(PDO $db,array $user,array $data): array {
+    owner($user);
+    requireValue(($data['confirmed']??false)===true,'Подтвердите проверку каждого скана.');
+    $revision=text($data,'review_set','Комплект сканов',64,true);
+    // writeWorkspace holds the same lab lock as uploads and technician starts.
+    // Never use the submitted file list as authority, even after a retry.
+    $order=cadOrder($db,$user,$data['order']??null);
+    $snapshot=readCadFiles($db,$user,['order'=>$order['id']]);
+    requireValue(isset($snapshot['review_set'])&&hash_equals($snapshot['review_set'],$revision),
+        'Файлы или работы изменились. Обновите список и проверьте сканы заново.',409);
+    $approved=[];
+    foreach ($snapshot['files'] as $file) {
+        $approved[]=decideCadVersion($db,$user,['id'=>$file['version_id'],'decision'=>'approved'],false)['id'];
+    }
+    notifyScanVerified($db,$order);
+    notifyOrder($db,$user,$order['id'],'cad_set_approved','cad-set:'.$revision);
+    return ['id'=>$order['id'],'approved'=>$approved];
+}
+
+function decideCadVersion(PDO $db,array $user,array $data,bool $notify=true): array {
     owner($user);
     $row=cadVersion($db,$user,$data['id']??null);
     $order=cadOrder($db,$user,$row['order_id']);
@@ -400,8 +441,10 @@ function decideCadVersion(PDO $db,array $user,array $data): array {
         }
     }
     if ($scope!==null&&$decision==='rejected'&&$order['handover_mode']==='delivery') syncPositionDeliveryDraft($db,$order);
-    if ($decision==='approved') notifyScanVerified($db,$order,$targets);
-    notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
+    if ($notify) {
+        if ($decision==='approved') notifyScanVerified($db,$order,$targets);
+        notifyOrder($db,$user,$row['order_id'],'cad_'.$decision,'cad-decision:'.$row['id']);
+    }
     return ['id'=>$row['id']];
 }
 

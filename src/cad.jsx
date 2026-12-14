@@ -27,7 +27,7 @@ function ScanPicker({label,disabled,accept}) {
       <Button asChild variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
         <span><Paperclip/>Выбрать файл
           <input id={id} type="file" name="mesh" accept={accept} required disabled={disabled}
-            className="absolute inset-0 size-full cursor-pointer opacity-0" aria-describedby={id+'-name'}
+            className="absolute -inset-px size-[calc(100%+2px)] cursor-pointer opacity-0" aria-describedby={id+'-name'}
             onChange={event=>setName(event.target.files?.[0]?.name||'')}/>
         </span>
       </Button>
@@ -38,9 +38,54 @@ function ScanPicker({label,disabled,accept}) {
   </div>
 }
 
+function ScanSet({data,orderId,csrf,view,separate,refresh,uploading}) {
+  const action=useMutation(csrf)
+  const [stale,setStale]=useState(false)
+  const [checking,setChecking]=useState(false)
+  const count=data.files.length
+  const label=count+(count<5?' скана':' сканов')
+  const approve=()=>action.send('cad-approve-set',{order:orderId,review_set:data.review_set,confirmed:true},
+    refresh,error=>{
+      setStale(error.status===409)
+      setChecking(!error.status||error.status>=500)
+    })
+  return <section aria-label="Проверка комплекта" className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-sm">
+    <div>
+      <h3 className="font-semibold">На проверке · {label}</h3>
+      <p className="mt-1 text-muted-foreground">Проверьте каждый файл. Если нужен другой скан, выберите «По отдельности» и укажите причину отказа.</p>
+    </div>
+    <ul className="divide-y border-y">
+      {data.files.map(row=><li key={row.version_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+          <strong>{row.title}.{row.format}</strong>
+          <p className="mt-0.5 text-xs text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {data.viewer&&<Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" aria-label={'Открыть 3D · '+row.title+'.'+row.format}
+            onClick={()=>view(row.version_id)}>Открыть 3D</Button>}
+          <Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" asChild><a aria-label={'Скачать '+row.title+'.'+row.format}
+            href={'/api.php?action=cad-download&id='+row.version_id}><Download/>Скачать</a></Button>
+        </div>
+      </li>)}
+    </ul>
+    <Problem>{checking?'Не получили ответ. Проверьте, сохранилось ли решение.':action.error}</Problem>
+    <div className="flex flex-wrap gap-2 max-lg:[&>button]:min-h-11 max-sm:[&>button]:w-full">
+      {stale?<Button onClick={refresh}>Обновить список</Button>:<>
+        <Button onClick={approve} disabled={uploading||action.pending}>
+          {action.pending?'Проверяем…':checking?'Проверить решение':'Согласовать '+label}
+        </Button>
+        <Button variant="outline" onClick={checking?refresh:separate} disabled={action.pending}>
+          {checking?'Обновить список':'По отдельности'}
+        </Button>
+      </>}
+    </div>
+  </section>
+}
+
 export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
   const result=useQuery('cad-files',{order:orderId})
-  const {jobs,send}=useCadTransfer()
+  const {jobs,send,notes}=useCadTransfer()
+  const [separate,setSeparate]=useState(null)
   const job=jobs[orderId]
   const uploading=!!job?.pending
   const [selected,setSelected]=useState(null)
@@ -68,6 +113,9 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
       }
       const groups=[...bySeries.values()]
       const current=groups.map(rows=>rows[0])
+      const hasNote=current.some(row=>notes.get(row.version_id))
+      const together=data.review_set&&data.review_set!==separate&&!hasNote
+      const refresh=()=>{result.refresh();onChange?.()}
       const needsReplacement=rows=>!staff&&data.editable&&rows[0].decision==='rejected'&&!rows.some(v=>v.decision==='approved')
       const rejected=groups.filter(needsReplacement)
       const uploadForm=data.can_upload?<form className="space-y-3 rounded-lg border p-4" onSubmit={upload}>
@@ -83,7 +131,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
         {!inline&&<ProjectHistory projects={data.projects} clinic={data.project_clinic} csrf={csrf} refresh={result.refresh}/>}
         {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
           <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
-            <ScanView first={viewing} files={data.files} />
+            <ScanView first={viewing} files={data.files} onSelect={together?setSelected:undefined} />
           </Suspense>
         </Dialog>}
         {!data.can_upload&&data.editable&&<p className="text-sm text-muted-foreground">Проверка файлов временно недоступна. {data.can_review?'Повторите загрузку позже.':'Сообщите владельцу лаборатории.'}</p>}
@@ -100,12 +148,24 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
             <Button type="submit" disabled={uploading}><Upload/>Загрузить замену</Button>
           </form>}
         </section>)}
-        {(rejected.length||inline&&current.length)&&uploadForm?<details>
+        {together&&<ScanSet key={data.review_set} data={data} orderId={orderId} csrf={csrf}
+          uploading={uploading} view={setSelected} separate={()=>setSeparate(data.review_set)} refresh={refresh}/>}
+        {data.review_set&&!together&&<Button variant="outline" className="max-lg:min-h-11" onClick={()=>{
+          if (current.some(row=>notes.get(row.version_id))) {
+            setSeparate('notes')
+            return
+          }
+          setSeparate(null)
+        }}>Вернуться к комплекту</Button>}
+        {data.review_set&&separate==='notes'&&hasNote&&<p className="text-sm text-muted-foreground">
+          Есть комментарий к отдельному скану. Примите решение по нему или очистите комментарий.
+        </p>}
+        {(data.review_set||rejected.length||inline&&current.length)&&uploadForm?<details>
           <summary className="mb-3 cursor-pointer text-sm font-medium text-primary">{inline?'Добавить ещё один скан':'Загрузить другой исходник'}</summary>
           {uploadForm}
         </details>:uploadForm}
         {!inline&&!current.length&&<Empty title={staff?'Нет согласованных исходников':'Исходники ещё не загружены'} />}
-        {groups.map(rows=>{
+        {!together&&groups.map(rows=>{
           const previous=rows[0].decision==='rejected'?rows.find(row=>row.decision==='approved'):null
           return <Card className="gap-3 shadow-none" key={rows[0].id}>
           <CardHeader><CardTitle className="[overflow-wrap:anywhere]">{rows[0].title}.{rows[0].format}</CardTitle>

@@ -33,6 +33,11 @@ def run(pw,peer,folder):
         p.evaluate("()=>document.fonts.ready")
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),name
         p.screenshot(path=folder/("Dental-clinic-"+name+".png"),animations="disabled")
+    def owner_set(order):
+        page=visit("email","orders/"+order+"?tab=files")
+        group=page.get_by_role("region",name="Проверка комплекта")
+        expect(group).to_be_visible()
+        return page,group
     try:
         if f["ordinary"]:
             p=visit("doctor","orders/new")
@@ -58,6 +63,22 @@ def run(pw,peer,folder):
             admin=visit("administrator","orders/"+saved[0][2]["id"]+"?tab=files")
             expect(admin.get_by_text("upper.stl",exact=True)).to_be_visible()
             expect(admin.get_by_text("lower.stl",exact=True)).to_be_visible()
+            expect(button(admin,"Согласовать 2 скана")).to_have_count(0)
+            oid=saved[0][2]["id"]
+            stale,block=owner_set(oid)
+            reviewer,individual=owner_set(oid)
+            button(individual,"По отдельности").click()
+            button(reviewer,"Вернуться к комплекту").click()
+            button(individual,"По отдельности").click()
+            expect(button(reviewer,"Согласовать")).to_have_count(2)
+            button(reviewer,"Согласовать").first.click()
+            expect(button(reviewer,"Согласовать")).to_have_count(1)
+            button(block,"Согласовать 2 скана").click()
+            expect(block).to_contain_text("Файлы или работы изменились")
+            button(block,"Обновить список").click()
+            expect(button(stale,"Согласовать")).to_have_count(1)
+            expect(button(stale,"Согласовать 2 скана")).to_have_count(0)
+            print("PASS one individual decision blocks obsolete approval in a second tab. Other scan still pending.",flush=True)
             assert not errors,errors
             print("PASS ordinary doctor, direct material search, empty file blocked, manual work and two attachments",flush=True)
             return
@@ -128,6 +149,49 @@ def run(pw,peer,folder):
         for title in ("upper","lower"):
             expect(admin.locator("body")).to_contain_text(title)
         snapshot(admin,"received")
+        expect(button(admin,"Согласовать 2 скана")).to_have_count(0)
+        owner,group=owner_set(saved[0][2]["id"])
+        for width in (320,390,1366):
+            owner.set_viewport_size(dict(width=width,height=844))
+            group.scroll_into_view_if_needed()
+            assert group.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            if width<1024:
+                assert group.evaluate("e=>[...e.querySelectorAll('button,a')].every(b=>b.offsetHeight>=44&&b.offsetWidth>=44)")
+            assert owner.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            group.screenshot(path=folder/("Dental-clinic-review-"+str(width)+".png"),animations="disabled")
+        button(group,"Открыть 3D · lower.stl").click()
+        model=owner.get_by_role("dialog")
+        expect(model).to_contain_text("1 из 2")
+        expect(model.locator("canvas")).to_be_visible()
+        expect(button(model,"Назад")).to_be_disabled()
+        button(model,"Далее").click()
+        expect(model).to_contain_text("upper.stl")
+        expect(model).to_contain_text("2 из 2")
+        expect(model.locator("canvas")).to_be_visible()
+        expect(button(model,"Далее")).to_be_disabled()
+        owner.screenshot(path=folder/"Dental-clinic-view.png",animations="disabled")
+        button(model,"Назад").click()
+        expect(model).to_contain_text("lower.stl")
+        expect(model.locator("canvas")).to_be_visible()
+        owner.keyboard.press("Escape")
+        owner.evaluate("""() => {
+            const original=window.fetch
+            window.attempts=[]
+            window.fetch=async (url,options)=>{
+                const response=await original(url,options)
+                if (url==='/api.php?action=cad-approve-set' && response.ok) {
+                    window.attempts.push(options.headers['X-Request-Id'])
+                    if(window.attempts.length===1) throw new TypeError('Lost response')
+                }
+                return response
+            }
+        }""")
+        button(group,"Согласовать 2 скана").click()
+        button(group,"Проверить решение").click()
+        expect(owner.get_by_text("Согласован",exact=True)).to_have_count(2)
+        attempts=owner.evaluate("window.attempts")
+        assert len(attempts)==2 and attempts[0]==attempts[1] and attempts[0]
+        print("PASS owner 320/390/1366, step through both 3D files, one approval, replay of lost confirmation",flush=True)
         shared=form("shared")
         shared.set_viewport_size(dict(width=390,height=844))
         shared.get_by_text("Название, срочность и номер работы",exact=True).click()

@@ -55,6 +55,7 @@ const descriptions={
   payment_refund:'Возврат оплаты зарегистрирован',warranty:'Получена рекламация',
   advance_allocate:'Аванс зачтён в оплату счёта',advance_release:'Зачёт аванса снят со счёта',
   cad_uploaded:'Загружена новая версия исходника',cad_approved:'Исходник согласован',cad_rejected:'Исходник отклонён',
+  cad_set_uploaded:'Получен комплект сканов',cad_set_approved:'Комплект сканов согласован',
   support_reply:'Поддержка ответила на обращение',support_status:'Статус обращения изменён',
   subscription_payment:'Оплата подписки подтверждена',subscription_renewal_failed:'Продление подписки не удалось',
 }

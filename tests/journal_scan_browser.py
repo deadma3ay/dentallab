@@ -11,7 +11,12 @@ def fixture():
         price=owner.request("journal-quote",**scope)
         return owner.request("journal-create",dict(scope,version=price["version"],kind="single",branch=f["branch"],
             shade="A2",teeth=teeth,due_on=date.today().isoformat(),source="digital",handover_mode="self"))["id"]
-    return users,dict(one=create(["11","12"]),two=create(["31"]))
+    from smoke import mesh_upload
+    from scan_replacement_browser import mesh
+    one,two,pair=create(["11","12"]),create(["31"]),create(["21","22"])
+    for name,file in (("upper.stl",mesh),("lower.stl",mesh.replace(b"vertex 1",b"vertex 2"))):
+        mesh_upload(users["administrator"],pair,name,file)
+    return users,dict(one=one,two=two,pair=pair)
 
 
 def run(pw,peer,folder):
@@ -76,6 +81,20 @@ def run(pw,peer,folder):
         submit.click()
         expect(external.locator("[data-item-state]")).to_contain_text("Можно начать")
         print("PASS external reference only after reconfirmation on change",flush=True)
+        pair=visit("email","journal/"+f["pair"]+"?focus=action")
+        pair.set_viewport_size(dict(width=390,height=844))
+        review=pair.get_by_role("region",name="Проверка комплекта")
+        expect(review).to_be_visible()
+        assert review.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
+        review.screenshot(path=folder/"Dental-clinic-journal-390.png",animations="disabled")
+        button(review,"Согласовать 2 скана").click()
+        for i in range(2):
+            expect(pair.locator("[data-item-state]").nth(i)).to_contain_text("Можно начать")
+        assert "/journal/"+f["pair"] in pair.url
+        tech=visit("technician","production/files?order="+f["pair"])
+        expect(tech.get_by_text("Версия задания",exact=True)).to_have_count(2)
+        expect(button(tech,"Согласовать 2 скана")).to_have_count(0)
+        print("PASS owner approves both in journal, two items available, technician sees both source files",flush=True)
         assert not errors,errors
     finally:
         browser.close()
