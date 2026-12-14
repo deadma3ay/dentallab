@@ -101,6 +101,51 @@ def workload_series(samples, secret):
         print("PASS", endpoint, p["count"], "orders, page 1", len(p["rows"]))
 
 
+def lookup_series(samples, secret):
+    """Same synthetic tenant and isolated CGI as the journal timing runs."""
+    from smoke import Client, ORIGIN as client_origin
+    assert client_origin == ORIGIN == "https://dental.invalid"
+    owner = Client()
+    assert not owner.session()
+    owner.request("login", dict(email="qa1-1@example.test", password=secret))
+    assert owner.session()["role"] == "owner"
+    for label, term, status, page, expected in [
+            ("number", "№ 11", "all", 1, 1),
+            ("ambiguous", "11", "all", 1, 5185),
+            ("tooth", "зуб 11", "all", 250, 5000),
+            ("item", "zr-crown", "all", 500, 10000),
+            ("empty", "неизвестный материал", "all", 1, 0),
+            ("team", "QA 2", "all", 1, 10000),
+            ("debt", "зуб 11", "debt", 40, 800),
+            ("opposite", "зуб 21", "debt", 1, 0)]:
+        params = dict(action="orders", q=term, status=status, page=page)
+        url = ORIGIN + "/api.php?" + urllib.parse.urlencode(params)
+        durations = []
+        for attempt in range(samples + 1):
+            with owner.http.open(url, timeout=18) as res:
+                data = json.loads(res.read())
+                ms = float(res.headers["Server-Timing"].split("dur=")[1])
+            rows = data["rows"]
+            assert data["count"] == expected and len(rows) == min(20, expected)
+            assert len({r["id"] for r in rows}) == len(rows)
+            if label in ("number", "ambiguous"):
+                assert int(rows[0]["number"]) == 11
+            if label == "tooth":
+                assert all(row["work"]["teeth"] == "11" for row in rows)
+                assert [int(r["number"]) for r in rows] == list(range(40, 0, -2))
+            if label == "item":
+                assert all(row["work"]["code"] == "ZR-CROWN" for row in rows)
+                assert [int(r["number"]) for r in rows] == list(range(20, 0, -1))
+            if status == "debt":
+                assert data["debt"] == expected * 600000
+            if not attempt:
+                first = ms
+            else:
+                durations.append(ms)
+        report("lookup-" + label, durations, first)
+    print("PASS 10000 orders, 20000 items, number, tooth and SKU last pages, assignment and debt", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
@@ -108,6 +153,7 @@ def main():
     parser.add_argument("--explain", action="store_true")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--api", action="store_true", help="Check authenticated API Server-Timing on private CGI")
+    parser.add_argument("--lookup", action="store_true", help="Check ordinary register lookup and last pages only")
     parser.add_argument("--workload", action="store_true", help="Measure the technician list and verify both drill-downs only")
     parser.add_argument("--waits", action="store_true", help="Seed 1500 waiting orders with 500 overdue reminders")
     parser.add_argument("--burst", action="store_true", help="One simultaneous burst of 30 synthetic clients, four workers")
@@ -124,6 +170,9 @@ def main():
         run("php8.5", "tests/journal_scale.php", "seed", timeout=100,
             env=dict(os.environ, DENTAL_SCALE_SESSION=secret))
         run("vacuumdb", "-q", "--analyze", "--jobs=1", "test_journal_scale", timeout=80)
+        if args.lookup:
+            lookup_series(args.samples, secret)
+            return
         if args.workload:
             workload_series(args.samples, secret)
             return

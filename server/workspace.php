@@ -557,9 +557,17 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     } elseif ($shift) {
         [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset,$exact);
     } else {
-        $rows=query($db,"SELECT $fields $where ORDER BY $exact $sort LIMIT 20 OFFSET $offset",
-            $clinic?[$user['id'],...$scope]:$scope)->fetchAll();
-        $count=(int)query($db,"SELECT count(*) $where",$scope)->fetchColumn();
+        // Compute the count and page from a single authorised set. On the last
+        // page, skip only keys, never thousands of scan and production checks.
+        $sql="WITH found AS MATERIALIZED (SELECT o.lab_id,o.id,o.number,o.due_on $where),
+            page AS MATERIALIZED (SELECT * FROM found o ORDER BY $exact $sort LIMIT 20 OFFSET $offset),
+            details AS (SELECT $fields FROM page p
+                JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.id
+                JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id)
+            SELECT (SELECT count(*) FROM found) AS count,jsonb_agg(o ORDER BY $exact $sort) AS rows FROM details o";
+        $result=journalPage($db,$sql,$clinic?[...$scope,$user['id']]:$scope);
+        $rows=json_decode($result['rows']??'[]',true,8,JSON_THROW_ON_ERROR);
+        $count=(int)$result['count'];
     }
     if ($user['role']==='owner'&&$status!=='debt'&&$rows) {
         $balances=officeBalances($db,$lab,array_column($rows,'id'));
