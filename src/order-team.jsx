@@ -38,6 +38,11 @@ function stepLabel(order,t,item) {
   return [step,reason||(['assigned','scan'].includes(t.state)?'Можно начать':'')].filter(Boolean).join(' · ')
 }
 
+// Show the tooth beside the step only when several positions could be
+// confused. The full card already names the position and lists its teeth.
+const multipleItems=tasks=>new Set(tasks.map(t=>t.item_id).filter(Boolean)).size>1
+const rowStep=(order,t,multiple)=>stepLabel(order,t,multiple?{teeth:t.item_teeth}:null)
+
 // A compact row leaves one line below the work title. Keep all steps
 // available on the link and in the card, with matching staff first.
 export function CompactTeam({order,search,href,onClick}) {
@@ -54,7 +59,8 @@ export function CompactTeam({order,search,href,onClick}) {
   const first=sorted[0]
   const role=first?.prior_open?'Дальше · ':first?.state==='done'&&first.assignee?'Выполнено · ':''
   const summary=[name&&role+name,people.length>1?'Ещё '+(people.length-1):'',progress].filter(Boolean).join(' · ')
-  const details=[...new Set(sorted.map(t=>[t.assignee,states[t.state],t.step].filter(Boolean).join(' · ')))]
+  const multiple=multipleItems(tasks)
+  const details=[...new Set(sorted.map(t=>[t.assignee,states[t.state],rowStep(order,t,multiple)].filter(Boolean).join(' · ')))]
   if (order.lead_name) details.unshift('Главный техник · '+order.lead_name)
   if (progress) details.push(progress)
   return <a className="block truncate text-xs text-muted-foreground hover:text-primary hover:underline"
@@ -76,17 +82,19 @@ export function OrderTeam({order,detail=false,search=''}) {
     return <span className="text-sm text-muted-foreground">Нет данных</span>
   }
   const items=detail?new Map((order.items??[]).map(item=>[String(item.id),item])):null
+  const multiple=multipleItems(tasks)
+  const step=t=>detail?stepLabel(order,t,items.get(t.item_id)):rowStep(order,t,multiple)
   const lines=Object.keys(states).flatMap(state=>{
     const people=new Map()
     for (const t of visible.filter(t=>t.state===state&&!t.prior_open)) {
       const key=t.worker||t.assignee
       if (!people.has(key)) people.set(key,{person:t.assignee,steps:new Set()})
-      people.get(key).steps.add([stepLabel(order,t,items?.get(t.item_id)),t.pause_reason].filter(Boolean).join(' · '))
+      people.get(key).steps.add([step(t),t.pause_reason].filter(Boolean).join(' · '))
     }
     return [...people].map(([key,{person,steps}])=>({state,key,person,steps:[...steps].join(detail?'\n':', ')}))
   })
   const later=[...new Set(visible.filter(t=>t.prior_open).map(t=>
-    [stepLabel(order,t,items?.get(t.item_id)),t.assignee||states[t.state]].filter(Boolean).join(' · ')))]
+    [step(t),t.assignee||states[t.state]].filter(Boolean).join(' · ')))]
   return <span className="grid gap-1.5 whitespace-normal text-sm leading-5 [overflow-wrap:anywhere]">
     {paused&&<span className="font-medium">Наряд приостановлен{order.pause_reason&&' · '+order.pause_reason}</span>}
     {!lines.length&&later.length>0&&<span className="font-medium">Ждём предыдущую операцию</span>}

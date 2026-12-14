@@ -540,7 +540,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         manageClinic($user);
         $filter.=" AND ($missingPlan)";
     }
-    $planField=canManageClinic($user)?"($missingPlan) AS needs_plan,o.handover_mode,o.warranty,".OFFICE_SAMPLE_STATES." AS sample_states,":'';
+    $office=canManageClinic($user);
+    $planField=$office?OFFICE_ACTION_FIELDS.",($missingPlan) AS needs_plan,o.handover_mode,o.warranty,".OFFICE_SAMPLE_STATES." AS sample_states,":'';
     if ($user['role']==='owner') $planField.=ORDER_OWNER_HELP.' AS help_needed,';
     if ($clinic) $planField="EXISTS(SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id
         AND q.recipient_id=? AND q.state='waiting') AS reply_requested,";
@@ -557,19 +558,21 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge";
     if ($status==='debt') {
-        [$rows,$count,$debt]=officeDebtPage($db,$lab,$fields,$where,$scope,$exact.$sort,$offset);
+        [$rows,$count,$debt]=officeDebtPage($db,$user,$fields,$where,$scope,$exact.$sort,$offset);
     } elseif ($shift) {
         [$rows,$count]=officeQueuePage($db,$user,$status,$fields,$where,$scope,$sort,$offset,$exact);
     } else {
         // Compute the count and page from a single authorised set. On the last
         // page, skip only keys, never thousands of scan and production checks.
+        $aggregate=$office?officePageRows($user['role']==='owner',$exact.$sort):"jsonb_agg(o ORDER BY $exact $sort)";
+        $viewer=$office?'CROSS JOIN (SELECT ?::uuid AS viewer) inp':'';
         $sql="WITH found AS MATERIALIZED (SELECT o.lab_id,o.id,o.number,o.due_on $where),
             page AS MATERIALIZED (SELECT * FROM found o ORDER BY $exact $sort LIMIT 20 OFFSET $offset),
             details AS (SELECT $fields FROM page p
                 JOIN orders o ON o.lab_id=p.lab_id AND o.id=p.id
                 JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id)
-            SELECT (SELECT count(*) FROM found) AS count,jsonb_agg(o ORDER BY $exact $sort) AS rows FROM details o";
-        $result=journalPage($db,$sql,$clinic?[...$scope,$user['id']]:$scope);
+            SELECT (SELECT count(*) FROM found) AS count,$aggregate AS rows FROM details o $viewer";
+        $result=journalPage($db,$sql,($clinic||$office)?[...$scope,$user['id']]:$scope);
         $rows=json_decode($result['rows']??'[]',true,8,JSON_THROW_ON_ERROR);
         $count=(int)$result['count'];
     }
@@ -578,7 +581,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         foreach ($rows as &$row) if (isset($balances[$row['id']])) $row['settlement']=$balances[$row['id']];
         unset($row);
     }
-    if (canManageClinic($user)) {
+    if ($office) {
         attachOrderWork($db,$lab,$search,$rows);
         attachIntakeFlags($db,$user['lab_id'],$rows);
         foreach ($rows as &$row) {
@@ -641,12 +644,12 @@ function orderTeamSql(bool $active,bool $workload=false): string {
         $timing=",CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL THEN
             (SELECT p.reason FROM production_task_pauses p WHERE p.lab_id=t.lab_id AND p.order_id=t.order_id
                 AND p.task_id=t.id AND p.ended_at IS NULL) END AS pause_reason,
-            t.position AS step_number,
+            t.position AS step_number,i.teeth AS item_teeth,
             t.started_at IS NULL AND t.finished_at IS NULL AND EXISTS(
                 SELECT 1 FROM production_tasks prev WHERE prev.lab_id=t.lab_id AND prev.order_id=t.order_id
                     AND prev.finished_at IS NULL AND ((prev.item_id=t.item_id AND prev.position<t.position)
                         OR prev.id=t.batch_task_id)) AS prior_open";
-        $legacy=',NULL::text,NULL::int,false';
+        $legacy=',NULL::text,NULL::int,NULL::text,false';
     }
     if ($workload) {
         $elapsed=ACTIVE_TASK_SECONDS;

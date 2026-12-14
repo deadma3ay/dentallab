@@ -1,4 +1,5 @@
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
 import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
@@ -76,27 +77,42 @@ export function Dashboard({office=false,owner=false,journal=false}) {
 function SampleStep({row,from,filter}) {
   const states=row.sample_states
   if (!states?.length) return null
-  const primary=Object.keys(sampleLabels).find(k=>states.includes(k)&&k!=='checked')||'checked'
-  const choices=new Set([primary,...states.filter(k=>['receive','review','replace','incident','reschedule'].includes(k))])
+  const state=states.includes(filter)?filter:Object.keys(sampleLabels).find(k=>states.includes(k))
+  if (!state) return null
   const title={link:'Указать, где слепок',receive:'Принять у курьера',review:'Проверить слепок',
     replace:['new','waiting'].includes(row.status)?'Забор отменён':'Заменить слепок',received:'Слепок получен'}
-  if (filter&&filter!=='checked'&&states.includes(filter)) choices.add(filter)
-  return [...choices].map(state=>{
-    const visit=['legacy_received','legacy_pickup','incident','reschedule','pickup'].includes(state)
-    if (state==='checked') return <span key={state} className="mt-1 block text-xs text-muted-foreground">{sampleLabels[state]}</span>
-    return <a key={state} href={route(row.id,from)+(from?'&':'?')+(visit?'tab=logistics':'sample='+state)}
-      className="mt-1 block text-xs font-medium text-primary hover:underline">{title[state]||sampleLabels[state]}</a>
-  })
+  const visit=['legacy_received','legacy_pickup','incident','reschedule','pickup'].includes(state)
+  if (state==='checked') return <span className="mt-1 block text-xs text-muted-foreground">{sampleLabels[state]}</span>
+  return <a href={route(row.id,from)+(from?'&':'?')+(visit?'tab=logistics':'sample='+state)}
+    className="mt-1 block text-xs font-medium text-primary hover:underline">{title[state]||sampleLabels[state]}</a>
 }
 
 const todayLabels={due:'Срок сегодня',visit:'Визит сегодня',handed:'Выдан сегодня',fitting:'Примерка сегодня',task:'Срок задания сегодня'}
 
-function OfficeAction({row,from}) {
-  const action=row.help_needed?'help':row.office_action
+function OfficeAction({row,from,owner,sampleFilter}) {
+  const action=row.office_action
   const card=route(row.id,from)
+  const style="mt-1 block py-1 text-sm font-semibold text-primary hover:underline"
+  // Two packages in one order may need different checks. An explicit
+  // package filter should still lead straight to the matching package.
+  const sampleActions=['receive','review','replace','incident','reschedule','link']
+  if (sampleActions.includes(action)&&sampleActions.includes(sampleFilter)&&action!==sampleFilter&&row.sample_states?.includes(sampleFilter)) {
+    return <SampleStep row={row} from={from} filter={sampleFilter}/>
+  }
+  if (!action) {
+    if (row.waiting_since) return <a className="mt-1 block text-xs text-muted-foreground hover:underline" href={card}>Ждём ответ врача</a>
+    if (row.production_paused_at||row.unpriced) return null
+    if (row.needs_plan) return <a href={card} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>
+    if (row.scan_state&&row.scan_state!=='verified') return <a href={card+'&tab=files'}
+      className="mt-1 block text-xs font-medium text-primary hover:underline">
+      {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
+        owner?'Проверить скан':'Ждём владельца · проверить скан':scanLabels.missing}</a>
+    return <SampleStep row={row} from={from} filter={sampleFilter}/>
+  }
+  const intake=row.missing_fields?'Уточнить данные':row.answer_received?'Проверить ответ':row.needs_plan?'Нужен план':'Проверить заявку'
   const actions={
     help:['Ответить технику','#/production?order='+row.id+'&from='+encodeURIComponent(from)],
-    intake:[row.missing_fields?'Уточнить данные':row.answer_received?'Проверить ответ':'Проверить заявку',card],
+    intake:[intake,card],
     price:['Указать цену',card],
     plan:['Составить план',card+'&tab=work'],
     assign:['Назначить техника',card+'&tab=work'],
@@ -113,8 +129,8 @@ function OfficeAction({row,from}) {
     delivery:['Оформить доставку',card+'&tab=logistics'],
     close:['Завершить наряд',card]
   }
-  const [label,href]=actions[action]
-  return <a className="mt-1 block py-1 text-sm font-semibold text-primary hover:underline" href={href}>{label}</a>
+  const [label,href]=actions[action]||['Открыть наряд',card]
+  return <a className={style} href={href}>{label}</a>
 }
 
 function OrderAmount({row,from}) {
@@ -158,18 +174,10 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       </TableCell>}
       <TableCell className={showTeam?'max-w-48 whitespace-normal':''}><Status value={row.status} />
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
-        {showTeam&&(row.office_action||row.help_needed)?<OfficeAction row={row} from={from}/>:<>
-        {showTeam&&(row.waiting_since||row.missing_fields||row.answer_received)&&<a href={route(row.id,from)}
+        {showTeam?<OfficeAction row={row} from={from} owner={owner} sampleFilter={sampleFilter}/>:
+        row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
           className="mt-1 block text-xs font-medium text-primary hover:underline">
-          {row.waiting_since?'Ждём ответ врача':row.missing_fields?'Уточнить данные':'Ответ получен'}
-        </a>}
-        {showTeam&&row.needs_plan&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>}
-        {row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
-          className="mt-1 block text-xs font-medium text-primary hover:underline">
-          {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
-            owner?'Проверить скан':showTeam?'Ждём владельца · проверить скан':'Скан на проверке':showTeam?scanLabels.missing:'Загрузить скан'}</a>}
-        {showTeam&&<SampleStep row={row} from={from} filter={sampleFilter}/>}
-        </>}
+          {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?'Скан на проверке':'Загрузить скан'}</a>}
         {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
       </TableCell>
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}
@@ -203,6 +211,7 @@ const officeChoices=[['unplanned','Нужен план'],['work','На прои�
 
 export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf,position }) {
   const searchInput=useRef(null)
+  const mobile=useIsMobile()
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
   const here=section+(params.size?'?'+params:'')
   const initialQuery = params.get('q') ?? ''
@@ -269,7 +278,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     {owner&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     <section className="panel" ref={root} aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
+        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
           {office&&!clinic&&<ScanTag compact manualRef={searchInput} onRead={q=>{setQuery(q);change({q,page:1},true)}}/>}
         </SearchBox>
         <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>

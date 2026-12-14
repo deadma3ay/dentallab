@@ -13,6 +13,8 @@ const ORDER_VACANCY = "EXISTS (SELECT 1 FROM production_tasks t
 const ORDER_OWNER_HELP = "EXISTS (SELECT 1 FROM dental_open_task_help h
     WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND h.answered_at IS NULL)";
 
+const OFFICE_ACTION_FIELDS = 'o.lab_id,o.delivery_draft IS NOT NULL AS draft_ready';
+
 // Only return the next operation, never the private question or its author.
 // Check the recipient of a material request even for an owner.
 function officeNextAction(bool $owner): string {
@@ -27,9 +29,10 @@ function officeNextAction(bool $owner): string {
     $intake=$owner?"WHEN o.unpriced THEN 'price'":"WHEN o.unpriced THEN NULL";
     $help=$owner?"WHEN o.help_needed THEN 'help'":'';
     return "CASE
+        WHEN o.status IN ('closed','canceled','transferred') THEN NULL
         $help
         WHEN o.status='delivered' AND o.handover_mode IS NULL THEN 'close'
-        WHEN o.status IN ('delivered','closed','canceled') THEN NULL
+        WHEN o.status='delivered' THEN NULL
         WHEN jsonb_exists(o.sample_states,'receive') THEN 'receive'
         WHEN jsonb_exists(o.sample_states,'incident') THEN 'incident'
         WHEN o.production_paused_at IS NOT NULL THEN NULL
@@ -45,6 +48,14 @@ function officeNextAction(bool $owner): string {
         WHEN o.draft_ready THEN 'delivery'
         $production
     END";
+}
+
+// Only the action queue must classify *all* candidates before pagination.
+// In other tabs use the same rule on the twenty visible rows, with the
+// authorised viewer from the same statement. Never expose the draft itself.
+function officePageRows(bool $owner,string $sort,bool $classified=false): string {
+    $action=$classified?'':" || jsonb_build_object('office_action',".officeNextAction($owner).")";
+    return "jsonb_agg(to_jsonb(o)-'lab_id'-'draft_ready'$action ORDER BY $sort)";
 }
 
 // One order can have several visits and operations on the same local day.
@@ -71,20 +82,20 @@ function officeQueuePage(PDO $db,array $user,string $status,string $fields,strin
     $reason=$attention?officeNextAction($user['role']==='owner'):OFFICE_TODAY;
     $first=$exact.($attention?"(o.office_action='help') DESC,":'');
     $eligible=$attention?"o.status NOT IN ('closed','canceled','transferred')":"o.status<>'canceled'";
+    $rows=officePageRows($user['role']==='owner',$first.$sort,$attention);
     // Apply the authorised search scope first. Derive and count the queue
     // before LIMIT, in the same snapshot even when the last row disappears.
     $sql="WITH input AS MATERIALIZED (
             SELECT ?::uuid AS viewer,zone,(now() AT TIME ZONE zone)::date AS today
             FROM (SELECT dental_zone(?::uuid) AS zone) z
         ), candidates AS (
-            SELECT $fields,o.lab_id,o.delivery_draft IS NOT NULL AS draft_ready
+            SELECT $fields
             $where AND $eligible
         ), classified AS MATERIALIZED (
             SELECT o.*,$reason AS $field FROM candidates o CROSS JOIN input inp
         ), found AS (SELECT * FROM classified WHERE $field IS NOT NULL),
         page AS (SELECT * FROM found o ORDER BY $first $sort LIMIT 20 OFFSET $offset)
-        SELECT (SELECT count(*) FROM found) AS count,
-            jsonb_agg(to_jsonb(o)-'lab_id'-'draft_ready' ORDER BY $first $sort) AS rows FROM page o";
+        SELECT (SELECT count(*) FROM found) AS count,$rows AS rows FROM page o CROSS JOIN input inp";
     $result=journalPage($db,$sql,[$user['id'],$user['lab_id'],...$scope]);
     return [json_decode($result['rows']??'[]',true,8,JSON_THROW_ON_ERROR),(int)$result['count']];
 }

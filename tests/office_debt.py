@@ -41,6 +41,8 @@ def exercise():
         return owner.request("orders",status="debt",**params)
     def check(expected):
         result=debt()
+        current={r["id"]:r["office_action"] for r in owner.request("orders",status="all")["rows"]}
+        assert all(row["office_action"]==current[row["id"]] and "draft_ready" not in row for row in result["rows"])
         amounts={row["id"]:row["settlement"]["balance"] for row in result["rows"]}
         assert amounts==expected,(amounts,expected)
         assert result["count"]==len(expected)

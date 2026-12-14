@@ -45,7 +45,9 @@ function officeBalances(PDO $db,string $lab,array $ids): array {
     return array_column(array_map('officeSettlement',$entries),null,'order_id');
 }
 
-function officeDebtPage(PDO $db,string $lab,string $fields,string $where,array $scope,string $sort,int $offset): array {
+function officeDebtPage(PDO $db,array $user,string $fields,string $where,array $scope,string $sort,int $offset): array {
+    $lab=$user['lab_id'];
+    $rows=officePageRows($user['role']==='owner',$sort);
     $sql='WITH candidates AS MATERIALIZED (SELECT '.OFFICE_BALANCE_KEYS." $where),
         ledger AS (".officeOrderLedger()."),
         outstanding AS MATERIALIZED (SELECT * FROM ledger WHERE balance>0),
@@ -54,8 +56,8 @@ function officeDebtPage(PDO $db,string $lab,string $fields,string $where,array $
             JOIN orders o ON o.id=p.order_id AND o.lab_id=?
             JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id)
         SELECT count(*) AS count,COALESCE(sum(balance),0) AS debt,
-            (SELECT jsonb_agg(o ORDER BY $sort) FROM details o) AS rows FROM outstanding";
-    $result=journalPage($db,$sql,[...$scope,$lab,$lab,$lab,$lab,$lab]);
+            (SELECT $rows FROM details o CROSS JOIN (SELECT ?::uuid AS viewer) inp) AS rows FROM outstanding";
+    $result=journalPage($db,$sql,[...$scope,$lab,$lab,$lab,$lab,$lab,$user['id']]);
     $rows=json_decode($result['rows']??'[]',true,8,JSON_THROW_ON_ERROR);
     foreach ($rows as &$row) $row['settlement']=officeSettlement($row['settlement']);
     return [$rows,(int)$result['count'],(int)$result['debt']];

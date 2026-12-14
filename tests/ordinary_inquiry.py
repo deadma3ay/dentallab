@@ -50,7 +50,9 @@ def exercise():
     def row(who):
         return next(r for r in who.request("orders")["rows"] if r["id"]==oid)
     def action(who):
-        return next((r["office_action"] for r in who.request("orders",status="attention")["rows"] if r["id"]==oid),None)
+        action=next((r["office_action"] for r in who.request("orders",status="attention")["rows"] if r["id"]==oid),None)
+        assert row(who)["office_action"]==action
+        return action
     assert action(admin)==action(owner)=="intake"
     admin.request("journal",expect=403)
     assert row(admin)["missing_fields"]==1 and "missing_fields" not in row(doctor)
