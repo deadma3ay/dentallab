@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { useMutation, useQuery } from './api'
+import { cadDownloadUrl, useMutation, useQuery } from './api'
 import { TransferStatus, useCadTransfer } from './cad-transfer'
 import { ProjectHistory } from './dental-projects'
 import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
@@ -38,6 +38,45 @@ function ScanPicker({label,disabled,accept}) {
   </div>
 }
 
+function ScanRows({data,view,task=false}) {
+  return <ul className="divide-y border-y">
+      {data.files.map(row=><li key={row.version_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+          <strong>{row.title}.{row.format}</strong>
+          <p className="mt-0.5 text-xs text-muted-foreground">{task?'Версия '+row.version:row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {data.viewer&&<Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" aria-label={'Открыть 3D · '+row.title+'.'+row.format}
+            onClick={()=>view(row.version_id)}>Открыть 3D</Button>}
+          <Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" asChild><a aria-label={'Скачать '+row.title+'.'+row.format}
+            href={cadDownloadUrl(row)}><Download/>Скачать</a></Button>
+        </div>
+      </li>)}
+    </ul>
+}
+
+export function TaskScans({task,children}) {
+  const result=useQuery('cad-files',{order:task.order_id,task:task.id})
+  const [selected,setSelected]=useState(null)
+  return <Result state={result}>{data=>{
+    const files=data.files.map(file=>({...file,task_id:task.id}))
+    const viewing=data.viewer&&files.find(row=>row.version_id===selected)
+    const source=data.task_source
+    if (!source||(!files.length&&!source.reference)) return <Problem>Скан пока недоступен. Обновите задания и проверьте состояние работы.</Problem>
+    return <>
+      {viewing&&<Dialog open onOpenChange={open=>{if (!open) setSelected(null)}}>
+        <Suspense fallback={<DialogContent><DialogTitle>Загружаем просмотр модели…</DialogTitle></DialogContent>}>
+          <ScanView first={viewing} files={files} onSelect={setSelected} />
+        </Suspense>
+      </Dialog>}
+      <p className="text-sm text-muted-foreground">{source.pinned?'Для начатой операции сохранена версия на момент старта.':'Согласовано для этого задания'}</p>
+      {files.length?<ScanRows data={{...data,files}} view={setSelected} task/>:
+        <p className="break-words rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">Скан в другой программе · {source.reference}</p>}
+      {children}
+    </>
+  }}</Result>
+}
+
 function ScanSet({data,orderId,csrf,view,separate,refresh,uploading}) {
   const action=useMutation(csrf)
   const [stale,setStale]=useState(false)
@@ -54,20 +93,7 @@ function ScanSet({data,orderId,csrf,view,separate,refresh,uploading}) {
       <h3 className="font-semibold">На проверке · {label}</h3>
       <p className="mt-1 text-muted-foreground">Проверьте каждый файл. Если нужен другой скан, выберите «По отдельности» и укажите причину отказа.</p>
     </div>
-    <ul className="divide-y border-y">
-      {data.files.map(row=><li key={row.version_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-        <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
-          <strong>{row.title}.{row.format}</strong>
-          <p className="mt-0.5 text-xs text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {data.viewer&&<Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" aria-label={'Открыть 3D · '+row.title+'.'+row.format}
-            onClick={()=>view(row.version_id)}>Открыть 3D</Button>}
-          <Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" asChild><a aria-label={'Скачать '+row.title+'.'+row.format}
-            href={'/api.php?action=cad-download&id='+row.version_id}><Download/>Скачать</a></Button>
-        </div>
-      </li>)}
-    </ul>
+    <ScanRows data={data} view={view}/>
     <Problem>{checking?'Не получили ответ. Проверьте, сохранилось ли решение.':action.error}</Problem>
     <div className="flex flex-wrap gap-2 max-lg:[&>button]:min-h-11 max-sm:[&>button]:w-full">
       {stale?<Button onClick={refresh}>Обновить список</Button>:<>
@@ -103,7 +129,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
     send(orderId,data,result.data.files.map(row=>row.version_id))
   }
   return <section className={inline?'min-w-0 space-y-3':'space-y-4 p-5'}>
-    {staff&&<Heading title="Исходники задания" back="#/production" />}
+    {staff&&<Heading title="Исходники наряда" back={'#/production?order='+encodeURIComponent(orderId)} />}
     <TransferStatus order={orderId} onRefresh={()=>{result.refresh();onChange?.()}} />
     <Result state={result}>{data=>{
       const bySeries=new Map()
@@ -187,6 +213,9 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>
+              {staff&&row.assignments?.map(item=><p className="text-sm [overflow-wrap:anywhere]" key={item.task_id}>
+                {[item.operation,item.item_name,item.teeth,item.pinned?'Взято в работу':''].filter(Boolean).join(' · ')}
+              </p>)}
               {row.decided_at&&<p className="text-sm">{row.decided_by} · {date(row.decided_at,true)}{row.decision_note&&' · '+row.decision_note}</p>}
               {row.affected_names?.length>0&&<p className="text-sm text-muted-foreground">
                 Затронутые позиции · {row.affected_names.join(', ')}

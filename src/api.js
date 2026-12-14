@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 
 let activeWorkspace = null
 
+export function cadDownloadUrl(row) {
+  return '/api.php?action=cad-download&id='+encodeURIComponent(row.version_id)+
+    (row.task_id?'&task='+encodeURIComponent(row.task_id):'')
+}
+
 let zoneRevision = 0
 export function setActiveWorkspace(id, revision = 0) {
   activeWorkspace = id

@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Choice, Loading, Problem } from './ui'
+import { cadDownloadUrl } from './api'
 
 const name=row=>row.title+'.'+row.format+' · версия '+row.version
 const views=[['front','Спереди'],['top','Сверху'],['side','Сбоку']]
@@ -12,7 +13,7 @@ const colors=['#d7e5ff','#f5bd8d']
 
 const downloadUrl=row=>row.incoming?
   '/api.php?action=journal-scan-download&incoming='+encodeURIComponent(row.incoming)+'&id='+encodeURIComponent(row.version_id):
-  '/api.php?action=cad-download&id='+encodeURIComponent(row.version_id)
+  cadDownloadUrl(row)
 
 async function readFile(row,signal) {
   const response=await fetch(downloadUrl(row),

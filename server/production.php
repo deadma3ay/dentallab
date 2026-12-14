@@ -338,6 +338,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
         COALESCE(m.stock-".STOCK_UNAVAILABLE_QUANTITY."<t.required_quantity-t.run_quantity,false) AS expired_short,
+        o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both') AS uses_scan,
         i.input_kind,i.no_input_reason,CASE WHEN i.input_kind IN ('physical','both') THEN dental_samples_ready(o.lab_id,o.id,t.item_id)
             WHEN i.input_kind IS NULL AND o.source='physical' THEN EXISTS(SELECT 1 FROM logistics_requests l
                 WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='pickup' AND l.status='completed')

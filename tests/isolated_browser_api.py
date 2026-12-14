@@ -30,6 +30,10 @@ def exercise():
         if ordinary:
             toggle(f["lab"],False)
         send({"due":f["due"],"ordinary":ordinary})
+    elif sys.argv[2:]==["--task-scans"]:
+        from task_scans import fixture
+        users,f=fixture()
+        send(f)
     elif sys.argv[2:]==["--office-tags"]:
         from office_tags_browser import fixture
         users,context=fixture()

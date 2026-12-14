@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { ScanTag, isTag } from './labels'
+import { TaskScans } from './cad'
 import { Coordination } from './order-leads'
 import { ReserveDelta } from './reserve-review'
 import { guided, TechnicianDecision } from './dispatch'
@@ -40,6 +41,38 @@ function TaskDigitalSource({ task }) {
       href={'/api.php?action=cad-download&id='+file.id}>{file.title}.{file.format} · версия {file.version}</a>):
       source.reference&&<span>Проверенный исходник · {source.reference}</span>}
   </div>
+}
+
+function startTask(task,run) {
+  return run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})
+}
+
+function TaskScanAction({task,run,pending}) {
+  const [opened,setOpened]=useState(null)
+  if (!task.technician_id||!task.uses_scan||task.outsourced||(!task.scan_ready&&!task.source_snapshot)) return null
+  const item=[task.item_name,task.item_teeth,task.item_shade].filter(Boolean).join(' · ')
+  const changed=opened&&(opened.start_version!==task.start_version||opened.started_at!==task.started_at)
+  const blocked=taskBlocker(task)
+  return <Dialog open={!!opened} onOpenChange={open=>setOpened(open?task:null)}>
+    <DialogTrigger asChild>
+      <Button variant="link" size="sm" className="px-0" aria-label={'Открыть сканы · '+item}>Открыть сканы</Button>
+    </DialogTrigger>
+    <DialogContent className="max-h-[92svh] overflow-y-auto text-sm sm:max-w-xl">
+      <DialogHeader className="pr-5 text-left [overflow-wrap:anywhere]">
+        <DialogTitle>Наряд № {task.number} · {item}</DialogTitle>
+        <DialogDescription>{task.name}</DialogDescription>
+      </DialogHeader>
+      {changed?<Problem>Задание изменилось. Закройте окно и проверьте сканы заново.</Problem>:
+        opened&&<TaskScans task={opened}>
+          {blocked&&<p className="font-medium">{blocked}</p>}
+          {!blocked&&!task.started_at&&<DialogFooter>
+            <Button className="max-lg:min-h-11" disabled={pending} onClick={()=>startTask(opened,run)}>
+              <Timer/>Взять в работу
+            </Button>
+          </DialogFooter>}
+        </TaskScans>}
+    </DialogContent>
+  </Dialog>
 }
 
 function ExtraSupplies({step,materials,order,update}) {
@@ -307,10 +340,10 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {task.work_basis!=='order'&&task.no_input_reason&&<small className="block max-w-64 whitespace-normal break-words">Без исходника · {task.no_input_reason}</small>}
               {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-pre-wrap break-words">{task.technical_note}</small>}
-              <TaskDigitalSource task={task} /></TableCell>
+              {!technician&&<TaskDigitalSource task={task} />}</TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
               <small className="block max-w-52 whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{task.item_tag||task.case_code}</small>
-              {task.technician_id&&<a className="table-link block text-xs" href={'#/production/files?order='+task.order_id}>Исходники</a>}</>:
+              <TaskScanAction task={task} run={run} pending={mutation.pending}/></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell>{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
@@ -526,7 +559,7 @@ function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
     {!task.started_at&&<Button type="button" variant={quick?'default':'outline'} disabled={pending||task.expired_short||task.equipment?.busy}
-      onClick={()=>run('production-start',task,{start_version:task.start_version,material_revision:Number(task.material_revision)})}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
+      onClick={()=>startTask(task,run)}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
     {!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&<>
     <FinishTime automatic={quick&&!!task.started_at} started={!!task.started_at}/>
     {usage.input}

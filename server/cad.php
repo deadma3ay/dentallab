@@ -53,18 +53,34 @@ function cadWorkStarted(PDO $db,array $order): bool {
         OR EXISTS(SELECT 1 FROM operation_timers WHERE lab_id=? AND order_id=?)',[...$scope,...$scope,...$scope])->fetchColumn();
 }
 
-function technicianCadIds(PDO $db,array $user,array $order): array {
-    return query($db,"SELECT DISTINCT source.id FROM production_tasks t
-        CROSS JOIN LATERAL (
+// The same technician can work on two teeth with different approved versions.
+// Keep the task/attachment pairs intact until after the task has been selected.
+function technicianCadSources(PDO $db,array $user,array $order,?string $task=null): array {
+    $args=[$order['digital_source_ref'],$order['lab_id'],$order['id'],$user['id']];
+    if ($task!==null) $args[]=$task;
+    return query($db,"SELECT source.id,t.id AS task_id,t.name AS operation,
+        i.name AS item_name,i.teeth,t.source_snapshot IS NOT NULL AS pinned,
+        CASE WHEN t.source_snapshot IS NOT NULL THEN t.source_snapshot->>'reference'
+            WHEN dental_item_source_ready(t.lab_id,t.order_id,t.item_id,o.digital_source_ref)
+            THEN o.digital_source_ref END AS reference
+        FROM production_tasks t
+        JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
+        JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
+        LEFT JOIN LATERAL (
             SELECT part->>'id' AS id FROM jsonb_array_elements(t.source_snapshot->'versions') part
                 WHERE t.source_snapshot IS NOT NULL
             UNION ALL
             SELECT v.id::text FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v
                 WHERE t.source_snapshot IS NULL AND dental_item_source_ready(t.lab_id,t.order_id,t.item_id,?)
-        ) source WHERE t.lab_id=? AND t.order_id=? AND t.technician_id=? AND t.finished_at IS NULL
-            AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=t.lab_id AND i.order_id=t.order_id
-                AND i.id=t.item_id AND i.input_kind IN ('physical','none'))",
-        [$order['digital_source_ref'],$order['lab_id'],$order['id'],$user['id']])->fetchAll(PDO::FETCH_COLUMN);
+        ) source ON true WHERE t.lab_id=? AND t.order_id=? AND t.technician_id=? AND t.finished_at IS NULL
+            AND NOT t.outsourced AND i.canceled_at IS NULL AND o.source='digital'
+            AND o.status IN ('accepted','modeling','production','quality')
+            AND COALESCE(i.input_kind,'digital') IN ('digital','both')".
+            ($task===null?'':' AND t.id=?')." ORDER BY i.id,t.position,t.id",$args)->fetchAll();
+}
+
+function technicianCadIds(PDO $db,array $user,array $order,?string $task=null): array {
+    return array_values(array_unique(array_filter(array_column(technicianCadSources($db,$user,$order,$task),'id'))));
 }
 
 function pinTaskDigitalSource(PDO $db,array $order,array $task): void {
@@ -167,9 +183,22 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     $staff=$user['role']==='technician';
     $scope=[$user['lab_id'],$order['id']];
     $where='';
+    $task=isset($params['task'])?id($params['task']):null;
+    $context=[];
+    $uses=[];
+    if ($task!==null) requireValue($staff,'Задание не найдено.',404);
     if ($staff) {
-        $where=' AND v.id=ANY(?::uuid[])';
-        $scope[]='{'.implode(',',technicianCadIds($db,$user,$order)).'}';
+        $sources=technicianCadSources($db,$user,$order,$task);
+        if ($task!==null) {
+            requireValue((bool)$sources,'Задание больше не доступно. Обновите список заданий.',404);
+            $context=['task_source'=>['pinned'=>$sources[0]['pinned'],'reference'=>$sources[0]['id']?null:$sources[0]['reference']]];
+        }
+        foreach ($sources as $source) {
+            if ($source['id']===null) continue;
+            $uses[$source['id']][]=array_intersect_key($source,array_flip(['task_id','item_name','teeth','operation','pinned']));
+        }
+        $where=" AND v.decision='approved' AND v.id=ANY(?::uuid[])";
+        $scope[]='{'.implode(',',array_keys($uses)).'}';
     }
     $viewer=($staff||canManageClinic($user))&&(bool)query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
     $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,v.sha256,
@@ -205,10 +234,11 @@ function readCadFiles(PDO $db,array $user,array $params): array {
             $row['affected_names']=array_map(static fn(string $id): string=>$names[$id]??'Позиция '.$id,$ids);
         }
         unset($row['applied_items']);
+        if ($staff) $row['assignments']=$uses[$row['version_id']];
         if (!$viewer) unset($row['sha256']);
     }
     unset($row);
-    return ($reviewSet===null?[]:['review_set'=>$reviewSet])+['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
+    return $context+($reviewSet===null?[]:['review_set'=>$reviewSet])+['files'=>$rows,'viewer'=>$viewer,'can_upload'=>$editable&&cadScannerConfig()!==null,
         'can_review'=>$canReview,'editable'=>$editable,'work_started'=>$started,
         'review_positions'=>$selectable?$positions:null]+(canManageClinic($user)&&journalPilot($db,$user)?
             ['projects'=>dentalProjectHistory($db,$order),'project_clinic'=>$order['clinic_id']]:[]);
@@ -348,14 +378,15 @@ function cadDuplicate(PDO $db,string $lab,string $series,string $digest): array|
     return query($db,'SELECT id,version FROM cad_versions WHERE lab_id=? AND series_id=? AND sha256=?',[$lab,$series,$digest])->fetch();
 }
 
-function cadVersion(PDO $db,array $user,mixed $id): array {
+function cadVersion(PDO $db,array $user,mixed $id,?string $task=null): array {
+    if ($task!==null) requireValue($user['role']==='technician','Файл не найден.',404);
     $row=query($db,'SELECT v.*,s.order_id,s.format,s.title,s.current_version FROM cad_versions v
         JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE s.order_id IS NOT NULL AND v.lab_id=? AND v.id=?',[$user['lab_id'],id($id)])->fetch();
     requireValue((bool)$row,'Файл не найден.',404);
     $order=cadOrder($db,$user,$row['order_id']);
     if ($user['role']==='controller') requireControllerSource($db,$user,$row);
     if ($user['role']==='technician') {
-        requireValue($row['decision']==='approved'&&in_array($row['id'],technicianCadIds($db,$user,$order),true),'Файл не найден.',404);
+        requireValue($row['decision']==='approved'&&in_array($row['id'],technicianCadIds($db,$user,$order,$task),true),'Файл не найден.',404);
     }
     return $row;
 }
@@ -449,7 +480,7 @@ function decideCadVersion(PDO $db,array $user,array $data,bool $notify=true): ar
 }
 
 function downloadCadFile(PDO $db,array $user,array $params): never {
-    $row=cadVersion($db,$user,$params['id']??null);
+    $row=cadVersion($db,$user,$params['id']??null,isset($params['task'])?id($params['task']):null);
     serveCadVersion($user,$row);
 }
 
