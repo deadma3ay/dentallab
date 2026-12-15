@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, Play, Plus, Square, Timer } from 'lucide-react'
+import { Ban, Download, Play, Plus, Square, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Choice, date, Field, Heading, Problem, Result } from './ui'
+import { Actions, Choice, date, Field, Heading, Problem, Result } from './ui'
 
 const scenarios={
   U01:['Первый наряд','Начните с журнала. Остановите отсчёт, когда появится номер. Проверьте два изделия, клинику, цену и сроки. Участник впервые видит форму.','Не менее 4 из 5 первых попыток за минуту без подсказок.'],
@@ -176,13 +176,15 @@ function History({rows,csrf,scope,refresh,excluded}) {
     <div className="flex flex-wrap items-center justify-between gap-2 p-5"><h2 className="font-semibold">История · {rows.length}</h2>
       <span className="text-sm text-muted-foreground">Исключено пар · {excluded}</span>
       <Button variant="outline" size="sm" onClick={()=>exportRows(rows,scope)}><Download/>Скачать CSV</Button></div>
-    <Table><TableHeader><TableRow>{['Пара','Участник','Система','Время работы','Результат','Дата',''].map(key=><TableHead key={key}>{key}</TableHead>)}</TableRow></TableHeader>
+    <Table><TableHeader><TableRow>{['Пара','Участник','Система','Время работы','Результат','Дата'].map(key=><TableHead key={key}>{key}</TableHead>)}
+      <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{rows.slice(0,limit).map((r,i)=><TableRow key={r.id} className={r.exclusion?'text-muted-foreground':''}>
         <TableCell>№ {r.pair_no} · {r.step_no}/2</TableCell><TableCell>{r.participant}</TableCell>
         <TableCell>{systems[r.system_code]}</TableCell><TableCell>{time(r.active_ms)}</TableCell>
         <TableCell>{results[r.outcome]}{r.exclusion&&<div className="text-xs">Исключено · {reasons[r.exclusion]}</div>}</TableCell>
-        <TableCell>{date(r.recorded_at,true)}</TableCell><TableCell>{!r.exclusion&&rows[i-1]?.pair_no!==r.pair_no&&
-          <Button size="sm" variant="outline" onClick={()=>{choose('');select(r);mutation.setError('')}}>Исключить пару</Button>}</TableCell>
+        <TableCell>{date(r.recorded_at,true)}</TableCell><TableCell className="text-right">{!r.exclusion&&rows[i-1]?.pair_no!==r.pair_no&&
+          <Actions label={'Действия пары № '+r.pair_no} items={[{text:'Исключить пару',icon:Ban,danger:true,
+            onSelect:()=>{choose('');select(r);mutation.setError('')}}]}/>}</TableCell>
       </TableRow>)}</TableBody></Table>
     {rows.length>limit&&<Button variant="ghost" className="m-2" onClick={()=>more(limit+10)}>Показать ещё</Button>}
     {!!selected&&<Dialog open onOpenChange={open=>!open&&!mutation.pending&&select(null)}>

@@ -8,10 +8,13 @@ import { Choice, Field, Problem, Result, fields, rub } from './ui'
 import { labDay } from './lab-time'
 import { paymentCents, paymentMethods, ReceiptForm } from './receipt-allocation'
 
-export function OrderPaymentButton({row,onPay}) {
+export function canPayOrder(row,onPay) {
   const bill=row.settlement
-  if (!bill||bill.balance<=0||!onPay) return null
-  if (bill.by_work&&!bill.journal_enabled) return null
+  return !!onPay&&bill?.balance>0&&(!bill.by_work||bill.journal_enabled)
+}
+
+export function OrderPaymentButton({row,onPay}) {
+  if (!canPayOrder(row,onPay)) return null
   return <Button size="sm" className="max-lg:min-h-11" variant="outline" onClick={()=>onPay(row)}>Оплата</Button>
 }
 

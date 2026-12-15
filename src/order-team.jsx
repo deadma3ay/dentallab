@@ -1,3 +1,6 @@
+import { ChevronDown } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { qty, taskBlocker } from './task-status'
 import { date } from './ui'
 import { workerMatch } from './worker-search'
@@ -54,6 +57,7 @@ function stepLabel(order,t,item,includeGaps=true) {
 // confused. The full card already names the position and lists its teeth.
 const multipleItems=tasks=>new Set(tasks.map(t=>t.item_id).filter(Boolean)).size>1
 const rowStep=(order,t,multiple)=>stepLabel(order,t,multiple?{teeth:t.item_teeth}:null)
+const priority=t=>t.prior_open?4:t.state==='started'?0:t.state==='paused'?1:t.state==='done'?3:2
 
 // A compact row leaves one line below the work title. Keep all steps
 // available on the link and in the card, with matching staff first.
@@ -61,7 +65,6 @@ export function CompactTeam({order,search,href,onClick}) {
   const match=workerMatch(search)
   const paused=order.production_paused_at||order.paused
   const tasks=(order.team||[]).map(t=>paused&&t.state==='started'?{...t,state:'paused'}:t)
-  const priority=t=>t.prior_open?4:t.state==='started'?0:t.state==='paused'?1:t.state==='done'?3:2
   const sorted=tasks.sort((a,b)=>Number(match(b.assignee))-Number(match(a.assignee))||priority(a)-priority(b))
   const current=sorted.filter(t=>(!t.prior_open&&t.state!=='done')||match(t.assignee))
   const people=[...new Set((current.length?current:sorted).map(t=>t.assignee||states[t.state]))]
@@ -77,6 +80,37 @@ export function CompactTeam({order,search,href,onClick}) {
   if (progress) details.push(progress)
   return <a className="block truncate text-xs text-muted-foreground hover:text-primary hover:underline"
     href={href} onClick={onClick} title={details.join('\n')}>{summary}</a>
+}
+
+export function RegisterTeam({order,search='',filtered}) {
+  const tasks=order.team||[]
+  if (!tasks.length) return <OrderTeam order={order}/>
+  const match=workerMatch(search)
+  // Keep the reason for a search result or a delay visible in the list.
+  if (filtered||tasks.some(t=>match(t.assignee)||t.supply_gaps?.length||t.pause_reason)||order.pause_reason)
+    return <OrderTeam order={order} detail/>
+  const pending=tasks.filter(t=>t.state!=='done')
+  const sorted=[...(pending.length?pending:tasks)].sort((a,b)=>priority(a)-priority(b))
+  const first=sorted[0]
+  const people=new Map(sorted.filter(t=>t.assignee).map(t=>[t.worker||t.assignee,t.assignee]))
+  const more=people.size-(first.assignee?1:0)
+  const name=first.prior_open?'Ждём предыдущую операцию':first.assignee||states[first.state]
+  const label='Исполнители и этапы наряда № '+order.number
+  return <Popover>
+    <PopoverTrigger asChild>
+      <Button type="button" variant="ghost" size="sm" className="-ml-1 max-w-full gap-1 !px-1 text-left font-normal"
+        title={[...people.values()].join(', ')||name} aria-label={label+' · '+name+(more>0?' и ещё '+more:'')}>
+        <span className="truncate">{name}</span>
+        {more>0&&<span className="shrink-0 font-medium text-primary">+{more}</span>}
+        <ChevronDown className="shrink-0 text-muted-foreground"/>
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align="start" collisionPadding={12} aria-label={label}
+      className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto">
+      <p className="mb-3 text-sm font-semibold">{label}</p>
+      <OrderTeam order={order} detail/>
+    </PopoverContent>
+  </Popover>
 }
 
 export function OrderTeam({order,detail=false,search=''}) {
@@ -95,7 +129,7 @@ export function OrderTeam({order,detail=false,search=''}) {
   }
   const items=detail?new Map((order.items??[]).map(item=>[String(item.id),item])):null
   const multiple=multipleItems(tasks)
-  const step=(t,includeGaps=true)=>stepLabel(order,t,detail?items.get(t.item_id):multiple?{teeth:t.item_teeth}:null,includeGaps)
+  const step=(t,includeGaps=true)=>stepLabel(order,t,items?.get(t.item_id)??(multiple?{teeth:t.item_teeth}:null),includeGaps)
   const lines=Object.keys(states).flatMap(state=>{
     const people=new Map()
     for (const t of visible.filter(t=>t.state===state&&!t.prior_open)) {

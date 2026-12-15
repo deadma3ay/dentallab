@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Building2, Download, FileText, Link2, Pencil, Plus, Printer } from 'lucide-react'
+import { Building2, Download, FileText, Link2, Pencil, Plus, Printer, Stethoscope } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -75,7 +75,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
           <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
-            {text:'Врачи',href:clinicPath(clinic.id,'doctors')},
+            {text:'Врачи',icon:Stethoscope,href:clinicPath(clinic.id,'doctors')},
             ...(owner?[{text:'Пригласить в кабинет',icon:Link2,onSelect:()=>setInvite(clinic)},
               {text:'Подключённые кабинеты',icon:Link2,onSelect:()=>setMembershipClinic(clinic)},
               {text:'Прайс',icon:FileText,href:clinicPath(clinic.id,'pricing')},

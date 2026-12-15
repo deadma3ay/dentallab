@@ -156,6 +156,8 @@ def run(pw,peer,folder):
 
 def office(pw,peer,folder):
     from isolated_browser_client import check, check_dialog_actions
+    from office_debt_browser import row_payment
+    from order_menu import order_step
     f,visit,_,errors,browser=session(pw,peer)
     def state(step="read"):
         print(json.dumps({"simulation":step}),file=peer.stdin,flush=True)
@@ -177,9 +179,10 @@ def office(pw,peer,folder):
         expect(row).to_contain_text("Сдано 1 из 2")
         expect(row).to_contain_text(re.compile(r"9\s*000,00"))
         expect(row).to_contain_text(re.compile(r"Начислено 4\s*500,00"))
-        expect(row.get_by_role("link",name="Сдать",exact=True)).to_be_visible()
+        order_step(p,"Сдать",row=row)
         check(p,row,folder,"partial","office-receipt")
-        row.get_by_role("button",name=re.compile("Учесть оплату по наряду")).click()
+        expect(row.get_by_role("button",name=re.compile("Учесть оплату по наряду"))).to_have_count(0)
+        row_payment(p,row,f["number"])
         d=form(p,"4500.00","ОП-1")
         expect(d).to_contain_text("Сдано 1 из 2")
         expect(d.get_by_text("Коронка ZrO₂ · 11",exact=True)).to_be_visible()
@@ -215,12 +218,13 @@ def office(pw,peer,folder):
         assert state()["balance"]==0
         p.get_by_role("link",name="Назад",exact=True).click()
         expect(row).to_contain_text("Сданное оплачено")
-        expect(button(row,"Оплата")).to_have_count(0)
-        expect(row.get_by_role("link",name="Сдать",exact=True)).to_be_visible()
+        row_payment(p,row,f["number"],available=False)
+        expect(row.get_by_role("button",name=re.compile("Учесть оплату по наряду"))).to_have_count(0)
+        order_step(p,"Сдать",row=row)
         assert state("finish")["balance"]==450000
         p=visit("administrator","orders?status=all")
         row=line(p)
-        button(row,"Оплата").click()
+        row_payment(p,row,f["number"])
         d=form(p,"4500.00","ОП-3")
         assert state("revoke")["balance"]==450000
         with p.expect_response(lambda r:"action=receipt-confirm" in r.url) as reply:
@@ -229,13 +233,14 @@ def office(pw,peer,folder):
         button(d,"Обновить наряд").click()
         expect(d).to_contain_text("Приём оплаты по этому наряду недоступен")
         button(d,"Вернуться").click()
-        expect(button(row,"Оплата")).to_have_count(0)
         expect(row).not_to_contain_text("Долг")
+        row_payment(p,row,f["number"],available=False)
+        expect(row.get_by_role("button",name=re.compile("Учесть оплату по наряду"))).to_have_count(0)
         assert state()["balance"]==450000
         print("PASS card settles the first crown only. Second handoff adds 4500. Revocation after preview rejects posting and hides debt.",flush=True)
         p=visit("email","orders?status=debt")
         row=line(p)
-        button(row,"Оплата").click()
+        row_payment(p,row,f["number"])
         d=form(p,"4500.00","ОП-4")
         button(d,"Записать оплату").click()
         expect(p.get_by_role("status").filter(has_text="Долг по наряду №")).to_contain_text("погашен")

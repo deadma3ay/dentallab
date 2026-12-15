@@ -322,8 +322,9 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
             <TableCell className="text-right">{work.included ? 'Включено' : rub(operationAmount(work))}</TableCell>
             {isOwner&&!order.planned_production&&<TableCell className="text-right">
-              <Button size="sm" type="button" variant="outline"
-                onClick={()=>correctTime({operation_id:work.id,minutes:work.minutes,name:work.name})}>Исправить время</Button>
+              <Actions label={'Действия операции '+work.name} items={[
+                {text:'Исправить время',icon:Timer,onSelect:()=>correctTime({operation_id:work.id,minutes:work.minutes,name:work.name})},
+              ]}/>
             </TableCell>}
           </TableRow>)}</TableBody>
         </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}

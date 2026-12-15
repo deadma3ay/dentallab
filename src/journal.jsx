@@ -1,3 +1,4 @@
+import { ColumnView } from './column-settings'
 import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { RepeatWorks } from './repeat-works'
@@ -9,9 +10,8 @@ import { useCadTransfer } from './cad-transfer'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, PackageCheck, Plus, SlidersHorizontal, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowRight, ChartNoAxesColumn, Download, FileCheck2, Files, PackageCheck, Plus, Printer, SlidersHorizontal, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -19,8 +19,8 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
-import { IssueWorkOrder, PrintButton, SinglePrint, canPrint } from './work-order'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
+import { IssueWorkOrder, SinglePrint, canPrint } from './work-order'
 import { CompactTeam, OrderTeam, executionSummary, itemExecution } from './order-team'
 import { guided, TechnicianDecision } from './dispatch'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
@@ -178,7 +178,7 @@ function Registry({id,route,user,csrf,storage}) {
               </SheetFooter>
             </SheetContent>
           </Sheet>
-          {view.menu}
+          <span data-journal-columns="" className="hidden empty:hidden lg:inline-flex"/>
         </div>}
       </div>
       {showingDrafts?draftRows:<>
@@ -418,32 +418,22 @@ function canPay(row) {
 }
 
 function RowCommands({row,focus,print,onRemoval}) {
+  const trigger=useRef(null)
   const acts=row.handed_count>0&&!row.warranty
   const payment=canPay(row)&&row.command!=='payment'
-  const removal=orderRemovalItems(row,onRemoval)
   const jump=target=>({
     href:link(row.id)+'?focus='+target,
     onClick:event=>focus.remember(event,row),
   })
   return <div className="journal-commands">
-    <Button size="sm" variant="outline" asChild>
-      <a {...jump('action')}>{firstScan(row)?'Добавить скан':row.next_action}</a>
-    </Button>
-    <PrintButton row={row} print={print}/>
-    {(acts||payment||removal.length>0)&&<DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" size="icon-sm" className="journal-icon" variant="outline"
-          aria-label={'Ещё для наряда № '+row.number}><EllipsisVertical/></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {acts&&<DropdownMenuItem asChild><a {...jump('acts')}><FileCheck2/>Акты сдачи</a></DropdownMenuItem>}
-        {payment&&<DropdownMenuItem asChild><a {...jump('payment')}><Wallet/>Учесть оплату</a></DropdownMenuItem>}
-        <DropdownMenuItem asChild><a {...jump('documents')}><Files/>Документы наряда</a></DropdownMenuItem>
-        {removal.map(({text,icon:Icon,onSelect})=><DropdownMenuItem key={text} variant="destructive" onSelect={onSelect}>
-          <Icon/>{text}
-        </DropdownMenuItem>)}
-      </DropdownMenuContent>
-    </DropdownMenu>}
+    <Actions triggerRef={trigger} label={'Действия наряда № '+row.number} items={[
+      {text:firstScan(row)?'Добавить скан':row.next_action,icon:row.command==='payment'?Wallet:ArrowRight,...jump('action')},
+      ...(canPrint(row)?[{text:'Напечатать наряд',icon:Printer,onSelect:()=>print({id:row.id,number:row.number,trigger:trigger.current,office:false})}]:[]),
+      ...(acts?[{text:'Акты сдачи',icon:FileCheck2,...jump('acts')}]:[]),
+      ...(payment?[{text:'Учесть оплату',icon:Wallet,...jump('payment')}]:[]),
+      {text:'Документы наряда',icon:Files,...jump('documents')},
+      ...orderRemovalItems(row,onRemoval),
+    ]}/>
   </div>
 }
 
@@ -468,12 +458,13 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
   })
   return <>
     <div ref={panel} className="journal-grid hidden lg:block">
+      <ColumnView.Provider value={view}>
       <Table aria-label="Наряды" className={compact?'journal-compact':'journal-normal'}
         style={columns.length?{minWidth:1000+columns.length*158}:undefined}>
         <TableHeader><TableRow>{headings.map(([title,size],i)=>
           <TableHead key={title} style={{width:columns.length?(compact?[234,177,104,161,142][i]:size*10):size+'%'}}>{title}</TableHead>)}
           {columns.map(col=><TableHead key={col.key} style={{width:158}}>{col.title}</TableHead>)}
-          <TableHead className="text-right">Следующий шаг</TableHead>
+          <TableHead className="text-right">Действия</TableHead>
         </TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className={'relative max-w-60 whitespace-normal '+(selection.active?'!pl-10':'')}>
@@ -508,6 +499,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
           <TableCell><RowCommands row={row} focus={focus} print={print} onRemoval={onRemoval}/></TableCell>
         </TableRow>)}</TableBody>
       </Table>
+      </ColumnView.Provider>
     </div>
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id} className={selection.active?'relative pl-7':''}>
       {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}

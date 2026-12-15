@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix="tariff-",ignore_cleanup_errors=True) as
     assert r["list_price"]==470000 and r["tariff_revision"]==initial["tariff_revision"]+2 and r["material"]==next_material
     print("Catalog OK. Form kept 4700 and merged the concurrent material. Only a second save replaced 4600.")
     page.goto(ORIGIN+"/#/clinics/"+f["clinic"]+"?mode=pricing")
-    button(page.get_by_role("row").filter(has_text="REV-ZR"),"Изменить").click()
+    item=page.get_by_role("row").filter(has_text="REV-ZR")
+    item.locator("td:first-child button.table-link").click()
     dialog=page.get_by_role("dialog",name="Индивидуальная цена")
     field=dialog.locator('input[name="price"]')
     field.fill("4400")

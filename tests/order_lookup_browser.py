@@ -33,18 +33,28 @@ def run(pw,peer,folder):
         rows=panel.locator("tbody tr")
         def count(n):
             expect(panel).to_contain_text(re.compile(r"Найдено в этой вкладке · "+str(n)+r"(?!\d)"))
+        def verify_order(row,number,title):
+            link=row.locator("[data-order-link]")
+            label=f"№ {number} · {title} · Цифровой"
+            expect(link).to_have_text(f"№ {number}")
+            expect(link).to_have_accessible_name(label)
+            expect(link).to_have_attribute("title",label)
+        def assert_tooth_list():
+            expect(panel.locator('[data-order-link][aria-label*="Проверка 11"]')).to_have_count(0)
+            expect(rows.locator("[data-order-work] > span:last-child")).to_have_text(
+                [re.compile(r"^11 · B1(?: · ещё 2)?$") for _ in range(rows.count())])
         count(24)
-        expect(rows.first).to_contain_text("№ 11 · Проверка 11")
+        verify_order(rows.first,11,"Проверка 11")
         button(controls,"Наряд № 11").click()
         count(1)
         expect(rows).to_have_count(1)
-        expect(rows).to_contain_text("31 · B1")
+        verify_order(rows,11,"Проверка 11")
+        expect(rows.locator("[data-order-work] > span")).to_have_text(["Коронка временная","31 · B1"])
         p.screenshot(path=folder/"Dental-lookup-number.png",animations="disabled")
         button(controls,"Зуб 11").click()
         count(23)
         expect(rows).to_have_count(20)
-        expect(rows.first).to_contain_text("11 · B1")
-        expect(panel).not_to_contain_text("Проверка 11")
+        assert_tooth_list()
         print("PASS one exact number, 23 tooth records and no date-only result",flush=True)
         def visit_and_return(row):
             link=row.locator("[data-order-link]")
@@ -60,8 +70,10 @@ def run(pw,peer,folder):
         visit_and_return(rows.nth(12))
         button(panel,"Следующая страница").click()
         expect(rows).to_have_count(3)
-        item=rows.filter(has_text="Примерка")
-        expect(item).to_contain_text("Винир прессованный · 11 · B1 · ещё 2")
+        assert_tooth_list()
+        item=rows.filter(has=p.get_by_role("link",name="№ 1 · Примерка · Цифровой",exact=True))
+        verify_order(item,1,"Примерка")
+        expect(item.locator("[data-order-work] > span")).to_have_text(["Винир прессованный","11 · B1 · ещё 2"])
         visit_and_return(item)
         expect(box).to_have_value("зуб 11")
         expect(rows).to_have_count(3)
@@ -69,6 +81,10 @@ def run(pw,peer,folder):
         for w in (1920,1440,1366,1024,768,390,360,320):
             p.set_viewport_size(dict(width=w,height=768 if w>400 else 844))
             p.evaluate("window.scrollTo(0,0)")
+            p.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+            verify_order(item,1,"Примерка")
+            expect(item.get_by_text("Винир прессованный",exact=True)).to_be_visible()
+            expect(item.get_by_text("11 · B1 · ещё 2",exact=True)).to_be_visible()
             assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),w
             assert panel.locator('[data-slot="table-container"]').evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
@@ -84,13 +100,13 @@ def run(pw,peer,folder):
         expect(controls).to_have_count(0)
         expect(rows).to_contain_text("Винир прессованный")
         box.fill("zr-crown")
-        expect(item).to_contain_text("ZR-CROWN · 21 · A2")
+        expect(item.locator("[data-order-work] > span:last-child")).to_have_text("ZR-CROWN · 21 · A2 · ещё 2")
         box.fill("зуб 12")
         count(0)
         expect(panel).to_contain_text("Подходящих нарядов нет")
         button(controls,"Везде").click()
         count(1)
-        expect(rows).to_contain_text("№ 12")
+        verify_order(rows,12,"Проверка 12")
         assert not errors,errors
         print("PASS secondary work and SKU, empty tooth, return to general results, 320–1920",flush=True)
     except Exception:

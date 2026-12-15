@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Problem, Result, date, fields, rub } from './ui'
+import { Actions, Choice, Empty, Field, Problem, Result, date, fields, rub } from './ui'
 import { ReceiptForm } from './receipt-allocation'
 
 const states=[['all','Все работы'],['open','Есть долг'],['overdue','Срок оплаты прошёл'],['paid','Погашено'],
@@ -70,11 +70,16 @@ export function Receivables({ params,csrf }) {
         <TableCell data-label="Погашено" className="text-right">{rub(r.settled)}</TableCell>
         <TableCell data-label="Осталось" className="text-right font-semibold">{rub(r.outstanding)}</TableCell>
         <TableCell>
-          <button type="button" className="inline-flex items-center gap-1 text-left font-medium text-primary" onClick={()=>setPicked(r)}
-            aria-label={'Расчёты по работе № '+r.number+' · '+workName(r)}><History className="size-4" />{paymentState(r)}</button>
-          {r.disputed&&<p className="text-xs text-destructive">Есть спор</p>}
-          {r.review?<p className="text-xs text-destructive">Сверить ожидание</p>:hasExpectation(r)&&
-            <p className="text-xs text-muted-foreground">{promises[r.expectation]} · {rub(r.expected_amount)} · {date(r.expected_on)}</p>}
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-medium">{paymentState(r)}</span>
+              {r.disputed&&<p className="text-xs text-destructive">Есть спор</p>}
+              {r.review?<p className="text-xs text-destructive">Сверить ожидание</p>:hasExpectation(r)&&
+                <p className="text-xs text-muted-foreground">{promises[r.expectation]} · {rub(r.expected_amount)} · {date(r.expected_on)}</p>}
+            </div>
+            <Actions label={'Действия по работе № '+r.number+' · '+workName(r)}
+              items={[{text:'Расчёты по работе',icon:History,onSelect:()=>setPicked(r)}]}/>
+          </div>
         </TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title={report.page>1?'На этой странице нет работ':'Подходящих работ нет'} />}

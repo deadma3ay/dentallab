@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Columns3 } from 'lucide-react'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator,
-  DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-} from '@/components/ui/dropdown-menu'
 import { date, rub } from './ui'
 
 const options={created:'Дата создания',lead:'Главный техник',team:'Техники',movement:'Движение',payment:'Оплата',closed:'Закрытие'}
@@ -46,26 +42,16 @@ export function useJournalView(storage,finance) {
     setView(next)
     try { localStorage.setItem(storage+'-view',JSON.stringify(next)) } catch { /* Session only */ }
   }
-  const menu=<DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button type="button" className="hidden lg:inline-flex" variant="outline"><Columns3 />Вид</Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="min-w-52">
-      <DropdownMenuLabel>Плотность строк</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={view.density} onValueChange={density=>update({...view,density})}>
-        <DropdownMenuRadioItem value="normal">Обычная</DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="compact">Компактная</DropdownMenuRadioItem>
-      </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator />
-      <DropdownMenuLabel>Дополнительные столбцы</DropdownMenuLabel>
-      {allowed.map(key=><DropdownMenuCheckboxItem key={key} checked={view.columns.includes(key)}
-        onSelect={event=>event.preventDefault()}
-        onCheckedChange={checked=>update({...view,columns:checked?[...view.columns,key]:view.columns.filter(k=>k!==key)})}>
-        {options[key]}
-      </DropdownMenuCheckboxItem>)}
-    </DropdownMenuContent>
-  </DropdownMenu>
-  return {compact:view.density==='compact',columns,menu}
+  return {
+    compact:view.density==='compact',columns,
+    density:view.density,setDensity:density=>update({...view,density}),
+    optional:allowed.map(key=>options[key]),
+    toggle(title) {
+      const key=allowed.find(key=>options[key]===title)
+      if (key) update({...view,columns:view.columns.includes(key)?view.columns.filter(k=>k!==key):[...view.columns,key]})
+    },
+    reset:()=>update({density:'normal',columns:[]}),
+  }
 }
 
 export function AdjacentOrders({row}) {

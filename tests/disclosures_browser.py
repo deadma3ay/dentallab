@@ -7,7 +7,7 @@ def run(pw, peer, folder):
     try:
         page = visit("email", "journal")
         print("UI", page.locator('script[src*="assets/index-"]').get_attribute("src"), flush=True)
-        menu = button(page, "Ещё для наряда № " + str(f["number"]))
+        menu = button(page, "Действия наряда № " + str(f["number"]))
         for width in (1440, 320):
             page.set_viewport_size(dict(width=width, height=800))
             menu.click()

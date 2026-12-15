@@ -1,7 +1,7 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { labDay } from './lab-time'
 import { useRef, useState } from 'react'
-import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert } from 'lucide-react'
+import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,7 +13,7 @@ import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
 import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
-import { HistorySummary, SearchBox, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, HistorySummary, SearchBox, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
@@ -496,13 +496,10 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         <Table className="supply-lines min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>
-            <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
+            <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead>
+            {role!=='purchaser'&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{batch.items.map(row=><TableRow key={row.id}>
-            <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a>
-              {role!=='purchaser'&&row.return_lots?.length>0&&<div className="mt-1">
-                <Button type="button" size="sm" variant="outline" onClick={()=>setReturnLine(row)}>Оформить возврат</Button>
-              </div>}
-            </TableCell>
+            <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
             <TableCell data-label="Артикул поставщика">{row.item.supplier_sku}</TableCell><TableCell data-label="Заказано">{qty(row.quantity)} {row.item.unit}
               {row.item.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.item.pack_quantity} уп. по {qty(row.item.pack_quantity)} {row.item.unit}</small>}
             </TableCell>
@@ -513,6 +510,8 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <TableCell data-label="Цена за ед.">{rub(row.item.unit_price)}
               {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
             </TableCell>
+            {role!=='purchaser'&&<TableCell className="text-right">{row.return_lots?.length>0&&<Actions label={'Действия · '+row.item.name}
+              items={[{text:'Оформить возврат',icon:Undo2,onSelect:()=>setReturnLine(row)}]}/>}</TableCell>}
           </TableRow>)}</TableBody>
         </Table>
       </section>

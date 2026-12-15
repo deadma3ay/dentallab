@@ -16,7 +16,7 @@ def fixture():
 
 def run(pw,peer,folder):
     import re
-    from draft_tabs_browser import open_drafts,resume_back
+    from draft_tabs_browser import draft_links,open_drafts,resume_back
     from isolated_browser_client import session,button,add,expect,ORIGIN,choose
     f,visit,saved,errors,browser=session(pw,peer)
     p=visit("administrator","journal")
@@ -98,7 +98,7 @@ def run(pw,peer,folder):
         table=open_drafts(p,1)
         expect(table).to_contain_text("Смирнова")
         expect(table).not_to_contain_text("Ким")
-        table.get_by_role("link",name="Продолжить",exact=True).click()
+        draft_links(table).click()
         p.wait_for_url(first)
         expect(field("Название заказа")).to_have_value("Две коронки A2")
         resume_back(p)

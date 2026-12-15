@@ -42,9 +42,9 @@ export async function saveOfflineCourierRoute(user, plan, signal) {
 export function refreshOfflineRoute(user,plan,until=Date.now()+lifetime) {
   const points=plan.points.map(({id,route_position,route_stop_id,route_stop_from,route_stop_to,order_number,
     kind,clinic,window_from,window_to,status,arrived_at,address,contact,shipments,eta_seconds,
-    actions,fitting_id,strict_handoff,receipt_required,branch_check})=>({
+    actions,fitting_id,strict_handoff,receipt_required,branch_check,navigation_point})=>({
     id,route_position,route_stop_id,route_stop_from,route_stop_to,order_number,kind,clinic,window_from,window_to,
-    status,arrived_at,address,contact,eta_seconds,actions,fitting_id,strict_handoff,receipt_required,branch_check,
+    status,arrived_at,address,contact,eta_seconds,actions,fitting_id,strict_handoff,receipt_required,branch_check,navigation_point,
     shipments:shipments.map(({id,number,state,incident,custody_revision,in_custody})=>
       ({id,number,state,incident,custody_revision,in_custody})),
   }))

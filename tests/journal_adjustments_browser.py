@@ -82,7 +82,11 @@ with tempfile.TemporaryDirectory(prefix="adjustments-",ignore_cleanup_errors=Tru
     q=get("journal-quote",**scope)
     assert q["base_price"]==10005 and q["clinic_bp"]==-1000
     p.goto(ORIGIN+"/#/staff")
-    button(p,"Лимит скидки").click()
+    def edit_limit():
+        row=p.get_by_role("row").filter(has_text=fixture["administrator"])
+        row.get_by_role("button",name="Действия ·").click()
+        p.get_by_role("menuitem",name="Лимит скидки",exact=True).click()
+    edit_limit()
     p.get_by_label("Максимальная скидка, %",exact=True).fill("15")
     button(p,"Сохранить лимит").click()
     expect(p.get_by_text("Скидка до 15%",exact=True)).to_be_visible()
@@ -141,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix="adjustments-",ignore_cleanup_errors=Tru
     expect(paper).not_to_contain_text(reason)
     paper.screenshot(path=folder/"Dental-adjustment-invoice.png")
     p.goto(ORIGIN+"/#/staff")
-    button(p,"Лимит скидки").click()
+    edit_limit()
     button(p,"Отозвать право").click()
     expect(p.get_by_role("dialog")).to_have_count(0)
     expect(p.get_by_text("Скидка до 15%",exact=True)).to_have_count(0)

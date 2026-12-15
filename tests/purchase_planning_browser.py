@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix="supply-check-",ignore_cleanup_errors=Tr
     owner.goto(ORIGIN+"/#/purchases")
     row=owner.get_by_role("row").filter(has_text=name)
     expect(row).to_contain_text("1 уп. по 5 г")
-    button(row,"Сформировать лист").click()
+    button(row,"Действия · "+name).click()
+    owner.get_by_role("menuitem",name="Сформировать лист",exact=True).click()
     expect(owner.locator("pre").first).to_contain_text("5 г (1 уп. по 5 г)")
     batch=owner.url.split("/")[-1]
     result=owner.context.request.get(ORIGIN+"/api.php?action=purchase-pdf&id="+batch)

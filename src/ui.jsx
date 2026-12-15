@@ -121,15 +121,15 @@ export function Status({ value }) {
   return <Badge variant="outline" className={cn('rounded-md px-2 py-0.5 text-xs font-medium', palette)}>{statusLabels[value]}</Badge>
 }
 
-export function Actions({ label, items, disabled }) {
+export function Actions({ label, items, disabled, triggerRef }) {
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button type="button" aria-label={label} disabled={disabled} size="icon-sm" variant="outline"><Ellipsis /></Button>
+      <Button ref={triggerRef} type="button" aria-label={label} disabled={disabled} size="icon-sm" variant="outline"><Ellipsis /></Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" sideOffset={4} className="min-w-35">
-      {items.map(({ text, icon: Icon, href, onSelect, danger }) => href
-        ? <DropdownMenuItem key={text} asChild><a href={href}>{Icon && <Icon />}{text}</a></DropdownMenuItem>
-        : <DropdownMenuItem key={text} onSelect={onSelect} variant={danger ? 'destructive' : 'default'}>{Icon && <Icon />}{text}</DropdownMenuItem>)}
+      {items.map(({ text, icon: Icon, href, onClick, onSelect, danger, disabled: unavailable }) => href&&!unavailable
+        ? <DropdownMenuItem key={text} asChild><a href={href} onClick={onClick}>{Icon && <Icon />}{text}</a></DropdownMenuItem>
+        : <DropdownMenuItem key={text} onSelect={onSelect} disabled={unavailable} variant={danger ? 'destructive' : 'default'}>{Icon && <Icon />}{text}</DropdownMenuItem>)}
     </DropdownMenuContent>
   </DropdownMenu>
 }

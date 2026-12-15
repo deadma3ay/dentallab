@@ -12,7 +12,7 @@ import { useConsumption, UsedLots } from './production-lots'
 import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
-import { CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
+import { BookOpen, CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -25,7 +25,7 @@ import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
 import { TeamLoad } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
-import { DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
 
@@ -413,21 +413,23 @@ function UnplannedOrders({ csrf,onPlanned }) {
     <h2 className="px-5 py-4 font-semibold">Заказы с незапланированными позициями</h2>
     {mutation.error&&<div className="px-5 pb-3"><Problem>{mutation.error}</Problem></div>}
     <Result state={result}>{orders=>orders.length?<Table aria-label="Заказы с незапланированными позициями">
-      <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead>
+        <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{orders.map(order=><TableRow key={order.id}>
         <TableCell><a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>№ {order.number} · {order.title}</a></TableCell>
         <TableCell>{date(order.due_on)}{order.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
         <TableCell>
           {order.manual_work?'Уже начата ручная работа':
           Number(order.item_count)===0?'Нет позиций в заказе':
-          <div className="flex flex-wrap items-center gap-2">
-            <a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>Нужен план для {order.unplanned_count} из {order.item_count}</a>
-            {Number(order.unplanned_count)>Number(order.manual_items)+Number(order.missing_templates)&&
-              <Button variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('production-plan',{order_id:order.id},()=>{
+          <a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>Нужен план для {order.unplanned_count} из {order.item_count}</a>}
+        </TableCell>
+        <TableCell className="text-right">
+          {!order.manual_work&&Number(order.item_count)!==0&&Number(order.unplanned_count)>Number(order.manual_items)+Number(order.missing_templates)&&
+            <Actions label={'Действия заказа № '+order.number} disabled={mutation.pending}
+              items={[{text:'Взять из каталога',icon:BookOpen,onSelect:()=>mutation.send('production-plan',{order_id:order.id},()=>{
                 result.refresh()
                 onPlanned()
-              })}>Взять из каталога</Button>}
-          </div>}
+              })}]}/>}
         </TableCell>
       </TableRow>)}</TableBody>
     </Table>:<Empty title="Все принятые позиции запланированы" />}</Result>

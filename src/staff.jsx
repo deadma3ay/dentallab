@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Ban, CircleCheck, Percent, ShieldCheck, UserPlus, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -8,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { percentText } from './journal-amounts'
 import { WaitRules } from './order-waits'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
 
 const invitationRoles=['administrator','dispatcher','controller','accountant','storekeeper','purchaser'].map(role=>[role,staffRoleLabels[role]])
 
@@ -103,6 +104,17 @@ export function Staff({ csrf }) {
           <TableBody>{data.accounts.map(person=>{
             const assigned=data.accounts.filter(row=>row.account_id===person.account_id).map(row=>row.role)
             const available=Object.entries(staffRoleLabels).filter(([role])=>role!=='owner'&&!assigned.includes(role))
+            const actions=[
+              person.finance_version&&{text:'Права бухгалтера',icon:ShieldCheck,onSelect:()=>{mutation.setError('');setAccountant(person)}},
+              person.receipt_revision!=null&&{text:person.receipt_enabled?'Отозвать приём оплат':'Разрешить приём оплат',
+                icon:Wallet,onSelect:()=>{mutation.setError('');setReceiver(person)}},
+              person.discount_revision!=null&&{text:'Лимит скидки',icon:Percent,onSelect:()=>{mutation.setError('');setDiscounter(person)}},
+              person.id===person.account_id&&!person.disabled_at&&available.length>0&&grant!==person.id&&
+                {text:'Добавить роль',icon:UserPlus,onSelect:()=>setGrant(person.id)},
+              person.role!=='owner'&&{text:person.disabled_at?'Восстановить доступ':'Приостановить доступ',
+                icon:person.disabled_at?CircleCheck:Ban,danger:!person.disabled_at,
+                onSelect:()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})},
+            ].filter(Boolean)
             return <TableRow key={person.id}>
             <TableCell>{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell>{staffRoleLabels[person.role]}</TableCell>
             <TableCell><Badge variant="outline">{person.disabled_at?'Приостановлен':'Активен'}</Badge>
@@ -113,20 +125,8 @@ export function Staff({ csrf }) {
               </span>}
             </TableCell>
             <TableCell className="text-right">
-              <div className="flex flex-wrap justify-end gap-2">
-                {person.finance_version&&<Button variant="outline" size="sm" disabled={mutation.pending}
-                  onClick={()=>{mutation.setError('');setAccountant(person)}}>Права бухгалтера</Button>}
-                {person.receipt_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
-                  onClick={()=>{mutation.setError('');setReceiver(person)}}>
-                  {person.receipt_enabled?'Отозвать приём оплат':'Разрешить приём оплат'}</Button>}
-                {person.discount_revision!=null&&<Button variant="outline" size="sm" disabled={mutation.pending}
-                  onClick={()=>{mutation.setError('');setDiscounter(person)}}>Лимит скидки</Button>}
-                {person.role!=='owner'&&<Button variant="outline" size="sm" disabled={mutation.pending}
-                  onClick={()=>change('staff-access',{id:person.id,enabled:Boolean(person.disabled_at)})}>
-                  {person.disabled_at?'Восстановить доступ':'Приостановить доступ'}</Button>}
-                {person.id===person.account_id&&!person.disabled_at&&available.length>0&&grant!==person.id&&
-                  <Button variant="outline" size="sm" disabled={mutation.pending} onClick={()=>setGrant(person.id)}>Добавить роль</Button>}
-              </div>
+              {actions.length>0&&<Actions label={'Действия · '+person.name+' · '+staffRoleLabels[person.role]}
+                disabled={mutation.pending} items={actions}/>}
               {grant===person.id&&<form className="mt-2 grid gap-2 text-left" onSubmit={event=>{
                 event.preventDefault()
                 change('staff-role-add',{id:person.id,...fields(event.currentTarget)})

@@ -445,17 +445,22 @@ export function ClinicPricing({ id,csrf }) {
       </div>
       <Result state={search.state}>{data=>data.rows.length?<Table className="min-w-[590px]">
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Общий прайс</TableHead><TableHead>Цена клиники</TableHead>
-          <TableHead>К оплате за ед.</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
-        <TableBody>{data.rows.map(item=><TableRow key={item.id}>
-          <TableCell>{item.name}<small className="block text-muted-foreground">{item.sku}{!item.active&&' · В архиве'}</small></TableCell>
+          <TableHead>К оплате за ед.</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+        <TableBody>{data.rows.map(item=>{
+          const disabled=search.pending||!!doctor&&!item.active
+          const edit=()=>{setSaved('');mutation.setError('');setEditing(item)}
+          return <TableRow key={item.id}>
+          <TableCell><button type="button" className="table-link text-left" disabled={disabled} onClick={edit}>{item.name}</button>
+            <small className="block text-muted-foreground">{item.sku}{!item.active&&' · В архиве'}</small></TableCell>
           <TableCell>{rub(item.list_price)}</TableCell><TableCell>{item.clinic_price===null?'—':rub(item.clinic_price)}</TableCell>
           <TableCell className="font-medium">{rub(item.price)}
             {doctor&&<small className="block text-muted-foreground">{item.pricing_source==='doctor'?'Тариф врача':
               item.doctor_rate?'Вне срока тарифа врача':item.clinic_price!==null?'Прайс клиники':'Общий прайс'}</small>}
           </TableCell>
-          <TableCell><Button type="button" size="sm" variant="outline" disabled={search.pending||!!doctor&&!item.active}
-            onClick={()=>{setSaved('');mutation.setError('');setEditing(item)}}>{doctor?'Цена врача':'Изменить'}</Button></TableCell>
-        </TableRow>)}</TableBody>
+          <TableCell className="text-right"><Actions label={'Действия '+item.sku} disabled={disabled} items={[
+            {text:doctor?'Цена врача':'Изменить',icon:Pencil,onSelect:edit},
+          ]}/></TableCell>
+        </TableRow>})}</TableBody>
       </Table>:<Empty icon={Package} title="Позиции не найдены" />}</Result>
       <CatalogPages search={search} count={search.state.data?.count??0} />
     </section>

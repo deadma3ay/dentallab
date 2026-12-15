@@ -1,6 +1,6 @@
 import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, ExternalLink, Phone, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, Phone, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, useMutation, useQuery } from './api'
@@ -12,6 +12,7 @@ import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
 import { LoadSummary, StopLoad, manualLoad } from './route-load'
+import { NavigationLink, RouteOverview } from './route-overview'
 import { RoutePickup } from './route-pickup'
 
 const today=()=>labDay(new Date())
@@ -150,6 +151,7 @@ function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
         <><span>{staged?'Есть неопубликованные точки. ':''}Можно пересчитать оставшиеся остановки.</span>
           <Button type="button" variant="outline" onClick={()=>{setPreview(true);setPoints(suggested);setGroups(draft.groups)}}>Предложить порядок</Button></>}
     </div>}
+    <RouteOverview stops={routeStops}/>
     {!!points.length&&load&&<div className="px-4 pt-3"><LoadSummary profile={load} showIssue/></div>}
     {(plan.stop_suggestions?.length>0||groups.length>0)&&<div className="space-y-2 border-b px-4 py-3 text-sm">
       {plan.stop_suggestions?.length>0&&<ul className="space-y-1">
@@ -170,7 +172,7 @@ function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
       </li>)}</ul>
     </details>}
     {points.length?<ol className="divide-y">{routeStops.map((stop,index)=>
-      <li className="flex flex-wrap items-start justify-between gap-3 p-4" key={stop[0].id}>
+      <li id={'route-stop-'+(index+1)} className="flex flex-wrap items-start justify-between gap-3 p-4" key={stop[0].id}>
         <div className="space-y-2">
           {stop.length>1&&<div><h3 className="font-medium">{index+1}. Совмещённый визит</h3><p className="text-sm">{stop[0].address}</p></div>}
           {stop.map(point=><div key={point.id} className="space-y-1">
@@ -372,22 +374,22 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
 
 function CourierStopList({ points,disabled,submit,readOnly=false }) {
   const stops=courierStops(points)
-  return <div className="grid gap-3 sm:grid-cols-2">
+  return <><RouteOverview stops={stops} driver/><div className="grid gap-3 sm:grid-cols-2">
     {stops.length?stops.map((stop,index)=><CourierStop key={stop[0].id} stop={stop} index={index}
       disabled={disabled} submit={submit} readOnly={readOnly} />):
       <section className="panel sm:col-span-2"><Empty title="На эту дату нет опубликованных визитов" /></section>}
-  </div>
+  </div></>
 }
 
 function CourierStop({ stop,index,disabled,submit,readOnly }) {
   const first=stop[0]
-  if (stop.length===1) return <Card className="shadow-none">
+  if (stop.length===1) return <Card id={'route-stop-'+(index+1)} className="shadow-none">
     <CardHeader><CardTitle>{index+1}. {visitTitle(first)} · {first.clinic}</CardTitle></CardHeader>
     <CardContent><CourierPoint point={first} disabled={disabled} submit={submit} readOnly={readOnly} /></CardContent>
   </Card>
   const hold=stop.some(point=>point.branch_check)
   const mark=!hold&&!readOnly&&['arrive','depart'].map(step=>[step,stop.find(point=>point.actions?.includes(step))]).find(([,point])=>point)
-  return <Card className="shadow-none">
+  return <Card id={'route-stop-'+(index+1)} className="shadow-none">
     <CardHeader>
       <CardTitle>{index+1}. Совмещённый визит · {first.clinic}</CardTitle>
       <p className="text-sm">{first.address}</p>
@@ -396,8 +398,7 @@ function CourierStop({ stop,index,disabled,submit,readOnly }) {
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        {!hold&&<Button asChild size="sm" variant="outline"><a href={'https://yandex.ru/maps/?text='+encodeURIComponent(first.address)}
-          target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
+        {!hold&&<NavigationLink point={stop.find(p=>p.status==='on_way')??stop.find(p=>p.status==='scheduled')??first}/>}
         {mark&&<Button size="sm" disabled={disabled} onClick={()=>submit({
           id:mark[1].id,step:mark[0],route_stop_id:first.route_stop_id,
         })}>{steps[mark[0]]}</Button>}
@@ -415,7 +416,6 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
   const [delaying,setDelaying]=useState(false)
   const [handoff,setHandoff]=useState('')
   const phone=point.contact.match(/\+?\d[\d ()-]{7,}\d/)?.[0].replace(/[^+\d]/g,'')
-  const map='https://yandex.ru/maps/?text='+encodeURIComponent(point.address)
   const actions=(point.actions??[]).filter(step=>!grouped||!['depart','arrive'].includes(step))
   const payload={id:point.id,route_stop_id:point.route_stop_id??null}
   const candidates=(point.shipments??[]).filter(item=>!item.waiting&&!item.incident&&(point.kind==='pickup'
@@ -443,7 +443,7 @@ function CourierPoint({ point,disabled,submit,readOnly,grouped=false }) {
         <p className="text-sm font-medium">Ожидаем подтверждения погрузки в лаборатории</p>}
       {point.comment&&<p className="whitespace-pre-line text-sm text-muted-foreground">{point.comment}</p>}
       <div className="flex flex-wrap gap-2">
-        {!grouped&&!point.branch_check&&<Button asChild size="sm" variant="outline"><a href={map} target="_blank" rel="noreferrer"><ExternalLink />На карте</a></Button>}
+        {!grouped&&<NavigationLink point={point}/>}
         {phone&&!point.branch_check&&<Button asChild size="sm" variant="outline"><a href={'tel:'+phone}><Phone />Позвонить</a></Button>}
       </div>
       {!readOnly&&<div className="flex flex-wrap gap-2">

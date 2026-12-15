@@ -70,7 +70,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
-    from draft_tabs_browser import open_drafts,resume_back
+    from draft_tabs_browser import draft_links,open_drafts,resume_back
     from isolated_browser_client import button,check,choose,expect,session
     from scan_replacement_browser import mesh
     f,visit,saved,errors,browser=session(pw,peer)
@@ -88,7 +88,7 @@ def run(pw,peer,folder):
         table=open_drafts(p,1)
         expect(table).to_contain_text(status)
         expect(table).not_to_contain_text("private-marker")
-        table.get_by_role("link",name="Продолжить",exact=True).click()
+        draft_links(table).click()
         defer()
         resume_back(p)
     try:

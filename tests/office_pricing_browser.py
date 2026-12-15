@@ -182,7 +182,8 @@ def run(pw,peer,folder):
     try:
         choose(p,"Цены для","Ким")
         row=p.get_by_role("row").filter(has_text="RX-C")
-        button(row,"Цена врача").click()
+        button(row,"Действия RX-C").click()
+        p.get_by_role("menuitem",name="Цена врача",exact=True).click()
         dialog=p.get_by_role("dialog")
         dialog.get_by_label("Цена за единицу, ₽",exact=True).fill("4200")
         check(p,dialog,folder,"rate","price")

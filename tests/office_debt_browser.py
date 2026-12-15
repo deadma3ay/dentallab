@@ -3,6 +3,26 @@ import re
 from isolated_browser_client import button,check,expect,launch,session
 
 
+def row_payment(page,row,number,*,available=True,select=True):
+    """Radix renders the selected order's actions outside the table."""
+    trigger=button(row,f"Действия заказа № {number}")
+    expect(trigger).to_be_visible()
+    expect(button(row,"Оплата")).to_have_count(0)
+    trigger.click()
+    menu=page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    item=menu.get_by_role("menuitem",name="Оплата",exact=True)
+    if available:
+        expect(item).to_be_enabled()
+        if select:
+            item.click()
+            return
+    else:
+        expect(item).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
+
+
 def run(pw,peer,folder):
     f,visit,_,errors,browser=session(pw,peer)
     def debt(page):
@@ -12,25 +32,30 @@ def run(pw,peer,folder):
     try:
         admin=visit("administrator","orders")
         print("UI",admin.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        expect(admin.get_by_role("table",name="Заказы")).to_contain_text("Отдельная работа")
+        orders=admin.get_by_role("table",name="Заказы")
+        expect(orders.get_by_role("link",name=re.compile("Отдельная работа"))).to_be_visible()
         expect(debt(admin)).to_have_count(0)
         expect(button(admin,"Оплата")).to_have_count(0)
+        for number in (1,2,3):
+            row_payment(admin,orders,number,available=False)
         admin.context.close()
         p=visit("email","orders")
         debt(p).click()
         panel=p.get_by_role("region",name="Реестр заказов")
         def row(name):
-            return panel.locator("tbody tr").filter(has_text=name)
+            return panel.locator("tbody tr").filter(has=p.get_by_role("link",name=re.compile(name)))
         single=row("Отдельная работа")
         second=row("Вторая работа")
         first=row("Первая работа")
         expect(panel).to_contain_text(re.compile(r"К оплате 18\s*000,00"))
-        expect(button(panel,"Оплата")).to_have_count(3)
+        expect(panel.get_by_role("button",name=re.compile("^Действия заказа № "))).to_have_count(3)
+        for number,order in enumerate((single,first,second),1):
+            row_payment(p,order,number,select=False)
         check(p,panel,folder,"list","debt")
         p.set_viewport_size(dict(width=320,height=700))
         assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         assert panel.locator('[data-slot="table-container"]').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
-        button(single,"Оплата").click()
+        row_payment(p,single,1)
         dialog=p.get_by_role("dialog")
         expect(dialog).to_contain_text("Оплата наряда № 1")
         amount=dialog.get_by_label("Сумма оплаты, ₽",exact=True)
@@ -70,7 +95,7 @@ def run(pw,peer,folder):
         back(p)
         print("PASS owner only, overage, method search, 9000 minus 3000, receipt, document and card return",flush=True)
         p.set_viewport_size(dict(width=390,height=844))
-        button(second,"Оплата").click()
+        row_payment(p,second,3)
         expect(amount).to_have_value("5000,00")
         expect(dialog).to_contain_text("Сводный счёт")
         expect(dialog).to_contain_text(re.compile(r"По всему счёту осталось 9\s*000,00"))
@@ -91,13 +116,13 @@ def run(pw,peer,folder):
         expect(second).to_have_count(0)
         p.get_by_role("tab",name="Все",exact=True).click()
         expect(second).to_contain_text("Оплачено")
-        expect(button(second,"Оплата")).to_have_count(0)
+        row_payment(p,second,3,available=False)
         print("PASS scoped settlement of second order, first unchanged, reload and archive",flush=True)
         other=visit("email","orders?status=debt")
-        button(other.locator("tbody tr").filter(has_text="Первая работа"),"Оплата").click()
+        row_payment(other,other.locator("tbody tr").filter(has=other.get_by_role("link",name=re.compile("Первая работа"))),2)
         other_form=other.get_by_role("dialog")
         other_form.get_by_label("Номер или основание").fill("Другая вкладка")
-        button(first,"Оплата").click()
+        row_payment(p,first,2)
         amount.fill("0,01")
         expect(dialog).to_contain_text(re.compile(r"останется 3\s*999,99"))
         ref.fill("Оплата 1403")

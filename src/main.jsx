@@ -20,6 +20,7 @@ import { ClinicBranches } from './branches'
 import { ClinicDoctors } from './doctors'
 import { NotificationLink, Notifications } from './notifications'
 import { CadWarning } from './cad-health'
+import { ColumnScope } from './column-settings'
 import { CadTransferProvider, TransferNotice } from './cad-transfer'
 import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields, managesClinics } from './ui'
@@ -482,7 +483,9 @@ function App() {
   if (route.section==='join-clinic'&&route.id) return <Suspense fallback={<Loading />}>
     <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
   </Suspense>
-  return <Workspace key={[session.user.id,session.user.clinic_doctor_id,session.user.zone_revision].join('/')} session={session} route={route} refresh={refresh} />
+  return <ColumnScope.Provider value={[session.user.lab_id,session.user.id,session.user.role,route.section].join(':')}>
+    <Workspace key={[session.user.id,session.user.clinic_doctor_id,session.user.zone_revision].join('/')} session={session} route={route} refresh={refresh} />
+  </ColumnScope.Provider>
 }
 
 createRoot(document.getElementById('root')).render(<App />)

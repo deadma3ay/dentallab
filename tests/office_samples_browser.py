@@ -130,6 +130,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
+    from order_menu import order_step
     from isolated_browser_client import button,check,choose,expect,session
     f,visit,saved,errors,browser=session(pw,peer)
     try:
@@ -175,11 +176,15 @@ def run(pw,peer,folder):
         p=visit("administrator","orders")
         table=p.get_by_role("table",name="Заказы",exact=True)
         current=table.locator("tbody tr").filter(has_text="Смена исполнителя")
-        expect(current).to_contain_text("В работе · Моделирование")
-        expect(current).to_contain_text("Дальше · Полировка · Второй техник")
+        team_label=re.compile("^Исполнители и этапы наряда № ")
+        current.get_by_role("button",name=team_label).click()
+        team=p.get_by_role("dialog",name=team_label)
+        expect(team).to_contain_text("В работе · Моделирование")
+        expect(team).to_contain_text("Дальше · Полировка · Второй техник")
+        p.keyboard.press("Escape")
+        expect(team).to_have_count(0)
         shipment=table.locator("tbody tr").filter(has=p.locator('[data-order-link="'+f["assignment"]+'"]'))
-        expect(shipment.get_by_role("link",name="Принять у курьера")).to_have_count(1)
-        expect(shipment.get_by_role("link",name="Проверить слепок")).to_have_count(0)
+        order_step(p,"Принять у курьера",row=shipment,missing=["Проверить слепок"])
         check(p,current,folder,"current","office-flow")
         button(p,"Фильтры").click()
         field=p.get_by_role("combobox",name="Слепок или модель",exact=True)
@@ -190,12 +195,12 @@ def run(pw,peer,folder):
         expect(table.locator("tbody tr")).to_have_count(1)
         check(p,table.locator(".."),folder,"receive","office-flow")
         p.set_viewport_size(dict(width=390,height=844))
-        p.get_by_role("link",name="Принять у курьера").click()
+        order_step(p,"Принять у курьера",order_id=f["assignment"],select=True)
         expect(p.locator('[data-sample-step="receive"]')).to_be_focused()
         button(p,"Принять место 2").click()
         expect(button(p,approved)).to_be_visible()
         p=visit("administrator","orders?sample_state=review")
-        p.get_by_role("link",name="Проверить слепок").click()
+        order_step(p,"Проверить слепок",order_id=f["assignment"],select=True)
         expect(p.locator('[data-sample-step="review"]')).to_be_focused()
         button(p,approved).click()
         expect(p.get_by_text(re.compile("Пригодно · "))).to_have_count(2)
@@ -210,7 +215,7 @@ def run(pw,peer,folder):
         button(p,"Принять наряд").click()
         expect(p.get_by_text("Указать, где слепок или модель",exact=True)).to_be_visible()
         p=visit("administrator","orders?sample_state=link")
-        p.get_by_role("link",name="Указать, где слепок").click()
+        order_step(p,"Указать, где слепок",select=True)
         expect(p.get_by_text("Указать, где слепок или модель",exact=True)).to_be_focused()
         button(p,"Уже в лаборатории").click()
         p.get_by_label("Кто передал").fill("Курьер клиники")

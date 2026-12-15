@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
-import { Boxes, Plus, ShoppingCart, SlidersHorizontal, SearchX } from 'lucide-react'
+import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, ClipboardList, PackageCheck, Pencil, Plus, ShoppingCart, SlidersHorizontal, SearchX, Trash2, Undo2 } from 'lucide-react'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
@@ -102,6 +102,7 @@ function StockRegister({rows,params}) {
           {open&&<StockFilters rows={searched} units={units} applied={applied}
             apply={next=>{change(next);setOpen(false)}}/>}
         </Sheet>
+        <span data-stock-columns="" className="empty:hidden"/>
       </div>
     </div>
     <TabsContent value={state}>
@@ -246,9 +247,9 @@ export function Material({ id, csrf,role='owner',params }) {
           <TableCell data-label={'Цена за '+row.unit}>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
           <TableCell data-label="Действия" className="text-right"><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
             items={[...(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
-              text:auditNames[kind],onSelect:()=>setOperation({kind,lot}),
+              text:auditNames[kind],icon:({count:ClipboardCheck,waste:Trash2,supplier_return:Undo2})[kind],onSelect:()=>setOperation({kind,lot}),
             })),...(!lot.quarantined||role==='owner'?[{
-              text:lot.quarantined?'Снять карантин':'На карантин',onSelect:()=>setOperation({kind:'hold',lot}),
+              text:lot.quarantined?'Снять карантин':'На карантин',icon:lot.quarantined?CircleCheck:Ban,onSelect:()=>setOperation({kind:'hold',lot}),
             }]:[])]} /></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Партий пока нет" />}
@@ -388,7 +389,7 @@ function LotAuditHistory({ material,openReverse }) {
     <h2 className="px-5 py-3 font-[650]">Инвентаризация, брак и возвраты</h2>
     <Table aria-label="История операций по партиям">
       <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Остаток до и после</TableHead>
-        <TableHead>Основание</TableHead><TableHead>Дата</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+        <TableHead>Основание</TableHead><TableHead>Дата</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{material.lot_audits.map(audit=>{
         const lot=material.lots.find(row=>String(row.id)===String(audit.lot_id))
         return <TableRow key={audit.id}>
@@ -401,7 +402,8 @@ function LotAuditHistory({ material,openReverse }) {
           <TableCell>{quantity(audit.before_quantity)} → {quantity(audit.after_quantity)} {material.unit}</TableCell>
           <TableCell className="whitespace-normal">{audit.reason}</TableCell>
           <TableCell>{date(audit.created_at,true)}<small className="block text-muted-foreground">{audit.author}</small></TableCell>
-          <TableCell>{audit.reversible&&lot&&<Button variant="outline" size="sm" onClick={()=>openReverse(audit,lot)}>Исправить</Button>}</TableCell>
+          <TableCell className="text-right">{audit.reversible&&lot&&<Actions label={'Действия · '+auditHistoryNames[audit.kind]+' · '+lotName(lot)}
+            items={[{text:'Исправить',icon:Pencil,onSelect:()=>openReverse(audit,lot)}]}/>}</TableCell>
         </TableRow>
       })}</TableBody>
     </Table>
@@ -549,10 +551,14 @@ export function Purchases({ csrf,role='owner' }) {
           <TableCell data-label="Поставщик">{row.supplier || row.preferred_supplier || '—'}
             {row.legacy_reference&&<small className="block text-muted-foreground">До переноса · № {row.legacy_reference}</small>}
           </TableCell><TableCell data-label="Статус"><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
-          <TableCell className="text-right">{row.status==='draft'&&(row.supplier_id?
-            <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}>Сформировать лист</Button>
-            : <Button size="sm" variant="outline" asChild><a href={'#/stock/'+row.material_id}>Назначить поставщика</a></Button>)}
-            {role!=='purchaser'&&row.status==='ordered'&&<Button size="sm" variant="outline" onClick={()=>{mutation.setError('');setParts([blankLot()]);select(row)}}>Принять поставку</Button>}</TableCell>
+          <TableCell className="text-right">
+            {row.status==='draft'&&<Actions label={'Действия · '+row.material} disabled={!!row.supplier_id&&mutation.pending}
+              items={[row.supplier_id?{text:'Сформировать лист',icon:ClipboardList,
+                onSelect:()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}
+                :{text:'Назначить поставщика',icon:Building2,href:'#/stock/'+row.material_id}]}/>}
+            {role!=='purchaser'&&row.status==='ordered'&&<Actions label={'Действия · '+row.material}
+              items={[{text:'Принять поставку',icon:PackageCheck,onSelect:()=>{mutation.setError('');setParts([blankLot()]);select(row)}}]}/>}
+          </TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ShoppingCart} title={receiving?'Подтверждённых поставок пока нет':'Закупок пока нет'} />}</Result>
     </section>

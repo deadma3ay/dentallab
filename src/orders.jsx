@@ -1,9 +1,9 @@
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { PrintButton, SinglePrint } from './work-order'
-import { OrderTeam } from './order-team'
+import { canPrint, SinglePrint } from './work-order'
+import { RegisterTeam } from './order-team'
 import { InspectItem } from './quality-review'
-import { OrderLookup, OrderWork, PreviousOrder, orderCaption, useOrderReturn, useRegisterWidth } from './order-lookup'
+import { OrderDoctor, OrderLookup, OrderWork, PreviousOrder, useOrderReturn, useRegisterWidth } from './order-lookup'
 import { ScanTag } from './labels'
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
@@ -13,7 +13,7 @@ import { useClinicScans } from './clinic-scans'
 import { OneTimePrice } from './one-time-price'
 import { OfficeReadiness } from './readiness'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
-import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
+import { canPayOrder, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
 import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
@@ -25,7 +25,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, Files, PackageCheck, Plus, SlidersHorizontal, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer, SlidersHorizontal, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -77,7 +77,7 @@ export function Dashboard({office=false,owner=false,journal=false}) {
   </>
 }
 
-function SampleStep({row,from,filter}) {
+function sampleStep(row,from,filter) {
   const states=row.sample_states
   if (!states?.length) return null
   const state=states.includes(filter)?filter:Object.keys(sampleLabels).find(k=>states.includes(k))
@@ -85,42 +85,38 @@ function SampleStep({row,from,filter}) {
   const title={link:'Указать, где слепок',receive:'Принять у курьера',review:'Проверить слепок',
     replace:['new','waiting'].includes(row.status)?'Забор отменён':'Заменить слепок',received:'Слепок получен'}
   const visit=['legacy_received','legacy_pickup','incident','reschedule','pickup'].includes(state)
-  if (state==='checked') return <span className="mt-1 block text-xs text-muted-foreground">{sampleLabels[state]}</span>
-  return <a href={route(row.id,from)+(from?'&':'?')+(visit?'tab=logistics':'sample='+state)}
-    className="mt-1 block text-xs font-medium text-primary hover:underline">{title[state]||sampleLabels[state]}</a>
+  if (state==='checked') return {hint:sampleLabels[state]}
+  return {text:title[state]||sampleLabels[state],icon:PackageCheck,
+    href:route(row.id,from)+(from?'&':'?')+(visit?'tab=logistics':'sample='+state)}
 }
 
 const todayLabels={due:'Срок сегодня',visit:'Визит сегодня',handed:'Выдан сегодня',fitting:'Примерка сегодня',task:'Срок задания сегодня'}
 
-function OfficeAction({row,from,owner,filter,csrf,refresh}) {
+function officeAction({row,from,owner,filter,csrf}) {
   const action=row.office_action
   const card=route(row.id,from)
-  const style="mt-1 block py-1 text-sm font-semibold text-primary hover:underline"
   // A chosen filter takes the user to that part of the order, even when
   // the usual next step would be different. The card enforces permissions.
   const sampleFilter=filter?.sample_state
-  const needPlan=<a href={card} className="mt-1 block text-xs font-medium text-amber-800 hover:underline">Нужен план</a>
+  const needPlan={text:'Нужен план',href:card,icon:ClipboardList}
   if (filter?.status==='unplanned'&&row.needs_plan) return needPlan
-  const scan=<a href={card+'&tab=files'} className="mt-1 block text-xs font-medium text-primary hover:underline">
-    {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
-      owner?'Проверить скан':'Ждём владельца · проверить скан':row.scan_state==='verified'?'Скан проверен':scanLabels.missing}</a>
+  const scan={icon:Files,href:card+'&tab=files',text:row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?
+    owner?'Проверить скан':'Ждём владельца · проверить скан':row.scan_state==='verified'?'Скан проверен':scanLabels.missing}
   if (filter?.scan_state&&filter.scan_state===row.scan_state&&!['source','scan'].includes(action)) return scan
   const sampleActions=['receive','review','replace','incident','reschedule','link']
   if (sampleActions.includes(action)&&sampleActions.includes(sampleFilter)&&action!==sampleFilter&&row.sample_states?.includes(sampleFilter)) {
-    return <SampleStep row={row} from={from} filter={sampleFilter}/>
+    return sampleStep(row,from,sampleFilter)
   }
   if (!action) {
-    if (row.waiting_since) return <a className="mt-1 block text-xs text-muted-foreground hover:underline" href={card}>Ждём ответ врача</a>
+    if (row.waiting_since) return {hint:'Ждём ответ врача',statusHref:card}
     if (row.production_paused_at||row.unpriced) return null
     if (row.needs_plan) return needPlan
     if (row.scan_state&&row.scan_state!=='verified') return scan
-    return <SampleStep row={row} from={from} filter={sampleFilter}/>
+    return sampleStep(row,from,sampleFilter)
   }
   if (action==='check'&&row.office_check&&owner&&csrf) {
     const teeth=row.office_check.teeth
-    return <InspectItem key={row.office_check.id} row={row} csrf={csrf} refresh={refresh}>
-      <button type="button" className={style+' text-left'}>Проверить {teeth?(/^[1-4][1-8]$/.test(teeth)?'зуб ':'')+teeth:'изделие'}</button>
-    </InspectItem>
+    return {text:'Проверить '+(teeth?(/^[1-4][1-8]$/.test(teeth)?'зуб ':'')+teeth:'изделие'),icon:PackageCheck,inspect:true}
   }
   const intake=row.missing_fields?'Уточнить данные':row.answer_received?'Проверить ответ':row.needs_plan?'Нужен план':'Проверить заявку'
   const actions={
@@ -147,33 +143,56 @@ function OfficeAction({row,from,owner,filter,csrf,refresh}) {
     act:['Оформить акт',card+'&tab=docs'],
     close:['Завершить наряд',card]
   }
-  const [label,href]=actions[action]||['Открыть наряд',card]
+  const [text,href]=actions[action]||['Открыть наряд',card]
   const ready=row.office_ready
-  return <>
-    {ready?.partial&&<span className="mt-1 block text-sm">{action==='handoff'?'К выдаче':'К доставке'} · {ready.teeth?
-      (/^[1-4][1-8]$/.test(ready.teeth)?'зуб ':'')+ready.teeth:'позиций '+ready.count}</span>}
-    <a className={style} href={href}>{label}</a>
-  </>
+  const hint=ready?.partial&&(action==='handoff'?'К выдаче':'К доставке')+' · '+(ready.teeth?
+    (/^[1-4][1-8]$/.test(ready.teeth)?'зуб ':'')+ready.teeth:'позиций '+ready.count)
+  return {text,href,icon:ArrowRight,hint}
 }
 
-function OrderAmount({row,from,onPay}) {
+function OrderAmount({row,from}) {
   const bill=row.settlement
   if (!bill) return row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)
   const partial=row.work?.handed>0&&row.work.handed<=row.work.others&&bill.basis==='handoff'
   const due=bill.balance>0?'Долг '+rub(bill.balance):bill.balance<0?'Переплата '+rub(-bill.balance):
     bill.amount>0?(partial?'Сданное оплачено':'Оплачено'):'Без оплаты'
   const title=bill.grouped?'В сводном счёте':bill.invoice_id?'По счёту':'Начислено'
-  return <div className="space-y-0.5">
+  const basis=bill.grouped||Number(row.total)!==bill.amount?title:undefined
+  return <div title={basis}>
     {partial?<><span>{rub(row.total)}</span>
       <span className="block text-xs font-normal text-muted-foreground">Начислено {rub(bill.amount)}</span></>:<>
       {bill.invoice_id?<a className="table-link" href={'#/documents/'+bill.invoice_id+'?from='+encodeURIComponent(from)}>
         {rub(bill.amount)}</a>:<span>{rub(bill.amount)}</span>}
-      {(bill.grouped||Number(row.total)!==bill.amount)&&<span className="block text-xs font-normal text-muted-foreground">{title}</span>}
+      {basis&&<span className="sr-only">{basis}</span>}
     </>}
-    {bill.by_work&&bill.journal_enabled&&bill.balance>0&&onPay?
-      <button type="button" className="ml-auto block min-h-8 max-w-full text-right text-xs font-semibold text-primary hover:underline max-lg:min-h-11"
-        aria-label={'Учесть оплату по наряду № '+row.number+' · '+due} onClick={()=>onPay(row)}>{due}</button>:
-      <span className="block text-xs font-medium text-muted-foreground">{due}</span>}
+    <span className="block text-xs font-medium text-muted-foreground">{due}</span>
+  </div>
+}
+
+// InspectItem forwards its dialog trigger to this component. Keep the
+// trigger's focus target mounted, but open it only from the inspection item.
+function OrderMenu({row,from,office,showTeam,step,print,onPay,onRemoval,ref,onClick:inspect}) {
+  const anchor=useRef(null)
+  const card=route(row.id,from)
+  const toFiles=card+(from?'&':'?')+'tab=files'
+  const reply=row.reply_requested&&step?.href!==card
+  const scan=!showTeam&&row.scan_state&&!['verified','review'].includes(row.scan_state)
+  // The menu item is removed on selection. Give the print dialog the
+  // persistent trigger so keyboard focus returns to this exact order.
+  const printCopy=()=>print({id:row.id,number:row.number,office,trigger:anchor.current.querySelector('button')})
+  return <div ref={anchor} className="flex justify-end">
+    <Actions triggerRef={ref} label={'Действия заказа № ' + row.number} items={[
+      ...(step?.text?[{...step,onSelect:step.inspect?inspect:undefined}]:[]),
+      ...(reply?[{text:'Ответить лаборатории',icon:ArrowRight,href:card}]:[]),
+      ...(scan?[{text:row.scan_state==='replace'?'Заменить скан':'Загрузить скан',icon:Files,href:toFiles}]:[]),
+      ...(!reply&&step?.href!==card?[{text:'Открыть заказ',icon:Eye,href:card}]:[]),
+      ...(canPayOrder(row,onPay)?[{text:'Оплата',icon:CreditCard,onSelect:()=>onPay(row)}]:[]),
+      ...(office&&canPrint(row)?[{text:'Напечатать наряд',icon:Printer,onSelect:printCopy}]:[]),
+      ...(onPay&&row.settlement?.balance>0&&row.settlement.invoice_id?[{text:'Открыть счёт',icon:Files,
+        href:'#/documents/'+row.settlement.invoice_id+'?from='+encodeURIComponent(from)}]:[]),
+      ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
+      ...orderRemovalItems(row,onRemoval),
+    ]}/>
   </div>
 }
 
@@ -183,13 +202,11 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   const separateWork=office&&width>=1060&&rows.some(r=>r.work)
   const separateDoctor=width>=980
-  const separateStep=showTeam&&width>=1170
-  const step=row=><OfficeAction row={row} from={from} owner={owner} filter={filter} csrf={csrf} refresh={refresh}/>
   return <><div ref={panel} className="min-w-0">
     <Table aria-label="Заказы" className="office-orders">
     <TableHeader><TableRow>
-      <TableHead className={separateWork?'w-[10%]':'w-[22%]'}>{office?'Наряд':'Заказ'}</TableHead>
-      {separateWork&&<TableHead className="w-[14%]">Работа</TableHead>}
+      <TableHead className={separateWork?'w-[8%]':'w-[22%]'}>{office?'Наряд':'Заказ'}</TableHead>
+      {separateWork&&<TableHead className="w-[18%]">Работа</TableHead>}
       <TableHead>Клиника</TableHead>
       {separateDoctor&&<TableHead>Врач</TableHead>}
       {showTeam&&<TableHead>Исполнитель</TableHead>}
@@ -198,57 +215,52 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
         {onSort ? <Button variant="ghost" size="sm" className="-ml-2 text-xs" onClick={onSort}>Срок<ArrowDownUp /></Button> : 'Срок'}
       </TableHead>
       <TableHead className="w-32 text-right">Сумма</TableHead>
-      {separateStep&&<TableHead>Следующий шаг</TableHead>}
-      <TableHead className={office?'w-24':'w-16'}><span className="sr-only">Действия</span></TableHead>
+      <TableHead className="w-16"><span className="sr-only">Действия</span></TableHead>
     </TableRow></TableHeader>
     <TableBody>{rows.map(row => {
-      const title=office?orderCaption(row)||(!separateWork&&row.work?.name):row.title
-      return <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)} className={onPay&&row.settlement?.balance>0?'with-order-payment':''}>
+      const label=['№ '+row.number,row.title,office&&sourceName(row.source)].filter(Boolean).join(' · ')
+      const step=showTeam?officeAction({row,from,owner,filter,csrf}):null
+      const menu=<OrderMenu {...{row,from,office,showTeam,step,print,onPay,onRemoval}}/>
+      return <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)}>
       <TableCell className="office-id">
-        <a data-order-link={row.id} className="table-link" aria-label={'№ '+row.number+' · '+row.title}
-          href={route(row.id, from)}>№ {row.number}{title&&' · '+title}</a>
+        <a data-order-link={row.id} className="table-link" title={label} aria-label={label}
+          href={route(row.id, from)}>№ {row.number}{(!office||!row.work&&!separateWork)&&' · '+row.title}</a>
+        {row.priority==='urgent'&&<span className="block text-xs font-medium text-destructive">Срочный</span>}
         <PreviousOrder row={row}/>
         {office&&!separateWork&&<OrderWork row={row}/>}
-        <div className="text-xs text-muted-foreground">{sourceName(row.source)}{row.priority === 'urgent' && ' · Срочный'}</div>
+        {!office&&<div className="text-xs text-muted-foreground">{sourceName(row.source)}</div>}
       </TableCell>
-      {separateWork&&<TableCell>{row.work?<OrderWork row={row} separate/>:'—'}</TableCell>}
-      <TableCell className="office-clinic">{row.clinic}{!separateDoctor&&row.doctor&&<small className="block text-muted-foreground"><span className="office-label">Врач · </span>{row.doctor}</small>}</TableCell>
-      {separateDoctor&&<TableCell>{row.doctor||'—'}</TableCell>}
+      {separateWork&&<TableCell>{row.work?<OrderWork row={row}/>:row.title||'—'}</TableCell>}
+      <TableCell className="office-clinic">{row.clinic}{!separateDoctor&&row.doctor&&<small className="block text-muted-foreground"><span className="office-label">Врач · </span><OrderDoctor name={row.doctor}/></small>}</TableCell>
+      {separateDoctor&&<TableCell><OrderDoctor name={row.doctor}/></TableCell>}
       {showTeam&&<TableCell className="office-worker">
         <span className="office-label">Исполнитель</span>
         {['new','waiting'].includes(row.status)&&(row.needs_plan||row.unpriced)?
           <span className="block whitespace-normal text-sm">Владелец<small className="block text-muted-foreground">
-            {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:<OrderTeam order={row} search={search}/>}
+            {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:
+          <RegisterTeam order={row} search={search} filtered={filter?.worker||filter?.assignment}/>}
       </TableCell>}
       <TableCell className="office-status"><Status value={row.status} />
         {row.work?.handed>0&&row.work.handed<=row.work.others&&
           <span className="mt-1 block text-sm">Сдано {row.work.handed} из {row.work.others+1}</span>}
-        {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
-        {showTeam?!separateStep&&step(row):
-        row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
-          className="mt-1 block text-xs font-medium text-primary hover:underline">
-          {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?'Скан на проверке':'Загрузить скан'}</a>}
+        {step?.hint&&(step.statusHref?
+          <a href={step.statusHref} className="mt-1 block text-xs text-muted-foreground hover:underline">{step.hint}</a>:
+          <span className="mt-1 block text-sm">{step.hint}</span>)}
+        {row.reply_requested&&<small className="block text-muted-foreground">Лаборатория ждёт ответ</small>}
+        {!showTeam&&row.scan_state==='review'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
+          className="mt-1 block text-xs font-medium text-primary hover:underline">Скан на проверке</a>}
+        {!showTeam&&row.scan_state==='replace'&&<small className="block text-muted-foreground">Нужна замена скана</small>}
         {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
       </TableCell>
       <TableCell className="office-due text-xs text-muted-foreground"><span className="whitespace-nowrap">{date(row.due_on)}</span>
         {row.today_reason&&<span className="mt-1 block whitespace-normal text-foreground">{todayLabels[row.today_reason]}</span>}
       </TableCell>
-      <TableCell className="office-total fin-value text-right"><OrderAmount row={row} from={from} onPay={onPay}/>
+      <TableCell className="office-total fin-value text-right"><OrderAmount row={row} from={from}/>
         {row.office_ready?.partial&&row.total>0&&<span className="mt-1 block text-xs font-normal text-muted-foreground">
           Готово на {rub(row.office_ready.amount)}</span>}
       </TableCell>
-      {separateStep&&<TableCell className="office-step">{step(row)}</TableCell>}
-      <TableCell className="office-actions"><div className="flex flex-wrap items-center justify-end gap-1">
-        <OrderPaymentButton row={row} onPay={onPay}/>
-        {office&&<PrintButton row={row} print={print} office/>}
-        <Actions label={'Действия заказа № ' + row.number} items={[
-          {text:'Открыть заказ',icon:Eye,href:route(row.id,from)},
-          ...(onPay&&row.settlement?.balance>0&&row.settlement.invoice_id?[{text:'Открыть счёт',icon:Files,
-            href:'#/documents/'+row.settlement.invoice_id+'?from='+encodeURIComponent(from)}]:[]),
-          ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
-          ...orderRemovalItems(row,onRemoval),
-        ]}/>
-      </div></TableCell>
+      <TableCell className="office-actions">{step?.inspect?
+        <InspectItem key={row.office_check.id} row={row} csrf={csrf} refresh={refresh}>{menu}</InspectItem>:menu}</TableCell>
     </TableRow>})}</TableBody>
   </Table>
     </div>
@@ -360,6 +372,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
             </SheetFooter>
           </SheetContent>
         </Sheet>
+        <span data-order-columns="" className="empty:hidden"/>
       </form>
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
       {office&&!clinic&&<WorkerSuggestions value={query} select={selectWorker}/>}

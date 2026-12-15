@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Eye, FilePlus2, Files } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -8,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 import { DocumentPaper } from './document-preview'
 import { InvoiceBank } from './invoice-bank'
-import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub, date } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, fields, rub, date } from './ui'
 import { BillingSearch, useBillingSearch } from './billing-search'
 
 export const accrualLabels={handoff:'При получении изделий',ready:'После ОТК всего наряда',review:'Договор на проверке'}
@@ -169,7 +170,7 @@ function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
   return <Table>
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
       <TableHead>Заказ</TableHead><TableHead>{invoiceOnly?'Клиника':'Клиника и врач'}</TableHead>
-      <TableHead>Стоимость работ и позиций</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+      <TableHead>Стоимость работ и позиций</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(row=><TableRow key={row.order_id}>
       {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
         disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
@@ -177,9 +178,11 @@ function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
         <small className="block text-muted-foreground">{row.accrual_basis&&accrualLabels[row.accrual_basis]+' · '}{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
-      <TableCell>{(!selection||row.mode==='handoff')?<Button variant="outline" size="sm" asChild>
-        <a href={'#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1')}>{row.mode==='handoff'?'Подготовить счёт':'Открыть комплект'}</a>
-      </Button>:<a className="table-link" href={'#/orders/'+row.order_id}>Открыть заказ</a>}</TableCell>
+      <TableCell className="text-right"><Actions label={'Действия заказа № '+row.number}
+        items={[(!selection||row.mode==='handoff')?{
+          text:row.mode==='handoff'?'Подготовить счёт':'Открыть комплект',icon:row.mode==='handoff'?FilePlus2:Files,
+          href:'#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1'),
+        }:{text:'Открыть заказ',icon:Eye,href:'#/orders/'+row.order_id}]}/></TableCell>
     </TableRow>)}</TableBody>
   </Table>
 }

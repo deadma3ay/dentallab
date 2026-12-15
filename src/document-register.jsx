@@ -215,9 +215,9 @@ function DocumentTable({ rows,finance,returnTo,user }) {
         <TableCell className="fin-value text-right">{doc.kind==='work_order'?'—':rub(finance?doc.effective_total:doc.total)}</TableCell>
         {finance&&<TableCell className="fin-value text-right">{rub(doc.effective_total-doc.paid)}</TableCell>}
         <TableCell><div className="flex justify-end gap-1">
-          <Button type="button" size="icon-sm" variant="outline" aria-label={'Предпросмотр: '+title} onClick={()=>setSelected(doc.id)}><Eye /></Button>
-          <Button size="sm" variant="outline" asChild><a href={'/api.php?action=pdf&id='+doc.id} aria-label={'Скачать PDF: '+title}><Download />PDF</a></Button>
           <Actions label={'Действия: '+title} items={[
+            {text:'Предпросмотр',icon:Eye,onSelect:()=>setSelected(doc.id)},
+            {text:'Скачать PDF',icon:Download,href:'/api.php?action=pdf&id='+doc.id},
             ...(doc.editable&&managesClinics(user.role)&&(doc.kind!=='work_order'||!doc.order_canceled)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
             {text:'Открыть документ',icon:FileText,href},
           ]} />

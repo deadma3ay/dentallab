@@ -76,7 +76,8 @@ def run(pw,peer,folder):
         expect(costs).to_contain_text("800,00")
         expect(costs).to_contain_text(re.compile(r"9\s*000,00"))
         expect(p.get_by_text("Принято у подрядчика",exact=True)).to_be_visible()
-        expect(button(p,"Отменить расход")).to_have_count(0)
+        contractor=p.get_by_role("row").filter(has_text="Принято у подрядчика")
+        expect(contractor.get_by_role("button")).to_have_count(0)
         shot("costs",costs)
         assert not errors,errors
         print("PASS contractor UI: order, queue, receipt at 390px, contractor 850 / 800, order unchanged 9000")

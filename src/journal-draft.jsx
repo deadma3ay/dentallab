@@ -1,39 +1,42 @@
-import { useEffect, useState } from 'react'
-import { Files, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Files, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TabsTrigger } from '@/components/ui/tabs'
 import { api, useMutation, useQuery } from './api'
-import { DeleteButton, Empty, Problem, Result, date } from './ui'
+import { Actions, DeleteButton, Empty, Problem, Result, date } from './ui'
 import { catalogWork, makeWork } from './journal-works'
 import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
 
 export const draftLink=id=>id?'#/journal/new?draft='+id:'#/journal/new'
 
-export function DeleteDraft({disabled,onDelete,error,summary,onConflict}) {
+export function DeleteDraft({disabled,onDelete,error}) {
   return <Dialog>
-    <DialogTrigger asChild>{summary?
-      <DeleteButton disabled={disabled} size="icon-sm" aria-label="Удалить черновик"/>:
-      <DeleteButton disabled={disabled} size="sm">Удалить черновик</DeleteButton>}
+    <DialogTrigger asChild>
+      <DeleteButton disabled={disabled} size="sm">Удалить черновик</DeleteButton>
     </DialogTrigger>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>Удалить черновик?</DialogTitle>
-        <DialogDescription>
-          {summary&&<span className="mb-2 block font-medium text-foreground [overflow-wrap:anywhere]">{summary}</span>}
-          Введённые данные исчезнут. Наряды и заявки курьерам останутся без изменений.
-        </DialogDescription>
-      </DialogHeader>
-      <Problem>{error}</Problem>
-      <DialogFooter>
-        <DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
-        {onConflict?<Button type="button" onClick={onConflict}>Обновить список</Button>:
-          <DeleteButton confirm disabled={disabled} onClick={onDelete}>Удалить</DeleteButton>}
-      </DialogFooter>
-    </DialogContent>
+    <DeleteConfirmation disabled={disabled} onDelete={onDelete} error={error}/>
   </Dialog>
+}
+
+function DeleteConfirmation({disabled,onDelete,error,summary,onConflict,onCloseAutoFocus}) {
+  return <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogHeader>
+      <DialogTitle>Удалить черновик?</DialogTitle>
+      <DialogDescription>
+        {summary&&<span className="mb-2 block font-medium text-foreground [overflow-wrap:anywhere]">{summary}</span>}
+        Введённые данные исчезнут. Наряды и заявки курьерам останутся без изменений.
+      </DialogDescription>
+    </DialogHeader>
+    <Problem>{error}</Problem>
+    <DialogFooter>
+      <DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
+      {onConflict?<Button type="button" onClick={onConflict}>Обновить список</Button>:
+        <DeleteButton confirm disabled={disabled} onClick={onDelete}>Удалить</DeleteButton>}
+    </DialogFooter>
+  </DialogContent>
 }
 const startAnother=()=>{window.location.hash='#/journal/new?fresh='+crypto.randomUUID()}
 
@@ -43,10 +46,16 @@ function DraftSource({row}) {
   return source?<a href={source[1]} className="table-link inline-flex items-center max-lg:min-h-11">{source[0]}</a>:null
 }
 
-function DeleteFromList({row,action,csrf,refresh,onClear}) {
+function DraftActions({row,href,action,csrf,refresh,onClear}) {
+  const trigger=useRef(null)
+  const [open,setOpen]=useState(false)
   const mutation=useMutation(csrf)
   const [conflict,setConflict]=useState(false)
   const summary=[row.clinic,row.doctor,row.work,row.teeth?.join(', '),date(row.updated_at,true)].filter(Boolean).join(' · ')
+  function restoreFocus(event) {
+    event.preventDefault()
+    trigger.current?.focus()
+  }
   function remove() {
     // Never delete a newer version on the strength of an earlier confirmation.
     mutation.send(action+'-clear',{draft_id:row.draft_id,revision:row.revision},result=>{
@@ -54,9 +63,18 @@ function DeleteFromList({row,action,csrf,refresh,onClear}) {
       refresh()
     },failure=>setConflict(failure.status===409))
   }
-  return <DeleteDraft summary={summary} disabled={mutation.pending||!row.revision} onDelete={remove}
-    error={conflict?'Черновик уже изменили, оформили или удалили. Обновите список перед удалением.':mutation.error}
-    onConflict={conflict?refresh:null}/>
+  return <div className="flex justify-end">
+    <Actions triggerRef={trigger} label={'Действия черновика · '+summary} disabled={mutation.pending} items={[
+      {text:'Продолжить',icon:Pencil,href},
+      {text:'Удалить черновик',icon:Trash2,danger:true,disabled:!row.revision,onSelect:()=>setOpen(true)},
+    ]}/>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DeleteConfirmation summary={summary} disabled={mutation.pending||!row.revision} onDelete={remove}
+        onCloseAutoFocus={restoreFocus}
+        error={conflict?'Черновик уже изменили, оформили или удалили. Обновите список перед удалением.':mutation.error}
+        onConflict={conflict?refresh:null}/>
+    </Dialog>
+  </div>
 }
 
 // Fetch only the personal count until the tab opens. Drafts have their own
@@ -73,10 +91,11 @@ export function DraftRegister({active,children,csrf,action='journal-draft',link=
     <Table aria-label="Мои черновики" className="supply-lines table-fixed">
       <TableHeader><TableRow>
         <TableHead>Клиника</TableHead><TableHead>Врач</TableHead><TableHead>Работа</TableHead>
-        <TableHead className="w-36">Изменено</TableHead><TableHead className="w-48 text-right">Действия</TableHead>
+        <TableHead className="w-36">Изменено</TableHead><TableHead className="w-24"><span className="sr-only">Действия</span></TableHead>
       </TableRow></TableHeader>
       <TableBody>{data.rows.map(row=><TableRow key={row.draft_id}>
-        <TableCell className="font-medium">{row.clinic}
+        <TableCell className="font-medium">
+          <a className="table-link" href={link(row.draft_id)} aria-label={'Продолжить черновик · '+row.clinic}>{row.clinic}</a>
           {row.branch&&<span className="block font-normal text-muted-foreground">{row.branch}</span>}
         </TableCell>
         <TableCell className="whitespace-normal [overflow-wrap:anywhere]" data-label="Врач">{row.doctor||'Не указан'}</TableCell>
@@ -88,13 +107,13 @@ export function DraftRegister({active,children,csrf,action='journal-draft',link=
             {{download:'Нужно скачать файлы',expired:'Нужна новая ссылка на сканы',attached:'Сканы прикреплены'}[row.link_state]}
           </p>}
         </TableCell>
-        <TableCell className="col-span-full whitespace-normal text-muted-foreground" data-label="Изменено">
+        <TableCell className="whitespace-normal text-muted-foreground" data-label="Изменено">
           <time dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
         </TableCell>
-        <TableCell className="col-span-full"><div className="flex flex-wrap gap-2 lg:justify-end">
-          <Button asChild size="sm" className="max-lg:min-h-11" variant="outline"><a href={link(row.draft_id)}>Продолжить</a></Button>
-          <DeleteFromList key={row.revision} row={row} action={action} csrf={csrf} refresh={state.refresh} onClear={onClear}/>
-        </div></TableCell>
+        <TableCell>
+          <DraftActions key={row.revision} row={row} href={link(row.draft_id)} action={action} csrf={csrf}
+            refresh={state.refresh} onClear={onClear}/>
+        </TableCell>
       </TableRow>)}</TableBody>
     </Table>
     {data.count>20&&<div className="flex flex-wrap items-center gap-3 border-t px-5 py-3 text-sm">

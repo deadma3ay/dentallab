@@ -48,8 +48,11 @@ with tempfile.TemporaryDirectory(prefix="balance-check-",ignore_cleanup_errors=T
         confirm.click()
     expect(posted).to_be_visible()
     card.get_by_role("link",name="Платежи и авансы").click()
-    history=button(p,"История").first
-    history.click()
+    def receipt_action(label):
+        first=p.get_by_role("table",name="Поступления клиники").locator("tbody tr").first
+        first.locator('button[aria-label^="Действия поступления "]').click()
+        p.get_by_role("menuitem",name=label,exact=True).click()
+    receipt_action("История")
     expect(dialog.get_by_text("Распределений нет.").or_(button(dialog,"Отменить зачёт"))).to_be_visible()
     expect(button(dialog,"Сторнировать")).to_have_count(0)
     if button(dialog,"Отменить зачёт").count():
@@ -59,14 +62,14 @@ with tempfile.TemporaryDirectory(prefix="balance-check-",ignore_cleanup_errors=T
         expect(dialog).to_have_count(0)
     else:
         p.keyboard.press("Escape")
-    button(p,"Распределить").first.click()
+    receipt_action("Распределить")
     expect(dialog.get_by_text("Начальный долг на 30.04.2025")).to_be_visible()
     dialog.get_by_role("checkbox").first.click()
     dialog.get_by_role("textbox",name="0017",exact=False).fill("500")
     button(dialog,"Проверить распределение").click()
     button(dialog,"Подтвердить зачёт").click()
     expect(dialog).to_have_count(0)
-    history.click()
+    receipt_action("История")
     expect(dialog.get_by_text("Начальный долг",exact=False).first).to_be_visible()
     expect(button(dialog,"Отменить зачёт")).to_be_visible()
     p.keyboard.press("Escape")

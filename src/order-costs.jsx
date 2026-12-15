@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Ban, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation } from './api'
-import { Choice, Field, Problem, date, fields, rub } from './ui'
+import { Actions, Choice, Field, Problem, date, fields, rub } from './ui'
 
 const categories={material:'Материалы',labor:'Труд',equipment:'Оборудование',contractor:'Подрядчики',other:'Прочие расходы'}
 const manualCategories=Object.entries(categories).filter(([key])=>key!=='material')
@@ -89,7 +89,7 @@ export function OrderCosts({ order, csrf, refresh }) {
           <TableCell className="text-right">{cost(entry.planned)}</TableCell><TableCell className="text-right">{cost(entry.actual)}</TableCell>
           <TableCell>{entry.voided_at?<><p>Отменён · {entry.void_author}</p><p className="text-xs text-muted-foreground">{entry.void_reason}</p></>:
             entry.contract_job?<span className="text-sm">{entry.received_at?'Принято у подрядчика':'Ожидает приёмки'}</span>:
-            <Button size="sm" variant="ghost" onClick={()=>open({entry})}>Отменить расход</Button>}</TableCell>
+            <Actions label={'Действия · '+entry.name} items={[{text:'Отменить расход',icon:Ban,danger:true,onSelect:()=>open({entry})}]}/>}</TableCell>
         </TableRow>)}</TableBody>
       </Table></div>}
     </section>

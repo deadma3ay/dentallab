@@ -1,6 +1,7 @@
 """Use a disposable lab, no purchase email, no external integrations."""
 from datetime import datetime, timedelta
 import json
+import re
 from zoneinfo import ZoneInfo
 
 
@@ -92,13 +93,14 @@ def receive(users,f,phase):
 
 
 def run(pw,peer,folder):
+    from order_menu import order_step,order_row
     from isolated_browser_client import button,check,expect,read_peer,session
     f,visit,_,errors,browser=session(pw,peer)
     def deliver(phase):
         print(json.dumps({"simulation":phase}),file=peer.stdin,flush=True)
         assert read_peer(peer)["ready"]
     def row(page):
-        return page.get_by_role("row").filter(has_text="Две коронки")
+        return order_row(page,f["normal"])
     try:
         admin=visit("administrator","orders")
         print("UI",admin.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
@@ -106,7 +108,7 @@ def run(pw,peer,folder):
         expect(notice.locator("..")).to_contain_text("Фрезеровка · 12")
         expect(notice.locator("..")).not_to_contain_text("Фрезеровка · 11")
         expect(row(admin)).not_to_contain_text("Цирконий для фрезеровки")
-        expect(row(admin).get_by_role("link",name="Проверить материалы")).to_have_count(0)
+        order_step(admin,None,row=row(admin),missing=["Проверить материалы"])
         check(admin,admin.get_by_role("region",name="Реестр заказов"),folder,"office","supply")
         buyer=visit("purchaser","purchases")
         def queue(page):
@@ -127,7 +129,7 @@ def run(pw,peer,folder):
         assert f["normal"] in office.url and "tab=stock" in office.url
         print("PASS buyer queue, owner link to reserve and same deadline in office, six viewports",flush=True)
         p=visit("email","orders?status=attention")
-        row(p).get_by_role("link",name="Проверить материалы").click()
+        order_step(p,"Проверить материалы",row=row(p),select=True)
         panel=p.get_by_role("region",name="Резерв по заданиям")
         expect(panel).to_be_visible()
         expect(p.get_by_role("combobox",name="Действие")).to_have_count(0)
@@ -166,7 +168,11 @@ def run(pw,peer,folder):
         expect(short).to_have_count(0)
         check(p,panel,folder,"ready","supply")
         admin.reload()
-        expect(row(admin)).to_contain_text("В работе · Фрезеровка · 12")
+        team_label=re.compile("^Исполнители и этапы наряда № ")
+        row(admin).get_by_role("button",name=team_label).click()
+        team=admin.get_by_role("dialog",name=team_label)
+        expect(team).to_contain_text("В работе · Фрезеровка · 12")
+        expect(team).not_to_contain_text("Ожидает материал")
         expect(row(admin)).not_to_contain_text("Ожидает материал")
         assert not errors,errors
         print("PASS urgent order first, 0.5 g left, previous date gone, last receipt clears warning, technician started",flush=True)

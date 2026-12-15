@@ -19,14 +19,14 @@ def fixture(f):
 
 
 def run(pw, peer, folder):
+    from order_menu import order_step
     from isolated_browser_client import expect, session
     f, visit, saved, errors, browser = session(pw, peer)
     try:
         p=visit("administrator","orders?status=attention")
         print("UI", p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        link=p.get_by_role("link",name="Оформить доставку",exact=True)
-        expect(link).to_have_attribute("href",f'#/orders/{f["id"]}?from=%23%2Forders%3Fstatus%3Dattention&tab=logistics')
-        link.click()
+        order_step(p,"Оформить доставку",order_id=f["id"],select=True,
+                   href=f'#/orders/{f["id"]}?from=%23%2Forders%3Fstatus%3Dattention&tab=logistics')
         expect(p.get_by_role("tab",name="Логистика",exact=True)).to_have_attribute("aria-selected","true")
         p.get_by_role("link",name="Открыть черновик доставки").click()
         expect(p.get_by_role("heading",name="Новая логистическая заявка")).to_be_visible()

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { History, Split } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -6,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMutation, useQuery } from './api'
 import { clinicPath } from './clinic-sections'
 import { paymentMethods, ReceiptDialog, ReceiptPurpose } from './receipt-allocation'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const route='#/finance/advances'
 const names={allocate:'Зачёт аванса',release:'Снятие зачёта',refund:'Возврат остатка'}
@@ -59,10 +60,12 @@ function AdvanceRegister({ clinic,clinicName,page,csrf,owner }) {
             <TableCell>{date(row.received_on||row.created_at)}</TableCell>
             <TableCell className="text-right">{rub(row.amount)}</TableCell>
             <TableCell className="text-right">{rub(row.available)}</TableCell>
-            <TableCell><div className="flex flex-wrap justify-end gap-2">
-              {row.available>0&&<Button size="sm" variant="outline" onClick={()=>setDialog({kind:'allocate',row})}>Распределить</Button>}
-              <Button size="sm" variant="outline" onClick={()=>setDialog({kind:'history',row})}>История</Button>
-            </div></TableCell>
+            <TableCell className="text-right">
+              <Actions label={'Действия поступления '+row.reference} items={[
+                ...(row.available>0?[{text:'Распределить',icon:Split,onSelect:()=>setDialog({kind:'allocate',row})}]:[]),
+                {text:'История',icon:History,onSelect:()=>setDialog({kind:'history',row})},
+              ]}/>
+            </TableCell>
           </TableRow>)}</TableBody>
         </Table>
       </section>:<Empty title="Поступлений на этой странице нет" />}

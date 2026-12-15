@@ -144,7 +144,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
-    from draft_tabs_browser import open_drafts,resume_back
+    from draft_tabs_browser import draft_links,open_drafts,resume_back
     from isolated_browser_client import button,check,choose,expect,session
     from scan_replacement_browser import mesh
     f,visit,saved,errors,browser=session(pw,peer)
@@ -224,7 +224,7 @@ def run(pw,peer,folder):
         expect(table).to_contain_text("Смирнова")
         expect(table).not_to_contain_text("ABC-27")
         check(p,table,folder,"list","office-draft")
-        table.get_by_role("link",name="Продолжить",exact=True).click()
+        draft_links(table).click()
         expect(field("Оттенок")).to_have_value("A2")
         resume_back(p)
         expect(field("Номер работы в клинике")).to_have_value("ABC-27")

@@ -92,9 +92,12 @@ with tempfile.TemporaryDirectory(prefix="receivables-",ignore_cleanup_errors=Tru
     expect(works).to_contain_text("Работ 2")
     expect(works).not_to_contain_text("Ким")
     expect(works).to_contain_text(re.compile("9.000,00"))
-    key="Расчёты по работе № "+str(first["number"])+" · Коронка ZrO₂ · 11"
+    key="Действия по работе № "+str(first["number"])+" · Коронка ZrO₂ · 11"
     detail=p.get_by_role("dialog")
-    button(p,key).click()
+    def open_detail():
+        button(p,key).click()
+        p.get_by_role("menuitem",name="Расчёты по работе",exact=True).click()
+    open_detail()
     expect(detail.get_by_text("Открыть наряд",exact=True)).to_have_count(0)
     button(detail,"Ожидание и спор").click()
     detail.get_by_role("checkbox").check()
@@ -113,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="receivables-",ignore_cleanup_errors=Tru
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert works.locator("table").evaluate("t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth+1")
     p.screenshot(path=folder/"Dental-receivables-mobile.png")
-    button(p,key).click()
+    open_detail()
     expect(detail).to_contain_text("Клиника уточняет")
     button(detail,"Учесть оплату").click()
     amount=detail.get_by_label("Сумма оплаты, ₽",exact=True)
@@ -134,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix="receivables-",ignore_cleanup_errors=Tru
     text=csv.body().decode("utf-8-sig")
     assert text.count("Смирнова")==2 and "Ким" not in text and "6000,00" in text and "Сверить остаток" in text
     p.set_viewport_size(dict(width=1480,height=950))
-    button(p,key).click()
+    open_detail()
     expect(detail).to_contain_text("Платёж "+tag)
     expect(detail).to_contain_text("Остаток изменился")
     p.screenshot(path=folder/"Dental-receivables-history.png")

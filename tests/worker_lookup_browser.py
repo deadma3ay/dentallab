@@ -26,8 +26,8 @@ def history(p,folder,mode,search,f):
             p.screenshot(path=folder/f"Dental-history-{mode}-{width}.png",animations="disabled")
     if mode=="journal":
         p.set_viewport_size(dict(width=1366,height=768))
-        button(p,"Вид").click()
-        p.get_by_role("menuitemradio",name="Компактная").click()
+        button(p,"Столбцы").click()
+        p.get_by_role("button",name="Компактная").click()
         prev=job("previous").locator("td:nth-child(2) a").first
         expect(prev).to_contain_text("Выполнено · Фёдоров Пётр")
         expect(prev).to_have_attribute("title",re.compile("Техник смены"))

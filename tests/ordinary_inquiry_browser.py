@@ -1,5 +1,6 @@
 """Ordinary admin -> addressed doctor -> admin, using the temporary peer only."""
 from isolated_browser_client import button, expect, launch, session
+from order_menu import order_step,order_row
 
 
 def run(pw,peer,folder):
@@ -7,7 +8,7 @@ def run(pw,peer,folder):
     try:
         admin=visit("administrator","orders")
         print("UI",admin.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        admin.get_by_role("row").filter(has_text="Заявка на коронки").get_by_role("link",name="Уточнить данные",exact=True).click()
+        order_step(admin,"Уточнить данные",order_id=f["order"],select=True)
         button(admin,"Уточнить у врача").click()
         dialog=admin.get_by_role("dialog")
         expect(dialog.get_by_role("combobox",name="Получатель в Dental")).to_have_value("Орлова Анна · врач")
@@ -19,10 +20,9 @@ def run(pw,peer,folder):
         button(dialog,"Отправить запрос").click()
         expect(admin.get_by_role("region",name="Запрос врачу")).to_contain_text("Ждём ответ врача")
         queue=visit("administrator","orders")
-        waiting=queue.get_by_role("row").filter(has_text="Заявка на коронки")
+        waiting=order_row(queue,f["order"])
         expect(waiting.get_by_role("link",name="Ждём ответ врача",exact=True)).to_be_visible()
-        expect(waiting.get_by_role("link",name="Уточнить данные",exact=True)).to_have_count(0)
-        expect(waiting.get_by_text("Ждём скан",exact=True)).to_have_count(0)
+        order_step(queue,None,row=waiting,missing=["Уточнить данные","Ждём скан"])
         doctor=visit("doctor","notifications")
         doctor.get_by_role("link",name="Лаборатория просит уточнить данные").click()
         doctor.set_viewport_size(dict(width=390,height=844))
@@ -52,7 +52,7 @@ def run(pw,peer,folder):
         button(form,"Ответить лаборатории").click()
         expect(doctor.get_by_text("Ответ отправлен в лабораторию",exact=True)).to_be_visible()
         queue.reload()
-        expect(waiting.get_by_role("link",name="Проверить ответ",exact=True)).to_be_visible()
+        order_step(queue,"Проверить ответ",row=waiting)
         queue.context.close()
         print("PASS one pending reply, inline material suggestions on phone and return for review",flush=True)
         admin.bring_to_front()
@@ -80,7 +80,7 @@ def run(pw,peer,folder):
         button(ask,"Отправить запрос").click()
         expect(waiting.get_by_role("region",name="Запрос врачу")).to_contain_text("Когда сможете передать скан?")
         clinic=visit("shared","orders")
-        clinic.get_by_role("link",name="Ответить лаборатории").click()
+        order_step(clinic,"Ответить лаборатории",order_id=f["waiting"],select=True)
         clinic.locator("textarea").first.fill("Врач отправит файл завтра")
         button(clinic,"Ответить лаборатории").click()
         expect(clinic.get_by_text("Ответ отправлен в лабораторию",exact=True)).to_be_visible()

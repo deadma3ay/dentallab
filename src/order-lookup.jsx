@@ -47,23 +47,25 @@ export function useRegisterWidth(active=true) {
   return [ref,width]
 }
 
-export function orderCaption(row) {
-  const name=row.work?.name
-  if (!name) return row.title
-  const fold=s=>String(s??'').trim().replace(/\s+/g,' ').toLowerCase().replaceAll('ё','е')
-  // The form suggests the first work followed by the number of other
-  // constructions. Keep custom titles and search matches on another work.
-  const title=fold(row.title)
-  if (title===fold(name)||row.work.others>0&&title.replace(/ и еще \d+$/,'')===fold(name)) return ''
-  return row.title
+export function OrderDoctor({name}) {
+  if (!name) return '—'
+  const parts=name.trim().split(/\s+/)
+  if (name.length<=16||parts.length<2||parts.length>3||!parts.every(part=>/^[\p{L}-]+$/u.test(part))) return name
+  const [family,...given]=parts
+  return <span title={name}>
+    <span aria-hidden="true">{family} {given.map(part=>part[0].toUpperCase()+'.').join(' ')}</span>
+    <span className="sr-only">{name}</span>
+  </span>
 }
 
-export function OrderWork({row,separate=false}) {
+export function OrderWork({row}) {
   const w=row.work
   if (!w) return null
-  const line=[(separate||orderCaption(row))&&w.name,w.code,w.teeth,w.shade,w.others>0&&'ещё '+w.others].filter(Boolean)
-  if (!line.length) return null
-  return <div data-order-work="" className="mt-1 text-sm leading-5">{line.join(' · ')}</div>
+  const details=[w.code,w.teeth,w.shade,w.others>0&&'ещё '+w.others].filter(Boolean)
+  return <div data-order-work="" className="text-sm leading-5">
+    <span>{w.name||row.title}</span>
+    {details.length>0&&<span className="block text-xs text-muted-foreground">{details.join(' · ')}</span>}
+  </div>
 }
 
 // Kept in memory by the current workspace, scoped to the exact register URL.

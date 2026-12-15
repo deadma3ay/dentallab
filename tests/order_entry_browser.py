@@ -5,6 +5,7 @@ from isolated_browser_client import button, check_dialog_actions, choose, expect
 
 
 def run(pw,peer,folder):
+    from order_menu import order_step
     _,visit,saved,errors,browser=session(pw,peer)
     p=visit("email","orders/new")
     print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
@@ -423,9 +424,14 @@ def run(pw,peer,folder):
         # Playwright 1.56 may classify an unscoped th as a cell even when
         # Chromium exposes it as a column header. Check the actual heading.
         expect(table.locator("thead th").filter(has_text=re.compile("^Исполнитель$"))).to_be_visible()
-        person=table.get_by_role("row").filter(has_text="Коронка для техника")
+        person=table.get_by_role("row").filter(has=admin.get_by_role("link",name=re.compile("Коронка для техника")))
         expect(person).to_contain_text("Техник смены")
-        expect(person).to_contain_text("Изготовить коронку")
+        team_label=re.compile("^Исполнители и этапы наряда № ")
+        person.get_by_role("button",name=team_label).click()
+        team=admin.get_by_role("dialog",name=team_label)
+        expect(team).to_contain_text("Изготовить коронку")
+        admin.keyboard.press("Escape")
+        expect(team).to_have_count(0)
         admin.set_viewport_size(dict(width=1366,height=850))
         admin.screenshot(path=folder/"Dental-admin-team.png",animations="disabled")
         button(admin,"Фильтры").click()
@@ -436,7 +442,7 @@ def run(pw,peer,folder):
         drawer.get_by_text("Ждём скан",exact=True).click()
         button(drawer,"Применить").click()
         expect(admin.get_by_text("Техник смены · Назначено · Скан · Ждём скан · Найдено 1",exact=True)).to_be_visible()
-        person.get_by_role("link",name="Ждём скан").click()
+        order_step(admin,"Ждём скан",row=person,select=True)
         expect(admin.get_by_role("tab",name="Файлы",selected=True)).to_be_visible()
         admin.go_back()
         expect(person).to_be_visible()
@@ -518,7 +524,7 @@ def run(pw,peer,folder):
         button(sheet,"Применить").click()
         filtered=register.get_by_role("table",name="Заказы",exact=True)
         expect(filtered.locator("tbody tr")).to_have_count(1)
-        filtered.get_by_role("link",name="Нужен план").click()
+        order_step(register,"Нужен план",row=filtered,select=True)
         prompt=register.get_by_role("region",name="Нужен план")
         expect(prompt).to_contain_text("Владелец лаборатории")
         expect(button(prompt,"Составить план")).to_have_count(0)

@@ -11,6 +11,14 @@ def draft_tab(page,count):
     return tab
 
 
+def draft_links(table):
+    return table.get_by_role("link",name=re.compile("^Продолжить черновик · "))
+
+
+def draft_actions(table):
+    return table.get_by_role("button",name=re.compile("^Действия черновика · "))
+
+
 def open_drafts(page,count):
     from isolated_browser_client import expect
     tab=draft_tab(page,count)
@@ -20,8 +28,10 @@ def open_drafts(page,count):
     expect(page.get_by_role("dialog",name="Мои черновики")).to_have_count(0)
     table=page.get_by_role("table",name="Мои черновики",exact=True)
     expect(table).to_be_visible()
-    expect(table.get_by_role("link",name="Продолжить",exact=True)).to_have_count(count)
-    expect(table.get_by_role("button",name="Удалить черновик",exact=True)).to_have_count(count)
+    expect(draft_links(table)).to_have_count(count)
+    expect(draft_actions(table)).to_have_count(count)
+    expect(table.get_by_role("button")).to_have_count(count)
+    expect(table.get_by_role("link",name="Продолжить",exact=True)).to_have_count(0)
     return table
 
 
@@ -61,43 +71,60 @@ def run(pw,peer,folder):
         else:
             resume_back(page).click()
         table=open_drafts(page,1)
-        resume=table.get_by_role("link",name="Продолжить",exact=True)
-        expect(resume).to_have_attribute("href","#"+urlsplit(original).fragment)
-        resume.click()
+        resume=draft_links(table)
+        href="#"+urlsplit(original).fragment
+        expect(resume).to_have_attribute("href",href)
+        expect(resume).to_have_text(re.compile(r"\S"))
+        clinic=resume.inner_text()
+        trigger=draft_actions(table)
+        expect(trigger.locator(".lucide-ellipsis")).to_be_visible()
+        menu=page.get_by_role("menu")
+        edit=menu.get_by_role("menuitem",name="Продолжить",exact=True)
+        remove=menu.get_by_role("menuitem",name="Удалить черновик",exact=True)
+        trigger.click()
+        expect(edit).to_have_attribute("href",href)
+        expect(edit.locator(".lucide-pencil")).to_be_visible()
+        edit.click()
         page.wait_for_url(original)
         expect(button(page,"Удалить черновик")).to_be_enabled()
         resume_back(page).click()
         table=open_drafts(page,1)
-        row=table.get_by_role("row").filter(has=page.get_by_role("link",name="Продолжить",exact=True))
-        remove=button(row,"Удалить черновик")
-        expect(remove.locator(".lucide-trash-2")).to_be_visible()
-        expect(remove).to_have_css("color","rgb(186, 39, 45)")
         dialog=page.get_by_role("dialog",name="Удалить черновик?",exact=True)
         writes=[]
         page.on("request",lambda req:writes.append(req) if req.method=="POST" and "draft-clear" in req.url else None)
         for width in (1366,390,320):
             page.set_viewport_size(dict(width=width,height=820))
-            expect(remove).to_be_visible()
+            expect(trigger).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             assert table.evaluate("el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1"),width
-            for control in (resume,remove):
+            for control in (resume,trigger):
                 assert control.evaluate("el=>el.offsetHeight>=(innerWidth<768?44:32)"),width
-            table.screenshot(path=folder/f"Dental-{mode}-draft-tab-{width}.png",animations="disabled")
+            trigger.click()
+            expect(menu.get_by_role("menuitem")).to_have_count(2)
+            expect(edit).to_have_attribute("href",href)
+            expect(remove.locator(".lucide-trash-2")).to_be_visible()
+            expect(remove).to_have_css("color","rgb(186, 39, 45)")
+            for control in (edit,remove):
+                assert control.evaluate("el=>el.offsetHeight>=(innerWidth<768?44:32)"),width
+            page.screenshot(path=folder/f"Dental-{mode}-draft-tab-{width}.png",animations="disabled")
             remove.click()
             back=button(dialog,"Вернуться")
             expect(back).to_be_focused()
+            expect(dialog).to_contain_text(clinic)
             check_dialog_actions(dialog)
             back.press("Enter")
             expect(dialog).to_have_count(0)
-            expect(remove).to_be_focused()
+            expect(trigger).to_be_focused()
             expect(draft_tab(page,1)).to_have_attribute("aria-selected","true")
             assert not writes
         page.reload()
         expect(draft_tab(page,1)).to_have_attribute("aria-selected","true")
-        expect(resume).to_have_attribute("href","#"+urlsplit(original).fragment)
+        expect(resume).to_have_attribute("href",href)
+        trigger.click()
         remove.click()
         confirm=button(dialog,"Удалить")
         expect(confirm.locator(".lucide-trash-2")).to_be_visible()
+        assert not writes
         confirm.click()
         expect(dialog).to_have_count(0)
         for refresh in (False,True):
@@ -105,12 +132,14 @@ def run(pw,peer,folder):
                 page.reload()
             expect(draft_tab(page,0)).to_have_attribute("aria-selected","true")
             expect(page.get_by_text("Черновиков пока нет",exact=False)).to_be_visible()
+            expect(draft_links(page)).to_have_count(0)
+            expect(draft_actions(page)).to_have_count(0)
             expect(page.get_by_role("link",name="Продолжить",exact=True)).to_have_count(0)
             expect(button(page,"Удалить черновик")).to_have_count(0)
         assert len(writes)==1 and not errors and not saved,(writes,errors,saved)
         assert parse_qs(urlsplit(writes[0].url).query)["action"]==[mode+"-draft-clear"]
         assert writes[0].post_data_json["draft_id"]==draft_id and writes[0].post_data_json["revision"]
-        print("PASS",mode,"draft tab, one back link, cancel at 1366/390/320, one confirmed delete, counter and reload")
+        print("PASS",mode,"draft actions, one back link, cancel and refocus at 1366/390/320, one confirmed delete, counter and reload")
     finally:
         browser.close()
 

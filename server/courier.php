@@ -88,6 +88,7 @@ function courierRoute(PDO $db,array $user,array $params,?array $proposalIds=null
         }
         unset($point['route_latitude'],$point['route_longitude'],$point['snapshot_lat'],$point['snapshot_lon'],
             $point['branch_lat'],$point['branch_lon']);
+        if ($driver && !$point['branch_check'] && $point['point']) $point['navigation_point']=$point['point'];
         if ($driver) unset($point['branch_id'],$point['clinic_id'],$point['point'],$point['service_minutes']);
     }
     $result=['courier'=>$courier,'date'=>$date,'points'=>$points,'published'=>$latest,'validator'=>$validator];

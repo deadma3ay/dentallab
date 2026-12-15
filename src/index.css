@@ -386,10 +386,6 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .office-orders .office-due::before { content: "Срок · "; }
   .office-orders .office-total { grid-area: total; }
   .office-orders .office-actions { grid-area: actions; }
-  .office-orders tr.with-order-payment {
-    grid-template-areas: "title title" "clinic clinic" "state state" "worker worker" "due total" "actions actions";
-  }
-  .office-orders .with-order-payment .office-actions > div > :first-child { margin-right: auto; }
 }
 .month-orders { container-type: inline-size; }
 .month-orders td[data-slot] { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
@@ -763,4 +759,25 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .batch-paper .print-document :is(dl,.text-sm,.text-xs,table) { font-size: 9pt; line-height: 1.24; }
   .batch-paper .print-document :is(th,td) { height: auto; padding: 1mm; white-space: normal; overflow-wrap: anywhere; }
   .batch-paper .print-document table { max-width: 100%; }
+}
+
+
+/* Column controls apply only to the on-screen register, never to printed forms. */
+@media screen {
+  [data-column-grid] > thead > tr > th:has(> .column-grip) { position: relative; }
+  .column-control { position: absolute; z-index: 3; right: 7px; top: 4px; }
+  .column-control .column-trigger { width: 30px; height: 30px; min-height: 0; color: var(--table-heading); }
+  @media (max-width: 767px) {
+    [data-slot="dropdown-menu-content"] [data-slot="dropdown-menu-item"] { min-height: 44px; }
+  }
+  .column-trigger[data-state="open"] { background: var(--secondary); color: var(--primary); }
+  .column-grip { position: absolute; inset: 0 0 0 auto; width: 10px; cursor: col-resize; touch-action: none; user-select: none; z-index: 2; }
+  .column-grip::after { content: ''; position: absolute; width: 1px; border-radius: 2px; right: 3px; inset-block: 27%; background: var(--input); }
+  .column-grip:hover::after, .column-grip:active::after { inset-block: 4px; width: 3px; background: var(--primary); }
+  [data-slot="table-container"]:has(.column-grip:active) { user-select: none; cursor: col-resize; }
+  [data-order-columns], [data-stock-columns] { flex-shrink: 0; }
+  @media (max-width: 640px) {
+    [data-order-columns] .column-trigger, [data-stock-columns] .column-trigger { padding: 0; width: 44px; height: 44px; }
+    .stock-toolbar .registry-tools:has([data-stock-columns] > button) > button { width: auto; flex: 1; }
+  }
 }

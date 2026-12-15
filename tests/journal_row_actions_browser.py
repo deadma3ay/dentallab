@@ -1,4 +1,4 @@
-"""One-click A5 working copies and access to handoff acts and receipts.
+"""Journal menu, A5 working copies and access to handoff acts and receipts.
 Only run with the disposable --row-actions peer. Never opens a real print dialog.
 """
 import json
@@ -48,40 +48,59 @@ def run(pw,peer,folder):
         p.set_viewport_size(dict(width=1366,height=768))
         n=str(f["number"])
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        paper=button(p,"Напечатать наряд № "+n)
-        menu=button(p,"Ещё для наряда № "+n)
-        expect(paper).to_be_visible()
+        menu=button(p,"Действия наряда № "+n)
+        def select(text):
+            menu.click()
+            p.get_by_role("menuitem",name=text,exact=True).click()
+        expect(menu).to_be_visible()
         search=p.get_by_role("searchbox",name="Найти наряд")
         search.fill("Белая линия")
         p.wait_for_url(re.compile(r".*#/journal$"))
         p.wait_for_timeout(350)
-        expect(paper).to_be_visible()
+        expect(menu).to_be_visible()
         p.evaluate("()=>{window.calls=0;window.print=()=>{window.calls+=1}}")
         writes=[]
         p.on("request",lambda r:writes.append(r.url) if r.method=="POST" else None)
         for width in (1024,1188,1366,390,320,1366):
             p.set_viewport_size(dict(width=width,height=768))
-            expect(paper).to_be_visible()
+            expect(menu).to_be_visible()
+            expect(p.locator(".journal-commands:visible > a")).to_have_count(0)
+            expect(p.get_by_role("button",name=re.compile("Напечатать наряд"))).to_have_count(0)
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
-            assert paper.evaluate("""el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1&&
+            assert menu.evaluate("""el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1&&
                 el.parentElement.parentElement.scrollWidth<=el.parentElement.parentElement.clientWidth+1"""),width
             if width<1024:
-                for control in (paper,menu):
-                    rect=control.bounding_box()
-                    assert min(rect["width"],rect["height"])>=44,rect
+                rect=menu.bounding_box()
+                assert min(rect["width"],rect["height"])>=44,rect
             if width in (390,1366):
                 p.screenshot(path=folder/("Dental-row-"+str(width)+".png"),animations="disabled")
+        button(p,"Столбцы").click()
+        columns=p.get_by_role("dialog",name="Столбцы таблицы")
+        grid=p.get_by_role("table",name="Наряды",exact=True)
+        expect(columns).to_be_visible()
+        extra=columns.get_by_role("checkbox",name="Дата создания",exact=True)
+        expect(extra).not_to_be_checked()
+        extra.click()
+        expect(grid.locator("thead th").filter(has_text="Дата создания")).to_be_visible()
+        expect(extra).to_be_checked()
+        columns.get_by_role("checkbox",name="Работа",exact=True).click()
+        expect(grid.locator("thead th").filter(has_text="Работа")).to_be_hidden()
+        button(columns,"Сбросить").click()
+        expect(grid.locator("thead th").filter(has_text="Работа")).to_be_visible()
+        expect(grid.locator("thead th").filter(has_text="Дата создания")).to_have_count(0)
+        button(columns,"Готово").click()
+        print("PASS single menu for core columns, journal options and reset",flush=True)
         for name,style in (("Компактная","compact"),("Обычная","normal")):
-            button(p,"Вид").click()
-            p.get_by_role("menuitemradio",name=name).click()
+            button(p,"Столбцы").click()
+            p.get_by_role("button",name=name).click()
             expect(p.locator(".journal-"+style)).to_be_visible()
-            assert paper.evaluate("el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1")
+            assert menu.evaluate("el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1")
         before=state()
         assert before=={"balance":450000,"documents":[],"issued":1}
         for index in (1,2):
-            pos=paper.bounding_box()["y"]
+            pos=menu.bounding_box()["y"]
             with p.expect_response(lambda r:"action=journal-batch" in r.url) as reply:
-                paper.click()
+                select("Напечатать наряд")
             assert reply.value.ok and "papers=1" in reply.value.url and f["order"] in reply.value.url
             assert not any(key in reply.value.text() for key in ["unit_price","payment","balance","billing_rate"])
             try:
@@ -106,23 +125,20 @@ def run(pw,peer,folder):
             p.emulate_media(media="screen")
             p.evaluate("window.dispatchEvent(new Event('afterprint'))")
             expect(printed).to_have_count(0)
-            expect(paper).to_be_focused()
-            assert abs(pos-paper.bounding_box()["y"])<=2
+            expect(menu).to_be_focused()
+            assert abs(pos-menu.bounding_box()["y"])<=2
             expect(search).to_have_value("Белая линия")
         # A stale row may still show the icon after a colleague cancels an order.
         p.route("**/api.php?action=journal-batch*",lambda route:route.fulfill(json={
             "orders":[{"id":f["order"],"status":"canceled","paper":None}]}),times=1)
-        paper.click()
+        select("Напечатать наряд")
         expect(p.get_by_text("Наряд отменён.")).to_be_visible()
         assert p.evaluate("window.calls")==2
         p.keyboard.press("Escape")
-        expect(paper).to_be_focused()
+        expect(menu).to_be_focused()
         assert not writes,writes
         assert state()==before
         print("PASS two prints, one page, no prices, POST, document or payment. Search, focus and position restored.",flush=True)
-        def select(text):
-            menu.click()
-            p.get_by_role("menuitem",name=text,exact=True).click()
         def leave():
             p.keyboard.press("Escape")
             expect(menu).to_be_visible()
@@ -166,7 +182,9 @@ def run(pw,peer,folder):
         expect(p.get_by_role("tab",name="В работе")).to_have_attribute("aria-selected","true")
         expect(p.get_by_text("Нарядов по этим условиям нет")).to_be_visible()
         p.get_by_role("tab",name="Нужно действие").click()
-        expect(p.get_by_role("link",name="Оплата",exact=True)).to_be_visible()
+        menu.click()
+        expect(p.get_by_role("menuitem",name="Оплата",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
         select("Акты сдачи")
         expect(acts).to_be_focused()
         expect(button(acts,"Предпросмотр акта")).to_have_count(2)
@@ -189,7 +207,7 @@ def run(pw,peer,folder):
         p.screenshot(path=folder/"Dental-row-issued.png",animations="disabled")
         leave()
         print("PASS canceled order blocked, issued act and separate preview for the other handoff",flush=True)
-        p.get_by_role("link",name="Оплата",exact=True).click()
+        select("Оплата")
         expect(amount).to_have_value("6000.00")
         leave()
         print("PASS acts for two handoffs, one payment after review, 4500 -> 1500 -> 6000, no duplicate",flush=True)
@@ -203,13 +221,11 @@ def run(pw,peer,folder):
         menu.click()
         expect(p.get_by_role("menuitem",name="Учесть оплату")).to_have_count(0)
         expect(p.get_by_role("menuitem",name="Акты сдачи")).to_be_visible()
-        expect(p.get_by_role("link",name="Оплата",exact=True)).to_have_count(0)
+        expect(p.get_by_role("menuitem",name="Оплата",exact=True)).to_have_count(0)
         p.keyboard.press("Escape")
         p.get_by_role("tab",name="Нужно действие").click()
-        issue=p.get_by_role("link",name="Оформить акт",exact=True)
-        expect(issue).to_be_visible()
         expect(p.get_by_role("region",name="Журнал нарядов")).not_to_contain_text("Долг")
-        issue.click()
+        select("Оформить акт")
         missing=p.locator('[data-part="act"]')
         expect(missing).to_be_focused()
         expect(missing).to_contain_text("Представитель Б")
@@ -225,12 +241,16 @@ def run(pw,peer,folder):
         assert state()==dict(before,documents=["act"],issued=2,balance=0)
         owner.keyboard.press("Escape")
         owner.get_by_role("tab",name="Нужно действие").click()
-        expect(owner.get_by_role("link",name="Оформить акт",exact=True)).to_be_visible()
+        button(owner,"Действия наряда № "+n).click()
+        expect(owner.get_by_role("menuitem",name="Оформить акт",exact=True)).to_be_visible()
+        owner.keyboard.press("Escape")
         expect(owner.get_by_role("link",name="Актов готово 1 из 2",exact=True)).to_be_visible()
         expect(owner.get_by_role("link",name="Состав и сумма наряда № "+n,exact=True)).to_contain_text("Оплачено")
         owner.screenshot(path=folder/"Dental-journal-paid-pending-act.png",animations="disabled")
         p.reload()
-        expect(issue).to_be_visible()
+        menu.click()
+        expect(p.get_by_role("menuitem",name="Оформить акт",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
         assert state("issue")==dict(before,documents=["act","act"],issued=2,balance=0)
         for page in [owner,p]:
             page.reload()

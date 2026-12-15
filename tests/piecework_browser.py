@@ -125,7 +125,8 @@ with tempfile.TemporaryDirectory(prefix="piecework-check-",ignore_cleanup_errors
     assert sum(bool(s["paid_at"]) for s in read(owner,"piecework")["sheets"])==1
     owner.get_by_role("link",name="Операции и ставки",exact=True).click()
     expect(owner.get_by_role("table",name="История ставок")).to_contain_text("350,00")
-    button(owner,"Задать ставку").first.click()
+    owner.get_by_role("table",name="Операции для выработки").get_by_role("button",name="Действия ·").first.click()
+    owner.get_by_role("menuitem",name="Задать ставку",exact=True).click()
     expect(owner.get_by_role("dialog")).to_contain_text("Допуск к операции")
     owner.keyboard.press("Escape")
     assert not errors,errors

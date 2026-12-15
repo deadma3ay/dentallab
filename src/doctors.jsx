@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, Pencil, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -109,14 +109,14 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
       <section className="panel clinic-directory doctor-directory">
         <Result state={doctors}>{list=>list.length?<Table aria-label="Врачи клиники">
           <TableHeader><TableRow><TableHead>Врач</TableHead><TableHead>Специальность</TableHead>
-            <TableHead>Заказы</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+            <TableHead>Заказы</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
           <TableBody>{list.map(row=><TableRow key={row.id}>
             <TableCell>{row.name}{!row.active&&<small className="block text-muted-foreground">В архиве</small>}</TableCell>
             <TableCell>{row.specialty||'—'}</TableCell>
             <TableCell><a className="table-link" href={'#/orders?doctor_id='+row.id}>Заказы врача</a></TableCell>
-            <TableCell><Actions label={'Действия: '+row.name} disabled={mutation.pending} items={[
-              {text:'Редактировать',onSelect:()=>edit(row)},
-              {text:row.active?'В архив':'Восстановить',onSelect:()=>setReview(row)},
+            <TableCell className="text-right"><Actions label={'Действия: '+row.name} disabled={mutation.pending} items={[
+              {text:'Редактировать',icon:Pencil,onSelect:()=>edit(row)},
+              {text:row.active?'В архив':'Восстановить',icon:row.active?Archive:ArchiveRestore,onSelect:()=>setReview(row)},
             ]} /></TableCell>
           </TableRow>)}</TableBody>
         </Table>:<Empty title="У клиники пока нет врачей" />}</Result>

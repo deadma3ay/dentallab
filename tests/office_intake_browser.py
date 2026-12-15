@@ -72,6 +72,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
+    from order_menu import order_step
     from isolated_browser_client import button,check,choose,expect,session
     from scan_replacement_browser import mesh
     _,visit,saved,errors,browser=session(pw,peer)
@@ -167,7 +168,7 @@ def run(pw,peer,folder):
         owner=visit("email","orders?status=unplanned")
         row=owner.get_by_role("row").filter(has_text="Временная коронка")
         expect(row).to_contain_text("Владелец")
-        row.get_by_role("link",name="Нужен план").click()
+        order_step(owner,"Нужен план",row=row,select=True)
         why=owner.get_by_role("region",name="Приёмка наряда")
         expect(why).to_contain_text("Нет плана работ")
         check(owner,why,folder,"plan","office")

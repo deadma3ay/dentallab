@@ -1,13 +1,13 @@
 import { labDay } from './lab-time'
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Coins, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const bases={item:'Изделие',link:'Звено',set:'Комплект',order:'Наряд'}
 const dispatch={assign:'По назначению',scan:'По бирке'}
@@ -70,11 +70,12 @@ function Settings({ csrf }) {
         {!edit&&<Problem>{mutation.error}</Problem>}
       </CardContent>
       {config.codes.length>0&&<Table aria-label="Операции для выработки">
-        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Единица</TableHead><TableHead>Назначение</TableHead><TableHead/></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Единица</TableHead><TableHead>Назначение</TableHead>
+          <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{config.codes.map(c=><TableRow key={c.id}>
           <TableCell>{c.code} · {c.title}</TableCell><TableCell>{bases[c.basis]}</TableCell><TableCell>{dispatch[c.dispatch]}</TableCell>
-          <TableCell className="text-right"><Button variant="outline" size="sm" disabled={!config.staff.length}
-            onClick={()=>{mutation.setError('');setEdit(c)}}>Задать ставку</Button></TableCell>
+          <TableCell className="text-right"><Actions label={'Действия · '+c.code+' · '+c.title} disabled={!config.staff.length}
+            items={[{text:'Задать ставку',icon:Coins,onSelect:()=>{mutation.setError('');setEdit(c)}}]}/></TableCell>
         </TableRow>)}</TableBody>
       </Table>}
       {!config.staff.length&&<p className="px-5 text-sm">Сначала пригласите техника в разделе «Сотрудники».</p>}

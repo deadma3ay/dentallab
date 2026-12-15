@@ -81,13 +81,20 @@ with tempfile.TemporaryDirectory(prefix="receivers-",ignore_cleanup_errors=True)
     assert "balance" not in detail()
     p.goto(ORIGIN+"/#/staff")
     def delegate(enable):
-        button(p,("Разрешить" if enable else "Отозвать")+" приём оплат").click()
+        row=p.get_by_role("row").filter(has_text=fixture["administrator"])
+        menu=row.get_by_role("button",name="Действия ·")
+        menu.click()
+        p.get_by_role("menuitem",name=("Разрешить" if enable else "Отозвать")+" приём оплат",exact=True).click()
         dialog=p.get_by_role("dialog")
         expect(dialog).to_be_visible()
         if enable:
             dialog.screenshot(path=folder/"Dental-receipt-access.png",mask=[dialog.get_by_text(fixture["administrator"],exact=False)])
         button(dialog,"Разрешить" if enable else "Отозвать право").click()
-        expect(button(p,("Отозвать" if enable else "Разрешить")+" приём оплат")).to_be_visible()
+        expect(dialog).to_have_count(0)
+        expect(row.get_by_text("Приём оплат",exact=True)).to_have_count(1 if enable else 0)
+        menu.click()
+        expect(p.get_by_role("menuitem",name=("Отозвать" if enable else "Разрешить")+" приём оплат",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
     delegate(True)
     assert detail()["balance"]==900000 and detail()["receipt_revision"]
     for action in ("reconciliation","staff","journal&filter=debt"):
