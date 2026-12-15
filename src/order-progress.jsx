@@ -1,9 +1,24 @@
 import { useState } from 'react'
-import { Ban, Check, ChevronDown, Circle, CircleDot, Minus } from 'lucide-react'
+import { Ban, Check, ChevronDown, Circle, CircleCheck, CircleDot, ClipboardCheck,
+  ClipboardList, Clock3, FileSearch, Minus, PencilRuler, Truck, Wrench } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useQuery } from './api'
 import { orderStage, orderTimeline } from './order-stage'
-import { Result, Status, date, statusLabels } from './ui'
+import { Result, date, statusLabels } from './ui'
+
+const registerIcons={
+  new:ClipboardList, waiting:Clock3, accepted:ClipboardCheck, modeling:PencilRuler,
+  production:Wrench, quality:FileSearch, ready:CircleCheck, transferred:Truck,
+  delivered:CircleCheck, closed:CircleCheck, canceled:Ban,
+}
+const registerTones={waiting:'wait',ready:'ready',delivered:'done',closed:'done',canceled:'cancel'}
+const green='border-emerald-500/65 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+const colors={
+  active:'border-primary/45 bg-accent text-primary hover:bg-primary/15',
+  wait:'border-amber-600/60 bg-amber-100 text-amber-900 hover:bg-amber-200',
+  cancel:'border-red-500/60 bg-red-50 text-red-800 hover:bg-red-100',
+  ready:green, done:green,
+}
 
 function Timeline({row,office}) {
   const request=useQuery('order',{id:row.id,timeline:1})
@@ -36,13 +51,16 @@ function Timeline({row,office}) {
   }}</Result>
 }
 
-export function OrderProgress({row,office,children}) {
+export function OrderProgress({row,office,label=statusLabels[row.status],
+  tone=registerTones[row.status]??'active',icon:Icon=registerIcons[row.status]??CircleDot}) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild>
       <button type="button" data-order-progress="" title="Посмотреть этапы наряда"
-        className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md outline-offset-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring">
-        {children??<><Status value={row.status}/><ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground"/></>}
+        className={'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border py-1.5 pl-3 pr-2 text-sm font-semibold leading-5 align-middle motion-safe:transition-colors outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring '+colors[tone]}>
+        <Icon aria-hidden="true" className="size-4 shrink-0"/>
+        <span className="min-w-0 whitespace-normal text-balance">{label}</span>
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0"/>
       </button>
     </DialogTrigger>
     {open&&<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">

@@ -52,13 +52,19 @@ def run(pw,peer,folder):
         expect(change).to_be_visible()
         waiting.click()
         close(page.get_by_role("dialog",name="Этапы наряда № "+str(f["number"]),exact=True))
-        expect(scan.locator("img")).to_be_visible()
-        page.wait_for_function("()=>document.querySelector('.scan-art')?.naturalWidth>0")
+        expect(scan.locator("img")).to_have_count(0)
+        expect(scan.locator("h2 svg.lucide-scan-line")).to_be_visible()
+        expect(waiting.locator("svg:visible")).to_have_count(2)
+        assert waiting.evaluate("e=>getComputedStyle(e).borderTopStyle==='solid'")
+        expect(items.nth(1).locator("svg.lucide-scan-line")).to_be_visible()
+        expect(items.nth(0)).to_have_attribute("data-state","done")
+        expect(items.nth(2)).to_have_attribute("data-state","next")
         facts=page.locator("dl.order-facts")
         expect(facts.locator("dt")).to_have_count(6)
+        expect(facts.locator('dt svg[aria-hidden="true"]')).to_have_count(6)
         positions=page.locator("table.order-lines")
         page.get_by_role("heading",name="Позиции",exact=True).click()
-        for width,height in ((1440,950),(390,844),(320,760),(1024,810)):
+        for width,height in ((1920,970),(1440,950),(390,844),(320,760),(1024,810)):
             page.set_viewport_size(dict(width=width,height=height))
             page.evaluate("()=>document.fonts.ready")
             expect(waiting).to_be_visible()
@@ -66,8 +72,24 @@ def run(pw,peer,folder):
             expect(reference).to_be_visible()
             current(1,"Получение скана")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            if width==1920:
+                assert facts.bounding_box()["height"]<=51, facts.bounding_box()
             if width==1440:
                 assert facts.bounding_box()["height"]<=95, facts.bounding_box()
+            assert stages.evaluate("""ol=>{
+                const list=[...ol.children], style=i=>getComputedStyle(list[i])
+                return list.every((li,i)=>style(i).clipPath.startsWith('polygon(') &&
+                    li.scrollWidth<=li.clientWidth+1 && li.offsetTop===list[0].offsetTop) &&
+                    new Set([0,1,2].map(i=>style(i).backgroundColor)).size===3
+            }"""),width
+            expect(scan.locator("h2 svg.lucide-scan-line")).to_be_visible()
+            if width<=390:
+                expect(page.locator(".flow-caption")).to_have_text("Получение скана · 2 из 5")
+            else:
+                expect(page.locator(".flow-caption")).to_be_hidden()
+                assert items.evaluate_all("""lis=>lis.every(li=>
+                    li.querySelector('.flow-label').getBoundingClientRect().width>30 &&
+                    li.getBoundingClientRect().height<=62)"""),width
             assert positions.evaluate("el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1"),width
             for block in (stages,team,scan,facts):
                 expect(block).to_be_visible()
@@ -85,10 +107,12 @@ def run(pw,peer,folder):
         button(dialog,"Подтвердить получение файла").click()
         expect(dialog).to_be_hidden()
         current(2,"Изготовление")
+        expect(items.nth(1)).to_have_attribute("data-state","done")
+        expect(items.nth(2).locator("svg.lucide-wrench")).to_be_visible()
         expect(waiting).to_have_count(0)
         expect(team).to_contain_text("Техник смены")
         assert not errors,errors
-        print("PASS order stages: missing scan, technician unchanged, file confirmed, manufacturing, 1440/390/320/1024",flush=True)
+        print("PASS order stages: chevrons, scan icon, facts, technician unchanged, file confirmed, manufacturing, 1920/1440/390/320/1024",flush=True)
     finally:
         browser.close()
 

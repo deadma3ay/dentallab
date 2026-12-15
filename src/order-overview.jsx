@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import scanCrown from './scan-crown.svg'
-import { ArrowRightLeft, Ban, Building2, Check, ChevronDown, CircleCheck, ClipboardCheck,
-  Clock3, FileCheck2, FileSearch, Package, Paperclip, Pause, ScanLine, UserRound, Wrench } from 'lucide-react'
+import { ArrowRightLeft, Ban, Building2, Check, CircleCheck, ClipboardCheck,
+  Clock3, FileCheck2, FileSearch, Package, Paperclip, Pause, ScanLine, ShieldCheck, UserRound, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
@@ -11,21 +10,13 @@ import { OrderProgress } from './order-progress'
 import { OrderTeam } from './order-team'
 import { taskBlocker } from './task-status'
 
-const icons={intake:ClipboardCheck,input:ScanLine,work:Wrench,quality:FileSearch,issue:Package}
-const colors={
-  active:'bg-accent text-primary', wait:'bg-amber-100 text-amber-900', cancel:'bg-red-50 text-red-800',
-  ready:'bg-emerald-50 text-emerald-800',done:'bg-emerald-50 text-emerald-800',
-}
+const icons={intake:ClipboardCheck,input:ScanLine,work:Wrench,quality:ShieldCheck,issue:Package}
 
 export function CardStatus({order,office}) {
   const {label,tone,steps,index}=orderFlow(order)
   const Icon=order.production_paused_at?Pause:tone==='wait'?Clock3:tone==='cancel'?Ban:
     tone==='ready'||tone==='done'?CircleCheck:icons[steps[index][0]]
-  return <OrderProgress row={order} office={office}>
-    <span className={'inline-flex items-center gap-1.5 rounded-full py-1.5 pl-3 pr-2 text-sm font-semibold '+colors[tone]}>
-      <Icon className="size-4" aria-hidden="true"/>{label}<ChevronDown className="size-3.5" aria-hidden="true"/>
-    </span>
-  </OrderProgress>
+  return <OrderProgress row={order} office={office} label={label} tone={tone} icon={Icon}/>
 }
 
 function Tooth() {
@@ -52,9 +43,11 @@ export function CardTimeline({order}) {
       {steps.map(([key,title],i)=>{
         const current=i===index
         const done=i<index||tone==='done'
-        const Icon=done?Check:current&&tone==='wait'?Clock3:icons[key]
-        return <li key={key} aria-current={current?'step':undefined} data-state={done?'done':current?tone:'next'}>
-          <span className="flow-marker"><Icon aria-hidden="true"/></span>
+        const paused=current&&tone==='wait'&&order.production_paused_at
+        const Icon=done?Check:paused?Pause:icons[key]
+        return <li key={key} aria-current={current?'step':undefined}
+          data-state={done?'done':paused?'paused':current?tone:'next'}>
+          <Icon aria-hidden="true"/>
           <span className="flow-label">{title}</span>
         </li>
       })}
@@ -118,15 +111,15 @@ function ScanCard({order,owner,open,csrf,refresh}) {
     verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
   }[state]
   const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
-  return <section aria-label="Скан наряда" className="order-scan flex min-w-0 items-center gap-5 rounded-xl border bg-card p-5">
-    <img className="scan-art shrink-0" alt="" width="108" height="108" src={scanCrown}/>
-    <div className="min-w-0">
-      <h2 className="text-xl font-semibold">{action[0]}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Button type="button" onClick={open}><Icon/>{action[2]}</Button>
-        {canConfirm&&<QuickChange {...{order,csrf,refresh}}/>}
-      </div>
+  return <section aria-label="Скан наряда" className="order-scan min-w-0 content-center rounded-xl border bg-card p-5">
+    <h2 className="flex items-center gap-2 text-xl font-semibold">
+      <ScanLine aria-hidden="true" className="size-6 shrink-0 text-primary" strokeWidth={1.8}/>
+      {action[0]}
+    </h2>
+    <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
+    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+      <Button type="button" onClick={open}><Icon/>{action[2]}</Button>
+      {canConfirm&&<QuickChange {...{order,csrf,refresh}}/>}
     </div>
   </section>
 }

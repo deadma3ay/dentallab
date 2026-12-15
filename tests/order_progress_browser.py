@@ -47,7 +47,13 @@ def run(pw,peer,folder):
             expect(badge).to_have_text("Принят")
             expect(status.get_by_text("Принят",exact=True)).to_have_count(1)
             expect(status.locator("[data-step]")).to_have_count(0)
-            assert status.locator("svg:visible").count()<=1
+            expect(badge.locator("svg:visible")).to_have_count(2)
+            assert badge.evaluate("""b=>{
+                const s=getComputedStyle(b)
+                return s.borderTopStyle==='solid' && parseFloat(s.borderTopWidth)>=1 &&
+                    s.borderTopColor!==s.backgroundColor && b.scrollWidth<=b.clientWidth+1 &&
+                    b.querySelector('span').getBoundingClientRect().height<=21
+            }"""),width
             one_icon(button(row,"Действия заказа № 1"))
             row.scroll_into_view_if_needed()
             shot(f"progress-{width}")
@@ -96,7 +102,7 @@ def run(pw,peer,folder):
         p.keyboard.press("Enter")
         check_dialog(1440)
         check_row(390)
-        badge.click()
+        badge.locator("svg").last.click()
         check_dialog(390)
 
         p.set_viewport_size(dict(width=1440,height=950))

@@ -31,7 +31,13 @@ export function measureColumns(table,columns) {
       col.content=Math.max(col.content,Math.min(length,340))
       if (cell.querySelector('input:not([type=hidden]),textarea,select')) col.controls=Math.max(col.controls,108)
       if (cell.querySelector('[aria-haspopup=menu]')) col.controls=Math.max(col.controls,36)
-      if (cell.querySelector('[data-order-progress]')) col.controls=Math.max(col.controls,Math.min(126,length+44))
+      const progress=cell.querySelector('[data-order-progress]')
+      if (progress) {
+        // Account for both icons, gaps, padding and border, excluding any hints below.
+        const pill=textWidth(progress.textContent)+66
+        col.controls=Math.max(col.controls,Math.min(150,pill))
+        col.content=Math.max(col.content,pill)
+      }
     }
   }
 }

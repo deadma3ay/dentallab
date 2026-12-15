@@ -12,7 +12,8 @@ import { itemExecution } from './order-team'
 import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './order-overview'
 import { useState } from 'react'
 import { Fittings } from './fittings'
-import { ArrowRight, ClipboardList, FileText, Paperclip, Pause, Play, Plus, Timer } from 'lucide-react'
+import { ArrowRight, Building2, CalendarDays, ClipboardList, FileInput, FileText, Flag, Hash,
+  MapPin, Paperclip, Pause, Play, Plus, Stethoscope, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -216,16 +217,19 @@ export function Order({ id, params, user, csrf }) {
         </div>}
         <dl className="order-facts text-sm" aria-label="Данные наряда">
           {[
-            ['Врач',order.doctor||'—'],
-            ...(order.branch?[['Филиал',[order.branch.name,order.branch.address].filter(Boolean).join(' · ')]]:[]),
-            ['Срок',date(order.due_on)],
-            [order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code||'—'],
-            ['От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],
-            ['Приоритет',order.priority==='urgent'?<span className="text-amber-800">Срочный</span>:'Обычный'],
-            ...(order.result_point?[['Точка выдачи',pointLabel(order.result_point)]]:[]),
-            ...(order.clinic_reference?[['Номер работы в клинике',<>{order.clinic_reference}
+            [Stethoscope,'Врач',order.doctor||'—'],
+            ...(order.branch?[[Building2,'Филиал',[order.branch.name,order.branch.address].filter(Boolean).join(' · ')]]:[]),
+            [CalendarDays,'Срок',date(order.due_on)],
+            [Hash,order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code||'—'],
+            [FileInput,'От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],
+            [Flag,'Приоритет',order.priority==='urgent'?<span className="text-amber-800">Срочный</span>:'Обычный'],
+            ...(order.result_point?[[MapPin,'Точка выдачи',pointLabel(order.result_point)]]:[]),
+            ...(order.clinic_reference?[[Hash,'Номер работы в клинике',<>{order.clinic_reference}
               {canManage&&order.reference_duplicate_of&&<a className="table-link block" href={'#/orders/'+order.reference_duplicate_of}>Предыдущий наряд с этим номером</a>}</>]]:[]),
-          ].map(([label,value],i)=><div key={label+i}><dt>{label}</dt><dd>{value}</dd></div>)}
+          ].map(([Icon,label,value],i)=><div key={label+i}>
+            <dt><Icon aria-hidden="true" className="size-4 shrink-0"/>{label}</dt>
+            <dd>{value}</dd>
+          </div>)}
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
