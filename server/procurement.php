@@ -3,13 +3,14 @@ declare(strict_types=1);
 require_once __DIR__.'/purchase-mail.php';
 require_once __DIR__.'/purchase-replies.php';
 require_once __DIR__.'/purchase-returns.php';
+require_once __DIR__.'/order-supplies.php';
 
 const SUPPLIER_INVOICE_MAX_BYTES = 4194304;
 const SUPPLIER_INVOICE_REQUEST_BYTES = 5630000;
 
-// Compare cumulative demand and supply at every deadline. A later delivery
-// cannot cover an earlier task. A receipt consumes only the remainder of its line.
-function purchaseCoverage(array $row,array $deadlines,array $lines,string $today): array {
+// A task needs enough supply to reach its place in the actual reservation
+// queue, including urgent work with a later deadline. Count each unit once.
+function purchaseCoverage(array $row,array $queue,array $lines,string $today,bool $links=false): array {
     $free=(int)$row['available'];
     $minimum=(int)$row['minimum'];
     $pack=$row['pack_quantity']??null;
@@ -26,43 +27,69 @@ function purchaseCoverage(array $row,array $deadlines,array $lines,string $today
             $incoming[$line['expected_on']]=($incoming[$line['expected_on']]??0)+$qty;
         }
     }
+    $deadlines=[];
+    foreach ($queue as $task) {
+        $day=max($today,$task['need_by']);
+        $waiting+=$task['missing'];
+        $deadlines[$day]['through']=$waiting;
+        $deadlines[$day]['due']=($deadlines[$day]['due']??0)+$task['missing'];
+    }
+    if (!$deadlines) $deadlines[$today]=['through'=>0,'due'=>0];
     ksort($incoming);
     ksort($deadlines);
-    if (!$deadlines) $deadlines=[$today=>0];
     $peak=-1;
-    $confirmed=0;
-    foreach ($deadlines as $day=>$quantity) {
-        $waiting+=(int)$quantity;
-        $cutoff=max($today,$day);
+    $confirmed=$through=$due=0;
+    $byDate=[];
+    foreach ($deadlines as $cutoff=>$volume) {
+        $through=max($through,$volume['through']);
+        $due+=$volume['due'];
         while (($next=key($incoming))!==null&&$next<=$cutoff) {
             $confirmed+=(int)current($incoming);
             next($incoming);
         }
-        $gap=max(0,$waiting+$minimum-$free-$confirmed);
+        $byDate[$cutoff]=$free+$confirmed;
+        $gap=max(0,$through+$minimum-$byDate[$cutoff]);
         if ($gap>$peak) {
             $peak=$gap;
-            $at=['need_by'=>$cutoff,'demand'=>$waiting,'confirmed'=>$confirmed,'shortage'=>$gap,
+            $at=['need_by'=>$cutoff,'demand'=>$through,'ahead'=>$through-$due,'confirmed'=>$confirmed,'shortage'=>$gap,
                 'late'=>$requested-$unknown-$confirmed,'required'=>roundSupplyQuantity($gap,$pack)];
         }
     }
+    // Intersect each task's share with confirmed supply by its own deadline.
+    // The safety stock is not a production task. Never attribute it to a job.
+    $orders=[];
+    $start=0;
+    $scheduled=$free+$requested-$unknown;
+    foreach ($queue as $task) {
+        $end=$start+$task['missing'];
+        $onTime=$byDate[max($today,$task['need_by'])];
+        $key=$task['number'];
+        $orders[$key]??=['number'=>$key,'urgent'=>$task['urgent'],'need_by'=>$task['need_by'],
+            'missing'=>0,'late'=>0,'unconfirmed'=>0];
+        if ($links) $orders[$key]['id']=$task['order_id'];
+        $orders[$key]['need_by']=min($orders[$key]['need_by'],$task['need_by']);
+        $orders[$key]['missing']+=$task['missing'];
+        $orders[$key]['late']+=max(0,min($end,$scheduled)-max($start,$onTime));
+        $orders[$key]['unconfirmed']+=max(0,$end-max($start,$scheduled));
+        $start=$end;
+    }
     $additional=additionalPurchase($free-$waiting,$minimum,(int)$row['target'],$requested,$pack);
     return $at+['production_deficit'=>$waiting,'unconfirmed'=>$unknown,'additional'=>$additional,
-        'review'=>max(0,$peak-$additional),'requests'=>$lines];
+        'review'=>max(0,$peak-$additional),'requests'=>$lines,'waiting_orders'=>array_values($orders)];
 }
 
-function purchaseAlerts(PDO $db,string $lab): array {
+function purchaseAlerts(PDO $db,string $lab,bool $links): array {
+    $priority=PRODUCTION_ALLOCATION_ORDER;
+    $open=PRODUCTION_DEMAND_OPEN;
     $rows=query($db,"SELECT m.id,m.name,m.unit,m.minimum,m.target,m.stock-m.reserved
         - ".STOCK_UNAVAILABLE_QUANTITY." AS available,a.opened_at,sm.pack_quantity,
         (now() AT TIME ZONE dental_zone(m.lab_id))::date AS today,
-        (SELECT jsonb_object_agg(d.day,d.amount) FROM (
-            SELECT least(o.due_on,t.agreed_due_on,(ft.finish_by AT TIME ZONE dental_zone(t.lab_id))::date) AS day,
-                sum(t.required_quantity-t.reserved_quantity) AS amount
+        (SELECT jsonb_agg(jsonb_build_object('order_id',o.id,'number',o.number,'urgent',o.priority='urgent',
+                'need_by',least(o.due_on,t.agreed_due_on,(ft.finish_by AT TIME ZONE dental_zone(t.lab_id))::date),
+                'missing',t.required_quantity-t.reserved_quantity) ORDER BY $priority)
             FROM dental_production_demands t JOIN orders o ON o.lab_id=t.lab_id AND o.id=t.order_id
             LEFT JOIN dental_fitting_tasks ft ON ft.lab_id=t.lab_id AND ft.task_id=t.id
-            WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND t.finished_at IS NULL
-                AND t.required_quantity>t.reserved_quantity AND o.status IN ('accepted','modeling','production','quality')
-            GROUP BY 1
-        ) d) AS deadlines,
+            WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND $open) AS queue,
         (SELECT jsonb_agg(jsonb_build_object('id',b.id,'number',b.number,'reference',p.legacy_reference,
             'status',b.status,'expected_on',b.expected_on,'remaining',p.quantity-p.received) ORDER BY b.expected_on,b.number)
             FROM purchase_orders p LEFT JOIN purchase_batches b ON b.lab_id=p.lab_id AND b.id=p.batch_id
@@ -71,9 +98,9 @@ function purchaseAlerts(PDO $db,string $lab): array {
         LEFT JOIN supplier_materials sm ON sm.lab_id=m.lab_id AND sm.material_id=m.id AND sm.preferred
         WHERE a.lab_id=? AND a.resolved_at IS NULL ORDER BY a.opened_at DESC LIMIT 100",[$lab])->fetchAll();
     foreach ($rows as &$row) {
-        $plan=purchaseCoverage($row,json_decode($row['deadlines']??'{}',true,8,JSON_THROW_ON_ERROR),
-            json_decode($row['requests']??'[]',true,8,JSON_THROW_ON_ERROR),$row['today']);
-        unset($row['deadlines'],$row['requests']);
+        $plan=purchaseCoverage($row,json_decode($row['queue']??'[]',true,8,JSON_THROW_ON_ERROR),
+            json_decode($row['requests']??'[]',true,8,JSON_THROW_ON_ERROR),$row['today'],$links);
+        unset($row['queue'],$row['requests']);
         $row+=$plan;
     }
     return $rows;
@@ -100,7 +127,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
-            'alerts'=>$receiving?[]:purchaseAlerts($db,$lab),
+            'alerts'=>$receiving?[]:purchaseAlerts($db,$lab,$user['role']==='owner'),
             'replies'=>$receiving?null:purchaseReplyPage($db,$lab,$params),
             'open_returns'=>$receiving?null:openPurchaseReturns($db,$lab,$params),
             'batches'=>$batches,

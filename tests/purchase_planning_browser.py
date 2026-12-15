@@ -86,7 +86,8 @@ with tempfile.TemporaryDirectory(prefix="supply-check-",ignore_cleanup_errors=Tr
     owner.set_viewport_size(dict(width=390,height=844))
     owner.goto(ORIGIN+"/#/purchases")
     expect(tile).to_contain_text("Подтверждено в срок 5 г")
-    expect(tile).to_contain_text("не хватает 0 г")
+    expect(tile).to_contain_text("Материала хватит с учётом поставок")
+    expect(tile.get_by_role("region",name="Очередь на материал",exact=False)).to_have_count(0)
     assert owner.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     owner.screenshot(path=folder/"Dental-supply-mobile.png")
     assert not errors,errors

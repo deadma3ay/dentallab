@@ -29,14 +29,15 @@ try {
     $later=date('Y-m-d',strtotime($today.' +2 days'));
     $material=['available'=>3000,'minimum'=>2000,'target'=>12000,'pack_quantity'=>5000];
     $eta=['remaining'=>4000,'status'=>'invoiced','expected_on'=>$soon];
-    $plan=fn($changes=[])=>purchaseCoverage($material,[$soon=>9000],[$changes+$eta],$today);
+    $job=fn($day,$qty,$n=1)=>['number'=>$n,'urgent'=>false,'need_by'=>$day,'missing'=>$qty];
+    $plan=fn($changes=[])=>purchaseCoverage($material,[$job($soon,9000)],[$changes+$eta],$today);
     $covered=$plan();
     checked($covered['shortage']===4000&&$covered['required']===5000&&$covered['additional']===5000,'9+2-3-4 rounded to 5');
     foreach ([['expected_on'=>null],['status'=>'prepared'],['expected_on'=>'2020-01-01'],['expected_on'=>$later]] as $change) {
         $risk=$plan($change);
         checked(!$risk['confirmed']&&$risk['required']===10000&&$risk['review']===3000&&$risk['additional']===5000,'Uncertain supply');
     }
-    $two=purchaseCoverage($material,[$later=>4000,$soon=>5000],[['expected_on'=>$later,'remaining'=>9000]+$eta],$today);
+    $two=purchaseCoverage($material,[$job($soon,5000),$job($later,4000,2)],[['expected_on'=>$later,'remaining'=>9000]+$eta],$today);
     checked($two['shortage']===4000&&$two['need_by']===$soon&&!$two['additional'],'Peak before later receipt');
     checked(roundSupplyQuantity(0,100)===0&&roundSupplyQuantity(375,125)===375&&roundSupplyQuantity(376,125)===500
         &&roundSupplyQuantity(-20,25)===0,'Integer rounding');
@@ -117,6 +118,28 @@ try {
     $last=$gaps($owner)[$tail][0];
     checked($last['expected_on']===$later&&$last['expected_on']>$last['need_by']
         &&array_column($last['deliveries'],'amount')===[1000,2000],'Two deliveries combine only on the later date');
+    // The later urgent order gets 3 of today's 4 grams first. Only one gram
+    // reaches the two earlier crowns. There is also a 2 gram safety minimum.
+    $urgent=query($db,"INSERT INTO orders(lab_id,clinic_id,number,title,case_code,doctor,source,priority,status,due_on,total,
+        handover_mode,digital_source_ref) VALUES (?,?,2,'Private order','DL-1234567890AC','Private doctor','digital','urgent',
+        'accepted',?,450000,'self','QA') RETURNING *",[$lab,$clinic,$later])->fetch();
+    query($db,"INSERT INTO order_items(lab_id,order_id,catalog_item_id,name,teeth,material,shade,quantity,unit_price,input_kind)
+        VALUES (?,?,?,'Коронка','21','','A2',1,450000,'digital')",[$lab,$urgent['id'],$item]);
+    buildProductionPlan($db,$owner,$urgent,true);
+    $risk=$alerts();
+    checked($risk['shortage']===7000,'Urgent order consumes the first 3 g even when its deadline is later');
+    checked($risk['need_by']===$today&&$risk['ahead']===3000&&$risk['demand']===9000
+        &&$risk['additional']===2500&&$risk['required']===7500,'Deadline, pack and new order stay separate');
+    $list=$risk['waiting_orders'];
+    checked(array_column($list,'number')===[2,1]&&$list[0]['urgent']&&!$list[1]['urgent']
+        &&array_column($list,'missing')===[3000,6000]&&array_column($list,'late')===[0,5000]
+        &&array_column($list,'unconfirmed')===[0,0],'One row per order in reservation order');
+    checked(!array_column($list,'id')&&!str_contains(json_encode($list),'Private'),'No order links or personal data for purchasing');
+    $links=procurementRead($db,$owner,'purchase-workspace',[])['alerts'][0]['waiting_orders'];
+    checked(array_column($links,'id')===[$urgent['id'],$o['id']],'Only owner links to waiting orders');
+    checked(array_sum(array_map(static fn($task)=>array_sum(array_column(array_filter($task[0]['deliveries'],
+        static fn($l)=>$l['expected_on']===$later),'amount')),$gaps($owner)))===5000,'Same late amount in order and purchasing');
+    echo "PASS urgent queue, earlier deadline, two deliveries, no duplicate request, purchaser privacy\n";
     $db->exec('ROLLBACK TO test_arrivals');
     $save($owner,['pack_quantity'=>'7']);
     $batch=procurementRead($db,$owner,'purchase-batch',['id'=>$second]);
@@ -134,6 +157,7 @@ try {
     blocked(fn()=>procurementWrite($db,$owner,'purchase-check',$receipt),409);
     checked(!$alerts()['confirmed']&&$alerts()['unconfirmed']===2500&&$alerts()['production_deficit']===4500,
         'Partial receipt released tasks but remaining goods require a new date');
+    checked($alerts()['waiting_orders'][0]['unconfirmed']===4500,'All remaining demand loses its date after a partial receipt');
     blocked(fn()=>$arrival($owner,3,$today),409);
     checked($gaps($owner)[$head][0]['missing']===1500&&$gaps($front)[$head][0]['expected_on']===null,
         'Receipt reduces gap and cancels the previous date');

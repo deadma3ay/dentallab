@@ -175,6 +175,32 @@ function ReviewReply({row,csrf,refresh,focus}) {
   </li>
 }
 
+function WaitingOrders({ item }) {
+  const [expanded,setExpanded]=useState(false)
+  const rows=item.waiting_orders
+  if (!rows?.length) return null
+  const amount=value=>qty(value)+' '+item.unit
+  return <section className="mt-4 border-t pt-3" aria-label={'Очередь на материал · '+item.name}>
+    <h3 className="font-semibold">Очередь на материал · {rows.length}</h3>
+    <ol className="divide-y">
+      {(expanded?rows:rows.slice(0,3)).map(row=><li key={row.number} className="space-y-1 py-3 last:pb-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {row.id?<a className="table-link font-medium" href={'#/orders/'+row.id+'?tab=stock'}>Наряд № {row.number}</a>:
+            <span className="font-medium">Наряд № {row.number}</span>}
+          {row.urgent&&<Badge variant="outline">Срочный</Badge>}
+          <span className="text-muted-foreground">Нужно {amount(row.missing)}</span>
+        </div>
+        <p className="text-muted-foreground">Ближайший срок · {date(row.need_by)}</p>
+        {row.late>0&&<p className="text-amber-800">Придёт позже срока · {amount(row.late)}</p>}
+        {row.unconfirmed>0&&<p className="text-amber-800">Нет даты поставки · {amount(row.unconfirmed)}</p>}
+        {!row.late&&!row.unconfirmed&&<p className="text-emerald-800">Ожидается в срок</p>}
+      </li>)}
+    </ol>
+    {rows.length>3&&<Button variant="outline" type="button" className="mt-3" aria-expanded={expanded}
+      onClick={()=>setExpanded(v=>!v)}>{expanded?'Свернуть':'Показать все · '+rows.length}</Button>}
+  </section>
+}
+
 export function ProcurementOverview({ role='owner',csrf }) {
   const [page,setPage]=useState(1)
   const [returnsPage,setReturnsPage]=useState(1)
@@ -226,22 +252,25 @@ export function ProcurementOverview({ role='owner',csrf }) {
     </section>}
     {data.alerts.length>0&&<Card className="gap-3 shadow-none">
       <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки и дефицит</CardTitle></CardHeader>
-      <CardContent><ul className="grid gap-2 text-sm sm:grid-cols-2">
-        {data.alerts.map(item=><li className="min-w-0 space-y-2 rounded-lg border p-3" key={item.id}>
+      <CardContent><ul className="grid items-start gap-4 text-sm lg:grid-cols-2">
+        {data.alerts.map(item=><li className="min-w-0 space-y-2 rounded-lg border p-4 [overflow-wrap:anywhere]" key={item.id}>
           <div className="flex flex-wrap justify-between gap-2">
             <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
             <span className="text-muted-foreground">К {date(item.need_by)}</span>
           </div>
-          <p>Задания {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
-          <p>Подтверждено в срок {qty(item.confirmed)} {item.unit} · не хватает {qty(item.shortage)} {item.unit}</p>
+          <p className="font-medium">{item.shortage>0?'Не хватает '+qty(item.shortage)+' '+item.unit:'Материала хватит с учётом поставок'}</p>
+          <p>Для работ {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
+          {item.ahead>0&&<p>В расчёт вошли {qty(item.ahead)} {item.unit} для нарядов с более поздним сроком. По очереди они получат материал раньше.</p>}
+          <p>Подтверждено в срок {qty(item.confirmed)} {item.unit}</p>
           {item.required>0&&item.pack_quantity&&<p>С учётом фасовки {item.required/item.pack_quantity} уп. по {qty(item.pack_quantity)} {item.unit}</p>}
           {item.additional>0&&<p className="font-medium">К новому заказу {qty(item.additional)} {item.unit}</p>}
           {item.review>0&&<p className="text-amber-800">Уточните поставку {qty(item.review)} {item.unit}. Повторный заказ на это количество не создан.</p>}
           {item.requests.map((line,i)=><div className="text-muted-foreground" key={line.id||i}>
             {line.id?<a className="table-link" href={'#/purchases/'+line.id}>Лист № {line.number}</a>:'Закупка '+(line.reference||'')}
             {' · '}{qty(line.remaining)} {item.unit} · {!line.expected_on?'срок не подтверждён':
-              (line.expected_on<item.today?'срок прошёл ':line.expected_on>item.need_by?'после срока ':'к ')+date(line.expected_on)}
+              'поставка '+date(line.expected_on)+(line.expected_on<item.today?' (дата прошла)':line.expected_on>item.need_by?' (позже срока)':'')}
           </div>)}
+          <WaitingOrders item={item}/>
         </li>)}
       </ul></CardContent>
     </Card>}
@@ -474,7 +503,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
       </section>}
       {batch.waiting_orders.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>Заказы, ожидающие материалы</CardTitle></CardHeader>
         <CardContent><ul className="space-y-2 text-sm">{batch.waiting_orders.map(row=><li key={row.number+'-'+row.material_id}>
-          {row.id?<a className="table-link" href={'#/orders/'+row.id+'?tab=work'}>Заказ № {row.number} · {row.title}</a>:
+          {row.id?<a className="table-link" href={'#/orders/'+row.id+'?tab=stock'}>Заказ № {row.number} · {row.title}</a>:
             <span>Заказ № {row.number}</span>}
           <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
         </li>)}</ul></CardContent></Card>}
