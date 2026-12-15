@@ -930,7 +930,7 @@ function journalAction(array $row,bool $owner): array {
         $row['handover_mode']==='delivery'&&$row['draft_ready']=>
             ['delivery','Оформить доставку','Администратор'],
         $row['status']==='ready'=>$self?['handoff','Сдать','Администратор']:['open','Открыть','Доставка'],
-        $self&&$row['allow_partial_handoff']&&$row['checked_count']>$row['handed_count']=>['handoff','Сдать','Администратор'],
+        $self&&$row['allow_partial_handoff']&&$row['available_count']>0=>['handoff','Сдать','Администратор'],
         $owner&&$row['allow_partial_handoff']&&$row['pending_quality']=>['check-item','Проверить изделие','Владелец'],
         $row['awaiting_receipt']=>['samples','Принять место','Администратор'],
         $row['awaiting_review']=>['samples','Проверить слепок','Администратор'],
@@ -949,6 +949,7 @@ function journalAction(array $row,bool $owner): array {
             default=>['fitting','Проверить к примерке','Владелец'],
         },
         $row['status']==='quality'=>$owner?['quality','Проверить качество','Владелец']:$responsible,
+        $needsAct&&!empty($row['wait'])&&!$row['wait']['mine']=>['documents','Оформить акт','Администратор'],
         $row['shortage']=>['open','Открыть','Дефицит · склад'],
         $row['unassigned']=>$owner?['assign','Назначить техника','Владелец']:$responsible,
         $row['planned_production']=>['open','Открыть',$row['assignee']?:'Производство'],

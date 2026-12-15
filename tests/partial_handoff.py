@@ -122,9 +122,96 @@ def exercise(f):
     print("OK two handoffs · 2 acts, 1 invoice, 2 charges, partial 3000 then 6000, scoped actions, no duplicate")
 
 
+def stock_wait_fixture(f):
+    """Only one of two teeth has a reserve. Neither desk user owns the stock wait."""
+    from production_lots import receive
+    from supply_roles import invite
+    assert ORIGIN=="https://dental.invalid"
+    users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","technician")}
+    owner,admin,tech=users.values()
+    _,store=invite(owner,"storekeeper",f["password"],uuid.uuid4().hex[:8])
+    owner.request("order-wait-rule",dict(kind="stock",lead_id=store["id"],backup_id=owner.session()["id"],
+        enabled=True,minutes=60,revision=0))
+    today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    def create(mode,partial):
+        sku="ZR-"+uuid.uuid4().hex[:6]
+        mat=owner.request("material",dict(name="Цирконий "+sku,sku=sku,unit="г"))["id"]
+        receive(owner,mat,"Смена","1","120")
+        catalog=owner.request("catalog-item",dict(name="Коронка",sku="C-"+sku,unit="шт.",price="4500"))["id"]
+        owner.request("production-template",dict(id=catalog,steps=[dict(name="Обработка",technician_id=tech.session()["id"],
+            minutes=8,material_id=mat,quantity="1")]))
+        scope=dict(clinic=f["clinic"],catalog_id=catalog,doctor_id=f["doctors"][0])
+        quote=admin.request("journal-quote",**scope)
+        if quote["allow_partial_handoff"]!=partial:
+            owner.request("journal-policy",dict(clinic=f["clinic"],allow_partial_handoff=partial))
+            quote=admin.request("journal-quote",**scope)
+        order=admin.request("journal-create",dict(scope,version=quote["version"],kind="single",branch=f["branch"],
+            teeth=["11","12"],shade="A2",due_on=today,handover_mode=mode,input_kinds=["digital","digital"]))["id"]
+        owner.request("production-source",dict(order_id=order,reference="SCAN-"+sku))
+        def attention(who,**params):
+            page=who.request("journal",filter="attention",**params)
+            return {r["id"]:r["command"] for r in page["rows"]}.get(order)
+        row=owner.request("journal",id=order)
+        assert row["wait"]["kind"]=="stock" and not row["wait"]["mine"]
+        assert not attention(admin) and not attention(owner)
+        first,second=tech.request("production-queue",order=order)
+        assert first["reserved_quantity"]==1000 and not second["reserved_quantity"]
+        tech.request("production-start",dict(order_id=order,id=second["id"]),expect=409)
+        task=dict(order_id=order,id=first["id"])
+        tech.request("production-start",task)
+        tech.request("production-finish",dict(task,quantity="1",lot_usage=[dict(lot_id=first["available_lots"][0]["id"],quantity="1")]))
+        assert not attention(admin)
+        if not partial:
+            assert not attention(owner)
+            return order
+        assert attention(owner)=="check-item", ("QA hidden by stock wait",owner.request("journal",id=order)["command"])
+        assert owner.request("journal",id=order)["check_teeth"]=="11"
+        item=row["items"][0]["id"]
+        owner.request("production-quality",dict(order_id=order,item_id=item,checked=True))
+        expected="handoff" if mode=="self" else "delivery"
+        assert attention(admin)==attention(owner)==expected, ("Handoff hidden",mode)
+        ready=admin.request("journal",id=order)
+        assert ready["available_teeth"]=="11" and ready["available_total"]==450000 and ready["total"]==900000
+        assert attention(admin,wait="stock")==expected and not attention(admin,wait="mine")
+        assert not attention(owner,wait="mine")
+        assert not owner.request("journal",id=order)["balance"]
+        return order
+    return users,create
+
+
+def independent_steps(f):
+    users,create=stock_wait_fixture(f)
+    owner,admin=users["email"],users["administrator"]
+    order=create("self",True)
+    owner.request("production-pause",dict(id=order,reason="Проверка комплекта"))
+    assert not admin.request("journal",filter="attention",wait="stock")["count"]
+    owner.request("production-resume",dict(id=order))
+    card=admin.request("journal",id=order)
+    assert card["command"]=="handoff" and card["available_count"]==1 and "balance" not in card
+    hand=dict(id=order,recipient="Получатель",handed_on=card["today"])
+    first,second=[i["id"] for i in card["items"]]
+    admin.request("journal-handoff",dict(hand,item_ids=[second]),expect=409)
+    result=admin.request("journal-handoff",dict(hand,item_ids=[first]))
+    assert result["charged"]==450000 and not result["complete"]
+    assert admin.request("journal",filter="attention",wait="stock")["rows"][0]["next_action"]=="Оформить акт"
+    params=dict(id=order,kind="act",handoff_id=result["handoff_id"])
+    preview=admin.request("document-preview",**params)
+    admin.request("issue",dict(params,preview_hash=preview["preview_hash"]))
+    assert not admin.request("journal",filter="attention",wait="stock")["count"]
+    assert owner.request("journal",id=order)["balance"]==450000
+    delivery=create("delivery",True)
+    whole=create("self",False)
+    page=admin.request("journal",filter="attention",wait="stock")
+    assert [r["id"] for r in page["rows"]]==[delivery] and page["count"]==1
+    assert len(admin.request("order",id=delivery)["delivery_positions"])==1
+    assert admin.request("journal",id=whole)["available_count"]==0
+    print("PASS independent QC, pickup and delivery while stock waits for another tooth, pause, whole-set rule and one act")
+
+
 if __name__ == "__main__":
     f = setup()
     try:
         exercise(f)
+        independent_steps(f)
     finally:
         toggle(f["lab"], False)

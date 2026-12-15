@@ -78,6 +78,13 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         WHERE f.lab_id=oi.lab_id AND f.item_id=oi.id) AND EXISTS (SELECT 1 FROM production_tasks t
         WHERE t.lab_id=oi.lab_id AND t.order_id=oi.order_id AND t.item_id=oi.id
         GROUP BY t.item_id HAVING bool_and(t.finished_at IS NOT NULL))";
+    $notHanded="NOT EXISTS(SELECT 1 FROM order_handoff_items h
+        WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)";
+    $cadBlocked="o.source='digital' AND COALESCE(oi.input_kind,'digital') IN ('digital','both')
+        AND oi.canceled_at IS NULL AND $notHanded AND dental_cad_blocked(oi.lab_id,oi.order_id,oi.id)";
+    $available="oi.canceled_at IS NULL AND oi.quality_checked_at IS NOT NULL AND $notHanded
+        AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=oi.lab_id AND d.order_id=oi.order_id
+            AND d.item_id=oi.id AND d.released_at IS NULL)";
 
     // The full journal is sorted by urgency for the lab. Only the action
     // filter narrows the queue to this workspace, before totals and paging.
@@ -98,23 +105,30 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             AND NOT EXISTS (SELECT 1 FROM dental_current_documents d
                 WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')
             AND NOT EXISTS (SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id))";
+        // An assigned delay on one tooth cannot hide an independent inspection
+        // or handoff. A wait filter still applies to the order as a whole.
+        $independent="o.allow_partial_handoff AND o.handover_mode IS NOT NULL
+            AND o.status IN ('production','quality','ready','transferred') AND EXISTS (
+                SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
+                    AND oi.canceled_at IS NULL AND (
+                        ($manager AND ($pendingQuality)) OR
+                        ((o.handover_mode='self' OR o.draft_ready) AND ($available))
+                    ) AND NOT ($cadBlocked))";
         $workFilter="CASE
             WHEN o.help_needed THEN true
             WHEN sp.awaiting_receipt OR sp.need_return THEN true
             WHEN o.handover_mode IS NOT NULL AND NOT o.warranty AND ($papers) THEN true
             WHEN NOT o.active THEN o.handover_mode IS NOT NULL AND ($money)>0
-            WHEN w.id IS NOT NULL THEN COALESCE(w.mine,false)
+            WHEN w.id IS NOT NULL AND w.mine THEN true
             WHEN o.paused THEN false
+            WHEN $independent THEN true
+            WHEN w.id IS NOT NULL THEN false
             WHEN o.status IN ('new','waiting') THEN NOT EXISTS (
                 SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id AND q.state='waiting')
                 AND ($manager OR NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
                     AND oi.canceled_at IS NULL AND oi.unit_price<=0 AND NOT oi.no_charge))
             WHEN sp.awaiting_review OR sp.rejected OR o.draft_ready THEN true
             WHEN o.status='ready' THEN o.handover_mode='self'
-            WHEN o.allow_partial_handoff AND o.handover_mode='self' AND EXISTS (
-                SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
-                    AND oi.quality_checked_at IS NOT NULL AND oi.canceled_at IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)) THEN true
             WHEN fit.status IN ('packed','returning') THEN true
             WHEN fit.status='doctor' THEN false
             WHEN EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id AND ($missingSample))
@@ -123,7 +137,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             WHEN o.status='quality' OR fit.can_pack OR (o.source='digital' AND ($missingSource)) THEN true
             WHEN $vacancy THEN true
             ELSE EXISTS (SELECT 1 FROM order_items oi WHERE oi.lab_id=o.lab_id AND oi.order_id=o.id
-                AND ((o.planned_production AND $unplanned) OR (o.allow_partial_handoff AND $pendingQuality)))
+                AND o.planned_production AND ($unplanned))
         END";
     }
 
@@ -213,7 +227,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             inv.id AS invoice_id,inv.number AS invoice_number,
             COALESCE(charges.amount,CASE WHEN charges.handed_count>0 THEN 0 END) AS charged,
             charges.handed_count,i.item_count,i.checked_count,i.pending_quality,i.canceled_count,i.unpriced,
-            i.cad_blocked_count,i.available_count,
+            i.cad_blocked_count,i.available_count,i.available_teeth,i.available_total,i.check_teeth,
             o.planned_production AND i.unplanned AS needs_plan,
             i.works,i.teeth,i.shades,t.shortage,t.assignee,o.branch_snapshot->>'id' AS branch_id,
             lead.technician_id AS lead_id,lead.lead_name,COALESCE(lead.revision,0) AS lead_revision,
@@ -243,17 +257,17 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
             count(*) AS item_count,count(quality_checked_at) AS checked_count,count(canceled_at) AS canceled_count,
             bool_or(unit_price<=0 AND NOT no_charge AND canceled_at IS NULL) AS unpriced,
             bool_or($unplanned) AS unplanned,bool_or($missingSample) AS missing_sample,
-            bool_or(oi.canceled_at IS NULL AND NOT gate.blocked AND ($pendingQuality)) AS pending_quality,
+            bool_or(eligible.can_check) AS pending_quality,
             count(*) FILTER(WHERE gate.blocked) AS cad_blocked_count,
-            count(*) FILTER(WHERE NOT gate.blocked AND oi.canceled_at IS NULL AND oi.quality_checked_at IS NOT NULL
-                AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)
-                AND NOT EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=oi.lab_id AND d.order_id=oi.order_id
-                    AND d.item_id=oi.id AND d.released_at IS NULL)) AS available_count
-            FROM order_items oi CROSS JOIN LATERAL (
-                SELECT o.source='digital' AND COALESCE(oi.input_kind,'digital') IN ('digital','both') AND oi.canceled_at IS NULL
-                    AND NOT EXISTS(SELECT 1 FROM order_handoff_items h WHERE h.lab_id=oi.lab_id AND h.order_id=oi.order_id AND h.item_id=oi.id)
-                    AND dental_cad_blocked(oi.lab_id,oi.order_id,oi.id) AS blocked OFFSET 0
-            ) gate WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
+            count(*) FILTER(WHERE eligible.can_send) AS available_count,
+            sum(oi.quantity*oi.unit_price+oi.price_adjustment) FILTER(WHERE eligible.can_send) AS available_total,
+            string_agg(NULLIF(oi.teeth,''),', ' ORDER BY oi.id) FILTER(WHERE eligible.can_send) AS available_teeth,
+            string_agg(NULLIF(oi.teeth,''),', ' ORDER BY oi.id) FILTER(WHERE eligible.can_check) AS check_teeth
+            FROM order_items oi CROSS JOIN LATERAL (SELECT $cadBlocked AS blocked OFFSET 0) gate
+            CROSS JOIN LATERAL (SELECT
+                oi.canceled_at IS NULL AND NOT gate.blocked AND ($pendingQuality) AS can_check,
+                NOT gate.blocked AND ($available) AS can_send OFFSET 0
+            ) eligible WHERE lab_id=o.lab_id AND order_id=o.id) i ON true
         LEFT JOIN LATERAL (SELECT bool_or(required_quantity>reserved_quantity) AS shortage,
             string_agg(DISTINCT NULLIF(assignee,''),', ') AS assignee
             FROM dental_production_demands WHERE lab_id=o.lab_id AND order_id=o.id AND finished_at IS NULL) t ON true

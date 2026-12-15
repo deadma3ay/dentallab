@@ -4,6 +4,44 @@ import re
 from isolated_browser_client import button, check, expect, launch, read_peer, session
 
 
+def independent_handoff(p,folder):
+    print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+    p.get_by_role("tab",name="Нужно действие",exact=True).click()
+    link=p.get_by_role("link",name="Сдать",exact=True)
+    for width in (390,1024,1366):
+        p.set_viewport_size(dict(width=width,height=844 if width==390 else 768))
+        expect(link).to_be_visible()
+        row=p.locator("section.journal-list").locator("li:visible" if width<1024 else "tbody tr:visible")
+        expect(row.get_by_text("К выдаче · зуб 11",exact=True)).to_be_visible()
+        expect(row.get_by_text("Нехватка материала",exact=True)).to_be_visible()
+        expect(row).to_contain_text(re.compile(r"9\s*000,00.*Готово на\s*4\s*500,00",re.S))
+        assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+        assert row.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),width
+        p.screenshot(path=folder/f"Dental-wait-pickup-{width}.png",animations="disabled")
+    link.click()
+    d=p.get_by_role("dialog")
+    action=d.locator('[data-part="action"]')
+    expect(action).to_be_focused()
+    expect(action).to_contain_text(re.compile(r"Сумма выдачи\s*4\s*500,00"))
+    expect(action).not_to_contain_text("Коронка · 12")
+    expect(d).not_to_contain_text("не хватает 1 г")
+    d.get_by_label("Получатель",exact=True).fill("Получатель")
+    d.get_by_role("checkbox",name="Указанные изделия переданы получателю").click()
+    button(action,"Сдать").click()
+    act=d.locator('[data-part="act"]')
+    expect(act).to_be_focused()
+    expect(button(act,"Предпросмотр акта")).to_be_in_viewport()
+    p.screenshot(path=folder/"Dental-wait-act.png",animations="disabled")
+    p.keyboard.press("Escape")
+    expect(d).to_have_count(0)
+    p.get_by_role("link",name="Оформить акт",exact=True).click()
+    expect(act).to_be_focused()
+    expect(act).to_contain_text(re.compile(r"4\s*500,00"))
+    expect(act).not_to_contain_text("Коронка · 12")
+    expect(button(act,"Предпросмотр акта")).to_be_visible()
+    print("PASS independent handoff and act for one crown while the other waits for stock")
+
+
 def run(pw,peer,folder):
     f,visit,_,errors,browser=session(pw,peer)
     def menu(p):
@@ -20,6 +58,10 @@ def run(pw,peer,folder):
         expect(d.get_by_text("История ожидания",exact=False)).to_be_visible()
         return d
     try:
+        if "independent" in f:
+            independent_handoff(visit("administrator","journal"),folder)
+            assert not errors,errors
+            return
         p=visit("email","journal")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         expect(p.get_by_role("row")).to_have_count(3)

@@ -213,6 +213,10 @@ def exercise():
         users["email"].request("journal-rate",dict(clinic=f["clinic"],doctor_id=f["doctors"][1],
             catalog_id=f["catalog"],valid_from=day,price="4200",revision=0))
         send({"ok":True})
+    elif sys.argv[2:]==["--independent-handoff"]:
+        from partial_handoff import stock_wait_fixture
+        users,create=stock_wait_fixture(setup())
+        send({"independent":create("self",True)})
     elif waits:
         from journal_waits_fixture import prepare,resolve_stock
         users,context=prepare()

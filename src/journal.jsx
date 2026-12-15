@@ -226,13 +226,16 @@ function Amount({row}) {
   if (row.command==='price'||row.request&&row.unpriced) return <><strong>На оценке</strong>
     {row.total>0&&<span className={muted}>Известно {rub(row.total)}</span>}</>
   if (row.request) return <><strong className="fin-value">{rub(row.total)}</strong><span className={muted}>Заявка</span></>
+  const partial=row.allow_partial_handoff&&['handoff','delivery'].includes(row.command)&&
+    row.available_count>0&&row.available_count<row.item_count&&row.available_total!=null
   return <><strong className="fin-value">{rub(row.total)}</strong>
+    {partial&&<span className={muted}>Готово на {rub(row.available_total)}</span>}
     {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
       row.balance<0?<span className={muted}>Переплата {rub(-row.balance)}</span>:
       row.charged?<span className={muted}>{row.active&&row.accrual_basis!=='ready'?'Выданное оплачено':'Оплачено'}</span>:
       row.accrual_basis==='ready'&&row.active?<span className={muted}>{row.first_charged_on?'После ОТК':'До ОТК без начисления'}</span>:
-      row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
+      !partial&&row.handover_mode&&!row.handed_on&&row.active?<span className={muted}>Ещё не сдан</span>:null}</>
 }
 
 function monthPath(row,detail) {
@@ -309,7 +312,16 @@ function ownerStep(row) {
 }
 
 function Stage({row,list=false}) {
-  if (list&&row.wait) return <WaitSummary wait={row.wait}/>
+  if (list&&row.wait) {
+    const step=row.allow_partial_handoff&&{'check-item':'К проверке',handoff:'К выдаче',delivery:'К доставке'}[row.command]
+    const teeth=row.command==='check-item'?row.check_teeth:row.available_teeth
+    return <>
+      {step&&<span className="block whitespace-normal text-sm font-medium text-primary">
+        {step}{teeth&&(/^[1-4][1-8]$/.test(teeth)?' · зуб ':' · ')+teeth}
+      </span>}
+      <WaitSummary wait={row.wait}/>
+    </>
+  }
   if (list&&!row.active&&row.handed_count>0&&!row.need_return&&!row.awaiting_receipt) return <>
     Выдано {row.handed_count} из {row.item_count}
     {row.canceled_count>0&&<span className={muted}>Отменено {row.canceled_count}</span>}
@@ -452,10 +464,11 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
   </>
 }
 
-function focusCardPart(panel,name) {
+function focusCardPart(panel,name,handoffId) {
   if (!panel) return false
   const part=key=>panel.querySelector('[data-part="'+key+'"]')
-  const node=(name==='act'?part('act')||part('acts'):part(name))||part('status')
+  const node=handoffId?panel.querySelector('[data-part="act"][data-handoff="'+handoffId+'"]'):
+    (name==='act'?part('act')||part('acts'):part(name))||part('status')
   const sheet=panel.closest('[role="dialog"]')
   if (!node||!sheet) return false
   if (node.tagName==='DETAILS') node.open=true
@@ -465,23 +478,31 @@ function focusCardPart(panel,name) {
 }
 
 // Resolve the target against fresh server state. Never perform a mutation from a link.
-function useCardTarget(target,row) {
+function useCardTarget(target,row,newHandoff) {
   const panel=useRef(null)
   const visited=useRef('')
   useEffect(()=>{
-    if (!row||!panel.current||!['amount','action','act','acts','payment','documents'].includes(target)) return
+    if (!row||!panel.current) return
+    const receipt=newHandoff.current
+    if (!receipt&&!['amount','action','act','acts','payment','documents'].includes(target)) return
     const key=row.id+':'+target
-    if (visited.current===key) return
+    if (!receipt&&visited.current===key) return
     const destinations={clarify:'question','await-answer':'question',documents:'documents',
       samples:'samples','sample-return':'samples',fitting:'fitting',open:firstScan(row)?'action':'status'}
-    if (!row.active&&!row.warranty&&row.act_count<row.handoff_count) destinations.open=destinations.documents='act'
+    if (!row.warranty&&row.act_count<row.handoff_count) {
+      destinations.documents='act'
+      if (!row.active) destinations.open='act'
+    }
     const name=target==='action'?(destinations[row.command]||'action'):
       target==='payment'&&row.command==='payment'?'action':target
     const frame=requestAnimationFrame(()=>{
-      if (focusCardPart(panel.current,name)) visited.current=key
+      if (focusCardPart(panel.current,name,receipt)) {
+        visited.current=key
+        newHandoff.current=null
+      }
     })
     return ()=>cancelAnimationFrame(frame)
-  },[row,target])
+  },[row,target,newHandoff])
   return panel
 }
 
@@ -490,7 +511,13 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
   const [preview,setPreview]=useState(null)
   useEffect(()=>{ if (!card.loading) setPreview(null) },[card.loading])
   const row=card.data
-  const panel=useCardTarget(target,row)
+  const newHandoff=useRef(null)
+  const panel=useCardTarget(target,row,newHandoff)
+  const afterAction=result=>{
+    if (result?.handoff_id&&!row.warranty) newHandoff.current=result.handoff_id
+    card.refresh()
+    onUpdate()
+  }
   return <>
     <SheetHeader className="border-b bg-card p-5">
       <SheetTitle className="pr-8 text-xl">{row?'Наряд № '+row.number:'Наряд'}</SheetTitle>
@@ -578,7 +605,7 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       {order.handoffs.map(receipt=>{
         const items=order.items.filter(i=>i.handoff_id===receipt.id)
         const act=order.documents.find(d=>d.kind==='act'&&d.handoff_id===receipt.id)
-        return <section key={receipt.id} data-part={!act&&!order.warranty?'act':undefined} tabIndex={-1} className="panel space-y-2 p-3 text-sm">
+        return <section key={receipt.id} data-handoff={receipt.id} data-part={!act&&!order.warranty?'act':undefined} tabIndex={-1} className="panel space-y-2 p-3 text-sm">
           <strong>Получатель {receipt.recipient} · {date(receipt.handed_on)}</strong>
           <p>{items.map(i=>workTitle(i)).join(', ')} · {rub(items.reduce((s,i)=>s+workTotal(i),0))}</p>
           {order.warranty?<p className={muted}>Гарантийная замена выдана без начисления.</p>:act?<a className="table-link" href={documentPath(act.id,id)}>Акт № {act.number}</a>:
@@ -592,12 +619,12 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         refresh={()=>{card.refresh();onUpdate()}}/></div>}
       <div data-part="action" tabIndex={-1} className="empty:hidden">
       <NextAction key={[id,order.command,order.handed_count,order.checked_count,order.balance,order.receipt_revision,order.intake?.version].join('-')}
-        row={order} owner={owner} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+        row={order} owner={owner} csrf={csrf} refresh={afterAction} />
       </div>
       {owner&&order.command==='files'&&order.can_handoff_independent&&<section aria-label="Готовые изделия" className="space-y-2">
         <h3 className="font-semibold">Можно передать отдельно</h3>
         <NextAction row={{...order,command:order.handover_mode==='self'?'handoff':'delivery',
-          next_action:order.handover_mode==='self'?'Сдать':'Оформить доставку'}} csrf={csrf} refresh={()=>{card.refresh();onUpdate()}} />
+          next_action:order.handover_mode==='self'?'Сдать':'Оформить доставку'}} csrf={csrf} refresh={afterAction} />
       </section>}
       {owner&&order.pending_quality&&(order.allow_partial_handoff&&['handoff','delivery'].includes(order.command)||
         order.command==='files'&&order.cad_blocked_count>0)&&
