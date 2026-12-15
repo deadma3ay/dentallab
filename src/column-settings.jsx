@@ -1,9 +1,10 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Columns3, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { mergeOrder, moveColumn, useColumnDrag, useTableOrder } from './column-order'
 
 export const ColumnScope=createContext('')
 export const ColumnView=createContext(null)
@@ -12,15 +13,18 @@ const clean=s=>s.trim().replace(/\s+/g,' ')
 function readSettings(key) {
   try {
     const value=JSON.parse(localStorage.getItem(key))
-    return {hidden:Array.isArray(value?.hidden)?value.hidden:[],widths:value?.widths??{}}
-  } catch {return {hidden:[],widths:{}}}
+    return {hidden:Array.isArray(value?.hidden)?value.hidden:[],widths:value?.widths??{},
+      order:Array.isArray(value?.order)?value.order.filter(k=>typeof k==='string'):[]}
+  } catch {return {hidden:[],widths:{},order:[]}}
 }
 
 function headings(table) {
   const names=new Map()
-  return Array.from(table?.tHead?.rows[0]?.cells??[]).map((cell,index)=>{
+  const cells=Array.from(table?.tHead?.rows[0]?.cells??[])
+  cells.sort((a,b)=>Number(a.dataset.columnSource)-Number(b.dataset.columnSource))
+  return cells.map((cell,index)=>{
     const label=clean(cell.textContent)||cell.getAttribute('aria-label')||cell.querySelector('[aria-label]')?.getAttribute('aria-label')||
-      (index===cell.parentNode.cells.length-1?'Действия':'Столбец '+(index+1))
+      (index===cells.length-1?'Действия':'Столбец '+(index+1))
     const count=(names.get(label)??0)+1
     names.set(label,count)
     return {cell,index,label:count===1?label:label+' ('+count+')',key:label+'#'+count}
@@ -29,7 +33,7 @@ function headings(table) {
 
 // Observe only the heading and table dimensions. Rows, prices and patient data
 // do not enter the preference store. Reconcile responsive columns by name.
-export function ColumnTools({table,revision,scopeName,id}) {
+export function ColumnTools({table,revision,scopeName,id,setOrder}) {
   const scope=useContext(ColumnScope)
   const [layout,setLayout]=useState(null)
   useLayoutEffect(()=>{
@@ -52,11 +56,21 @@ export function ColumnTools({table,revision,scopeName,id}) {
     return ()=>watch.disconnect()
   },[scope,table,revision,scopeName])
   if (!layout||!table||!scope) return null
-  return <Settings key={layout.key} table={table} layout={layout} id={id}/>
+  return <Settings key={layout.key} table={table} layout={layout} id={id} setOrder={setOrder}/>
 }
 
-function Settings({table,layout,id}) {
-  const {columns,cards,key,slot}=layout
+const noDrag=[]
+
+function Settings({table,layout,id,setOrder}) {
+  const {columns:source,cards,key,slot}=layout
+  const [settings,setSettings]=useState(()=>readSettings(key))
+  const order=useMemo(()=>mergeOrder(settings.order,source.map(c=>c.key)),[settings.order,source])
+  const columns=useMemo(()=>{
+    if (cards) return source
+    const byKey=new Map(source.map(c=>[c.key,c]))
+    return order.map(k=>byKey.get(k)).filter(Boolean)
+  },[cards,order,source])
+  useTableOrder(setOrder,columns,cards)
   const view=useContext(ColumnView)
   // The journal can also show optional columns. Show only options granted to this role.
   const optional=view?.optional??[]
@@ -64,27 +78,28 @@ function Settings({table,layout,id}) {
     ...columns.filter(c=>!optional.includes(c.label)),
     ...optional.map(label=>columns.find(c=>c.label===label)??{label,key:label+'#1'}),
   ]:columns
-  const [settings,setSettings]=useState(()=>readSettings(key))
   const [open,setOpen]=useState(false)
   const [lost,setLost]=useState(false)
   const drag=useRef(null)
   const latest=useRef(settings)
-  const visible=columns.filter(c=>!settings.hidden.includes(c.key))
-  if (!visible.length) visible.push(columns[0])
+  const visible=useMemo(()=>{
+    const shown=columns.filter(c=>!settings.hidden.includes(c.key))
+    return shown.length?shown:[columns[0]]
+  },[columns,settings.hidden])
   const visibleKeys=new Set(visible.map(c=>c.key))
   const width=c=>Number.isFinite(settings.widths[c.key])?clamp(settings.widths[c.key]):null
   const custom=visible.filter(width)
   const selector='[data-column-grid="'+id+'"]'
-  const head=c=>selector+' > thead > tr > th:nth-child('+(c.index+1)+')'
+  const head=c=>selector+' > thead > tr > th:nth-child('+(columns.indexOf(c)+1)+')'
   const last=visible.at(-1)
   const useHeader=!cards&&!slot
   const rules=[]
   for (const c of columns) {
     if (!visibleKeys.has(c.key))
-      rules.push(selector+' > :is(thead,tbody,tfoot) > tr > :nth-child('+(c.index+1)+'):not([colspan]){display:none!important}')
+      rules.push(selector+' > :is(thead,tbody,tfoot) > tr > :nth-child('+(columns.indexOf(c)+1)+'):not([colspan]){display:none!important}')
   }
   if (useHeader) rules.push(head(last)+'{padding-right:46px!important;white-space:normal;overflow-wrap:anywhere}')
-  if (!cards&&visible[0].index>0) rules.push(selector+' > :is(thead,tbody) > tr > :nth-child('+(visible[0].index+1)+'):not([colspan]){padding-left:20px}')
+  if (!cards&&columns[0]!==visible[0]) rules.push(selector+' > :is(thead,tbody) > tr > :nth-child('+(columns.indexOf(visible[0])+1)+'):not([colspan]){padding-left:20px}')
 
   if (!cards&&custom.length) {
     const fixed=custom.reduce((sum,c)=>sum+width(c),0)
@@ -94,16 +109,24 @@ function Settings({table,layout,id}) {
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important;overflow-wrap:anywhere;max-width:none!important}')
     for (const c of visible) rules.push(head(c)+'{width:'+(width(c)?width(c)+'px':'auto')+'!important}')
   }
-  function save(next,persist=true) {
+  const save=useCallback((next,persist=true)=>{
     latest.current=next
     setSettings(next)
     if (!persist) return
     try {
-      if (!next.hidden.length&&!Object.keys(next.widths).length) localStorage.removeItem(key)
+      if (!next.order.length&&!next.hidden.length&&!Object.keys(next.widths).length) localStorage.removeItem(key)
       else localStorage.setItem(key,JSON.stringify(next))
       setLost(false)
     } catch {setLost(true)}
-  }
+  },[key])
+  const move=useCallback((from,to,after)=>{
+    const next=moveColumn(order,from.key,to.key,after)
+    const shown=next.filter(k=>visible.some(c=>c.key===k))
+    if (visible.every((c,i)=>c.key===shown[i])) return
+    const standard=next.length===source.length&&source.every((c,i)=>c.key===next[i])
+    save({...latest.current,order:standard?[]:next})
+  },[order,source,visible,save])
+  useColumnDrag(table,cards?noDrag:visible,move,drag)
   function toggle(c) {
     if (optional.includes(c.label)) {
       if (visibleKeys.has(c.key)&&visible.length===1) return
@@ -146,6 +169,7 @@ function Settings({table,layout,id}) {
         {!cards&&<span className="text-xs text-muted-foreground">Ширина, px</span>}
       </div>
       <div className="max-h-[min(48dvh,26rem)] overflow-y-auto px-4 py-1">
+        {!cards&&visible.length>1&&<p className="border-b py-2.5 text-xs text-muted-foreground">Чтобы поменять столбцы местами, перетащите заголовок в таблице.</p>}
         {view&&<div className="flex flex-wrap gap-2 border-b py-2" role="group" aria-label="Плотность строк">
           {['normal','compact'].map(density=><Button key={density} size="sm" type="button"
             variant={view.density===density?'secondary':'outline'} aria-pressed={view.density===density}
@@ -163,7 +187,7 @@ function Settings({table,layout,id}) {
       </div>
       {lost&&<p role="status" className="px-4 pb-3 text-xs">Браузер не сохранил настройки. Они действуют до обновления.</p>}
       <div className="flex items-center gap-2 border-t p-3">
-        <Button type="button" size="sm" variant="outline" onClick={()=>{view?.reset();save({hidden:[],widths:{}})}}><RotateCcw/>Сбросить</Button>
+        <Button type="button" size="sm" variant="outline" onClick={()=>{view?.reset();save({hidden:[],widths:{},order:[]})}}><RotateCcw/>Сбросить</Button>
         <Button type="button" size="sm" onClick={()=>setOpen(false)}>Готово</Button>
       </div>
     </PopoverContent>

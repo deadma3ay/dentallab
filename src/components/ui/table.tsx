@@ -4,22 +4,27 @@ import * as React from "react"
 import { ColumnTools } from "@/column-settings"
 import { cn } from "@/lib/utils"
 
+const ColumnOrder = React.createContext<readonly number[]>([])
+
 function Table({ className, columnsKey, ...props }: React.ComponentProps<"table"> & {columnsKey?: string}) {
   const id = React.useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const [node, setNode] = React.useState<HTMLTableElement | null>(null)
+  const [order, setOrder] = React.useState<number[]>([])
   return (
     <div
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
     >
-      <ColumnTools table={node} revision={props.children} scopeName={columnsKey} id={id} />
-      <table
-        data-slot="table"
-        data-column-grid={id}
-        ref={setNode}
-        className={cn("w-full caption-bottom text-sm", className)}
-        {...props}
-      />
+      <ColumnTools table={node} revision={props.children} scopeName={columnsKey} id={id} setOrder={setOrder} />
+      <ColumnOrder.Provider value={order}>
+        <table
+          data-slot="table"
+          data-column-grid={id}
+          ref={setNode}
+          className={cn("w-full caption-bottom text-sm", className)}
+          {...props}
+        />
+      </ColumnOrder.Provider>
     </div>
   )
 }
@@ -57,7 +62,17 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
+function TableRow({ className, children, ...props }: React.ComponentProps<"tr">) {
+  const order = React.useContext(ColumnOrder)
+  // Keep the original React keys when moving cells, including controls with focus.
+  const cells = React.Children.toArray(children).map((child, index, list) =>
+    React.isValidElement(child) && (child.type === TableHead || child.type === TableCell)
+      ? React.cloneElement(child as React.ReactElement<Record<string, unknown>>, {
+          "data-column-source": index + 1,
+          "data-column-end": index === list.length - 1 ? "" : undefined,
+        })
+      : child
+  )
   return (
     <tr
       data-slot="table-row"
@@ -66,7 +81,9 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
         className
       )}
       {...props}
-    />
+    >
+      {order.length && order.length === cells.length ? order.map(i => cells[i]) : cells}
+    </tr>
   )
 }
 
