@@ -67,7 +67,7 @@ def run(pw,peer,folder):
         notices.get_by_role("link",name="Врач ответил на запрос",exact=True).click()
         expect(notices.get_by_role("region",name="Последнее уточнение")).to_contain_text("Ответ получен")
         assert "#/orders/"+f["order"] in notices.url
-        button(notices,"Сменить статус").click()
+        button(notices,"Действия с нарядом").click()
         notices.get_by_role("menuitem",name="Принять заказ").click()
         expect(notices.locator(".page-heading").get_by_text("Принят",exact=True)).to_be_visible()
         waiting=visit("email","orders/"+f["waiting"])

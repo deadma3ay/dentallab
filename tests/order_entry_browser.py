@@ -1,7 +1,7 @@
 """The non-journal owner's form from Orders. Real saves only in --order-entry."""
 import re
 from fdi_entry_browser import check_rows
-from isolated_browser_client import button, choose, expect, launch, session
+from isolated_browser_client import button, check_dialog_actions, choose, expect, launch, session
 
 
 def run(pw,peer,folder):
@@ -416,7 +416,9 @@ def run(pw,peer,folder):
         print("OR13 OK. Ordinary lab, 320px, one crown 1450.16 after 1400.00, other 1234.56, total 8684.72, both reasons kept.")
         admin=visit("administrator","orders")
         table=admin.get_by_role("table",name="Заказы",exact=True)
-        expect(table.get_by_role("columnheader",name="Исполнитель")).to_be_visible()
+        # Playwright 1.56 may classify an unscoped th as a cell even when
+        # Chromium exposes it as a column header. Check the actual heading.
+        expect(table.locator("thead th").filter(has_text=re.compile("^Исполнитель$"))).to_be_visible()
         person=table.get_by_role("row").filter(has_text="Коронка для техника")
         expect(person).to_contain_text("Техник смены")
         expect(person).to_contain_text("Изготовить коронку")
@@ -488,20 +490,21 @@ def run(pw,peer,folder):
         expect(catalog.get_by_text("Без шаблона",exact=True)).to_be_visible()
         assert catalog.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         print("PASS template labels in picker and order, administrator price filters")
-        button(p,"Сменить статус").click()
+        button(p,"Действия с нарядом").click()
         p.get_by_role("menuitem",name="Запросить исходные данные").click()
         confirmation=p.get_by_role("dialog",name=re.compile("Запросить исходные данные"))
         expect(confirmation).to_contain_text("уведомление в Dental")
+        check_dialog_actions(confirmation)
         button(confirmation,"Перевести в ожидание").click()
         expect(p.locator(".page-heading").get_by_text("Ожидает исходных данных",exact=True)).to_be_visible()
         button(p,"Открыть переписку").click()
         expect(p.get_by_role("tab",name="Переписка")).to_have_attribute("aria-selected","true")
-        button(p,"Сменить статус").click()
+        button(p,"Действия с нарядом").click()
         p.get_by_role("menuitem",name="Принять заказ").click()
         missing=p.get_by_role("region",name="Нужен план",exact=True)
         expect(missing.get_by_role("listitem")).to_have_count(4)
         expect(missing).to_contain_text("Коронка прессованная")
-        button(p,"Сменить статус").click()
+        button(p,"Действия с нарядом").click()
         expect(p.get_by_role("menuitem",name="Передать в производство")).to_have_count(0)
         p.keyboard.press("Escape")
         register=visit("administrator","orders")
