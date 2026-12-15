@@ -10,10 +10,10 @@ import { IntakeDecision } from './auto-intake'
 import { Ask, OrderQuestions } from './clarifications'
 import { itemExecution } from './order-team'
 import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './order-overview'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Fittings } from './fittings'
-import { ArrowRight, Building2, CalendarDays, ClipboardList, FileInput, FileText, Flag, Hash,
-  MapPin, Paperclip, Pause, Play, Plus, Stethoscope, Timer } from 'lucide-react'
+import { ArrowRight, Building2, CalendarDays, Check, ClipboardList, Copy, File, FileText, Flag,
+  MapPin, Paperclip, Pause, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -39,6 +39,78 @@ import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
 import { OrderChat } from './order-chat'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
+
+function ReferenceNumber({value,label}) {
+  const [notice,setNotice]=useState('')
+  const number=useRef(null)
+  useEffect(()=>{
+    if (!notice) return
+    const id=setTimeout(()=>setNotice(''),2500)
+    return ()=>clearTimeout(id)
+  },[notice])
+  if (!value) return '—'
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setNotice('Скопировано')
+    } catch {
+      if (!number.current) return
+      window.getSelection()?.selectAllChildren(number.current)
+      setNotice('Скопируйте выделенный номер')
+    }
+  }
+  const Icon=notice==='Скопировано'?Check:Copy
+  return <span className="order-reference">
+    <span ref={number}>{value}</span>
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={'Скопировать '+label.toLowerCase()} title="Скопировать"
+      onClick={copy} className="text-accent-foreground">
+      <Icon aria-hidden="true" className={'size-4 '+(notice==='Скопировано'?'text-emerald-700':'')}/>
+    </Button>
+    <span role="status">{notice}</span>
+  </span>
+}
+
+function OrderFacts({order,canManage}) {
+  const [last,first]=(order.doctor||'').trim().split(/\s+/)
+  const initials=((first?.[0]??'')+(last[0]??'')).toLocaleUpperCase('ru')
+  const urgent=order.priority==='urgent'
+  const code=order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)
+  const reference=order.clinic_reference||(!code&&order.case_code)
+  const label=reference?'Номер работы в клинике':'Код наряда'
+  const extraCode=order.clinic_reference&&order.case_code&&order.case_code!==order.clinic_reference
+  return <div className="order-data">
+    <dl className="order-facts" aria-label="Данные наряда">
+      <div className="fact-doctor">
+        <dt><span aria-hidden="true">{initials||'—'}</span>Врач:</dt>
+        <dd>{order.doctor||'—'}</dd>
+      </div>
+      <div>
+        <dt><File aria-hidden="true"/>От клиники:</dt>
+        <dd>{order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)}</dd>
+      </div>
+      <div>
+        <dt><CalendarDays aria-hidden="true"/>Срок сдачи:</dt>
+        <dd className="text-primary tabular-nums">{date(order.due_on)}</dd>
+      </div>
+      <div>
+        <dt><Flag aria-hidden="true"/>Приоритет:</dt>
+        <dd><span className="order-priority" data-urgent={urgent}>{urgent?'Срочный':'Обычный'}</span></dd>
+      </div>
+      <div className="fact-number">
+        <dt>{label}:</dt>
+        <dd><ReferenceNumber key={reference||order.case_code} label={label} value={reference||order.case_code}/>
+          {canManage&&order.clinic_reference&&order.reference_duplicate_of&&<a className="table-link block text-sm" href={'#/orders/'+order.reference_duplicate_of}>Предыдущий наряд с этим номером</a>}
+        </dd>
+      </div>
+    </dl>
+    {(order.branch||order.result_point||extraCode)&&<dl className="order-fact-extras">
+      {order.branch&&<div><dt><Building2 aria-hidden="true"/>Филиал:</dt>
+        <dd>{[order.branch.name,order.branch.address].filter(Boolean).join(' · ')}</dd></div>}
+      {order.result_point&&<div><dt><MapPin aria-hidden="true"/>Точка выдачи:</dt><dd>{pointLabel(order.result_point)}</dd></div>}
+      {extraCode&&<div><dt>Код наряда:</dt><dd><ReferenceNumber label="Код наряда" value={order.case_code}/></dd></div>}
+    </dl>}
+  </div>
+}
 
 const transitionLabels = {
   waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
@@ -215,22 +287,7 @@ export function Order({ id, params, user, csrf }) {
         {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
           <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
         </div>}
-        <dl className="order-facts text-sm" aria-label="Данные наряда">
-          {[
-            [Stethoscope,'Врач',order.doctor||'—'],
-            ...(order.branch?[[Building2,'Филиал',[order.branch.name,order.branch.address].filter(Boolean).join(' · ')]]:[]),
-            [CalendarDays,'Срок',date(order.due_on)],
-            [Hash,order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code||'—'],
-            [FileInput,'От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],
-            [Flag,'Приоритет',order.priority==='urgent'?<span className="text-amber-800">Срочный</span>:'Обычный'],
-            ...(order.result_point?[[MapPin,'Точка выдачи',pointLabel(order.result_point)]]:[]),
-            ...(order.clinic_reference?[[Hash,'Номер работы в клинике',<>{order.clinic_reference}
-              {canManage&&order.reference_duplicate_of&&<a className="table-link block" href={'#/orders/'+order.reference_duplicate_of}>Предыдущий наряд с этим номером</a>}</>]]:[]),
-          ].map(([Icon,label,value],i)=><div key={label+i}>
-            <dt><Icon aria-hidden="true" className="size-4 shrink-0"/>{label}</dt>
-            <dd>{value}</dd>
-          </div>)}
-        </dl>
+        <OrderFacts order={order} canManage={canManage}/>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
           <div className="flex flex-wrap gap-2">
@@ -278,7 +335,7 @@ export function Order({ id, params, user, csrf }) {
             </TableCell>
           </TableRow>)}</TableBody>
         </Table>
-        <div className="flex justify-end border-t px-5 py-4">
+        <div className="order-totals flex justify-end border-t px-5 py-4">
           {order.unpriced?<span className="text-sm font-medium">Итог после оценки всех позиций</span>:
             <OrderTotals order={order} csrf={csrf} refresh={result.refresh} onRecorded={setRecorded} />}
         </div>

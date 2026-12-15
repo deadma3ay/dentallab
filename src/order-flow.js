@@ -1,20 +1,14 @@
-// The card groups events by purpose. The full log remains available on the status button.
+// Explain the immediate task in the badge. The timeline follows recorded statuses.
 export function orderFlow(order) {
   const {status,source,scan_state:scan}=order
   const items=order.items.filter(item=>!item.canceled_at)
   const progress=Object.values(order.team_progress??{}).filter(task=>!task.prior_open)
   const physical=source==='physical'||items.some(item=>['physical','both'].includes(item.input_kind))
   const digital=source==='digital'||items.some(item=>['digital','both'].includes(item.input_kind))
-  const input=physical&&digital?'Исходники':physical?'Получение слепка':'Получение скана'
   const needInput=physical||digital
   const intake=['new','waiting'].includes(status)
-  const steps=[['intake',intake?'Приёмка':'Принят'],...(needInput?[['input',input]]:[]),
-    ['work','Изготовление'],['quality','Контроль'],['issue','Выдача']]
-  const step=(key,label,tone='active')=>{
-    if (intake&&key==='input') steps[0][1]='Создан'
-    return {steps,index:steps.findIndex(s=>s[0]===key),label,tone}
-  }
-  if (status==='canceled') return {steps:[],index:-1,label:'Отменён',tone:'cancel'}
+  const step=(key,label,tone='active')=>({key,label,tone})
+  if (status==='canceled') return step('canceled','Отменён','cancel')
   if (status==='closed'||status==='delivered') return step('issue',status==='closed'?'Завершён':'Выдан','done')
   if (status==='transferred') return step('issue','В пути')
   if (status==='ready') return step('issue',order.handover_mode==='self'?'Готов к выдаче':'Готов к передаче','ready')

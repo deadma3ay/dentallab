@@ -85,9 +85,31 @@ def run(pw,peer,folder):
             assert table().evaluate("e=>e.parentElement.scrollWidth<=e.parentElement.clientWidth+1"),width
             if width>=1280:
                 assert rows().filter(has_text="ZZ-PMM").evaluate("e=>e.offsetHeight<=50"),width
+        expect(button(p,"Столбцы")).to_be_visible()
+        for width in (320,390,1440):
+            p.set_viewport_size(dict(width=width,height=810))
+            button(p,"Фильтры").click()
+            menu=p.get_by_role("dialog",name="Фильтры")
+            expect(menu).to_be_in_viewport()
+            expect(menu.locator(".filter-buttons").get_by_role("button").last).to_be_in_viewport()
+            assert menu.evaluate("e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).backgroundColor==='rgb(255, 255, 255)'")
+            if width==1440:
+                assert menu.bounding_box()["height"]<500
+                assert abs(menu.bounding_box()["y"]-button(p,"Фильтры").bounding_box()["y"]-button(p,"Фильтры").bounding_box()["height"])<14
+            p.screenshot(path=folder/f"Dental-stock-filter-{width}.png",animations="disabled")
+            p.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
         search().fill("заготовка")
         expect(rows()).to_have_count(2)
-        tab("Дефицит").click()
+        expect(tab("Дефицит")).to_have_count(0)
+        def apply_stock(label):
+            button(p,"Фильтры").click()
+            menu=p.get_by_role("dialog",name="Фильтры")
+            expect(menu).to_have_attribute("data-slot","popover-content")
+            menu.get_by_text(label,exact=True).click()
+            expect(menu.get_by_role("button",name=re.compile("Показать"))).to_be_in_viewport()
+            menu.get_by_role("button",name=re.compile("Показать")).click()
+        apply_stock("Дефицит")
         expect(rows()).to_have_count(1)
         search().fill("sYnzr")
         expect(r).to_be_visible()
@@ -104,6 +126,7 @@ def run(pw,peer,folder):
         expect(tab("Партии")).to_be_visible()
         back=p.get_by_role("link",name="Назад",exact=True)
         expect(back).to_have_count(1)
+        expect(back).to_have_attribute("data-variant","outline")
         for width in (1440,1024,390,320):
             p.set_viewport_size(dict(width=width,height=910))
             button(p,"Бирки").evaluate("e=>Promise.allSettled(e.parentElement.getAnimations({subtree:true}).map(a=>a.finished))")
@@ -120,7 +143,7 @@ def run(pw,peer,folder):
         expect(p.get_by_label("Артикул поставщика")).to_be_visible()
         back.click()
         expect(search()).to_have_value("zro2")
-        expect(tab("Дефицит")).to_have_attribute("aria-selected","true")
+        expect(p.locator(".registry-results")).to_contain_text("Дефицит")
         expect(rows()).to_have_count(1)
         p.reload()
         expect(search()).to_have_value("zro2")
@@ -129,7 +152,7 @@ def run(pw,peer,folder):
         button(p,"Сбросить фильтры").click()
         expect(rows()).to_have_count(3)
         for label,sku in [("Нет доступных","SYN-G"),("В резерве","SYN-ZR")]:
-            tab(label).click()
+            apply_stock(label)
             expect(rows()).to_have_count(1)
             expect(rows()).to_contain_text(sku)
         for role in ["store","buyer"]:

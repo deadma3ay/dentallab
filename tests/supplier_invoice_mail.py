@@ -25,7 +25,7 @@ def main():
         preferred=True, unit_price="10"))
     batch = owner.request("purchase-prepare", dict(supplier_id=supplier))["id"]
     purchase = owner.request("purchase-batch", id=batch)
-    assert f"[DL-{batch}]" in purchase["subject"]
+    assert batch not in purchase["subject"] and str(purchase["number"]) in purchase["subject"]
     owner.request("purchase-sent", dict(id=batch))
     pdf = owner.http.open(ORIGIN + "/api.php?" + urllib.parse.urlencode(dict(action="purchase-pdf", id=batch))).read()
 
@@ -42,7 +42,7 @@ def main():
             output = subprocess.check_output(["python3", "scripts/receive-supplier-mail.py", "--file", str(path)], text=True)
             return int(output.rsplit(":", 1)[1])
 
-    subject = "Re: " + purchase["subject"]
+    subject = "Re: " + purchase["subject"] + f" [DL-{batch}]"  # reply to a legacy request
     assert receive("unknown@example.test", subject) == 0
     assert receive(sender, "Счёт без идентификатора") == 0
     assert receive(sender, subject, b"not a PDF") == 0

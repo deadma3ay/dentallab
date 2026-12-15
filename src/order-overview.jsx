@@ -1,22 +1,23 @@
 import { useState } from 'react'
 import { ArrowRightLeft, Ban, Building2, Check, CircleCheck, ClipboardCheck,
-  Clock3, FileCheck2, FileSearch, Package, Paperclip, Pause, ScanLine, ShieldCheck, UserRound, Wrench } from 'lucide-react'
+  Clock3, FileCheck2, FileSearch, Minus, Package, Paperclip, Pause, ScanLine, ShieldCheck, UserRound, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Problem, Result, fields } from './ui'
+import { Choice, Field, Problem, Result, date, fields, statusLabels } from './ui'
 import { orderFlow } from './order-flow'
-import { OrderProgress } from './order-progress'
+import { OrderProgress, statusIcons } from './order-progress'
+import { cardStages, orderTone } from './order-stage'
 import { OrderTeam } from './order-team'
 import { taskBlocker } from './task-status'
 
 const icons={intake:ClipboardCheck,input:ScanLine,work:Wrench,quality:ShieldCheck,issue:Package}
 
 export function CardStatus({order,office}) {
-  const {label,tone,steps,index}=orderFlow(order)
+  const {label,tone,key}=orderFlow(order)
   const Icon=order.production_paused_at?Pause:tone==='wait'?Clock3:tone==='cancel'?Ban:
-    tone==='ready'||tone==='done'?CircleCheck:icons[steps[index][0]]
-  return <OrderProgress row={order} office={office} label={label} tone={tone} icon={Icon}/>
+    tone==='ready'||tone==='done'?CircleCheck:icons[key]
+  return <OrderProgress row={order} office={office} label={label} icon={Icon}/>
 }
 
 function Tooth() {
@@ -35,24 +36,31 @@ export function CardDescription({order}) {
   </span>
 }
 
+const compactStages={waiting:'Исходные данные',production:'Производство',quality:'Контроль'}
+
 export function CardTimeline({order}) {
-  const {steps,index,tone}=orderFlow(order)
-  if (!steps.length) return null
+  const steps=cardStages(order)
+  const index=steps.findIndex(s=>s.state==='current')
+  const tone=orderTone(order)
   return <div className="order-flow no-print">
     <ol aria-label="Этапы наряда">
-      {steps.map(([key,title],i)=>{
-        const current=i===index
-        const done=i<index||tone==='done'
-        const paused=current&&tone==='wait'&&order.production_paused_at
-        const Icon=done?Check:paused?Pause:icons[key]
-        return <li key={key} aria-current={current?'step':undefined}
-          data-state={done?'done':paused?'paused':current?tone:'next'}>
+      {steps.map(({status,state,created_at})=>{
+        const current=state==='current'
+        const Icon=state==='past'?Check:state==='skipped'?Minus:
+          current&&order.production_paused_at?Pause:statusIcons[status]
+        const label=statusLabels[status]
+        const detail=created_at?date(created_at,true):state==='skipped'?'Без отметки':
+          state==='future'&&['waiting','modeling'].includes(status)?'При необходимости':''
+        return <li key={status} aria-current={current?'step':undefined} title={[label,detail].filter(Boolean).join(' · ')}
+          data-state={current?tone:state}>
           <Icon aria-hidden="true"/>
-          <span className="flow-label">{title}</span>
+          <span className="flow-label">{compactStages[status]?
+            <><span className="flow-full">{label}</span><span className="flow-short">{compactStages[status]}</span></>:label}</span>
+          {state==='skipped'&&<span className="sr-only">Без отметки</span>}
         </li>
       })}
     </ol>
-    <p className="flow-caption" aria-hidden="true">{steps[index][1]} · {index+1} из {steps.length}</p>
+    <p className="flow-caption" aria-hidden="true">{statusLabels[order.status]} · {index+1} из {steps.length}</p>
   </div>
 }
 
@@ -111,11 +119,9 @@ function ScanCard({order,owner,open,csrf,refresh}) {
     verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
   }[state]
   const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
-  return <section aria-label="Скан наряда" className="order-scan min-w-0 content-center rounded-xl border bg-card p-5">
-    <h2 className="flex items-center gap-2 text-xl font-semibold">
-      <ScanLine aria-hidden="true" className="size-6 shrink-0 text-primary" strokeWidth={1.8}/>
-      {action[0]}
-    </h2>
+  return <section aria-label="Скан наряда" className="order-scan grid min-w-0 content-center rounded-xl border bg-card p-5">
+    <ScanLine aria-hidden="true" className="order-scan-icon self-center text-primary" strokeWidth={1.35}/>
+    <h2 className="text-xl font-semibold">{action[0]}</h2>
     <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
     <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
       <Button type="button" onClick={open}><Icon/>{action[2]}</Button>

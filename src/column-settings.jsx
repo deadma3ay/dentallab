@@ -53,7 +53,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
       const slot=table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
         table.classList.contains('office-orders')?table.closest('.panel')?.querySelector('[data-order-columns]'):
         table.classList.contains('supplier-register')?table.closest('.supplier-panel')?.querySelector('[data-supplier-columns]'):
-        table.classList.contains('stock-register')?table.closest('[data-slot="tabs"]')?.querySelector('[data-stock-columns]'):
+        table.classList.contains('stock-register')?table.closest('.panel')?.querySelector('[data-stock-columns]'):
         table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
         table.classList.contains('tech-queue')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
@@ -111,12 +111,16 @@ function Settings({table,layout,id,setOrder}) {
     if (!visibleKeys.has(c.key)) {rules.push(cells+'{display:none!important}');continue}
     if (cards) continue
     const right=c.cell.classList.contains('text-right')||numericColumn(c.label)||c.label==='Действия'
-    if (right) rules.push(cells+'{text-align:right;font-variant-numeric:tabular-nums}')
+    if (right) rules.push(cells+'{text-align:right;font-variant-numeric:proportional-nums}')
     if (i!==0&&c===visible[0]) rules.push(cells+'{padding-left:20px}')
     if (c===last&&i!==columns.length-1) rules.push(cells+'{padding-right:20px}')
     if (c===last&&useHeader) {
       rules.push(head(c)+'{padding-right:46px!important;white-space:normal;overflow-wrap:anywhere}')
-      if (right&&c.heading>0) rules.push(cells+'{padding-right:46px}')
+      if (right&&c.heading>0) {
+        rules.push(cells+'{padding-right:46px}')
+        if (table.classList.contains('order-lines')&&c.label==='Сумма')
+          rules.push('[data-slot="table-container"]:has(> '+selector+') + .order-totals{padding-right:46px}')
+      }
     }
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {

@@ -3,15 +3,14 @@ import { Ban, Check, ChevronDown, Circle, CircleCheck, CircleDot, ClipboardCheck
   ClipboardList, Clock3, FileSearch, Minus, PencilRuler, Truck, Wrench } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useQuery } from './api'
-import { orderStage, orderTimeline } from './order-stage'
+import { orderStage, orderTimeline, orderTone } from './order-stage'
 import { Result, date, statusLabels } from './ui'
 
-const registerIcons={
+export const statusIcons={
   new:ClipboardList, waiting:Clock3, accepted:ClipboardCheck, modeling:PencilRuler,
   production:Wrench, quality:FileSearch, ready:CircleCheck, transferred:Truck,
   delivered:CircleCheck, closed:CircleCheck, canceled:Ban,
 }
-const registerTones={waiting:'wait',ready:'ready',delivered:'done',closed:'done',canceled:'cancel'}
 const green='border-emerald-500/65 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
 const colors={
   active:'border-primary/45 bg-accent text-primary hover:bg-primary/15',
@@ -51,13 +50,13 @@ function Timeline({row,office}) {
   }}</Result>
 }
 
-export function OrderProgress({row,office,label=statusLabels[row.status],
-  tone=registerTones[row.status]??'active',icon:Icon=registerIcons[row.status]??CircleDot}) {
+export function OrderProgress({row,office,label=statusLabels[row.status],icon:Icon=statusIcons[row.status]??CircleDot}) {
   const [open,setOpen]=useState(false)
+  const tone=orderTone(row)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild>
       <button type="button" data-order-progress="" title="Посмотреть этапы наряда"
-        className={'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border py-1.5 pl-3 pr-2 text-sm font-semibold leading-5 align-middle motion-safe:transition-colors outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring '+colors[tone]}>
+        className={'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border py-1.5 px-2.5 text-sm font-semibold leading-5 align-middle motion-safe:transition-colors outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring '+colors[tone]}>
         <Icon aria-hidden="true" className="size-4 shrink-0"/>
         <span className="min-w-0 whitespace-normal text-balance">{label}</span>
         <ChevronDown aria-hidden="true" className="size-3.5 shrink-0"/>

@@ -1,7 +1,7 @@
+import { FilterPopover } from './ui'
 import { useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
-import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, ClipboardList, PackageCheck, Pencil, Plus, ShoppingCart, SlidersHorizontal, SearchX, Trash2, Undo2 } from 'lucide-react'
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, ClipboardList, PackageCheck, Pencil, Plus, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
@@ -16,7 +16,7 @@ import { PrintLabels, lotTag } from './labels'
 import { asMaterialLine, ProductionMaterialForm } from './material-options'
 import { deficit, outstanding, supplies } from './task-status'
 import { supplyTiming } from './order-team'
-import { StockPurchase } from './stock-purchase'
+import { StockPurchase, useStockCart } from './stock-purchase'
 import { StockCount } from './stock-count'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
@@ -49,18 +49,17 @@ function stockMatches(row,{state,lots,unit}) {
 function StockFilters({applied,units,rows,apply}) {
   const [draft,setDraft]=useState(applied)
   const count=rows.filter(row=>stockMatches(row,draft)).length
-  return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
-    <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Материалы на складе</SheetDescription></SheetHeader>
+  return <>
     <div className="filters-body">
       <FilterGroup label="Остаток" value={draft.state} values={stockStates} onChange={state=>setDraft({...draft,state})} />
       <FilterGroup label="Партии" value={draft.lots} values={lotStates} onChange={lots=>setDraft({...draft,lots})} />
       <FilterGroup label="Единица учёта" value={draft.unit} values={units} onChange={unit=>setDraft({...draft,unit})} />
     </div>
-    <SheetFooter>
+    <div className="filter-buttons">
       <Button variant="outline" onClick={()=>setDraft(clearStock)}>Сбросить</Button>
       <Button onClick={()=>apply(draft)}>Показать · {count}</Button>
-    </SheetFooter>
-  </SheetContent>
+    </div>
+  </>
 }
 
 function BlockedStock({row}) {
@@ -89,7 +88,7 @@ function stockSelection(rows,params) {
   return {query,units,state,lots,lotLabel,unit,applied,searched,visible}
 }
 
-function StockLine({row,params,showBlocked,buy}) {
+function StockLine({row,params,showBlocked,cart}) {
   const free=available(row)
   const low=free<row.minimum
   const empty=free===0
@@ -112,40 +111,39 @@ function StockLine({row,params,showBlocked,buy}) {
       <progress className="stock-level" value={level} max={1} title={description}
         aria-label={'Запас · '+row.name} aria-valuetext={description}/>
     </TableCell>
-    {buy&&<TableCell data-label="Действия" className="text-right stock-actions">
-      <Actions label={'Действия · '+row.name} items={[
-        {text:'Создать закупку',icon:ShoppingCart,onSelect:()=>buy(row)},
+    {cart&&<TableCell data-label="Действия" className="text-right stock-actions">
+      <Actions label={'Действия · '+row.name} disabled={cart.busy} items={[
+        {text:cart.lines.some(x=>x.line.material_id===row.id)?'Изменить в корзине':'Добавить в закупку',icon:ShoppingCart,onSelect:()=>cart.add(row)},
         {text:'Открыть материал',icon:Boxes,href:supplyRoute('#/stock/'+row.id,params)},
       ]}/>
     </TableCell>}
   </TableRow>
 }
 
-function StockRegister({rows,params,buy}) {
+function StockRegister({rows,params,cart,tools}) {
   const [open,setOpen]=useState(false)
   const {query,units,state,lots,lotLabel,unit,applied,searched,visible}=stockSelection(rows,params)
   const showBlocked=visible.some(row=>row.blocked_quantity>0)
   const active=query||state!=='all'||lots!=='all'||unit!=='all'
   const change=updates=>changeSupplySearch('#/stock',params,updates)
-  return <Tabs value={state} onValueChange={state=>change({state})} className="gap-0">
-    <div className="registry-toolbar stock-toolbar">
-      <TabsList className="line-tabs" aria-label="Остаток">
-        {stockStates.map(([id,label])=><TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
-      </TabsList>
+  return <>
+    <div className="registry-toolbar stock-toolbar stock-tools gap-x-3">
+      <div className="flex flex-wrap gap-2">{tools}</div>
       <div className="registry-tools">
         <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
           onChange={e=>change({q:e.target.value})}/>
-        <Sheet open={open} onOpenChange={setOpen}>
-          <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
+        <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<StockFilters rows={searched} units={units} applied={applied}
             apply={next=>{change(next);setOpen(false)}}/>}
-        </Sheet>
+        </FilterPopover>
         <span data-stock-columns="" className="empty:hidden"/>
       </div>
     </div>
-    <TabsContent value={state}>
+    {cart&&<StockPurchase cart={cart}/>}
+    <div>
       {active&&<div className="registry-results">
         <span role="status">Найдено {visible.length} из {rows.length}</span>
+        {state!=='all'&&<Badge variant="secondary">{stockStates.find(([id])=>id===state)[1]}</Badge>}
         {lots!=='all'&&<Badge variant="secondary">{lotLabel}</Badge>}
         {unit!=='all'&&<Badge variant="secondary">{unit}</Badge>}
         <Button size="sm" variant="ghost" onClick={()=>change({...clearStock,q:''})}>Сбросить фильтры</Button>
@@ -158,39 +156,37 @@ function StockRegister({rows,params,buy}) {
             <TableHead>На складе</TableHead><TableHead>В резерве</TableHead>
             {showBlocked&&<TableHead>Заблокировано</TableHead>}
             <TableHead>Доступно</TableHead><TableHead>Минимум</TableHead>
-            <TableHead>Статус</TableHead><TableHead>Запас</TableHead>{buy&&<TableHead><span className="sr-only">Действия</span></TableHead>}
+            <TableHead>Статус</TableHead><TableHead>Запас</TableHead>{cart&&<TableHead><span className="sr-only">Действия</span></TableHead>}
           </TableRow></TableHeader>
-          <TableBody>{visible.map(row=><StockLine key={row.id} row={row} params={params} showBlocked={showBlocked} buy={buy}/>)}</TableBody>
+          <TableBody>{visible.map(row=><StockLine key={row.id} row={row} params={params} showBlocked={showBlocked} cart={cart}/>)}</TableBody>
         </Table>}
       </div>
-    </TabsContent>
-  </Tabs>
+    </div>
+  </>
 }
 
-export function Stock({ csrf,role='owner',params }) {
+export function Stock({ csrf,role='owner',params,workspace }) {
   const result=useQuery('stock')
   const [saved,setSaved]=useState(0)
-  const [purchase,buy]=useState(null)
+  const cart=useStockCart(workspace,csrf,params)
+  const tools=<>
+    {role!=='storekeeper'&&<Button variant="outline" asChild><a href={supplyRoute('#/suppliers',new URLSearchParams(),{stock:params.toString()})}><Building2/>Поставщики</a></Button>}
+    <Button variant="outline" asChild><a href={supplyRoute('#/purchases',new URLSearchParams(),{stock:params.toString()})}><ShoppingCart/>Закупки</a></Button>
+    {role!=='purchaser'&&!!result.data?.length&&<StockCount csrf={csrf} quantity={quantity}
+      selected={()=>stockSelection(result.data,params).visible.map(row=>row.id)}
+      onSaved={count=>{setSaved(count);result.refresh()}}/>}
+  </>
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
-      {role==='owner'&&<>
-        <Button variant="outline" asChild><a href="#/suppliers">Поставщики</a></Button>
-        <Button variant="outline" asChild><a href="#/purchases">Закупки</a></Button>
-      </>}
-      {role!=='purchaser'&&<>
-        {!!result.data?.length&&<StockCount csrf={csrf} quantity={quantity}
-          selected={()=>stockSelection(result.data,params).visible.map(row=>row.id)}
-          onSaved={count=>{setSaved(count);result.refresh()}}/>}
-        <NewMaterial csrf={csrf} />
-      </>}
+      {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
     </Heading>
     {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
       <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
       <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
     </div>}
-    {purchase&&<StockPurchase row={purchase} csrf={csrf} close={()=>buy(null)}/>}
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} buy={role==='storekeeper'?null:buy}/>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
+      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} tools={tools} cart={role==='storekeeper'?null:cart}/>:
+        <><div className="flex flex-wrap gap-2 p-4">{tools}</div><Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
     </section>
   </>
 }
@@ -587,7 +583,7 @@ export function Reserve({order,csrf,refresh}) {
   </div>
 }
 
-export function Purchases({ csrf,role='owner' }) {
+export function Purchases({ csrf,role='owner',params }) {
   const result=useQuery('purchases')
   const mutation=useMutation(csrf)
   const [selected,select]=useState(null)
@@ -595,10 +591,10 @@ export function Purchases({ csrf,role='owner' }) {
   const line=selected?.status==='ordered'?receiptLine(parts,selected.quantity-selected.received):null
   const receiving=role==='storekeeper'
   return <>
-    <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Пополнение по минимальному остатку и приёмка поставок'} />
-    <ProcurementOverview role={role} csrf={csrf} />
-    <section className="panel" aria-label="Закупочные заявки">
-      <h2 className="px-5 py-3 font-[650]">{receiving?'Поставки по отдельным материалам':'Черновики по материалам'}</h2>
+    <Heading back={supplyRoute('#/stock',new URLSearchParams(params?.get('stock')||''))} title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Запросы поставщикам, счета и приёмка'} />
+    <ProcurementOverview role={role} csrf={csrf} params={params}/>
+    <details className="panel" open={receiving||undefined}><summary>{receiving?'Отдельные поставки':'Черновики по минимальному остатку'} · {result.data?.length??0}</summary>
+    <section aria-label="Закупочные заявки">
       <Result state={result}>{rows=>rows.length?<Table className="supply-lines stock-purchases">
         <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
@@ -620,7 +616,7 @@ export function Purchases({ csrf,role='owner' }) {
           </TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ShoppingCart} title={receiving?'Подтверждённых поставок пока нет':'Закупок пока нет'} />}</Result>
-    </section>
+    </section></details>
     {selected===null&&<Problem>{mutation.error}</Problem>}
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>
       {selected&&<DialogContent className="max-h-[90dvh] overflow-y-auto">

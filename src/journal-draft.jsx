@@ -5,7 +5,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TabsTrigger } from '@/components/ui/tabs'
 import { api, useMutation, useQuery } from './api'
-import { Actions, DeleteButton, Empty, Problem, Result, date } from './ui'
+import { Actions, DeleteButton, Empty, PageBack, Problem, Result, date } from './ui'
 import { catalogWork, makeWork } from './journal-works'
 import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
@@ -326,7 +326,7 @@ function FromPrice({work,...props}) {
   const state=useQuery('catalog',{work,clinic,active:'1',portal:'1'})
   return <Result state={state}>{data=>data.rows.length===1
     ?<NewJournalOrder {...props} priceItem={catalogWork(data.rows[0]).item}/>
-    :<section className="panel p-5">Работа недоступна. <a className="table-link" href="#/catalog">Вернуться в прайс</a></section>}</Result>
+    :<><PageBack href="#/catalog"/><Problem>Работа недоступна.</Problem></>}</Result>
 }
 
 export function JournalDraft(props) {

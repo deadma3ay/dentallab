@@ -1,10 +1,10 @@
+import { FilterPopover } from './ui'
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, FileCheck, FileText, ListTree, Pencil, Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Eye, FileCheck, FileText, ListTree, Pencil, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery } from './api'
@@ -128,11 +128,10 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
           </TabsList>
           <div className="registry-tools">
             <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
-            <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
-              <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
+            <FilterPopover open={filtersOpen} onOpenChange={setFiltersOpen}>
               {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
-            </Sheet>
+            </FilterPopover>
           </div>
         </div>
         <TabsContent value={activeTab}>
@@ -171,8 +170,7 @@ function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPaymen
   },[draft,valid])
   const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1,clinic,order})
   const update=value=>setDraft(current=>({...current,...value}))
-  return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
-    <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Журнал документов</SheetDescription></SheetHeader>
+  return <>
     <div className="filters-body">
       {!finance&&<FilterGroup label="Тип документа" value={draft.kind} values={types} onChange={kind=>update({kind})} />}
       <FilterGroup label="Дата создания" value={draft.from||draft.to?'':draft.period} values={periods}
@@ -185,11 +183,11 @@ function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPaymen
       {showPayments&&<FilterGroup label="Статус счёта" value={draft.payment} values={finance?payments.filter(([key])=>!['none','cancelled'].includes(key)):payments}
         onChange={payment=>update({payment})} />}
     </div>
-    <SheetFooter>
+    <div className="filter-buttons">
       <Button variant="outline" onClick={()=>setDraft(defaultFilters)}>Сбросить</Button>
       <Button disabled={!valid} onClick={()=>onApply(draft)}>{count.data&&forCount===draft?'Показать · '+count.data.count:'Показать документы'}</Button>
-    </SheetFooter>
-  </SheetContent>
+    </div>
+  </>
 }
 
 function DocumentTable({ rows,balances,returnTo,user }) {

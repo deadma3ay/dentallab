@@ -50,7 +50,7 @@ def run(pw,peer,folder):
             expect(badge.locator("svg:visible")).to_have_count(2)
             assert badge.evaluate("""b=>{
                 const s=getComputedStyle(b)
-                return s.borderTopStyle==='solid' && parseFloat(s.borderTopWidth)>=1 &&
+                return s.borderRadius==='6px' && s.borderTopStyle==='solid' && parseFloat(s.borderTopWidth)>=1 &&
                     s.borderTopColor!==s.backgroundColor && b.scrollWidth<=b.clientWidth+1 &&
                     b.querySelector('span').getBoundingClientRect().height<=21
             }"""),width

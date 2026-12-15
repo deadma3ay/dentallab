@@ -1,3 +1,4 @@
+import { FilterPopover } from './ui'
 import { ColumnView } from './column-settings'
 import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
@@ -10,12 +11,12 @@ import { useCadTransfer } from './cad-transfer'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, ChartNoAxesColumn, Download, FileCheck2, Files, PackageCheck, Plus, Printer, SlidersHorizontal, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowRight, ChartNoAxesColumn, Download, FileCheck2, Files, PackageCheck, Plus, Printer, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery, useMutation } from './api'
@@ -165,19 +166,17 @@ function Registry({id,route,user,csrf,storage}) {
             onChange={event=>{setTerm(event.target.value);navigate()}}>
             <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
           </SearchBox>
-          <Sheet open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
-            <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
-            <SheetContent side="right" className="w-full sm:max-w-sm">
-              <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Производственные задания нарядов</SheetDescription></SheetHeader>
+          <FilterPopover open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
+            <>
               <div className="filters-body">
                 {editing&&<AssignmentFilter value={editing} change={setEditing}/>}
               </div>
-              <SheetFooter>
+              <div className="filter-buttons">
                 <Button variant="outline" onClick={()=>setEditing(clearedFilters)}>Сбросить</Button>
                 <Button onClick={()=>applyTeam(editing)}>Применить</Button>
-              </SheetFooter>
-            </SheetContent>
-          </Sheet>
+              </div>
+            </>
+          </FilterPopover>
           <span data-journal-columns="" className="hidden empty:hidden lg:inline-flex"/>
         </div>}
       </div>

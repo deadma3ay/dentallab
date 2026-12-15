@@ -1,3 +1,4 @@
+import { FilterPopover } from './ui'
 import { Paperclip } from 'lucide-react'
 import { OrderProgress } from './order-progress'
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
@@ -27,11 +28,10 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer, SlidersHorizontal, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
@@ -363,21 +363,19 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
         <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
           {office&&!clinic&&<ScanTag compact manualRef={searchInput} onRead={q=>{setQuery(q);change({q,page:1},true)}}/>}
         </SearchBox>
-        <Sheet open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
-          <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
-          <SheetContent side="right" className="w-full sm:max-w-sm">
-            <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Настройте список заказов.</SheetDescription></SheetHeader>
+        <FilterPopover open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
+          <>
             <div className="filters-body">
               {office&&<AssignmentFilter samples value={teamFilter} change={setTeamFilter}/>}
               <FilterGroup label="Статус" values={[...primary, ...choices]} value={filterStatus} onChange={setFilterStatus} />
               <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
             </div>
-            <SheetFooter>
+            <div className="filter-buttons">
               <Button type="button" variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(defaultStatus);setTeamFilter(officeFilters) }}>Сбросить</Button>
               <Button type="button" onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1,...teamFilter }); setFilterOpen(false) }}>Применить</Button>
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
+            </div>
+          </>
+        </FilterPopover>
         <span data-order-columns="" className="empty:hidden"/>
       </form>
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>

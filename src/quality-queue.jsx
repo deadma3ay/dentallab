@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, ArrowRight, ClipboardCheck, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useQuery } from './api'
-import { Empty, Heading, Result, SearchBox, date } from './ui'
+import { Empty, Heading, PageBack, Result, SearchBox, date } from './ui'
 import { ReviewDetails } from './quality-review'
 
 const product=row=>[row.name,row.teeth,row.shade].filter(Boolean).join(' · ')
@@ -68,7 +68,7 @@ export function QualityQueue({csrf}) {
 function ReviewUnit({id,csrf,onBack}) {
   const result=useQuery('quality-queue',{item:id})
   return <>
-    <Button className="mb-4" variant="outline" onClick={()=>onBack('')}><ArrowLeft/>К очереди</Button>
+    <PageBack onClick={()=>onBack('')}/>
     <Result state={result}>{item=>{
       const order={id:item.order_id,number:item.number,status:item.status,handover_mode:item.handover_mode,controller:true}
       return <section aria-label="Изделие на проверке" className="panel space-y-4 break-words p-5">

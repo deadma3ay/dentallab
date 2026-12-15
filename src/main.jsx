@@ -21,7 +21,7 @@ import { NotificationLink, Notifications } from './notifications'
 import { CadWarning } from './cad-health'
 import { ColumnScope } from './column-settings'
 import { CadTransferProvider, TransferNotice } from './cad-transfer'
-import { Field, Loading, Problem, fields, managesClinics } from './ui'
+import { Field, Loading, PageBack, Problem, fields, managesClinics } from './ui'
 
 const modules = new Map()
 function lazyPage(load, name) {
@@ -104,10 +104,15 @@ const navigation = [
   ['support-desk','Очередь поддержки',Headset,true],
 ]
 
-function locationState() {
+const toolSections=new Set(['notifications','staff','settings','messages','support','support-desk'])
+function locationState(previous) {
   const [path,query] = window.location.hash.slice(1).split('?',2)
   const [,section='',id] = (path || '/').split('/')
-  return { section,id,params:new URLSearchParams(query) }
+  const href=window.location.hash.startsWith('#/')?window.location.hash:'#/'
+  // Keep the last work screen (including filters) while moving between toolbar pages.
+  const origin=toolSections.has(section)&&previous&&previous.section!=='join-clinic'
+    ? (toolSections.has(previous.section)?previous.origin:previous.href) : '#/'
+  return { section,id,params:new URLSearchParams(query),href,origin }
 }
 
 function Brand() {
@@ -317,15 +322,15 @@ function Workspace({ session, route, refresh }) {
       section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply) {
-    if (section==='stock') page=id?<Material params={params} id={id} csrf={csrf} role={user.role} />:<Stock params={params} csrf={csrf} role={user.role} />
+    if (section==='stock') page=id?<Material params={params} id={id} csrf={csrf} role={user.role} />:<Stock workspace={user.lab_id+':'+user.id} params={params} csrf={csrf} role={user.role} />
     else if (section==='suppliers'&&user.role==='purchaser')
       page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister params={params} />
-    else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
+    else page=section==='purchases'&&id?<PurchaseBatch key={id} id={id} params={params} csrf={csrf} role={user.role} />:<Purchases params={params} csrf={csrf} role={user.role} />
   } else if (standardList) {
     page=<Orders params={params} office owner={owner} csrf={csrf} drafts={!user.portal_pricing} position={orderPosition}/>
   } else if (standard&&section==='journal') {
     page=id==='new'&&[...params.keys()].every(k=>k==='fresh')?<NewOrder user={user} csrf={csrf} params={params}/>:
-      <Problem>Для этой ссылки нужен журнал нарядов. <a className="underline" href="#/">Открыть наряды лаборатории</a></Problem>
+      <><PageBack href="#/"/><Problem>Для этой ссылки нужен журнал нарядов.</Problem></>
   } else if (section==='orders') {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic'),params.get('draft')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
@@ -371,9 +376,9 @@ function Workspace({ session, route, refresh }) {
       id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
       id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
   } else if (section==='stock' && owner) {
-    page=id?<Material params={params} id={id} csrf={csrf} />:<Stock params={params} csrf={csrf} />
+    page=id?<Material params={params} id={id} csrf={csrf} />:<Stock workspace={user.lab_id+':'+user.id} params={params} csrf={csrf} />
   } else if (section==='purchases' && owner) {
-    page=id?<PurchaseBatch id={id} csrf={csrf} />:<Purchases csrf={csrf} />
+    page=id?<PurchaseBatch key={id} id={id} params={params} csrf={csrf} />:<Purchases params={params} csrf={csrf} />
   } else if (section==='suppliers' && owner) {
     page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister params={params} />
   } else if (section==='logistics') {
@@ -383,7 +388,7 @@ function Workspace({ session, route, refresh }) {
       id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else if (user.journal&&!owner) {
-    page=<Problem>Раздел недоступен для этого рабочего места. <a className="underline" href="#/">К нарядам</a></Problem>
+    page=<><PageBack href="#/"/><Problem>Раздел недоступен для этого рабочего места.</Problem></>
   } else page=<Dashboard office={clinical} owner={owner} journal={!!user.journal} />
   async function onLogout() {
     await logout.send('logout',{},async()=>{
@@ -413,7 +418,11 @@ function Workspace({ session, route, refresh }) {
         <TransferNotice route={route} />
         {owner&&section!=='settings'&&<CadWarning health={summary.data?.cad} />}
         {section!=='subscription'&&<SubscriptionNotice state={session.subscription_state} owner={owner} />}
-        <Suspense fallback={<Loading />}>{page}</Suspense>
+        <Suspense fallback={<Loading />}>
+          {!id&&(supportSection||section==='notifications'||clinical&&section==='messages'||owner&&['staff','settings'].includes(section))&&
+            <PageBack href={route.origin}/>}
+          {page}
+        </Suspense>
       </div>
     </SidebarInset>
   </SidebarProvider></OfficeFiles></CadTransferProvider>
@@ -445,7 +454,7 @@ function App() {
   useEffect(()=>{
     refresh()
     warmEntry(modules,window.location.hash)
-    const changed = () => setRoute(locationState())
+    const changed = () => setRoute(previous=>locationState(previous))
     window.addEventListener('hashchange',changed)
     return ()=>window.removeEventListener('hashchange',changed)
   },[])

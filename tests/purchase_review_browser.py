@@ -160,7 +160,22 @@ with tempfile.TemporaryDirectory(prefix="supply-",ignore_cleanup_errors=True) as
     expect(p.get_by_text("Зарегистрировать входящий счёт")).to_be_visible()
     assert sent[-1][1]==dict(id=focus,decision="attach",batch_id=bid,confirmed=True)
     assert [a for a,_ in sent]==["purchase-mail-reconcile","purchase-mail-queue","purchase-cancel","purchase-reply-review","purchase-reply-review"]
+    # All requests are intercepted above. Only untouched requests can be sent together.
+    requests=[dict(id=k,number=i,supplier_name="Тест "+str(i),recipient=f"qa{i}@example.test",
+                   status="prepared",mail_attempt=0,mail_state=None) for i,k in enumerate([bid,focus],1)]
+    batch.update(status="prepared",mail_state=None,mail_attempt=0,requests=requests,mail_ready=True,
+                 mail_reconcile_ready=False,mail_problem="",mail_error="")
+    p.reload()
+    together=p.get_by_role("button",name="Отправить всем · 2")
+    together.click()
+    expect(panel).to_contain_text("В очереди")
+    assert sent[-1]==("purchase-mail-queue",dict(id=bid,attempts={bid:0,focus:0}))
+    requests[0].update(mail_state="queued",mail_attempt=1)
+    p.reload()
+    expect(panel).to_contain_text("В очереди")
+    expect(together).to_have_count(0)
     assert not errors,errors
+    print("PASS grouped send preview and repeat guard")
     print("Local API responses",p.locator("script[type=module]").first.get_attribute("src"))
     print("PASS two human decisions, address and number review, no invoice or payment, 6 sizes")
     browser.close()

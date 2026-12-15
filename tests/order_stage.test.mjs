@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { orderStage, orderTimeline } from '../src/order-stage.js'
+import { orderStage, orderTimeline, cardStages, orderTone } from '../src/order-stage.js'
 
 test('timeline shows actual dates, optional steps, rework and cancellation',()=>{
   const path=(...keys)=>orderTimeline({status:keys.at(-1),created_at:'start',
@@ -61,4 +61,20 @@ test('clinic gets no private workflow state',()=>{
   assert.deepEqual(orderStage({...order,scan_state:'review'},false),{tone:'progress',text:'Скан на проверке',link:'files'})
   assert.equal(orderStage({...order,reply_requested:true},false).text,'Лаборатория ждёт ответ')
   assert.equal(orderStage({...order,waiting_since:'2026-12-15'},true).link,'order')
+})
+
+test('card follows newest-first events, skips and revisits without extra chevrons',()=>{
+  const rows=cardStages({status:'production',created_at:'start',history:[
+    {status:'production',created_at:'later'},{status:'quality'},{status:'production'},{status:'accepted'}]})
+  assert.equal(rows.length,10)
+  assert.equal(rows[1].state,'skipped')
+  assert.equal(rows[4].state,'current')
+  assert.equal(rows[4].created_at,'later')
+  assert.equal(rows[5].state,'future')
+  assert.equal(rows.filter(row=>row.state==='current').length,1)
+  assert.ok(cardStages({status:'canceled',history:[{status:'accepted'}]}).every(row=>row.state!=='future'))
+  assert.equal(orderTone({...accepted,scan_state:'missing'}),'active')
+  assert.equal(orderTone({...accepted,production_paused_at:'now'}),'wait')
+  assert.equal(orderTone({status:'ready'}),'ready')
+  assert.equal(orderTone({status:'canceled'}),'cancel')
 })

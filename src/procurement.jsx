@@ -1,7 +1,7 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { labDay } from './lab-time'
-import { useRef, useState } from 'react'
-import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Bell, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -15,7 +15,7 @@ import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
 import { Actions, HistorySummary, SearchBox, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
-const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
+const stages={prepared:'Запрос готов',sent:'Запрос отправлен',invoiced:'Счёт получен',paid:'Оплачено',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
 const settlementMethods={refund:'Возврат денег',credit:'Зачёт поставщиком',no_compensation:'Без компенсации'}
 const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Запрос не отправлен'}
@@ -36,8 +36,8 @@ export function SupplierRegister({params}) {
   const columns=supplierFields.filter(([key])=>result.data?.some(s=>s[key]))
   const rows=result.data?.filter(s=>matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
   return <>
-    <Heading title="Поставщики" description="Материалы и услуги для лаборатории" back="#/stock">
-      <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>
+    <Heading title="Поставщики" description="Материалы и услуги для лаборатории" back={supplyRoute('#/stock',new URLSearchParams(params.get('stock')||''))}>
+      <Button size="lg" asChild><a href={supplyRoute('#/suppliers/new',params)}><Plus />Добавить поставщика</a></Button>
     </Heading>
     <section className="panel supplier-panel">
       <div className="registry-toolbar gap-2 py-3">
@@ -76,7 +76,7 @@ export function Supplier({ id,csrf,role='owner',params }) {
         <CardHeader><CardTitle>Поставщик</CardTitle></CardHeader>
         <CardContent><PartyEditor party={id?source:{}} supplier mutation={mutation} onSave={saved=>{
           if (id) result.refresh()
-          else window.location.hash='/suppliers/'+saved.id
+          else window.location.hash=supplyRoute('#/suppliers/'+saved.id,params)
         }}/></CardContent>
       </Card>
       {id&&role==='owner'&&<Card className="shadow-none">
@@ -175,9 +175,9 @@ function ReviewReply({row,csrf,refresh,focus}) {
               <Download/>Скачать PDF для проверки</a></Button></>:<p>Проверьте исходное письмо в почтовом ящике лаборатории. При необходимости запросите счёт в PDF.</p>}
         </div>
         <form className="space-y-4" onSubmit={resolve}>
-          {!!row.candidates.length&&<Choice className="grid-cols-1 [&_button]:h-auto! [&_button]:min-w-0" label="Закупочный лист" value={selected}
+          {!!row.candidates.length&&<Choice className="grid-cols-1" label="Закупочный лист" value={selected}
             onValueChange={v=>{select(v);confirm(false)}} options={[...row.candidates.map(item=>[item.id,
-              <span key={item.id} className="max-w-[min(24rem,70vw)] text-left whitespace-normal [overflow-wrap:anywhere]">№ {item.number} · {item.supplier} · {rub(item.amount)}</span>]),
+              `№ ${item.number} · ${item.supplier} · ${rub(item.amount)}`]),
               ['dismiss','Закрыть без привязки']]} />}
           {attach?<><p className="text-sm text-muted-foreground">Здесь только листы с этим адресом поставщика, ожидающие счёт. PDF попадёт в выбранный лист на проверку. Зарегистрировать счёт и оплату можно отдельно.</p>
             <Label className="items-start leading-normal"><Checkbox className="mt-0.5" checked={confirmed} disabled={!selected} onCheckedChange={v=>confirm(v===true)}/>
@@ -223,7 +223,7 @@ function WaitingOrders({ item }) {
   </section>
 }
 
-export function ProcurementOverview({ role='owner',csrf }) {
+export function ProcurementOverview({ role='owner',csrf,params }) {
   const [page,setPage]=useState(1)
   const [returnsPage,setReturnsPage]=useState(1)
   const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
@@ -272,9 +272,26 @@ export function ProcurementOverview({ role='owner',csrf }) {
         </TableRow>)}</TableBody>
       </Table>
     </section>}
-    {data.alerts.length>0&&<Card className="gap-3 shadow-none">
-      <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки и дефицит</CardTitle></CardHeader>
-      <CardContent><ul className="divide-y border-t text-sm">
+    <section className="panel" aria-label="Закупочные листы">
+      <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
+      {data.batches.length?<Table className="supply-lines min-w-[590px]">
+        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
+          <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
+        <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
+          <TableCell><a className="table-link" href={supplyRoute('#/purchases/'+batch.id,params)}>Закупка № {batch.number}</a></TableCell>
+          <TableCell data-label="Поставщик">{batch.supplier_name}</TableCell>{!receiving&&<TableCell data-label="Сумма" className="fin-value">{requestAmount(batch)}</TableCell>}
+          <TableCell data-label="Этап"><PurchaseProgress batch={batch} small/>
+            {batch.status==='prepared'&&batch.mail_state&&<span className="mt-1 block text-xs text-muted-foreground">
+              {data.mail_issues?.some(row=>row.id===batch.id)?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
+            </span>}
+            {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
+          </TableCell><TableCell data-label="Дата" className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
+    </section>
+    {data.alerts.length>0&&<details>
+      <summary><Bell size={16}/>Что нужно докупить или уточнить · {data.alerts.length}</summary>
+      <div className="panel px-4"><ul className="divide-y border-t text-sm">
         {data.alerts.map(item=><li className="supply-alert grid min-w-0 items-start gap-3 py-5 last:pb-0 [overflow-wrap:anywhere] lg:grid-cols-2 lg:gap-10" key={item.id}>
           <div className="space-y-2">
           <div className="flex flex-wrap justify-between gap-2">
@@ -299,25 +316,8 @@ export function ProcurementOverview({ role='owner',csrf }) {
           </div>
           <WaitingOrders item={item}/>
         </li>)}
-      </ul></CardContent>
-    </Card>}
-    <section className="panel" aria-label="Закупочные листы">
-      <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
-      {data.batches.length?<Table className="supply-lines min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
-          <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
-        <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
-          <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
-          <TableCell data-label="Поставщик">{batch.supplier_name}</TableCell>{!receiving&&<TableCell data-label="Сумма" className="fin-value">{rub(batch.amount)}</TableCell>}
-          <TableCell data-label="Этап"><Badge variant="outline">{stages[batch.status]}</Badge>
-            {batch.status==='prepared'&&batch.mail_state&&<span className="mt-1 block text-xs text-muted-foreground">
-              {data.mail_issues?.some(row=>row.id===batch.id)?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
-            </span>}
-            {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
-          </TableCell><TableCell data-label="Дата" className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
-        </TableRow>)}</TableBody>
-      </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
-    </section>
+      </ul></div>
+    </details>}
   </div>}</Result>
 }
 
@@ -430,7 +430,67 @@ function CancelPrepared({batch,csrf,refresh}) {
   </Dialog>
 }
 
-export function PurchaseBatch({ id,csrf,role='owner' }) {
+function requestAmount(batch) {
+  if (batch.invoice_amount!=null) return rub(batch.invoice_amount)
+  return batch.price_pending||batch.items?.some(row=>row.item.price_pending)?'По счёту':rub(batch.amount)
+}
+
+function PurchaseProgress({batch,small=false}) {
+  const {status,mail_state}=batch
+  const exception=['partial','short_closed','canceled'].includes(status)
+  const steps=[['prepared','Запрос',ClipboardList],['sent','Отправка',Send],['invoiced','Счёт',FileText],
+    ['paid','Оплата',CreditCard],['received',exception?stages[status]:'Приёмка',PackageCheck]]
+  const current=exception?4:steps.findIndex(([key])=>key===status)
+  if (status==='canceled') return small ? <Badge variant="destructive">{stages[status]}</Badge> : null
+  const state=status==='partial'||status==='short_closed'||status==='prepared'&&mail_state==='failed'?'wait':status==='received'?'done':'active'
+  if (small) return <div className="min-w-24">
+    <span className="text-sm">{stages[status]}</span>
+    <div className="mt-1 flex max-w-36 gap-0.5" aria-hidden="true">
+      {steps.map(([key],i)=><span key={key} className={'h-1 grow rounded-sm '+(i>current?'bg-slate-200':
+        i<current||state==='done'?'bg-emerald-600':state==='wait'?'bg-amber-500':'bg-primary')}/>)}
+    </div>
+  </div>
+  return <div className="order-flow no-print">
+    <ol aria-label="Этапы закупки">
+      {steps.map(([key,label,Icon],i)=>{
+        const Symbol=i<current||state==='done'?Check:Icon
+        return <li key={key} title={label} aria-current={current===i?'step':undefined}
+          data-state={current===i?state:i<current?'past':'future'}>
+          <Symbol aria-hidden="true"/><span className="flow-label">{label}</span>
+        </li>
+      })}
+    </ol>
+    <p className="flow-caption">{stages[status]} · {current+1} из {steps.length}</p>
+  </div>
+}
+
+function SupplierRequests({batch,mutation,refresh,params}) {
+  const requests=batch.requests
+  if (!(requests?.length>1)) return null
+  const ready=requests.every(r=>r.status==='prepared'&&!r.mail_state&&r.recipient)
+  const attempts=Object.fromEntries(requests.map(r=>[r.id,r.mail_attempt]))
+  return <section className="panel mb-4 p-4" aria-label="Запросы из корзины">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-semibold">Запросы из корзины · {requests.length}</h2>
+      {batch.mail_ready&&ready&&<Button disabled={mutation.pending} onClick={()=>
+        mutation.send('purchase-mail-queue',{id:batch.id,attempts},refresh)}><Send/>Отправить всем · {requests.length}</Button>}
+    </div>
+    <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]">
+      {requests.map(r=><a href={supplyRoute('#/purchases/'+r.id,params)} key={r.id} aria-current={r.id===batch.id?'page':undefined}
+        className="rounded-lg border px-3 py-2 text-sm [overflow-wrap:anywhere] hover:border-primary aria-[current=page]:border-primary aria-[current=page]:bg-blue-50">
+        <strong>№ {r.number} · {r.supplier_name}</strong>
+        <span className="block text-muted-foreground">{r.recipient||'Почта не указана'}</span>
+        <span>{r.status==='prepared'&&r.mail_state?mailStates[r.mail_state]:stages[r.status]}</span>
+      </a>)}
+    </div>
+    </section>
+}
+
+function writeEmail(batch) {
+  return 'mailto:'+encodeURIComponent(batch.recipient).replace('%40','@')+'?subject='+encodeURIComponent(batch.subject)+'&body='+encodeURIComponent(batch.message)
+}
+
+export function PurchaseBatch({ id,csrf,role='owner',params }) {
   const receipt=useRef(null)
   const canReceive=batch=>['owner','storekeeper'].includes(role)&&['paid','partial'].includes(batch.status)
   function goToReceipt() {
@@ -440,12 +500,21 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
     form.focus({preventScroll:true})
   }
   const result=useQuery('purchase-batch',{id})
+  const pendingMail=result.data?.status==='prepared'&&!result.data.mail_reconcile_ready&&['queued','sending'].includes(result.data.mail_state)
+  // Check only while a newly queued message is in flight. Never resubmit it.
+  const checks=useRef(0)
+  useEffect(()=>{
+    if (!pendingMail||checks.current>=6) return
+    const handle=setTimeout(()=>{checks.current++;result.refresh()},5000)
+    return ()=>clearTimeout(handle)
+  },[pendingMail,result.data])
   const mutation=useMutation(csrf)
   const [copied,setCopied]=useState('')
   const [reading,setReading]=useState(false)
   const [inboxId,setInboxId]=useState('upload')
   const [returnLine,setReturnLine]=useState(null)
   const receiving=role==='storekeeper'
+  const canReturn=role!=='purchaser'&&result.data?.items?.some(row=>row.return_lots?.length>0)
   function submit(action,event,extra={}) {
     event.preventDefault()
     mutation.send(action,{id,...fields(event.currentTarget),...extra},result.refresh)
@@ -490,19 +559,21 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
     catch { mutation.setError('Не удалось скопировать. Выделите текст письма вручную.') }
   }
   return <Result state={result}>{batch=><>
-    <Heading title={'Закупочный лист № '+batch.number} description={batch.supplier_name} back="#/purchases">
-      <Badge variant="outline">{stages[batch.status]}</Badge>
+    <Heading title={'Закупка № '+batch.number} description={batch.supplier_name} back={supplyRoute('#/purchases',params)}>
+      <Badge variant={batch.status==='canceled'?'destructive':'outline'}>{stages[batch.status]}</Badge>
       {!receiving&&<Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>}
       {canReceive(batch)&&<Button type="button" onClick={goToReceipt}><ClipboardList/>Перейти к приёмке</Button>}
     </Heading>
+    <SupplierRequests params={params} batch={batch} mutation={mutation} refresh={result.refresh}/>
+    <PurchaseProgress batch={batch}/>
     <div className="space-y-4">
       <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
-        <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{rub(batch.amount)}</strong>}</div>
+        <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{requestAmount(batch)}</strong>}</div>
         <Table className="supply-lines min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>
             <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead>
-            {role!=='purchaser'&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
+            {canReturn&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{batch.items.map(row=><TableRow key={row.id}>
             <TableCell><a className="table-link" href={'#/stock/'+row.material_id}>{row.item.name}</a></TableCell>
             <TableCell data-label="Артикул поставщика">{row.item.supplier_sku}</TableCell><TableCell data-label="Заказано">{qty(row.quantity)} {row.item.unit}
@@ -512,10 +583,10 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
               {row.returned>0&&<><small className="block text-muted-foreground">Вернули {qty(row.returned)} {row.item.unit}</small>
                 <small className="block">За вычетом возвратов {qty(row.received-row.returned)} {row.item.unit}</small></>}
             </TableCell><TableCell data-label={batch.status==='short_closed'?'Недопоставка':'Осталось'} className="font-semibold">{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
-            <TableCell data-label="Цена за ед.">{rub(row.item.unit_price)}
+            <TableCell data-label="Цена за ед.">{row.item.price_pending?'По счёту':rub(row.item.unit_price)}
               {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
             </TableCell>
-            {role!=='purchaser'&&<TableCell className="text-right">{row.return_lots?.length>0&&<Actions label={'Действия · '+row.item.name}
+            {canReturn&&<TableCell className="text-right">{row.return_lots?.length>0&&<Actions label={'Действия · '+row.item.name}
               items={[{text:'Оформить возврат',icon:Undo2,onSelect:()=>setReturnLine(row)}]}/>}</TableCell>}
           </TableRow>)}</TableBody>
         </Table>
@@ -555,9 +626,9 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <span>Заказ № {row.number}</span>}
           <span className="text-muted-foreground"> · {row.name}, не хватает {qty(row.missing)} {row.unit}</span>
         </li>)}</ul></CardContent></Card>}
-      {['sent','invoiced','paid','partial'].includes(batch.status)&&<Card className="gap-3 shadow-none">
-        <CardHeader><CardTitle>Срок поставки</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
+      {['sent','invoiced','paid','partial'].includes(batch.status)&&<details>
+        <summary>Срок поставки · {batch.expected_on?date(batch.expected_on):'не подтверждён'}</summary>
+        <div className="space-y-3 border bg-white p-4">
           <p className="text-sm">{batch.expected_on?'Поставщик подтвердил поставку к '+date(batch.expected_on):'Поставщик пока не подтвердил срок.'}</p>
           {!receiving&&<form key={batch.arrival_revision} className="flex flex-wrap items-end gap-3"
             onSubmit={event=>submit('purchase-arrival',event,{revision:Number(batch.arrival_revision)})}>
@@ -572,8 +643,8 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
               <span className="block text-xs text-muted-foreground">{row.author} · {date(row.created_at,true)}</span>
             </li>)}</ul>
           </details>}
-        </CardContent>
-      </Card>}
+        </div>
+      </details>}
       {(role==='purchaser'||!['paid','partial'].includes(batch.status))&&<Problem>{mutation.error}</Problem>}
       {batch.status==='prepared'&&<Card className="min-w-0 shadow-none" aria-label="Запрос счёта">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
@@ -589,14 +660,18 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
           {batch.mail_state==='sending'&&<p className="text-sm">Проверьте папку «Отправленные» и уточните у поставщика, получил ли он запрос. Повтор заблокирован до сверки.
             {!batch.mail_reconcile_ready&&' Сверка откроется через 15 минут после начала отправки.'}</p>}
           {(batch.mail_state||batch.mail_problem)&&<Button variant="outline" onClick={result.refresh}>Обновить статус</Button>}
-          {!batch.mail_ready&&<p className="text-sm text-muted-foreground">Для отправки из Dental нужен подключённый почтовый отправитель.</p>}
+          {(!batch.mail_ready||!batch.recipient)&&<p className="text-sm text-muted-foreground">
+            {!batch.recipient?'Укажите адрес получателя в своей почте.':'Почта Dental не подключена.'} Отправьте письмо в своей почте, затем отметьте отправку здесь.
+          </p>}
           <div className="flex flex-wrap gap-2">
             {!['queued','sending'].includes(batch.mail_state)&&!batch.mail_problem&&<>
+              {batch.mail_ready&&batch.recipient?<Button disabled={mutation.pending}
+                onClick={()=>{checks.current=0;mutation.send('purchase-mail-queue',{id,mail_attempt:batch.mail_attempt},result.refresh)}}>
+                <Send/>{batch.mail_state==='failed'?'Повторить отправку':'Отправить'}</Button>:
+                <Button asChild><a href={writeEmail(batch)}><Mail/>Открыть в почте</a></Button>}
               <Button type="button" variant="outline" onClick={()=>copy({subject:batch.subject,body:batch.message},'purchase')}><ClipboardCopy />
                 {copied==='purchase'?'Скопировано':'Скопировать письмо'}</Button>
-              {batch.mail_ready&&<Button disabled={mutation.pending||!batch.recipient}
-                onClick={()=>mutation.send('purchase-mail-queue',{id,mail_attempt:batch.mail_attempt},result.refresh)}>{batch.mail_state==='failed'?'Повторить отправку':'Поставить в очередь'}</Button>}
-              <Button disabled={mutation.pending}
+              <Button variant="outline" disabled={mutation.pending}
                 onClick={()=>mutation.send('purchase-sent',{id,mail_attempt:batch.mail_attempt},result.refresh)}>Отметить отправку</Button>
             </>}
             {batch.mail_state!=='sending'&&<CancelPrepared batch={batch} csrf={csrf} refresh={result.refresh}/>}
@@ -642,7 +717,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <Field label="Номер входящего счёта" name="invoice_number" required maxLength={80} />
             <Field label="Дата счёта" name="invoice_date" type="date" required />
             <Field key={inboxId} label="Сумма счёта, ₽" name="invoice_amount" required inputMode="decimal"
-              defaultValue={inboxId==='upload'?(batch.amount/100).toFixed(2):''} />
+              defaultValue={inboxId==='upload'&&!batch.items.some(r=>r.item.price_pending)?(batch.amount/100).toFixed(2):''} />
             {inboxId==='upload'&&<Field label="Источник счёта" name="invoice_source"
               placeholder="Например, письмо поставщика от 12.12" maxLength={240} />}
           </div>
@@ -651,7 +726,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <p className="text-sm text-muted-foreground">Сверьте цены из закупочного листа со счётом. Доставка и другие расходы входят в итог счёта отдельно от стоимости партий.</p>
             <div className="form-grid">{batch.items.map(row=><Field key={row.id}
               label={row.item.name+' · '+qty(row.quantity)+' '+row.item.unit+' · цена за '+row.item.unit+', ₽'}
-              name={'price-'+row.id} required inputMode="decimal" defaultValue={(row.item.unit_price/100).toFixed(2)} />)}
+              name={'price-'+row.id} required inputMode="decimal" defaultValue={row.item.price_pending?'':(row.item.unit_price/100).toFixed(2)} />)}
               <Field label="Дополнительные расходы, ₽" name="invoice_extra" required inputMode="decimal" defaultValue="0" />
             </div>
           </div>
@@ -660,9 +735,9 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
         </form></CardContent></Card>}
       {role==='owner'&&batch.status==='invoiced'&&<Card className="shadow-none"><CardHeader><CardTitle>Зарегистрировать оплату</CardTitle></CardHeader>
         <CardContent><form className="space-y-4" onSubmit={event=>submit('purchase-paid',event)}>
-          <div className="form-grid"><Field label="Дата оплаты" name="paid_on" type="date" required />
+          <div className="form-grid"><Field label="Дата оплаты" name="paid_on" type="date" defaultValue={labDay()} required />
             <Field label="Платёжное поручение" name="payment_reference" required maxLength={100} /></div>
-          <Button type="submit" disabled={mutation.pending}>Отметить оплату</Button>
+          <Button type="submit" disabled={mutation.pending}><CreditCard/>Отметить оплату</Button>
         </form></CardContent></Card>}
       {canReceive(batch)&&<Card ref={receipt} role="region" tabIndex={-1} aria-label="Проверка поставки" className="scroll-mt-14 shadow-none focus-visible:outline-primary">
         <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>

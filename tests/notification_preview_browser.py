@@ -53,6 +53,9 @@ def run(pw,peer,folder):
         expect(popup).to_be_hidden()
         expect(p).to_have_url(start.split("#")[0]+"#/notifications")
         expect(button(p,"Прочитать все")).to_be_visible()
+        back=p.get_by_role("link",name="Назад",exact=True)
+        expect(back).to_have_attribute("data-variant","outline")
+        expect(back).to_have_attribute("href","#/stock/"+top["reference_id"])
         assert len(writes)==1
         def empty(route):
             route.fulfill(json=dict(rows=[],unread=0,messages=True,total=0))

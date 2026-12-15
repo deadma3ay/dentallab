@@ -210,7 +210,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
 
 export function ProductionQueue({ technician=false, coordination=false, piecework=false, csrf, orderId,project,from }) {
   if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
-  const back=orderId&&/^#\/(?:orders|dashboard)(?:\?|$)/.test(from||'')?from:undefined
+  const back=orderId&&(/^#\/(?:orders|dashboard)(?:\?|$)/.test(from||'')?from:'#/production')
   return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId} back={back}/>
 }
 
@@ -274,8 +274,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   }
   return <><Heading back={back} title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
-    {orderId&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
-    <Button variant="outline" size="icon" className="max-lg:size-11" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
+    {orderId&&back!=='#/production'&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
   </Heading>
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
@@ -318,7 +317,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       const stateLabel=technician?'Что делать':'Состояние'
       const columns=['Наряд','Операция','Конструкция','Зубы','Оттенок','Кол-во','Материал','Срок',...(!technician?['Исполнитель']:[]),stateLabel]
       return <section className="panel">
-        {(showFilters||visible.length>0)&&<div className={'flex flex-wrap items-end gap-3 '+(showFilters?'p-4':'px-4 py-2')}>
+        <div className={'flex flex-wrap items-end gap-3 '+(showFilters?'p-4':'px-4 py-2')}>
           {showFilters&&!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan'].includes(state)) setState('all')}}
             options={[['all','Все'],...options.map(name=>[name,name])]} />}
@@ -327,8 +326,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
             ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
           ]} />}
-          <span data-production-columns="" className="empty:hidden"/>
-        </div>}
+          <div className="ml-auto flex items-center gap-2">
+            <span data-production-columns="" className="empty:hidden"/>
+            <Button variant="outline" size="icon" className="max-lg:size-11" title="Обновить задания" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
+          </div>
+        </div>
         {visible.length?<Table className={technician?'tech-queue':'tech-queue owner-queue'} aria-label="Производственные задания">
           <TableHeader><TableRow>{columns.map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
@@ -619,7 +621,7 @@ function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
 export function Technicians({ csrf }) {
   const mutation=useMutation(csrf)
   const [invite,setInvite]=useState('')
-  return <><Heading title="Техники" description="Загрузка и доступ к заданиям">
+  return <><Heading back="#/production" title="Техники" description="Загрузка и доступ к заданиям">
     <Button disabled={mutation.pending} onClick={()=>mutation.send('invite-technician',{},response=>{
       setInvite(location.origin+'/#/activate/'+response.token)
     })}>Пригласить техника</Button>

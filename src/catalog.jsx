@@ -159,9 +159,7 @@ export function CatalogEditor({ id, csrf, request, order }) {
   const state=useQuery(id ? 'catalog' : null,id ? {id} : {})
   const back=id&&/^[a-f0-9-]{36}$/i.test(request||order)?(request?'#/journal/'+request:'#/orders/'+order):null
   return <>
-    <Heading title={id?'Позиция каталога':'Новая позиция'} back={back||'#/catalog'}>
-      {back&&<Button asChild variant="outline"><a href={back}>Вернуться к заявке</a></Button>}
-    </Heading>
+    <Heading title={id?'Позиция каталога':'Новая позиция'} back={back||'#/catalog'} />
     <Result state={state}>{item=><>
     {back&&<div className="mb-4">
       <p className="text-sm"><strong>{item.name}</strong> · Шаблон будет действовать для всех новых нарядов с этой работой.</p>

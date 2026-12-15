@@ -122,6 +122,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
             ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches
                 WHERE lab_id=? AND status IN ('paid','partial','received','short_closed') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
             : query($db,"SELECT b.*,pm.state AS mail_state,
+                EXISTS(SELECT 1 FROM purchase_orders po WHERE po.lab_id=b.lab_id AND po.batch_id=b.id
+                    AND po.item_snapshot->>'price_pending'='true') AS price_pending,
                 (b.status='sent' AND EXISTS(SELECT 1 FROM purchase_invoice_inbox i
                     WHERE i.lab_id=b.lab_id AND i.batch_id=b.id)) AS has_incoming_invoice FROM purchase_batches b
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
@@ -177,6 +179,7 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     }
     addPurchaseReturns($db,$batch,$receiving,$receiving||$user['role']==='owner');
     if ($receiving) return array_intersect_key($batch,array_flip(['id','number','supplier_name','status','items','waiting_orders','receipts','review_invoice','expected_on','returns']));
+    $batch['requests']=relatedRequests($db,$batch);
     $batch['arrival_history']=query($db,'SELECT h.revision,h.expected_on,h.note,u.name AS author,h.created_at
         FROM purchase_arrival_history h JOIN users u ON u.lab_id=h.lab_id AND u.id=h.author_id
         WHERE h.lab_id=? AND h.batch_id=? ORDER BY h.revision DESC LIMIT 50',[$lab,$batch['id']])->fetchAll();
@@ -291,7 +294,7 @@ function purchaseDescription(array $line): string {
 }
 
 function purchaseLetter(array $batch,array $lines): array {
-    $subject='Запрос счёта по закупочному листу № ' . $batch['number'] . ' [DL-' . $batch['id'] . ']';
+    $subject='Запрос счёта по закупке № ' . $batch['number'];
     $body="Здравствуйте!\n\nПросим выставить счёт и указать срок поставки:\n";
     foreach($lines as $line) {
         $item=$line['item'];
@@ -416,7 +419,7 @@ function stockPurchaseOptions(PDO $db,array $user,string $material): array {
     [$item,$free,$need]=purchasePosition($db,$lab,$material);
     $incoming=query($db,"SELECT id,batch_id,quantity,received FROM purchase_orders
         WHERE lab_id=? AND material_id=? AND status='ordered' ORDER BY id",[$lab,$material])->fetchAll();
-    $suppliers=query($db,'SELECT s.id,s.name,sm.supplier_sku,sm.unit_price,sm.pack_quantity,sm.preferred
+    $suppliers=query($db,'SELECT s.id,s.name,s.email,sm.supplier_sku,sm.unit_price,sm.pack_quantity,sm.preferred
         FROM suppliers s LEFT JOIN supplier_materials sm ON sm.lab_id=s.lab_id AND sm.supplier_id=s.id AND sm.material_id=?
         WHERE s.lab_id=? ORDER BY sm.preferred DESC NULLS LAST,s.name,s.id',[$material,$lab])->fetchAll();
     $pending=array_sum(array_column($incoming,'quantity'))-array_sum(array_column($incoming,'received'));
@@ -424,34 +427,90 @@ function stockPurchaseOptions(PDO $db,array $user,string $material): array {
         'suppliers'=>$suppliers,'version'=>hash('sha256',json_encode([$material,$free,$need,$incoming,$suppliers],JSON_THROW_ON_ERROR))];
 }
 
-// Unlike the supplier-wide command, a row action must never pick up other drafts.
-function purchaseFromStock(PDO $db,array $user,array $data): array {
+// The workspace transaction holds the lab lock. Validate the entire selection
+// before inserting a new supplier, which itself changes the available choices.
+function purchaseFromStock(PDO $db,array $user,array $items): array {
     $lab=$user['lab_id'];
-    $material=id($data['material_id']??null);
-    $options=stockPurchaseOptions($db,$user,$material);
-    requireValue(($data['version']??null)===$options['version'],'Данные закупки изменились. Откройте форму заново.',409);
-    if (isset($data['new_supplier'])) {
-        $name=text($data,'new_supplier','Название поставщика',100,true);
-        requireValue(!query($db,'SELECT 1 FROM suppliers WHERE lab_id=? AND dental_fold(name)=dental_fold(?)',[$lab,$name])->fetchColumn(),
-            'Такой поставщик уже есть. Выберите его из списка.');
-        $supplierId=saveParty($db,$user,'supplier',['name'=>$name,'email'=>$data['email']??''])['id'];
-    } else $supplierId=id($data['supplier_id']??null);
-    $supplier=procurementSupplier($db,$lab,$supplierId);
-    $item=stockMaterial($db,$lab,$material);
-    $pack=array_column($options['suppliers'],'pack_quantity','id')[$supplierId]??null;
-    $quantity=milliQuantity($data['quantity']??null);
-    requireValue(!$pack||$quantity%$pack===0,'Количество должно быть кратно упаковке.');
-    $price=money($data['unit_price']??null);
-    $total=purchaseCost($quantity,$price);
-    requireValue($total>0,'Проверьте цену и количество. Сумма должна быть больше нуля.');
-    $line=query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity) VALUES (?,?,?)
-        ON CONFLICT(lab_id,material_id) WHERE status='draft' DO UPDATE SET quantity=excluded.quantity RETURNING id",
-        [$lab,$material,$quantity])->fetchColumn();
-    $id=createPurchaseBatch($db,$lab,$supplier,[['id'=>$line,'name'=>$item['name'],'unit'=>$item['unit'],
-        'supplier_sku'=>text($data,'supplier_sku','Артикул поставщика',64,true),'unit_price'=>$price,
-        'pack_quantity'=>$pack,'quantity'=>$quantity]],$total,false);
-    refreshPurchaseDraft($db,$lab,$material);
-    return ['id'=>$id];
+    requireValue(array_is_list($items)&&count($items)>=1&&count($items)<=100,'Выберите от 1 до 100 материалов.');
+    $options=[];
+    foreach ($items as $data) {
+        requireValue(is_array($data),'Проверьте позиции закупки.');
+        $material=id($data['material_id']??null);
+        requireValue(!isset($options[$material]),'Материал уже есть в корзине.');
+        $options[$material]=stockPurchaseOptions($db,$user,$material);
+        if (($data['version']??null)!==$options[$material]['version']) {
+            $name=stockMaterial($db,$lab,$material)['name'];
+            requireValue(false,'Изменились условия закупки «'.$name.'». Откройте позицию в корзине и проверьте данные.',409);
+        }
+    }
+    $groups=$created=[];
+    foreach ($items as $data) {
+        $material=id($data['material_id']);
+        if (isset($data['new_supplier'])) {
+            $name=text($data,'new_supplier','Название поставщика',100,true);
+            $email=text($data,'email','Почта',160);
+            if (!isset($created[$name])) {
+                requireValue(!query($db,'SELECT 1 FROM suppliers WHERE lab_id=? AND dental_fold(name)=dental_fold(?)',[$lab,$name])->fetchColumn(),
+                    'Такой поставщик уже есть. Выберите его из списка.');
+                $created[$name]=['id'=>saveParty($db,$user,'supplier',['name'=>$name,'email'=>$email])['id'],'email'=>$email];
+            }
+            requireValue($email===$created[$name]['email'],'Укажите один адрес почты для поставщика «'.$name.'».');
+            $supplierId=$created[$name]['id'];
+        } else $supplierId=id($data['supplier_id']??null);
+        if (!isset($groups[$supplierId])) $groups[$supplierId]=[
+            'supplier'=>procurementSupplier($db,$lab,$supplierId),'lines'=>[],'total'=>0];
+        $item=stockMaterial($db,$lab,$material);
+        $pack=array_column($options[$material]['suppliers'],'pack_quantity','id')[$supplierId]??null;
+        $quantity=milliQuantity($data['quantity']??null);
+        requireValue(!$pack||$quantity%$pack===0,'Количество должно быть кратно упаковке.');
+        $unknown=($data['unit_price']??null)==='';
+        $price=$unknown?0:money($data['unit_price']??null);
+        $total=purchaseCost($quantity,$price);
+        requireValue($unknown||$total>0,'Проверьте цену и количество. Сумма должна быть больше нуля.');
+        $line=query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity) VALUES (?,?,?)
+            ON CONFLICT(lab_id,material_id) WHERE status='draft' DO UPDATE SET quantity=excluded.quantity RETURNING id",
+            [$lab,$material,$quantity])->fetchColumn();
+        $groups[$supplierId]['lines'][]=['id'=>$line,'name'=>$item['name'],'unit'=>$item['unit'],
+            'supplier_sku'=>text($data,'supplier_sku','Артикул поставщика',64,true),'unit_price'=>$price,
+            'price_pending'=>$unknown,'pack_quantity'=>$pack,'quantity'=>$quantity];
+        $groups[$supplierId]['total']+=$total;
+    }
+    $ids=[];
+    foreach ($groups as $group) {
+        $ids[]=createPurchaseBatch($db,$lab,$group['supplier'],$group['lines'],$group['total'],false);
+    }
+    // The supplier snapshot freezes which requests were created together.
+    // The mail and PDF builders only use the current supplier and buyer.
+    if (count($ids)>1) {
+        $list=json_encode($ids,JSON_THROW_ON_ERROR);
+        query($db,"UPDATE purchase_batches SET party_snapshot=jsonb_set(party_snapshot,'{requests}',?::jsonb)
+            WHERE lab_id=? AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))",[$list,$lab,$list]);
+    }
+    foreach (array_keys($options) as $material) refreshPurchaseDraft($db,$lab,$material);
+    return ['id'=>$ids[0],'requests'=>$ids];
+}
+
+function relatedRequests(PDO $db,array $batch): array {
+    $ids=json_decode($batch['party_snapshot']??'{}',true,8,JSON_THROW_ON_ERROR)['requests']??[];
+    if (!$ids) return [];
+    return query($db,"SELECT b.id,b.number,b.supplier_name,b.recipient,b.status,m.state AS mail_state,
+        coalesce(m.attempt,0) AS mail_attempt FROM purchase_batches b
+        LEFT JOIN purchase_mail m ON m.lab_id=b.lab_id AND m.batch_id=b.id
+        WHERE b.lab_id=? AND b.id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))
+        ORDER BY b.number",[$batch['lab_id'],json_encode($ids,JSON_THROW_ON_ERROR)])->fetchAll();
+}
+
+function queueRelatedRequests(PDO $db,array $user,array $batch,mixed $attempts): array {
+    $requests=relatedRequests($db,$batch);
+    requireValue(is_array($attempts)&&count($attempts)>1&&count($requests)===count($attempts),
+        'Проверьте состав запросов.',409);
+    foreach ($requests as $request) {
+        requireValue(isset($attempts[$request['id']])&&$attempts[$request['id']]===0&&
+            $request['status']==='prepared'&&!$request['mail_state']&&$request['recipient']!=='',
+            'Статус запросов изменился. Обновите закупку и проверьте отправку по каждому поставщику.',409);
+        queuePurchaseMail($db,procurementBatch($db,$user['lab_id'],$request['id']),$user['id']);
+    }
+    return ['id'=>$batch['id'],'queued'=>count($requests)];
 }
 
 function registerArrivalDate(PDO $db,array $user,array $batch,?string $date,string $note): void {
@@ -509,7 +568,11 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         return ['ok'=>true];
     }
     if ($action==='purchase-prepare') {
-        if (array_key_exists('material_id',$data)) return purchaseFromStock($db,$user,$data);
+        if (array_key_exists('items',$data)) {
+            requireValue(is_array($data['items']),'Проверьте корзину.');
+            return purchaseFromStock($db,$user,$data['items']);
+        }
+        if (array_key_exists('material_id',$data)) return purchaseFromStock($db,$user,[$data]);
         $batch=preparePurchase($db,$lab,id($data['supplier_id']??null));
         requireValue(is_string($batch),'У поставщика нет черновиков закупок.',409);
         return ['id'=>$batch];
@@ -527,6 +590,7 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         requireValue($date!==$batch['expected_on'],'Укажите новый срок или снимите подтверждение.');
         registerArrivalDate($db,$user,$batch,$date,$note);
     } elseif ($action==='purchase-mail-queue') {
+        if (array_key_exists('attempts',$data)) return queueRelatedRequests($db,$user,$batch,$data['attempts']);
         checkPurchaseAttempt($batch,$data);
         requireValue($batch['mail_state']!=='sending','Проверьте результат предыдущей отправки перед повтором.',409);
         queuePurchaseMail($db,$batch,$user['id']);
@@ -629,6 +693,8 @@ function recordInvoicePrices(PDO $db,string $lab,string $batch,array $data,int $
     // Older clients supplied only a total. That is not evidence of a per-line price.
     if (!array_key_exists('invoice_prices',$data)) {
         requireValue(!isset($data['invoice_extra']),'Для дополнительных расходов нужны цены по строкам.');
+        foreach (purchaseLines($db,$lab,$batch) as $line)
+            requireValue(empty($line['item']['price_pending']),'Укажите цены из счёта поставщика.');
         return 0;
     }
     $prices=$data['invoice_prices'];
@@ -637,6 +703,7 @@ function recordInvoicePrices(PDO $db,string $lab,string $batch,array $data,int $
     $total=$extra=money($data['invoice_extra']??'0');
     foreach ($items as $line) {
         $cost=money($prices[$line['id']]??null);
+        requireValue(empty($line['item']['price_pending'])||$cost>0,'Укажите цену из счёта поставщика.');
         $total+=purchaseCost((int)$line['quantity'],$cost);
         query($db,'UPDATE purchase_orders SET invoice_unit_cost=? WHERE lab_id=? AND batch_id=? AND id=?',
             [$cost,$lab,$batch,$line['id']]);

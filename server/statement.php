@@ -244,10 +244,13 @@ function purchasePdf(array $batch,array $lines): never {
     $when=(new DateTimeImmutable($batch['created_at']))->setTimezone(LabClock::zone());
     $title='Закупочный лист № ' . (int)$batch['number'] . ' от ' . $when->format('d.m.Y');
     $rows='';
+    $pending=false;
     foreach ($lines as $index=>$line) {
         $item=$line['item'];
+        $unknown=!empty($item['price_pending']);
+        $pending=$pending||$unknown;
         $values=[$index+1,$item['name'],$item['supplier_sku'],purchaseDescription($line),
-            $money((int)$item['unit_price']),$money(purchaseCost((int)$line['quantity'],(int)$item['unit_price']))];
+            $unknown?'—':$money((int)$item['unit_price']),$unknown?'—':$money(purchaseCost((int)$line['quantity'],(int)$item['unit_price']))];
         $rows.='<tr><td>' . implode('</td><td>',array_map($escape,$values)) . '</td></tr>';
     }
     $parties='';
@@ -284,7 +287,8 @@ function purchasePdf(array $batch,array $lines): never {
         '<table class="parties"><tbody><tr>' . $parties . '</tr></tbody></table>
         <table class="lines"><thead><tr><th style="width:5%">№</th><th style="width:29%">Материал</th><th style="width:20%">Артикул</th>
         <th style="width:15%">Кол-во</th><th style="width:16%">Цена, руб.</th><th style="width:15%">Сумма, руб.</th>
-        </tr></thead><tbody>' . $rows . '</tbody></table><p class="total">Итого ' . $money((int)$batch['amount']) . ' руб.</p></body></html>';
+        </tr></thead><tbody>' . $rows . '</tbody></table><p class="total">' .
+        ($pending?'Сумма уточняется по счёту':'Итого ' . $money((int)$batch['amount']) . ' руб.') . '</p></body></html>';
     streamDentalPdf($html,'dental-purchase-' . (int)$batch['number'] . '-' . $when->format('Y-m-d') . '.pdf');
 }
 

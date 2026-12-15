@@ -1,8 +1,7 @@
+import { FilterPopover } from './ui'
 import { useEffect, useState } from 'react'
-import { SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Choice, Field, FilterGroup, Problem, SearchBox } from './ui'
 import { useQuery } from './api'
@@ -25,8 +24,7 @@ function PriceFilters({search,applied,apply}) {
   const typing=prices[0]!==draft.min_price||prices[1]!==draft.max_price
   const ready=!typing&&preview.dataKey===JSON.stringify(params)&&!search.pending
   const change=field=>value=>setDraft(prev=>({...prev,[field]:value}))
-  return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
-    <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Прайс лаборатории</SheetDescription></SheetHeader>
+  return <>
     <div className="filters-body">
       <Choice label="Материал" options={options(search.state.data?.materials)} value={draft.material} onValueChange={change('material')}/>
       <div className="grid grid-cols-2 gap-3">
@@ -40,12 +38,12 @@ function PriceFilters({search,applied,apply}) {
         <p className="mt-2 text-sm text-muted-foreground">Если операции заданы в прайсе, Dental создаст задания при приёмке наряда. Иначе их нужно добавить вручную.</p>
       </div>
     </div>
-    <SheetFooter>
+    <div className="filter-buttons">
       {!typing&&<Problem>{preview.error}</Problem>}
       <Button variant="outline" onClick={()=>setDraft({...defaultPrices,availability:applied.availability})}>Сбросить</Button>
       <Button disabled={!ready} onClick={()=>apply(draft)}>{ready?'Показать · '+preview.data.count:'Показать'}</Button>
-    </SheetFooter>
-  </SheetContent>
+    </div>
+  </>
 }
 
 export function PriceToolbar({owner,search,filters,apply}) {
@@ -64,10 +62,9 @@ export function PriceToolbar({owner,search,filters,apply}) {
       <div className="registry-tools">
         <SearchBox label="Поиск в каталоге" placeholder="Работа, артикул или материал" maxLength={100}
           value={search.query} onChange={e=>search.setQuery(e.target.value)}/>
-        <Sheet open={open} onOpenChange={setOpen}>
-          <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
+        <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<PriceFilters search={search} applied={filters} apply={next=>{apply(next);setOpen(false)}}/>}
-        </Sheet>
+        </FilterPopover>
         <span data-price-columns="" className="empty:hidden"/>
       </div>
     </div>

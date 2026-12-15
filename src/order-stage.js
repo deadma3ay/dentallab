@@ -2,6 +2,21 @@ import { taskBlocker } from './task-status.js'
 
 const route=['new','waiting','accepted','modeling','production','quality','ready','transferred','delivered','closed']
 
+export function orderTone({status,production_paused_at}) {
+  if (status==='canceled') return 'cancel'
+  if (status==='delivered'||status==='closed') return 'done'
+  if (status==='ready') return 'ready'
+  if (production_paused_at||status==='waiting') return 'wait'
+  return 'active'
+}
+
+// Unlike the dialog, the card receives newest-first events. Show the latest
+// occurrence of each stage, retaining the stage's place on repeat visits.
+export function cardStages({status,created_at,history}) {
+  const rows=orderTimeline({status,created_at,history:[...history].reverse()})
+  return [...new Map(rows.map(row=>[row.status,row])).values()]
+}
+
 // Keep real returns to production in sequence. Never mark optional or missing
 // events as completed, and never promise another step after cancellation.
 export function orderTimeline({status,created_at,history}) {

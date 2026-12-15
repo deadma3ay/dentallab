@@ -1,6 +1,7 @@
 import { zonedFormatter } from './lab-time'
 import { useId } from 'react'
-import { ArrowLeft, CircleAlert, Ellipsis, History, Search, Trash2 } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { SlidersHorizontal, X, ArrowLeft, CircleAlert, Ellipsis, History, Search, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,11 +39,32 @@ export function journalReturn(path) {
   return /^#\/journal(?:\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?$/.test(path||'')?path:null
 }
 
+export function FilterPopover({open,onOpenChange,children}) {
+  const title=useId()
+  return <Popover open={open} onOpenChange={onOpenChange}>
+    <PopoverTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal/>Фильтры</Button></PopoverTrigger>
+    <PopoverContent align="end" sideOffset={8} collisionPadding={10} aria-labelledby={title}
+      className="filter-popover flex flex-col gap-0 overflow-hidden rounded-xl bg-white p-0"
+      onOpenAutoFocus={event=>{event.preventDefault();document.getElementById(title)?.focus({preventScroll:true})}}>
+      <div className="flex items-center justify-between border-b py-2 pr-2 pl-4">
+        <h2 id={title} tabIndex={-1} className="text-sm font-semibold outline-none">Фильтры</h2>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="Закрыть фильтры" onClick={()=>onOpenChange(false)}><X/></Button>
+      </div>
+      {children}
+    </PopoverContent>
+  </Popover>
+}
+
+export function PageBack({href,onClick}) {
+  const props={variant:'outline',className:'page-back no-print mb-3'}
+  const label=<><ArrowLeft aria-hidden="true"/>Назад</>
+  return href?<Button {...props} asChild><a href={href}>{label}</a></Button>:
+    <Button {...props} type="button" onClick={onClick}>{label}</Button>
+}
+
 export function Heading({ title, description, back, children, besideTitle }) {
   return <>
-    {back && <Button asChild variant="ghost" size="sm" className="page-back no-print mb-2 -ml-2.5 text-muted-foreground">
-      <a href={back}><ArrowLeft aria-hidden="true"/>Назад</a>
-    </Button>}
+    {back && <PageBack href={back}/>}
     <div className="page-heading no-print">
       <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
         {besideTitle?<div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h1>{title}</h1>{besideTitle}</div>:<h1>{title}</h1>}

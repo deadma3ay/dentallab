@@ -96,7 +96,10 @@ function claimPurchaseMail(PDO $db,array $candidate): ?array {
     $batch=procurementBatch($db,$lab,$id);
     $lines=purchaseLines($db,$lab,$id);
     $problem=purchaseMailProblem($db,$batch,$lines);
-    if (!$problem&&($mail['recipient']!==$batch['recipient']||[$mail['subject'],$mail['body']]!==purchaseLetter($batch,$lines)))
+    [$subject,$body]=purchaseLetter($batch,$lines);
+    // Requests queued before the subject format changed retain their original marker.
+    $legacy='Запрос счёта по закупочному листу № '.$batch['number'].' [DL-'.$batch['id'].']';
+    if (!$problem&&($mail['recipient']!==$batch['recipient']||$mail['body']!==$body||!in_array($mail['subject'],[$subject,$legacy],true)))
         $problem='Текст или адрес письма не совпал с листом. Проверьте запрос перед повторной постановкой в очередь.';
     if ($problem) {
         query($db,"UPDATE purchase_mail SET state='failed',last_error=?,handled_at=clock_timestamp() WHERE lab_id=? AND id=?",
