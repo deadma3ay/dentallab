@@ -1,7 +1,7 @@
 import { FilterPopover } from './ui'
 import { useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
-import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, PackageCheck, Pencil, Plus, ShoppingBasket, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
+import { Ban, Boxes, CircleCheck, ClipboardCheck, PackageCheck, Pencil, Plus, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +16,7 @@ import { PrintLabels, lotTag } from './labels'
 import { asMaterialLine, ProductionMaterialForm } from './material-options'
 import { deficit, outstanding, supplies } from './task-status'
 import { supplyTiming } from './order-team'
+import { SupplySwitch } from './supply-switch'
 import { StockPurchase, useStockCart } from './stock-purchase'
 import { StockCountFields, StockCountInfo, StockCountTools, countedRow, useStockCount } from './stock-count'
 
@@ -121,7 +122,7 @@ function StockLine({row:source,params,showBlocked,cart,count}) {
   </TableRow>
 }
 
-function StockRegister({rows,params:route,cart,tools,count,begin}) {
+function StockRegister({rows,params:route,cart,create,count,begin}) {
   const params=count.params||route
   const editing=!!count.params
   const basket=editing?null:cart
@@ -137,11 +138,10 @@ function StockRegister({rows,params:route,cart,tools,count,begin}) {
   return <>
     <div className="registry-toolbar stock-toolbar stock-tools gap-x-3">
       <div className="flex flex-wrap gap-2">
-        {!editing&&tools}
         {basket&&<StockPurchase cart={basket}/>}
         {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
       </div>
-      <div className="registry-tools">
+      <div className="registry-tools ml-auto">
         <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
           onChange={e=>change({q:e.target.value})}/>
         <FilterPopover open={open} onOpenChange={setOpen}>
@@ -149,6 +149,7 @@ function StockRegister({rows,params:route,cart,tools,count,begin}) {
             apply={next=>{change(next);setOpen(false)}}/>}
         </FilterPopover>
         <span data-stock-columns="" className="empty:hidden"/>
+        {create}
       </div>
     </div>
     {basket&&!basket.open&&basket.error&&<div className="px-4 pb-3"><Problem>{basket.error}</Problem></div>}
@@ -183,22 +184,19 @@ export function Stock({ csrf,role='owner',params,workspace }) {
   const [saved,setSaved]=useState(0)
   const cart=useStockCart(workspace,csrf,params)
   const count=useStockCount(csrf,n=>{setSaved(n);result.refresh()})
-  const tools=<>
-    {role!=='storekeeper'&&<Button variant="outline" asChild><a href={supplyRoute('#/suppliers',new URLSearchParams(),{stock:params.toString()})}><Building2/>Поставщики</a></Button>}
-    <Button variant="outline" asChild><a href={supplyRoute('#/purchases',new URLSearchParams(),{stock:params.toString()})}><ShoppingBasket/>Закупки</a></Button>
-  </>
+  const create=role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf}/>
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
-      {role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf} />}
+      {!count.params&&<SupplySwitch active="stock" params={params} role={role}/>}
     </Heading>
     {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
       <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
       <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
     </div>}
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} tools={tools} cart={role==='storekeeper'?null:cart}
+      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} create={create} cart={role==='storekeeper'?null:cart}
         count={count} begin={role==='purchaser'?null:()=>setSaved(0)}/>:
-        <><div className="flex flex-wrap gap-2 p-4">{tools}</div><Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
+        <>{create&&<div className="flex justify-end px-5 pt-3">{create}</div>}<Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
     </section>
   </>
 }
@@ -208,7 +206,7 @@ function NewMaterial({ csrf }) {
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
-        <DialogTrigger asChild><Button size="lg"><Plus />Добавить материал</Button></DialogTrigger>
+        <DialogTrigger asChild><Button className="register-create"><Plus />Добавить материал</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>Новый материал</DialogTitle><DialogDescription>Укажите единицу учёта и пороги пополнения.</DialogDescription></DialogHeader>
           <Result state={units}>{options=><form className="space-y-4" onSubmit={event=>{
@@ -598,7 +596,9 @@ export function Reserve({order,csrf,refresh}) {
 export function Purchases({ csrf,role='owner',params }) {
   const receiving=role==='storekeeper'
   return <>
-    <Heading back={supplyRoute('#/stock',new URLSearchParams(params?.get('stock')||''))} title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Запросы поставщикам, счета и приёмка'} />
+    <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Запросы поставщикам, счета и приёмка'}>
+      <SupplySwitch active="purchases" params={params} role={role}/>
+    </Heading>
     <ProcurementOverview role={role} csrf={csrf} params={params}
       renderReceipts={(rows,refresh)=><StandaloneReceipts rows={rows} refresh={refresh} csrf={csrf}/>}/>
   </>

@@ -698,6 +698,30 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .stock-toolbar .registry-tools [data-slot="input-group"] { flex-grow:1; background:white; }
   .supplier-panel .registry-toolbar [data-slot=input-group] { width: auto; min-width: 0; flex: 1 1 150px; }
   .supplier-panel .registry-toolbar { padding-block: 12px; }
+  .journal-list .registry-toolbar { column-gap: 12px; }
+  .journal-list .registry-tools:has([data-journal-columns]) { max-width: 100%; flex: 1 1 556px; }
+  @media (min-width: 768px) {
+    .stock-tools .registry-tools:has(.register-create) { flex: 1 1 610px; justify-content: flex-end; }
+    .stock-tools .registry-tools:has(.register-create) [data-slot="input-group"] { flex-basis: 180px; }
+  }
+  @media (min-width: 1220px) {
+    .stock-tools .registry-tools [data-slot="input-group"] { max-width: 246px; }
+  }
+  @media (max-width: 640px) {
+    .page-heading > div:has(> .supply-switch), .supply-switch { width: 100%; }
+    .supply-switch > a { flex-grow: 1; }
+    :is(.toolbar,.stock-tools .registry-tools,.supplier-panel .registry-toolbar,.journal-list .registry-tools):has(> .register-create) [data-slot="input-group"] { flex-basis: 100%; }
+    .stock-tools .registry-tools > .register-create { flex: 1 1 auto; }
+    .supplier-panel .registry-toolbar > .register-create { flex-grow: 1; }
+  }
+  @media (max-width: 419px) {
+    .stock-tools .registry-tools > .register-create { flex-basis: 100%; }
+    .stock-tools .registry-tools > button[data-variant="outline"] { flex-grow: 1; }
+  }
+  @media (max-width: 365px) {
+    .toolbar:has(> .register-create) > .register-create { flex-basis: 100%; }
+    .toolbar:has(> .register-create) > button { flex-grow: 1; }
+  }
   .stock-register tr:has(.stock-actions) td[data-label="Запас"] { vertical-align: middle; }
   .stock-register .stock-actions { white-space: nowrap; }
   .stock-register [data-count-value] { height: 32px; min-height: 32px; }
@@ -988,7 +1012,7 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-production-columns]) { flex-shrink: 0; }
   @media (max-width: 640px) {
     :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-production-columns]) .column-trigger { padding: 0; width: 44px; height: 44px; }
-    .stock-toolbar .registry-tools:has(:is([data-stock-columns],[data-price-columns]) > button) > button { width: auto; flex: 1; }
+    .stock-toolbar .registry-tools:has(:is([data-stock-columns],[data-price-columns]) > button) > button:not(.register-create) { width: auto; flex: 1; }
   }
 }
 

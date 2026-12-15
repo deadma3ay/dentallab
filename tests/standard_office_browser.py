@@ -32,6 +32,7 @@ def run(pw,peer,folder):
             expect(p.get_by_role("table",name="Заказы").locator("tbody tr")).to_have_count(2)
             expect(p.get_by_role("link",name="№ 1 · Коронки для теста")).to_be_visible()
             expect(link("Новый наряд")).to_have_attribute("href","#/orders/new")
+            expect(p.get_by_role("search").get_by_role("link",name="Новый наряд")).to_be_visible()
             expect(button(menu(),"Лаборатория")).to_have_attribute("aria-expanded","false")
             expect(link("Сообщения")).to_be_visible()
             shot("owner" if role=="email" else "administrator")
@@ -55,9 +56,11 @@ def run(pw,peer,folder):
             expect(links()).to_have_count(8 if role=="email" else 6)
             if role=="email":
                 go("Склад")
-                expect(link("Поставщики")).to_be_visible()
-                expect(link("Закупки")).to_be_visible()
-                link("Закупки").click()
+                switch=p.get_by_role("navigation",name="Разделы склада")
+                expect(switch.get_by_role("link")).to_have_text(["Склад","Поставщики","Закупки"])
+                expect(button(p,"Добавить материал")).to_be_visible()
+                switch.get_by_role("link",name="Закупки").click()
+                expect(switch.locator("[aria-current=page]")).to_have_text("Закупки")
                 expect(menu().locator("[aria-current=page]")).to_have_text("Склад")
             else:
                 expect(link("Производство")).to_be_visible()

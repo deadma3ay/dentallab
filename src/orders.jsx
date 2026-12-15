@@ -329,19 +329,20 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     if (value==='drafts') change({tab:'drafts',...(initialQuery!==query.trim()&&{q:query.trim(),page:1})})
     else change({...(showingDrafts&&{tab:''}),status:value,page:value===status?page:1})
   }
+  const createOrder=office&&!production&&!clinic&&<Button asChild className="register-create ml-auto"><a href={newOrder}><Plus />Новый наряд</a></Button>
   const choices=office?officeChoices:extraFilters
   const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null}>
-      {!production&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
+      {!production&&!office&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />Создать заказ</a></Button>}
     </Heading>}
     {office&&!clinic&&!showingDrafts&&<OrderSummary/>}
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
     <OfficeDraftList enabled={drafts} csrf={csrf} active={showingDrafts}>{(draftTab,draftRows)=>
     <section className="panel" ref={root} aria-label="Реестр заказов">
-      {!showingDrafts&&<>
+      {showingDrafts?<div className="toolbar">{createOrder}</div>:<>
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
           {office&&!clinic&&<ScanTag compact manualRef={searchInput} onRead={q=>{setQuery(q);change({q,page:1},true)}}/>}
@@ -360,6 +361,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           </>
         </FilterPopover>
         <span data-order-columns="" className="empty:hidden"/>
+        {createOrder}
       </form>
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
       {office&&!clinic&&<WorkerSuggestions value={query} select={selectWorker}/>}

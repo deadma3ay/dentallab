@@ -1,4 +1,5 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
+import { SupplySwitch } from './supply-switch'
 import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
 import { Ban, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, ClipboardCopy, ClipboardList, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
@@ -36,13 +37,14 @@ export function SupplierRegister({params}) {
   const columns=supplierFields.filter(([key])=>result.data?.some(s=>s[key]))
   const rows=result.data?.filter(s=>matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
   return <>
-    <Heading title="Поставщики" description="Материалы и услуги для лаборатории" back={supplyRoute('#/stock',new URLSearchParams(params.get('stock')||''))}>
-      <Button size="lg" asChild><a href={supplyRoute('#/suppliers/new',params)}><Plus />Добавить поставщика</a></Button>
+    <Heading title="Поставщики" description="Материалы и услуги для лаборатории">
+      <SupplySwitch active="suppliers" params={params}/>
     </Heading>
     <section className="panel supplier-panel">
       <div className="registry-toolbar gap-2 py-3">
         <SearchBox label="Найти поставщика" placeholder="Название, ИНН, телефон или почта" value={query} maxLength={160} onChange={e=>change(e.target.value)}/>
         <span data-supplier-columns="" className="empty:hidden"/>
+        <Button asChild className="register-create"><a href={supplyRoute('#/suppliers/new',params)}><Plus />Добавить поставщика</a></Button>
       </div>
       <Result state={result}>{all=><>
         {query&&<div className="registry-results">

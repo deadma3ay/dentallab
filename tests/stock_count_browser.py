@@ -54,6 +54,8 @@ def run(pw,peer,folder):
     try:
         p=visit("email","stock")
         button(p,"Внести остатки").click()
+        expect(p.get_by_role("navigation",name="Разделы склада")).to_have_count(0)
+        expect(button(p,"Добавить материал")).to_have_count(0)
         expect(p.get_by_role("dialog")).to_have_count(0)
         register=p.get_by_role("region",name="Остатки",exact=True)
         expect(register.locator('table.stock-register td[data-label="На складе"] input')).to_have_count(10)

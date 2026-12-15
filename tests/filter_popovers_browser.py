@@ -10,11 +10,22 @@ def run(pw, peer, folder):
             if path == "orders":
                 page.goto(page.url.split("#")[0] + "#/orders")
             expect(page.get_by_role("link",name="Сводка",exact=True)).to_have_count(0)
+            create=page.get_by_role("link",name="Новый наряд",exact=True)
+            expect(create).to_have_count(1)
+            expect(page.locator(".page-heading").get_by_role("link",name="Новый наряд")).to_have_count(0)
             trigger = button(page, "Фильтры")
             popup = page.get_by_role("dialog", name="Фильтры", exact=True)
             apply = button(popup, "Применить")
             for width, height in [(1440, 900), (320, 740), (844, 390)]:
                 page.set_viewport_size(dict(width=width, height=height))
+                expect(create).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(path,width)
+                if width==1440:
+                    expect(button(page,"Столбцы")).to_be_visible()
+                    col=button(page,"Столбцы").bounding_box()
+                    new=create.bounding_box()
+                    assert 0<new["x"]-col["x"]-col["width"]<=13 and abs(new["y"]-col["y"])<1 and new["height"]==col["height"],(path,col,new)
+                page.screenshot(path=folder/f"Dental-{path}-toolbar-{width}.png",animations="disabled")
                 trigger.click()
                 expect(popup).to_have_attribute("data-slot", "popover-content")
                 expect(popup.get_by_role("combobox", name="Исполнитель")).to_be_visible()

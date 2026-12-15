@@ -140,9 +140,7 @@ function Registry({id,route,user,csrf,storage}) {
     if (current) setPage(Math.max(1,Math.min(current.page,Math.ceil(current.count/30))))
   },[current])
   return <>
-    <Heading title="Наряды">
-      <Button asChild className="new-order-action"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
-    </Heading>
+    <Heading title="Наряды"/>
     {owner&&!showingDrafts&&<OrderSummary/>}
     {!!current?.incoming&&<div className="mb-3">
       <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>
@@ -161,24 +159,27 @@ function Registry({id,route,user,csrf,storage}) {
             {draftTab}
           </TabsList>
         </Tabs>
-        {!showingDrafts&&<div className="registry-tools">
-          <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
-            onChange={event=>{setTerm(event.target.value);navigate()}}>
-            <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
-          </SearchBox>
-          <FilterPopover open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
-            <>
-              <div className="filters-body">
-                {editing&&<AssignmentFilter value={editing} change={setEditing}/>}
-              </div>
-              <div className="filter-buttons">
-                <Button variant="outline" onClick={()=>setEditing(clearedFilters)}>Сбросить</Button>
-                <Button onClick={()=>applyTeam(editing)}>Применить</Button>
-              </div>
-            </>
-          </FilterPopover>
-          <span data-journal-columns="" className="hidden empty:hidden lg:inline-flex"/>
-        </div>}
+        <div className="registry-tools ml-auto">
+          {!showingDrafts&&<>
+            <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
+              onChange={event=>{setTerm(event.target.value);navigate()}}>
+              <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
+            </SearchBox>
+            <FilterPopover open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
+              <>
+                <div className="filters-body">
+                  {editing&&<AssignmentFilter value={editing} change={setEditing}/>}
+                </div>
+                <div className="filter-buttons">
+                  <Button variant="outline" onClick={()=>setEditing(clearedFilters)}>Сбросить</Button>
+                  <Button onClick={()=>applyTeam(editing)}>Применить</Button>
+                </div>
+              </>
+            </FilterPopover>
+            <span data-journal-columns="" className="hidden empty:hidden lg:inline-flex"/>
+          </>}
+          <Button asChild className="register-create ml-auto"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
+        </div>
       </div>
       {showingDrafts?draftRows:<>
       <OrderLookup value={term} choose={value=>{setTerm(value);setQuery(value);navigate()}}/>
