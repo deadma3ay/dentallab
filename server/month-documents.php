@@ -55,14 +55,23 @@ function monthlyInvoiceState(array $row,string $period): string {
     return 'included';
 }
 
-// Preserve the original PDF versions. Never substitute a revised or voided
-// invoice into a previous set, even if it still has the same number.
+// The issue manifest is immutable. A corrected address can be downloaded
+// separately, but only for the exact document revisions the user reviewed.
 function monthlySetFiles(PDO $db,array $scope): array {
-    return query($db,"SELECT f.document_id AS id,d.kind,d.number,f.revision,d.total,
-        d.revision=f.revision AND d.cancelled_at IS NULL AND NOT EXISTS(
-            SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) AS current
+    $files=query($db,"SELECT f.document_id AS id,d.kind,d.number,f.revision,d.total,d.revision AS latest_revision,
+        CASE WHEN d.cancelled_at IS NOT NULL THEN 'cancelled'
+             WHEN EXISTS(SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) THEN 'corrected'
+             WHEN d.revision=f.revision THEN 'current' ELSE 'revised' END AS state
         FROM monthly_document_files f JOIN documents d ON d.lab_id=f.lab_id AND d.id=f.document_id
         WHERE f.lab_id=? AND f.set_id=? ORDER BY f.position",$scope)->fetchAll();
+    foreach ($files as &$file) $file['current']=$file['state']==='current';
+    return $files;
+}
+
+function updatedMonthlyZip(array $scope,array $files): ?string {
+    $states=array_column($files,'state');
+    if (!in_array('revised',$states,true)||array_diff($states,['current','revised'])) return null;
+    return documentVersion([$scope,array_map(static fn($f)=>[$f['id'],$f['latest_revision']],$files)],0);
 }
 
 // A breakdown belongs to one order, even when several doctors' work shares
@@ -183,7 +192,11 @@ function monthlyDocumentPreview(PDO $db,array $user,array $params,bool $history=
         $sets=query($db,"SELECT id,created_at FROM monthly_document_sets
             WHERE lab_id=? AND clinic_id=? AND period=? AND (?::uuid IS NULL OR doctor_id=?)
             ORDER BY created_at DESC,id",[...$scope,$first,$doctor,$doctor])->fetchAll();
-        foreach ($sets as &$set) $set['files']=monthlySetFiles($db,[$lab,$set['id']]);
+        foreach ($sets as &$set) {
+            $key=[$lab,$set['id']];
+            $set['files']=monthlySetFiles($db,$key);
+            $set['updated_zip']=updatedMonthlyZip($key,$set['files']);
+        }
         $result['sets']=$sets;
     }
     return $result;
@@ -297,23 +310,32 @@ function downloadMonthlySet(PDO $db,array $user,array $params): never {
     $scope=[$user['lab_id'],id($params['id']??null)];
     $files=monthlySetFiles($db,$scope);
     requireValue($files!==[],'Комплект не найден.',404);
-    requireValue(!in_array(false,array_column($files,'current'),true),'Документы изменились. Проверьте версии в реестре.',409);
+    $stale='Комплект изменился. Обновите список и проверьте документы перед скачиванием.';
+    $updated=array_key_exists('edition',$params);
+    if ($updated) {
+        $edition=updatedMonthlyZip($scope,$files);
+        requireValue($edition!==null&&is_string($params['edition'])&&hash_equals($edition,$params['edition']),$stale,409);
+    } else requireValue(!in_array(false,array_column($files,'current'),true),$stale,409);
     $path=tempnam(sys_get_temp_dir(),'dental-set-');
     if ($path===false) throw new RuntimeException('Cannot prepare document set');
     register_shutdown_function(static function() use ($path) { if (is_file($path)) unlink($path); });
     $zip=new ZipArchive();
     if ($zip->open($path,ZipArchive::OVERWRITE)!==true) throw new RuntimeException('Cannot open document set');
     foreach ($files as $item) {
+        $revision=$updated?$item['latest_revision']:$item['revision'];
         $file=query($db,"SELECT sha256,encode(contents,'base64') AS body FROM document_pdf_files
-            WHERE lab_id=? AND document_id=? AND revision=?",[$scope[0],$item['id'],$item['revision']])->fetch();
+            WHERE lab_id=? AND document_id=? AND revision=?",[$scope[0],$item['id'],$revision])->fetch();
         $bytes=$file?base64_decode($file['body'],true):false;
-        $name=$item['kind'].'-'.$item['number'].'-v'.$item['revision'].'.pdf';
+        $name=$item['kind'].'-'.$item['number'].'-v'.$revision.'.pdf';
         if (!$bytes||!hash_equals($file['sha256'],hash('sha256',$bytes))||!$zip->addFromString($name,$bytes))
             throw new RequestError('Не удалось проверить сохранённый PDF.',500);
     }
     if (!$zip->close()) throw new RequestError('Не удалось подготовить архив.',500);
+    // Detect a cancellation, correction or edit while a large ZIP was built.
+    requireValue($files===monthlySetFiles($db,$scope),$stale,409);
+    $suffix=$updated?'-'.substr($edition,0,8):'';
     header('Content-Type: application/zip');
-    header('Content-Disposition: attachment; filename="dental-'.substr($scope[1],0,8).'.zip"');
+    header('Content-Disposition: attachment; filename="dental-'.substr($scope[1],0,8).$suffix.'.zip"');
     header('Content-Length: '.filesize($path));
     readfile($path);
     exit;

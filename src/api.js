@@ -61,6 +61,11 @@ export async function api(action = 'session', params = {}, options = {}) {
     signal,
   }
   const response = await fetch('/api.php?' + query, request)
+  if (action==='journal-month-zip'&&response.ok) {
+    if (response.headers.get('Content-Type')?.split(';')[0]!=='application/zip')
+      throw new Error('Вместо архива пришёл другой файл. Обновите список документов.')
+    return response.blob()
+  }
   let result
   try { result = await response.json() } catch {
     throw new Error('Сервер вернул неожиданный ответ.')

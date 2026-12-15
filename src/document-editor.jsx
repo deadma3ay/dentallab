@@ -37,7 +37,7 @@ const partyMore=[
 export function DocumentEditor({ id,params,csrf,owner=true }) {
   const data=useQuery('document',{id})
   const from=params.get('from')??''
-  const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:'#/documents'
+  const back=isClinicActivityPath(from)||/^#\/(?:documents(?:\/preparation)?|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:'#/documents'
   return <Result state={data}>{current=>{
     if (current.editable===false||params.has('version')) return <Heading title="Документ доступен для просмотра" back={back}>
       <Button asChild><a href={'#/documents/'+id+'?from='+encodeURIComponent(back)}>Открыть документ</a></Button>

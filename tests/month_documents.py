@@ -131,6 +131,9 @@ def exercise(f):
     owner.request("document-revise",edit)
     assert pdf_bytes(owner,inv+"&version=1")==old_pdf!=pdf_bytes(owner,inv)
     owner.request(archive,id=second["id"],expect=409)
+    updated=next(item for item in inspect()["sets"] if item["id"]==second["id"])
+    other.request(archive,id=second["id"],edition=updated["updated_zip"],expect=404)
+    owner.request(archive,id=a["id"],edition=updated["updated_zip"],expect=409)
     assert owner.request("journal",id=partial)["invoice_id"]==inv
     cancellation=owner.request("invoice-cancellation-preview",id=inv)
     owner.request("invoice-cancel",dict(id=inv,version=cancellation["version"],reason="Повторная сверка"))
@@ -197,6 +200,14 @@ def five_orders(f):
     after=owner.request("journal-month-documents",**request)
     assert len(after["sets"])==1 and not after["papers"] and all(r["state"]=="issued" for r in after["rows"])
     print("PASS U06: five delivered orders, one invoice, five acts, one set. 45000 - 11000.25 = 33999.75.")
+    owner.request("document-revise",dict(id=inv["id"],revision=1,conditions="Вторая редакция"))
+    edition=owner.request("journal-month-documents",**request)["sets"][0]["updated_zip"]
+    owner.request("invoice-correction",dict(id=inv["id"],order_id=ids[0],amount="100",direction="increase",
+        reason="Дополнительная работа",correction_count=0))
+    changed=owner.request("journal-month-documents",**request)["sets"][0]
+    assert not changed.get("updated_zip") and changed["files"][0]["state"]=="corrected"
+    owner.request("journal-month-zip",id=result["id"],edition=edition,expect=409)
+    print("PASS an additional financial correction invalidates a reviewed ZIP even if PDF revisions are unchanged")
 
 
 if __name__=="__main__":

@@ -425,6 +425,10 @@ def exercise():
         except urllib.error.HTTPError as error:
             response=error
         with response:
+            if response.status==200 and response.headers.get("Content-Type","").split(";")[0]=="application/zip":
+                from base64 import b64encode
+                send(dict(status=200,archive=b64encode(response.read()).decode("ascii")))
+                continue
             send(dict(status=response.status,body=response.read().decode("utf-8")))
 
 

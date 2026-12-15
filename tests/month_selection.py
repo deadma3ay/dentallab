@@ -129,9 +129,50 @@ def exercise():
     left=owner.request(preview,dict(request,exclude=[]))
     assert (left["total"],left["balance"],len(left["papers"]))==(900000,900000,3)
     assert [o["id"] for o in left["papers"][0]["snapshot"]["orders"]]==ids[-1:]
+    # A corrected address must not require another issue, or change which
+    # orders were selected. The old URL must never serve newer PDFs.
+    archive="journal-month-zip"
+    batch=result["id"]
+    def history():
+        fresh=owner.request(preview,dict(request,exclude=[]))
+        assert len(fresh["sets"])==1 and fresh["sets"][0]["id"]==batch
+        assert fresh["preview_hash"]==left["preview_hash"]
+        return fresh["sets"][0]
+    original=history()
+    assert not original.get("updated_zip")
+    owner.request("document-revise",dict(id=invoice,revision=1,client=dict(address="Тестовая, 12")))
+    owner.request(archive,id=batch,expect=409)
+    first_key=history()["updated_zip"]
+    assert len(first_key)==64
+    for who in (book,doctor):
+        who.request(archive,id=batch,edition=first_key,expect=403)
+    admin.request("document-revise",dict(id=files[1]["id"],revision=1,client=dict(address="Тестовая, 13")))
+    admin.request("document-revise",dict(id=details[-1]["id"],revision=1,client=dict(address="Тестовая, 14")))
+    fresh=history()
+    assert fresh["updated_zip"]!=first_key
+    assert [row["revision"] for row in fresh["files"]]==[1]*11
+    assert [row["latest_revision"] for row in fresh["files"]]==[2,2]+[1]*8+[2]
+    for invalid in ("",first_key,"0"*64):
+        owner.request(archive,id=batch,edition=invalid,expect=409)
+    for who in (owner,admin):
+        with who.http.open(ORIGIN+"/api.php?action="+archive+"&id="+batch+"&edition="+fresh["updated_zip"],timeout=20) as res:
+            with zipfile.ZipFile(io.BytesIO(res.read())) as z:
+                assert len(z.namelist())==11
+                for pos,row in enumerate(fresh["files"]):
+                    name=f'{row["kind"]}-{row["number"]}-v{row["latest_revision"]}.pdf'
+                    assert z.namelist()[pos]==name
+                    assert z.read(name)==pdf_bytes(owner,row["id"])
+                    if not row["current"]:
+                        assert z.read(name)!=pdf_bytes(owner,row["id"]+"&version=1")
+    assert history()==fresh
+    assert owner.request("document",id=invoice)["applied_paid"]==1100025
+    assert not owner.request("journal",id=ids[-1])["documents"]
+    print("PASS reviewed ZIP: 3 revised and 8 original PDFs in order, repeated by owner and administrator, exact bytes, no new billing or deferred order")
     cancellation=owner.request("invoice-cancellation-preview",id=invoice)
     owner.request("invoice-cancel",dict(id=invoice,version=cancellation["version"],reason="Повторная сверка"))
     again=owner.request(preview,request)
+    assert not again["sets"][0].get("updated_zip") and again["sets"][0]["files"][0]["state"]=="cancelled"
+    owner.request(archive,id=batch,edition=fresh["updated_zip"],expect=409)
     assert (again["invoices"],again["details"],again["acts"],again["balance"])==(1,0,0,3399975)
     assert {r["detail_id"] for r in again["rows"] if not r["excluded"]}=={p["id"] for p in details}
     owner.request("journal-month-zip",id=result["id"],expect=409)

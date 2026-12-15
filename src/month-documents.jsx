@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { api, useMutation, useQuery } from './api'
 import { Choice, Empty, Field, Heading, Problem, Result, date, docLabels, journalReturn, rub } from './ui'
 import { DocumentPaper } from './document-preview'
 import { InvoiceBank } from './invoice-bank'
@@ -15,23 +15,82 @@ const states={
   later:'Последняя часть начислена позже',included:'В подборке',issued:'Счёт выпущен'
 }
 
-function DocumentList({batch}) {
+function ArchiveDownload({batch,refresh}) {
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const active=useRef(null)
+  useEffect(()=>()=>active.current?.abort(),[])
+  const edition=batch.updated_zip
+  const params={id:batch.id,...(edition&&{edition})}
+  const href='/api.php?'+new URLSearchParams({action:'journal-month-zip',...params})
+  async function download(event) {
+    event.preventDefault()
+    if (active.current) return
+    const request=new AbortController()
+    active.current=request
+    setBusy(true)
+    setError('')
+    try {
+      const archive=await api('journal-month-zip',params,{signal:request.signal})
+      if (request.signal.aborted) return
+      const file=document.createElement('a')
+      file.href=URL.createObjectURL(archive)
+      file.download='dental-'+batch.id.slice(0,8)+(edition?'-'+edition.slice(0,8):'')+'.zip'
+      document.body.append(file)
+      file.click()
+      file.remove()
+      setTimeout(()=>URL.revokeObjectURL(file.href),60000)
+    } catch (e) {
+      if (!request.signal.aborted) setError(e.status?e.message:'Не удалось скачать архив. Проверьте соединение и повторите.')
+    } finally {
+      active.current=null
+      if (!request.signal.aborted) setBusy(false)
+    }
+  }
+  if (error) return <div className="space-y-2">
+    <Problem>{error}</Problem>
+    <Button size="sm" variant="outline" type="button" onClick={()=>{setError('');refresh()}}>Обновить список</Button>
+  </div>
+  return <Button asChild size="sm" variant="outline">
+    <a download href={href} onClick={download} aria-disabled={busy} aria-busy={busy}>
+      <Download/>{busy?'Скачиваем…':edition?'Скачать обновлённый ZIP':'Скачать ZIP'}
+    </a>
+  </Button>
+}
+
+function documentLink(id,back) {
+  return '#/documents/'+id+'?from='+encodeURIComponent(back)
+}
+
+function DocumentList({batch,refresh,returnTo,focus}) {
+  const group=useRef(null)
+  useEffect(()=>{
+    if (focus) {
+      group.current.focus({preventScroll:true})
+      group.current.scrollIntoView({block:'center'})
+    }
+  },[focus])
   const valid=batch.files.every(file=>file.current)
-  return <div className="space-y-3">
+  const label=file=>file.state==='cancelled'?' · отменён':file.state==='corrected'?' · есть корректировка':
+    file.state==='revised'?' · редакция '+file.latest_revision:!file.current?' · проверить':''
+  return <div ref={group} tabIndex={-1} className="space-y-3 rounded-lg outline-offset-4" role="group" aria-label="Выпущенный комплект">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong>{batch.created_at?date(batch.created_at,true):'Комплект выпущен'}</strong>
-      {valid?<Button asChild size="sm" variant="outline"><a download href={'/api.php?action=journal-month-zip&id='+batch.id}>
-        <Download/>Скачать ZIP</a></Button>:
-        <span className="text-sm text-amber-800">Состав изменился. Проверьте версии в реестре.</span>}
+      {(valid||batch.updated_zip)&&<ArchiveDownload key={batch.updated_zip||batch.id} batch={batch} refresh={refresh}/>}
     </div>
+    {!valid&&(batch.updated_zip?
+      <p className="text-sm text-muted-foreground">В архив войдут последние редакции этих документов. Повторно выпускать их не нужно.</p>:
+      <p className="text-sm text-amber-800">{batch.files.some(file=>file.state==='cancelled')?
+        'В комплекте есть отменённый счёт. Проверьте его в списке ниже.':
+        'Сумму счёта изменили. Откройте счёт и проверьте корректировку перед отправкой.'}</p>)}
     <div className="flex flex-wrap gap-2">
       {batch.files.map(file=><a key={file.id} className="rounded-md border px-3 py-1.5 text-sm text-primary hover:underline"
-        href={'#/documents/'+file.id}>{docLabels[file.kind]} № {file.number}{!file.current?' · проверить':''}</a>)}
+        href={documentLink(file.id,returnTo+'&batch='+batch.id)}>{docLabels[file.kind]} № {file.number}{label(file)}</a>)}
     </div>
   </div>
 }
 
-function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect}) {
+function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect,returnTo}) {
   const jump=(label,content,kind,id)=><Button type="button" variant="link" aria-label={label}
     className="h-auto whitespace-normal p-0 text-left leading-5" disabled={!inspect}
     onClick={()=>inspect(kind,id)}>{content}</Button>
@@ -65,7 +124,7 @@ function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect}) 
             </div>
           </TableCell>
           <TableCell data-label="Счёт">
-            {row.invoice_id?<a className="table-link" href={'#/documents/'+row.invoice_id}>Счёт № {row.invoice_number}</a>:
+            {row.invoice_id?<a className="table-link" href={documentLink(row.invoice_id,returnTo)}>Счёт № {row.invoice_number}</a>:
               row.state==='included'?skip?<span className="text-muted-foreground line-through">{rub(row.amount)}</span>:
                 jump('Счёт по наряду № '+row.number,rub(row.amount),'invoice',row.id):
               <span className={['later','partial'].includes(row.state)?'text-amber-800':''}>{states[row.state]}</span>}
@@ -73,11 +132,11 @@ function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect}) 
               {row.basis==='ready'?'ОТК':'Выдача'} · {date(row.last_charge)}
               {row.first_charge?.slice(0,7)!==row.last_charge.slice(0,7)&&' · с '+date(row.first_charge)}
             </div>}
-            {row.detail_id?<a className="table-link block text-xs" href={'#/documents/'+row.detail_id}>Детализация № {row.detail_number}</a>:
+            {row.detail_id?<a className="table-link block text-xs" href={documentLink(row.detail_id,returnTo)}>Детализация № {row.detail_number}</a>:
               withDetails&&!skip&&row.state==='included'&&<div>{jump('Детализация наряда № '+row.number,'Детализация','detail',row.id)}</div>}
           </TableCell>
           <TableCell data-label="Акты выдачи">{!row.handoffs.length?'Нет выдач':row.handoffs.map(h=>
-            <div key={h.id}>{h.act_id?<a className="table-link" href={'#/documents/'+h.act_id}>Акт № {h.act_number}</a>:
+            <div key={h.id}>{h.act_id?<a className="table-link" href={documentLink(h.act_id,returnTo)}>Акт № {h.act_number}</a>:
               (withActs&&!skip?jump('Акт по наряду № '+row.number+' от '+date(h.day),'Акт','act',h.id):'Пропущен')} <span className="text-xs text-muted-foreground">{date(h.day)}</span></div>)}</TableCell>
         </TableRow>
       })}</TableBody>
@@ -107,7 +166,7 @@ function Papers({draft,index,show,panel,due}) {
   </section>
 }
 
-function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,setProgress}) {
+function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,setProgress,returnTo,focusBatch}) {
   const [credit,setCredit]=useState(owner&&doctor==='all')
   const [withActs,setActs]=useState(true)
   const [due,setDue]=useState('')
@@ -214,13 +273,14 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
               <Button variant="outline" disabled={busy||updating} onClick={refresh}>Обновить подборку</Button>
             </div>
           </section>:<div className="panel p-5 text-sm" role="status">{updating?'Пересчитываем комплект…':excluded.length?'В подборке нет документов. Верните наряд, чтобы продолжить.':'За этот месяц нет новых документов к выпуску.'}</div>}
-          {!!draft.rows.length&&<OrderReview {...{draft,withActs,withDetails,excluded,toggle,busy}} inspect={current?inspect:null}/>}
+          {!!draft.rows.length&&<OrderReview {...{draft,withActs,withDetails,excluded,toggle,busy,returnTo}} inspect={current?inspect:null}/>}
         </div>
         {current&&!!draft.papers.length&&<Papers key={draft.preview_hash} {...{draft,show,panel,due}}
           index={selection?.version===draft.preview_hash?selection.index:'0'}/>}
       </div>
       {!!draft.sets.length&&<section className="panel space-y-4 p-4 sm:p-5"><h2 className="font-semibold">Выпущенные комплекты</h2>
-        {draft.sets.map(batch=><DocumentList key={batch.id} batch={batch}/>)}</section>}
+        {draft.sets.map(batch=><DocumentList key={batch.id} batch={batch} refresh={refresh} returnTo={returnTo}
+          focus={focusBatch===batch.id}/>)}</section>}
     </>}</Result>
   </div>
 }
@@ -229,7 +289,9 @@ export function MonthlyDocuments({csrf,owner,params}) {
   const clinics=useQuery('clinics')
   const [clinic,select]=useState(params.get('clinic')||'')
   const [period,choose]=useState(params.get('period')||zonedFormatter('sv-SE',{year:'numeric',month:'2-digit'}).format(new Date()))
-  const [doctor,filter]=useState('all')
+  const [doctor,filter]=useState(params.get('doctor')||'all')
+  const from=journalReturn(params.get('from'))
+  const returnTo='#/documents/preparation?'+new URLSearchParams({mode:'month',clinic,period,doctor,...(from&&{from})})
   const [batch,setBatch]=useState(null)
   const [progress,setProgress]=useState(null)
   const doctors=useQuery(clinic?'clinic-doctors':'session',clinic?{clinic,all:'1'}:{})
@@ -238,7 +300,7 @@ export function MonthlyDocuments({csrf,owner,params}) {
   const reset=()=>{mutation.setError('');setBatch(null)}
   return <>
     <Heading title="Документы за месяц" description="Счета по дате начисления и акты по дате выдачи"
-      back={journalReturn(params.get('from'))||'#/documents/preparation'} />
+      back={from||'#/documents/preparation'} />
     <Result state={clinics}>{rows=>rows.length?<div className="space-y-4">
       <section className="panel grid gap-4 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[1.25fr_0.8fr_1fr]">
         <Choice label="Клиника" value={clinic} disabled={busy} options={rows.map(c=>[c.id,c.name])}
@@ -249,9 +311,10 @@ export function MonthlyDocuments({csrf,owner,params}) {
           options={[[ 'all','Все врачи' ],...(Array.isArray(list)?list:[]).map(d=>[d.id,d.name+(d.active===false?' · архив':'')])]}
           onValueChange={v=>{reset();filter(v)}}/>}</Result>}
       </section>
-      {batch?<section className="panel space-y-4 p-5"><DocumentList batch={batch}/>
+      {batch?<section className="panel space-y-4 p-5"><DocumentList batch={batch} refresh={reset} returnTo={returnTo}/>
         <Button variant="outline" onClick={reset}>Вернуться к подборке</Button></section>:
-        clinic&&period?<MonthReview key={[clinic,period,doctor].join('/')} {...{clinic,period,doctor,owner,csrf,mutation,progress,setProgress}} onIssue={setBatch}/>:
+        clinic&&period?<MonthReview key={[clinic,period,doctor].join('/')} {...{clinic,period,doctor,owner,csrf,mutation,progress,setProgress,returnTo}}
+          focusBatch={params.get('batch')} onIssue={setBatch}/>:
           <p className="text-sm text-muted-foreground">Выберите клинику и месяц. Наряды подберутся автоматически.</p>}
     </div>:<Empty title="Добавьте клинику для подготовки документов"/>}</Result>
   </>

@@ -99,6 +99,10 @@ def session(pw,peer):
             args=dict(user=role,headers={k:v for k,v in req.headers.items() if k in allowed},query=url.query,body=req.post_data)
             print(json.dumps(args),file=peer.stdin,flush=True)
             data=read_peer(peer)
+            if "archive" in data:
+                from base64 import b64decode
+                assert action=="journal-month-zip" and data["status"]==200
+                return route.fulfill(status=200,content_type="application/zip",body=b64decode(data["archive"]))
             if data["status"]>=400:
                 print("HTTP",role,action,data["status"],data["body"][:180])
             if data["status"]==200 and action in ("journal-tooth-pair","new-order","journal-create","journal-sample-distribute","routing-calculate","routing-reconcile","routing-publish","routing-shift","courier-publish","routing-day-save","dispatch-assign","routing-visit","logistics-reschedule"):

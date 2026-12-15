@@ -1,5 +1,6 @@
 """Monthly selection and issue on the real isolated API. Use --month-selection only."""
 import re
+import zipfile
 from isolated_browser_client import session,button,expect,choose,launch
 
 
@@ -154,6 +155,58 @@ def run(pw,peer,folder):
         expect(book.get_by_role("checkbox",name=add)).to_have_count(0)
         expect(book.get_by_role("checkbox",name=credit)).to_have_count(0)
         expect(button(book,"Выпустить комплект")).to_have_count(0)
+        history=admin.get_by_role("group",name="Выпущенный комплект")
+        original=history.get_by_role("link",name="Скачать ZIP",exact=True)
+        expect(original).to_be_visible()
+        def download(page,link):
+            with page.expect_download(timeout=20000) as event:
+                link.click()
+            with zipfile.ZipFile(event.value.path()) as z:
+                assert len(z.namelist())==5 and not z.testzip()
+                return {name:z.read(name) for name in z.namelist()}
+        before=download(admin,original)
+        assert all(name.endswith("-v1.pdf") for name in before)
+        p.set_viewport_size(dict(width=1440,height=950))
+        p.goto(p.url.split("#")[0]+"#/"+path)
+        batch=p.get_by_role("group",name="Выпущенный комплект")
+        batch.get_by_role("link",name=re.compile("^Счёт № ")).click()
+        p.get_by_role("link",name="Изменить",exact=True).click()
+        p.get_by_label("Юридический адрес",exact=True).first.fill("Учебный переулок, 12")
+        button(p,"Сохранить изменения").click()
+        expect(p.locator(".print-document")).to_contain_text("Учебный переулок, 12")
+        p.get_by_role("link",name="Назад",exact=True).click()
+        expect(batch).to_be_focused()
+        expect(batch).to_contain_text("редакция 2")
+        assert "batch=" in p.url and f["clinic"] in p.url and f["period"] in p.url
+        updated="Скачать обновлённый ZIP"
+        def review(page,section):
+            latest=section.get_by_role("link",name=updated,exact=True)
+            expect(latest).to_have_attribute("href",re.compile(r"&edition=[a-f0-9]{64}$"))
+            after=download(page,latest)
+            assert list(after)==[s.replace("-v1.pdf","-v2.pdf") if s.startswith("invoice-") else s for s in before]
+            assert [a==b for a,b in zip(before.values(),after.values())]==[False,True,True,True,True]
+        review(p,batch)
+        original.click()
+        expect(history).to_contain_text("Комплект изменился")
+        button(history,"Обновить список").click()
+        expect(history).to_contain_text("редакция 2")
+        expect(admin.get_by_role("checkbox",name="Включить наряд № 2")).not_to_be_checked()
+        admin.route("**/api.php?action=journal-month-zip*",lambda route:route.abort("connectionreset"),times=1)
+        history.get_by_role("link",name=updated,exact=True).click()
+        expect(history.get_by_role("alert")).to_contain_text("Проверьте соединение")
+        with admin.expect_response(lambda r:"action=journal-month-documents" in r.url) as retried:
+            button(history,"Обновить список").click()
+        assert retried.value.ok
+        expect(history.get_by_role("link",name=updated,exact=True)).to_be_visible()
+        expect(admin.get_by_role("checkbox",name="Включить наряд № 2")).not_to_be_checked()
+        for w in (1440,768,390,320):
+            admin.set_viewport_size(dict(width=w,height=850))
+            assert history.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1"),w
+            if w in (1440,390):
+                history.screenshot(path=folder/("Dental-month-updated-"+str(w)+".png"),animations="disabled")
+        review(admin,history)
+        print("PASS connection loss and retry with same document revisions and deferred order",flush=True)
+        print("PASS revised ZIP in browser: return to same set, owner + administrator downloads, stale view refresh preserves exclusions, 4 unchanged PDFs and invoice v2",flush=True)
         assert not errors,errors
         print("PASS administrator without advance, accountant invoice only, no duplicate acts or details after return",flush=True)
     finally:
