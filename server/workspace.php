@@ -104,6 +104,17 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='reconciliation') return reconciliation($db,$user,$params);
     if ($action==='receivables') return receivables($db,$user,$params);
     if ($action==='charge-history') return chargeHistory($db,$user,$params);
+    if ($action==='analytics') {
+        owner($user);
+        require_once __DIR__.'/analytics.php';
+        $db->beginTransaction();
+        try {
+            $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            return laboratoryAnalytics($db,$user,$params);
+        } finally {
+            $db->rollBack();
+        }
+    }
     if ($action==='profitability') return profitability($db,$user,$params);
     if ($action==='payment-transfer-targets') return paymentTransferTargets($db,$user,$params);
     if ($action==='clinic-advances') return clinicAdvances($db,$user,$params)+

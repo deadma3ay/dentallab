@@ -212,7 +212,7 @@ export function Order({ id, params, user, csrf }) {
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
   const from = params.get('from')
-  const back = from === '#/' || (canManage&&from==='#/dashboard') || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
+  const back = from === '#/' || (canManage && /^#\/analytics(?:\?|$)/.test(from ?? '')) || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
     user.journal?'#/journal/'+id:'#/orders'
   const places=result.data?.office_samples?.samples||[]
   const placeIds=places.filter(p=>places.length===1||selectedPlaces.includes(p.id)).map(p=>p.id)

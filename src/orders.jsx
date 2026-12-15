@@ -29,7 +29,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -41,27 +41,24 @@ import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker, PlanHint, QuickWork } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
-import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
+import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
 
-export function Dashboard({office=false,owner=false,journal=false}) {
+export function OrdersHome() {
   const orders = useQuery('orders')
   return <>
-    <Heading title={office?'Сводка':'Главная'} description="Заказы и сроки вашей лаборатории" back={office?'#/':undefined}>
-      {office?<>{owner&&<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
-        <Button asChild variant="outline"><a href="#/production">Загрузка производства</a></Button></>}
-        <Button asChild><a href={journal?'#/journal/new?fresh=1':newOrder}><Plus/>Новый наряд</a></Button></>:
-        <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
+    <Heading title="Главная" description="Заказы и сроки вашей лаборатории">
+      <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>
     </Heading>
-    {!office&&<OrderSummary/>}
+    <OrderSummary/>
     <section className="panel" aria-labelledby="latest-orders">
       <div className="flex items-center justify-between gap-3 px-5 py-3">
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
-        <Button size="sm" variant="ghost" asChild><a href={office?'#/orders?status=all':'#/orders'}>Все заказы<ArrowRight /></a></Button>
+        <Button size="sm" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
       </div>
-      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from={office?'#/dashboard':'#/'} showTeam={office} owner={owner} />}</Result>
+      <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from="#/" />}</Result>
     </section>
   </>
 }
@@ -337,7 +334,6 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null}>
-      {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
     {office&&!clinic&&!showingDrafts&&<OrderSummary/>}

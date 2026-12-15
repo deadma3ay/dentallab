@@ -132,6 +132,7 @@ CASES = {
     "finance_shift.py": "FN01 FN02 (role-scoped allocation, transfer and reversal)",
     "billing_lookup.php": "FN11",
     "profitability.py": "FN20",
+    "analytics.py": "FN-analytics",
 }
 
 

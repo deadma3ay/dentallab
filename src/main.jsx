@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings as Gear, Tags, Users, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
+import { ChartNoAxesCombined, Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings as Gear, Tags, Users, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
 import './index.css'
 import { warmNavigation, warmEntry } from './navigation'
@@ -32,7 +32,8 @@ function lazyPage(load, name) {
 const orders = () => import('./orders')
 const Orders = lazyPage(orders, 'Orders')
 const NewOrder = lazyPage(orders, 'NewOrder')
-const Dashboard = lazyPage(orders, 'Dashboard')
+const OrdersHome = lazyPage(orders, 'OrdersHome')
+const Analytics = lazyPage(() => import('./analytics'), 'Analytics')
 const catalog = () => import('./catalog')
 const Catalog = lazyPage(catalog, 'Catalog')
 const CatalogEditor = lazyPage(catalog, 'CatalogEditor')
@@ -106,6 +107,7 @@ const navigation = [
 
 const toolSections=new Set(['notifications','staff','settings','messages','support','support-desk'])
 function locationState(previous) {
+  if (/^#\/dashboard(?:[/?]|$)/.test(window.location.hash)) window.history.replaceState(window.history.state,'','#/')
   const [path,query] = window.location.hash.slice(1).split('?',2)
   const [,section='',id] = (path || '/').split('/')
   const href=window.location.hash.startsWith('#/')?window.location.hash:'#/'
@@ -163,10 +165,10 @@ function Access({ session, route, refresh }) {
 const officeGroups=[
   ['orders','Заказы',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
   ['lab','Лаборатория',[['production','Производство',Wrench],['stock','Склад',Boxes,true],['logistics','Логистика',Truck]]],
-  ['finance','Финансы',[['catalog','Прайс',Tags],['finance','Расчёты',Wallet]]],
+  ['finance','Финансы',[['catalog','Прайс',Tags],['finance','Расчёты',Wallet],['analytics','Аналитика',ChartNoAxesCombined,true]]],
 ]
-const parents={journal:'',orders:'',dashboard:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',documents:'finance'}
-const officeTitles={dashboard:'Сводка',catalog:'Прайс',finance:'Расчёты',suppliers:'Поставщики',technicians:'Техники'}
+const parents={journal:'',orders:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',documents:'finance'}
+const officeTitles={analytics:'Аналитика',catalog:'Прайс',finance:'Расчёты',suppliers:'Поставщики',technicians:'Техники'}
 const defaultGroups={orders:true,lab:false,finance:true}
 
 function OfficeMenu({user,route,close}) {
@@ -369,6 +371,8 @@ function Workspace({ session, route, refresh }) {
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
+  } else if (section==='analytics'&&owner&&!id) {
+    page=<Analytics key={params.toString()} params={params} />
   } else if (section==='finance'&&clinical&&!owner) {
     page=<Documents user={user} params={params} reception />
   } else if (section==='finance' && owner) {
@@ -389,7 +393,8 @@ function Workspace({ session, route, refresh }) {
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else if (user.journal&&!owner) {
     page=<><PageBack href="#/"/><Problem>Раздел недоступен для этого рабочего места.</Problem></>
-  } else page=<Dashboard office={clinical} owner={owner} journal={!!user.journal} />
+  } else if (clinical) page=<Orders params={new URLSearchParams()} office owner={owner} csrf={csrf} position={orderPosition} />
+  else page=<OrdersHome />
   async function onLogout() {
     await logout.send('logout',{},async()=>{
       if (courier) clearCourierStorage(user)

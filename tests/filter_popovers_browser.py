@@ -9,6 +9,7 @@ def run(pw, peer, folder):
         for path in ("journal", "orders"):
             if path == "orders":
                 page.goto(page.url.split("#")[0] + "#/orders")
+            expect(page.get_by_role("link",name="Сводка",exact=True)).to_have_count(0)
             trigger = button(page, "Фильтры")
             popup = page.get_by_role("dialog", name="Фильтры", exact=True)
             apply = button(popup, "Применить")
@@ -37,6 +38,9 @@ def run(pw, peer, folder):
             expect(page.get_by_text("Техник смены · Выполняется")).to_be_visible()
             print("PASS filter popover", path, flush=True)
         expect(button(page,"Исполнители")).to_have_count(0)
+        page.goto(page.url.split("#")[0]+"#/dashboard")
+        expect(page).to_have_url(page.url.split("#")[0]+"#/")
+        expect(button(page,"Фильтры")).to_be_visible()
         page.goto(page.url.split("#")[0]+"#/production")
         expect(page.get_by_role("table", name="Производственные задания")).to_be_visible()
         switch=button(page,"Загрузка техников")

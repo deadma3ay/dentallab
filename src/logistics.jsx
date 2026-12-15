@@ -126,7 +126,7 @@ function CourierNote({note}) {
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
   const from=params.get('from')
-  const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:order?'#/orders/'+order:'#/logistics'
+  const back=/^#\/orders(?:\?|$)/.test(from||'')?from:order?'#/orders/'+order:'#/logistics'
   const requestedKind=params.get('kind')
   const initialKind=!user.clinic_id&&order&&['delivery','return'].includes(requestedKind)?requestedKind:'pickup'
   const sourceOrder = useQuery(order?'order':null,order?{id:order}:{})

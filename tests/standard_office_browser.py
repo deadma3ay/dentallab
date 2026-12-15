@@ -6,7 +6,6 @@ def run(pw,peer,folder):
     f,visit,saved,errors,browser=session(pw,peer)
     assert f["standard"]
     p=None
-    first=["Наряды","Клиники","Прайс","Расчёты"]
     def menu():
         return p.get_by_role("navigation",name="Разделы",exact=True)
     def links():
@@ -24,13 +23,14 @@ def run(pw,peer,folder):
         p.screenshot(path=folder/("Dental-standard-office-"+name+".png"),animations="disabled")
     try:
         for role in ["email","administrator"]:
+            first=["Наряды","Клиники","Прайс","Расчёты"]+(["Аналитика"] if role=="email" else [])
             p=visit(role,"")
             p.set_viewport_size(dict(width=1366,height=768))
             print("UI",role,p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
             show("Наряды")
             expect(links()).to_have_text(first)
             expect(p.get_by_role("table",name="Заказы").locator("tbody tr")).to_have_count(2)
-            expect(p.get_by_text("№ 1 · Коронки для теста",exact=True)).to_be_visible()
+            expect(p.get_by_role("link",name="№ 1 · Коронки для теста")).to_be_visible()
             expect(link("Новый наряд")).to_have_attribute("href","#/orders/new")
             expect(button(menu(),"Лаборатория")).to_have_attribute("aria-expanded","false")
             expect(link("Сообщения")).to_be_visible()
@@ -40,9 +40,9 @@ def run(pw,peer,folder):
             if role=="email":
                 shot("tools")
             p.keyboard.press("Escape")
-            link("Сводка").click()
-            show("Сводка")
-            expect(link("Выручка и затраты")).to_have_count(int(role=="email"))
+            expect(link("Сводка")).to_have_count(0)
+            expect(link("Аналитика")).to_have_count(int(role=="email"))
+            expect(p.get_by_role("region",name="Сводка по нарядам").get_by_role("link")).to_have_count(4)
             go("Прайс")
             expect(p.get_by_role("table",name="Позиции каталога")).to_be_visible()
             expect(link("Добавить позицию")).to_have_count(int(role=="email"))
@@ -52,7 +52,7 @@ def run(pw,peer,folder):
             show("Документы")
             expect(menu().locator("[aria-current=page]")).to_have_text("Расчёты")
             button(menu(),"Лаборатория").click()
-            expect(links()).to_have_count(7 if role=="email" else 5)
+            expect(links()).to_have_count(8 if role=="email" else 6)
             if role=="email":
                 go("Склад")
                 expect(link("Поставщики")).to_be_visible()
@@ -60,11 +60,11 @@ def run(pw,peer,folder):
                 link("Закупки").click()
                 expect(menu().locator("[aria-current=page]")).to_have_text("Склад")
             else:
-                expect(link("Производство")).to_have_count(0)
+                expect(link("Производство")).to_be_visible()
                 expect(link("Склад")).to_have_count(0)
             go("Наряды")
             p.reload()
-            expect(links()).to_have_count(7 if role=="email" else 5)
+            expect(links()).to_have_count(8 if role=="email" else 6)
             button(menu(),"Лаборатория").click()
             link("Новый наряд").click()
             show("Новый наряд")
@@ -75,7 +75,7 @@ def run(pw,peer,folder):
                 shot("phone")
             go("Клиники")
             expect(menu()).to_have_count(0)
-            print("PASS",role,"journal off, 4 links, preserved orders, summary, management, prices, documents, stock permissions and mobile",flush=True)
+            print("PASS",role,"journal off, preserved orders, widgets, management, prices, documents, stock permissions and mobile",flush=True)
             p.context.close()
         p=visit("technician","")
         expect(link("Производство")).to_be_visible()

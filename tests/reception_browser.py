@@ -28,7 +28,9 @@ def run(pw,peer,folder):
         p=desktop("email")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         first=["Наряды","Клиники","Прайс","Расчёты"]
-        expect(links()).to_have_text(first)
+        owner_links=first+["Аналитика"]
+        expect(links()).to_have_text(owner_links)
+        expect(menu().get_by_role("link",name="Аналитика",exact=True)).to_have_attribute("href","#/analytics")
         rows=p.get_by_role("table",name="Наряды").locator("tbody tr")
         def verify_grid():
             assert rows.first.evaluate("""row=>{
@@ -70,7 +72,7 @@ def run(pw,peer,folder):
         expect(p.locator("table.journal-compact")).to_be_visible()
         check_size()
         button(menu(),"Лаборатория").click()
-        expect(links()).to_have_text(first[:2]+["Производство","Склад","Логистика"]+first[2:])
+        expect(links()).to_have_text(owner_links[:2]+["Производство","Склад","Логистика"]+owner_links[2:])
         assert links().evaluate_all("""a=>a.every(x=>x.getBoundingClientRect().bottom<innerHeight &&
             x.querySelector('span').scrollWidth<=x.querySelector('span').clientWidth &&
             x.closest('[data-slot=sidebar-content]').scrollHeight<=x.closest('[data-slot=sidebar-content]').clientHeight+1)""")
@@ -92,9 +94,9 @@ def run(pw,peer,folder):
         expect(links()).to_have_count(5)
         heading("Прайс")
         go("Наряды")
-        p.get_by_role("link",name="Сводка",exact=True).click()
-        heading("Сводка")
-        expect(p.get_by_role("link",name="Выручка и затраты")).to_be_visible()
+        heading("Наряды")
+        expect(p.get_by_role("link",name="Сводка",exact=True)).to_have_count(0)
+        expect(p.get_by_role("region",name="Сводка по нарядам").get_by_role("link")).to_have_count(4)
         go("Склад")
         heading("Склад")
         expect(p.get_by_role("link",name="Поставщики",exact=True)).to_be_visible()
@@ -117,7 +119,7 @@ def run(pw,peer,folder):
         p.keyboard.press("Escape")
         p.set_viewport_size(dict(width=390,height=844))
         button(p,"Открыть меню").click()
-        expect(links()).to_have_count(7)
+        expect(links()).to_have_count(8)
         shot("phone")
         go("Клиники")
         heading("Клиники")
@@ -126,7 +128,8 @@ def run(pw,peer,folder):
         p.context.close()
         p=desktop("administrator")
         expect(links()).to_have_text(first)
-        expect(p.get_by_role("link",name="Сводка")).to_have_count(0)
+        expect(p.get_by_role("link",name="Сводка",exact=True)).to_have_count(0)
+        expect(menu().get_by_role("link",name="Аналитика",exact=True)).to_have_count(0)
         expect(p.get_by_role("tab",name="С долгом")).to_have_count(0)
         p.get_by_role("tab",name="Нужно действие").click()
         expect(p.get_by_text("Нарядов по этим условиям нет")).to_be_visible()
@@ -186,7 +189,7 @@ def run(pw,peer,folder):
         panel.get_by_role("link",name="Продолжить",exact=True).click()
         expect(total).to_have_text(re.compile(r"9\s*000,00"))
         assert not errors and not saved,(errors,saved)
-        print("PASS reception: 4/7 links, independent groups, persistence, direct links, 390px overlay, scoped actions, administrator, 4300/4500, 8600/9000 and draft recovery")
+        print("PASS reception: 5/8 owner links, independent groups, persistence, direct links, 390px overlay, scoped actions, administrator, 4300/4500, 8600/9000 and draft recovery")
     except Exception:
         if p and not p.is_closed():
             shot("failure")

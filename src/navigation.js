@@ -4,7 +4,7 @@ import { recordTarget } from './record-row'
 const sections={
   production:'ProductionQueue', technicians:'Technicians', stock:'Stock', suppliers:'SupplierRegister',
   messages:'MessagesWorkspace', staff:'Staff', support:'Support', 'support-desk':'Support',
-  catalog:'Catalog', dashboard:'Dashboard', logistics:'Logistics', piecework:'Piecework',
+  catalog:'Catalog', analytics:'Analytics', logistics:'Logistics', piecework:'Piecework',
   settings:'Settings', finance:'Documents',
 }
 function destination(hash,journal) {

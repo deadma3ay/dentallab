@@ -1,4 +1,4 @@
-"""Owner's order register and summary, using the disposable --office-print peer."""
+"""Owner's order register and widgets, using the disposable --office-print peer."""
 from datetime import datetime
 import re
 from isolated_browser_client import button,expect,launch,session
@@ -94,7 +94,8 @@ def run(pw,peer,folder):
 
         expect(table.locator("thead th").filter(has_text=re.compile("^Создан$"))).to_be_visible()
         expect(button(p,"Исполнители")).to_have_count(0)
-        for action in (link("Сводка"),link("Новый наряд")):
+        expect(link("Сводка")).to_have_count(0)
+        for action in (link("Аналитика"),link("Новый наряд")):
             one_icon(action)
         check_row(1440)
         badge.focus()
@@ -107,15 +108,18 @@ def run(pw,peer,folder):
         check_dialog(390)
 
         p.set_viewport_size(dict(width=1440,height=950))
-        expect(link("Сводка")).to_have_attribute("href","#/dashboard")
-        link("Сводка").click()
-        expect(p.get_by_role("heading",name="Сводка",exact=True)).to_be_visible()
-        for label in ("Выручка и затраты","Загрузка производства","Новый наряд","Все заказы"):
-            one_icon(link(label))
+        p.goto(p.url.split("#")[0]+"#/dashboard")
+        expect(p).to_have_url(p.url.split("#")[0]+"#/")
+        expect(p.get_by_role("heading",name="Наряды",exact=True)).to_be_visible()
+        expect(link("Аналитика")).to_have_attribute("href","#/analytics")
+        widgets=p.get_by_role("region",name="Сводка по нарядам").get_by_role("link")
+        expect(widgets).to_have_count(4)
+        for i in range(4):
+            one_icon(widgets.nth(i))
         expect(table.locator("tbody tr")).to_have_count(2)
-        shot("progress-summary")
+        shot("progress-widgets")
         assert not errors and not saved,(errors,saved)
-        print("PASS creation date, one status button, keyboard and click, ten stages, scan reason and summary icons",flush=True)
+        print("PASS creation date, one status button, keyboard and click, ten stages, scan reason, legacy redirect and four widget icons",flush=True)
     finally:
         browser.close()
 

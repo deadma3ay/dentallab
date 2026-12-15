@@ -211,7 +211,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
 export function ProductionQueue({ overviewOnly=false, technician=false, coordination=false, piecework=false, csrf, orderId,project,from }) {
   if (overviewOnly) return <><Heading title="Производство"/><TeamOverview/></>
   if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
-  const back=orderId&&(/^#\/(?:orders|dashboard)(?:\?|$)/.test(from||'')?from:'#/production')
+  const back=orderId&&(/^#\/orders(?:\?|$)/.test(from||'')?from:'#/production')
   return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId} back={back}/>
 }
 

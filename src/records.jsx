@@ -238,7 +238,7 @@ export function Document({ id, user, csrf, params }) {
   const result = useQuery('document',version?{id,version}:{id})
   const from=params.get('from')??''
   const back=user.journal&&journalReturn(from)?from:user.role==='accountant'&&!/^#\/finance(?:\?|$)/.test(from)?'#/finance':
-    isClinicActivityPath(from)||/^#\/(?:documents(?:\/preparation)?|finance|orders|dashboard)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
+    isClinicActivityPath(from)||/^#\/(?:documents(?:\/preparation)?|finance|orders)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}(?:\?|$)/.test(from)?from:from==='finance'?'#/finance':'#/documents'
   const full='#/documents/'+id+'?from='+encodeURIComponent(back)
   return <Result state={result}>{doc=>{
     const data = doc.snapshot

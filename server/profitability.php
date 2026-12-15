@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function profitability(PDO $db,array $user,array $params): array {
+function profitabilityPeriod(PDO $db,array $user,array $params): array {
     owner($user);
     $from=optionalDate($params,'from','Начало периода');
     $to=optionalDate($params,'to','Конец периода');
@@ -16,11 +16,17 @@ function profitability(PDO $db,array $user,array $params): array {
         $scope[]=$clinic;
     }
 
+    return [$scope,$clinicFilter];
+}
+
+// Both reports must apply the same cost and warranty rules, including missing prices.
+function profitabilitySource(string $clinicFilter): string {
     $taskCosts=ORDER_TASK_ACTUAL_COSTS;
     $taskSource=ORDER_TASK_COST_SOURCE;
     $stockCostJoin=STOCK_MOVEMENT_LOT_COST_JOIN;
-    $rows=query($db,"WITH invoices AS MATERIALIZED (
-        SELECT d.id,d.lab_id,d.order_id,o.clinic_id,d.total+COALESCE(correction.delta,0) AS revenue
+    return "WITH invoices AS MATERIALIZED (
+        SELECT d.id,d.lab_id,d.order_id,o.clinic_id,(d.created_at AT TIME ZONE dental_zone(d.lab_id))::date AS day,
+            d.total+COALESCE(correction.delta,0) AS revenue
         FROM dental_current_documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         LEFT JOIN LATERAL (SELECT sum(delta) AS delta FROM invoice_corrections
             WHERE lab_id=d.lab_id AND invoice_id=d.id) correction ON true
@@ -28,16 +34,19 @@ function profitability(PDO $db,array $user,array $params): array {
         AND d.created_at>=(?::date::timestamp AT TIME ZONE dental_zone(d.lab_id))
         AND d.created_at<((?::date+1)::timestamp AT TIME ZONE dental_zone(d.lab_id)) $clinicFilter
     ), billed_orders AS (
-        SELECT i.lab_id,i.clinic_id,COALESCE(p.order_id,i.order_id) AS order_id
+        SELECT i.lab_id,i.clinic_id,i.id AS invoice_id,i.day,COALESCE(p.order_id,i.order_id) AS order_id,
+            CASE WHEN p.order_id IS NULL THEN i.revenue ELSE p.amount+COALESCE((
+                SELECT sum(c.delta) FROM invoice_corrections c
+                WHERE c.lab_id=i.lab_id AND c.invoice_id=i.id AND c.order_id=p.order_id),0) END AS revenue
         FROM invoices i LEFT JOIN dental_current_coverage p ON p.lab_id=i.lab_id AND p.anchor_order_id=i.order_id
     ), cost_orders AS (
-        SELECT b.lab_id,b.clinic_id,b.order_id,false AS warranty FROM billed_orders b
+        SELECT b.lab_id,b.clinic_id,b.order_id,b.order_id AS original_id,false AS warranty FROM billed_orders b
         UNION ALL
-        SELECT b.lab_id,b.clinic_id,w.child_order_id,true FROM billed_orders b
+        SELECT b.lab_id,b.clinic_id,w.child_order_id,b.order_id,true FROM billed_orders b
         JOIN warranty_claims w ON w.lab_id=b.lab_id AND w.original_order_id=b.order_id
         WHERE w.child_order_id IS NOT NULL
     ), order_actual AS (
-        SELECT c.clinic_id,c.warranty,
+        SELECT c.clinic_id,c.original_id,c.warranty,
             stock.material,
             CASE WHEN t.labor_actual IS NOT NULL OR m.labor IS NOT NULL THEN COALESCE(t.labor_actual,0)+COALESCE(m.labor,0) END AS labor,
             CASE WHEN t.equipment_actual IS NOT NULL OR m.equipment IS NOT NULL
@@ -63,7 +72,14 @@ function profitability(PDO $db,array $user,array $params): array {
             sum(actual) FILTER (WHERE category='contractor') AS contractor,
             sum(actual) FILTER (WHERE category='other') AS other
             FROM order_cost_entries WHERE lab_id=c.lab_id AND order_id=c.order_id AND voided_at IS NULL) m
-    ), clinic_costs AS (
+    )";
+}
+
+function profitability(PDO $db,array $user,array $params): array {
+    [$scope,$clinicFilter]=profitabilityPeriod($db,$user,$params);
+    [, $from,$to]=$scope;
+    $source=profitabilitySource($clinicFilter);
+    $rows=query($db,"$source, clinic_costs AS (
         SELECT clinic_id,count(*) FILTER (WHERE NOT warranty) AS orders,count(*) FILTER (WHERE warranty) AS warranties,
             sum(material) AS material,sum(labor) AS labor,sum(equipment) AS equipment,sum(contractor) AS contractor,sum(other) AS other,
             bool_or(missing_material) AS missing_material,bool_or(missing_labor) AS missing_labor,

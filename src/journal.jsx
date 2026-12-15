@@ -12,7 +12,7 @@ import { useCadTransfer } from './cad-transfer'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, ChartNoAxesColumn, Download, FileCheck2, Files, PackageCheck, Plus, Printer, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowRight, Download, FileCheck2, Files, PackageCheck, Plus, Printer, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -61,7 +61,7 @@ function Registry({id,route,user,csrf,storage}) {
   const owner=user.role==='owner'
   const showingDrafts=!id&&route.get('tab')==='drafts'
   const from=route.get('from')
-  const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:'#/'
+  const back=/^#\/orders(?:\?|$)/.test(from||'')?from:'#/'
   const selection=useAssembly()
   const [paper,print]=useState(null)
   const [removal,setRemoval]=useState(null)
@@ -141,7 +141,6 @@ function Registry({id,route,user,csrf,storage}) {
   },[current])
   return <>
     <Heading title="Наряды">
-      {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <Button asChild className="new-order-action"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
     </Heading>
     {owner&&!showingDrafts&&<OrderSummary/>}
