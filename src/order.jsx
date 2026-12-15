@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
@@ -132,8 +133,13 @@ export function Order({ id, params, user, csrf }) {
   const result = useQuery('order', { id },user.role==='owner'&&params.get('tab')==='stock'?30000:0)
   const update = useMutation(csrf)
   const canViewWarranty=user.role!=='administrator'
-  const availableTabs=['chat','work','files','docs','logistics','history',...(user.role==='owner'?['stock','costs']:[]),...(canViewWarranty?['warranty']:[])]
-  const tab=availableTabs.includes(params.get('tab')) ? params.get('tab') : 'main'
+  const sections=[
+    ['main','Основное'],['work','Работы'],
+    ...(user.role==='owner'?[['stock','Материалы'],['costs','Себестоимость']]:[]),
+    ['files','Файлы'],['chat','Переписка'],['logistics','Логистика'],['docs','Документы'],['history','История'],
+    ...(canViewWarranty&&result.data?.warranty_item_ids?.length?[['warranty','Рекламации']]:[])
+  ]
+  const tab=sections.find(([key])=>key===params.get('tab'))?.[0]??'main'
   function setTab(value) {
     const next=new URLSearchParams(params)
     next.delete('sample')
@@ -207,18 +213,17 @@ export function Order({ id, params, user, csrf }) {
       {(order.intake||order.inquiry)&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
-      <TabsList className="line-tabs" aria-label="Разделы заказа">
-        <TabsTrigger value="main">Основное</TabsTrigger>
-        <TabsTrigger value="work">Работы</TabsTrigger>
-        {isOwner&&<TabsTrigger value="stock">Материалы</TabsTrigger>}
-        {isOwner&&<TabsTrigger value="costs">Себестоимость</TabsTrigger>}
-        <TabsTrigger value="files">Файлы</TabsTrigger>
-        <TabsTrigger value="chat">Переписка</TabsTrigger>
-        <TabsTrigger value="logistics">Логистика</TabsTrigger>
-        <TabsTrigger value="docs">Документы</TabsTrigger>
-        <TabsTrigger value="history">История</TabsTrigger>
-        {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsTrigger value="warranty">Рекламации</TabsTrigger>}
-      </TabsList>
+      <div className="order-sections">
+        <div className="section-picker border-b p-4">
+          <Select value={tab} onValueChange={setTab}>
+            <SelectTrigger aria-label="Раздел наряда"><SelectValue/></SelectTrigger>
+            <SelectContent>{sections.map(([key,title])=><SelectItem key={key} value={key}>{title}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <TabsList className="line-tabs" aria-label="Разделы заказа">
+          {sections.map(([key,title])=><TabsTrigger key={key} value={key}>{title}</TabsTrigger>)}
+        </TabsList>
+      </div>
       <TabsContent value="main">
         <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage} ask={()=>setShowWait(true)}/>
         {order.intake?.tooth_conflict&&<div className="mx-5 mt-4"><Problem>{order.intake.tooth_conflict}</Problem></div>}

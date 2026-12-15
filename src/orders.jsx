@@ -307,11 +307,11 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
-    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':'Заказ-наряды, сроки и статусы производства'}>
+    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null}>
       {drafts&&<OfficeDraftList/>}
       {office&&<TeamLoadButton orderLink={id=>route(id,here)} onSelect={selectWorker}/>}
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
-      {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
+      {!production&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}

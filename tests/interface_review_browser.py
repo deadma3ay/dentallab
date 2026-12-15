@@ -1,0 +1,128 @@
+"""Screen audit on the disposable --office-supply and --row-actions fixtures."""
+import json
+import os
+from isolated_browser_client import session,launch,expect
+
+
+MEASURE="""() => {
+    const root=document.querySelector('[data-slot="sheet-content"][data-state="open"]') ||
+        document.querySelector('main') || document.body
+    const visible=el=>el.getClientRects().length&&el.getBoundingClientRect().width>0&&
+        getComputedStyle(el).visibility!=='hidden'&&!el.closest('[hidden],.sr-only,[inert]')
+    const content=[...root.querySelectorAll('*')].filter(e=>visible(e)&&
+        [...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&!e.closest('svg,script,style'))
+    const controls=[...root.querySelectorAll('button,a[href],input:not([type=hidden]),textarea,select,summary')].filter(visible)
+    const label=e=>(e.innerText||e.getAttribute('aria-label')||e.placeholder||e.tagName).trim().slice(0,42)
+    const small=content.filter(e=>parseFloat(getComputedStyle(e).fontSize)<13)
+    const hit=controls.filter(e=>e.getBoundingClientRect().height < (innerWidth<768?44:32))
+    const smallTargets=hit.filter(e=>innerWidth<768&&e.getAttribute("aria-hidden")!=="true"&&
+        (e.closest("label")||e).getBoundingClientRect().height<44)
+    const height=e=>Math.round(e.getBoundingClientRect().height)
+    const clippedTables=[...root.querySelectorAll('.tech-queue,.supply-lines,.office-orders,.journal-grid table')]
+        .filter(t=>visible(t)&&t.parentElement.scrollWidth>t.parentElement.clientWidth+1)
+    const smallActions=controls.filter(e=>innerWidth<768&&e.matches(
+        '.page-heading [data-size],.office-orders [data-size],.tech-queue [data-size],.toolbar [data-size],.registry-tools [data-size],.journal-commands [data-size],.supply-lines [data-size]')&&
+        (e.getBoundingClientRect().height<43.9||e.getBoundingClientRect().width<43.9))
+    const splitDates=[...root.querySelectorAll('.task-deadline')].filter(e=>{
+        const range=document.createRange()
+        range.selectNodeContents(e.firstChild)
+        const boxes=[...range.getClientRects()]
+        return boxes.length>1&&boxes.at(-1).top>boxes[0].top+4
+    })
+    return {heading:root.querySelector('h1,h2')?.innerText,width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,
+        clipped:clippedTables.map(e=>e.className),smallActions:smallActions.map(e=>[label(e),e.getBoundingClientRect().width,height(e),e.dataset.slot]),splitDates:splitDates.length,
+        height:document.documentElement.scrollHeight,words:root.innerText.trim().split(/\\s+/).length,
+        controls:controls.length,belowSize:hit.length,smallExamples:hit.slice(0,8).map(e=>[label(e),height(e)]),
+        smallTargets:smallTargets.map(label),
+        under13:small.length,textExamples:small.slice(0,8).map(e=>[label(e),getComputedStyle(e).fontSize]),
+        primary:[...root.querySelectorAll('[data-variant=default][data-slot=button]')].filter(visible).map(label).slice(0,8)}
+}"""
+
+
+def interactions(p,key):
+    if key=="technician":
+        rows=p.locator(".tech-queue tbody tr")
+        expect(rows.first).to_contain_text("Можно начать")
+        expect(rows.first.get_by_role("button",name="Запустить таймер")).to_be_enabled()
+        expect(rows.nth(1)).to_contain_text("Срочный")
+        finish=p.get_by_role("button",name="Завершить операцию")
+        expect(finish).to_have_count(0)
+        manual=rows.first.get_by_role("button",name="Внести вручную")
+        manual.press("Enter")
+        expect(finish).to_be_visible()
+        expect(rows.first.get_by_text("Фактический расход",exact=False).first).to_be_visible()
+        rows.first.get_by_role("button",name="Скрыть ввод").click()
+        expect(finish).to_have_count(0)
+        expect(manual).to_have_attribute("aria-expanded","false")
+    elif key=="purchasing":
+        info=p.get_by_text("В расчёт вошли",exact=False).first
+        expect(info).to_be_hidden()
+        p.get_by_text("Как рассчитано",exact=True).first.press("Enter")
+        expect(info).to_be_visible()
+        expect(p.get_by_text("Придёт позже срока",exact=False).first).to_be_visible()
+    elif key=="detail":
+        trigger=p.get_by_role("combobox",name="Раздел наряда")
+        trigger.click()
+        p.get_by_role("option",name="Материалы",exact=True).click()
+        expect(p.get_by_role("region",name="Резерв по заданиям")).to_be_visible()
+        assert "tab=stock" in p.url
+    elif key=="journal":
+        row=p.locator(".journal-list li:visible").filter(has_text="К выдаче").first
+        expect(row).to_contain_text("Сдано 1 из 2")
+        expect(row).not_to_contain_text("Начислено")
+        row.get_by_role("link",name="Состав и сумма",exact=False).click()
+        expect(p.get_by_role("dialog")).to_contain_text("Начислено")
+
+
+def run(pw,peer,folder):
+    f,visit,_,errors,browser=session(pw,peer)
+    journal="order" in f
+    pages=([
+        ("journal","administrator","journal"),("quick","administrator","journal/new?fresh=1"),
+        ("delivery","email","journal/"+f["order"]),("billing","email","documents"),
+    ] if journal else [
+        ("orders","administrator","orders"),("office","email","orders?status=attention"),
+        ("entry","administrator","orders/new"),("detail","email","orders/"+f["normal"]),
+        ("technician","technician","production"),("lead","email","production"),
+        ("purchasing","purchaser","purchases"),("supplies","email","stock"),
+        ("material","email","stock/"+f["material"]),("buyer","email","purchases/"+f["po"]),
+    ])
+    label=os.getenv("DENTAL_REVIEW","audit")
+    report={}
+    issues=[]
+    try:
+        for key,role,path in pages:
+            p=visit(role,path)
+            p.locator("h1").first.wait_for(timeout=15000)
+            p.locator('[aria-label="Загрузка"]').first.wait_for(state="hidden")
+            if key=="delivery":
+                expect(p.get_by_role("dialog")).to_contain_text("Начислено")
+            p.evaluate("document.fonts.ready")
+            entry=p.locator('script[src*="assets/index-"]').get_attribute("src")
+            if not report:
+                print("UI",entry,flush=True)
+            print("view",key,flush=True)
+            for w,h in [(1440,940),(1280,760),(1024,820),(768,1024),(390,844),(320,740)]:
+                p.set_viewport_size(dict(width=w,height=h))
+                p.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                # The shared buttons animate changes to size across breakpoints.
+                p.evaluate("()=>Promise.allSettled(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished))")
+                result=p.evaluate(MEASURE)
+                report.setdefault(key,[]).append(result)
+                if w in (1440,390):
+                    p.screenshot(path=folder/f"{label}-{key}-{w}.png",animations="disabled")
+                if result["overflow"]>1 or result["clipped"] or result["smallActions"] or result["splitDates"]:
+                    issues.append((key,w))
+            interactions(p,key)
+            p.context.close()
+        assert not errors,errors
+        assert not issues,issues
+        print("PASS",len(pages),"views",len(pages)*6,"measurements",flush=True)
+    finally:
+        name="journal" if journal else "office"
+        (folder/f"{label}-{name}.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+        browser.close()
+
+
+if __name__=="__main__":
+    launch(run)

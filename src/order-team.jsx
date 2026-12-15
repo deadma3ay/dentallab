@@ -115,7 +115,9 @@ export function OrderTeam({order,detail=false,search=''}) {
     {!lines.length&&later.length>0&&<span className="font-medium">Ждём предыдущую операцию</span>}
     {lines.map(({state,key,person,steps,waiting})=><span key={state+'-'+key} className="block">
       <span className="block font-medium">{person||states[state]}</span>
-      {steps&&<span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>}
+      {steps&&(!detail&&state==='done'&&person?
+        <span className="block text-xs text-muted-foreground" title={steps}>{states[state]}</span>:
+        <span className="block whitespace-pre-line text-xs text-muted-foreground">{person&&states[state]+' · '}{steps}</span>)}
       {waiting.map(({task,label})=><span key={task.task_id} className="mt-1 block text-xs text-muted-foreground">
         {person&&states[state]+' · '}{label}
         {task.supply_gaps.map((gap,i)=><span key={i} className="block text-amber-800">{gapText(gap)}</span>)}

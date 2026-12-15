@@ -134,7 +134,7 @@ function Registry({id,route,user,csrf,storage}) {
       <TeamLoadButton orderLink={link} onSelect={selectWorker}/>
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <DraftSwitcher/>
-      <Button asChild><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
+      <Button asChild className="new-order-action"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
     </Heading>
     {!!current?.incoming&&<div className="mb-3">
       <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>
@@ -152,7 +152,7 @@ function Registry({id,route,user,csrf,storage}) {
           </TabsList>
         </Tabs>
         <div className="registry-tools">
-          <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Наряд, зуб, работа, техник"
+          <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
             onChange={event=>{setTerm(event.target.value);navigate()}}>
             <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
           </SearchBox>
@@ -203,13 +203,13 @@ function Registry({id,route,user,csrf,storage}) {
         {data.rows.length?<JournalList print={print} rows={data.rows} search={query} focus={focus} view={view} selection={selection}
           onRemoval={setRemoval}/>:!data.archive?.length&&<Empty title="Нарядов по этим условиям нет" />}
         {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={reg.refresh}/>}
-        {data.count>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
+        {data.count>30&&<div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-sm">
           <span>По всей выборке · {data.count} {owner&&<> · Долг {rub(data.debt)}</>}</span>
-          {data.count>30&&<div className="flex items-center gap-3">
+          <div className="flex items-center gap-3">
             <Button size="sm" variant="outline" disabled={page<=1} onClick={()=>navigate(page-1)}>Назад</Button>
             <span>{page} из {Math.ceil(data.count/30)}</span>
             <Button size="sm" variant="outline" disabled={page*30>=data.count} onClick={()=>navigate(page+1)}>Далее</Button>
-          </div>}
+          </div>
         </div>}
       </>}</Result>
     </section>
@@ -222,7 +222,7 @@ function Registry({id,route,user,csrf,storage}) {
   </>
 }
 
-function Amount({row}) {
+function Amount({row,list=false}) {
   if (row.warranty) return <><strong>Гарантия</strong><span className={muted}>Без начислений</span></>
   if (row.handover_mode&&!Number(row.total)&&!row.unpriced) return <strong>Без оплаты</strong>
   if (row.command==='price'||row.request&&row.unpriced) return <><strong>На оценке</strong>
@@ -232,7 +232,7 @@ function Amount({row}) {
     row.available_count>0&&row.available_count<row.item_count&&row.available_total!=null
   return <><strong className="fin-value">{rub(row.total)}</strong>
     {partial&&<span className={muted}>Готово на {rub(row.available_total)}</span>}
-    {row.active&&row.charged>0&&<span className={muted}>Начислено {rub(row.charged)}</span>}
+    {row.active&&row.charged>0&&(!list||row.charged!==row.balance)&&<span className={muted}>Начислено {rub(row.charged)}</span>}
     {row.balance>0?<span className={muted}>Долг {rub(row.balance)}</span>:
       row.balance<0?<span className={muted}>Переплата {rub(-row.balance)}</span>:
       row.charged?<span className={muted}>{row.active&&row.accrual_basis!=='ready'?'Выданное оплачено':'Оплачено'}</span>:
@@ -350,11 +350,20 @@ function Stage({row,list=false}) {
     row.active&&row.missing_sample?'Ждём слепок':
     row.handed_on&&!row.active?'Сдан':row.missing_source?(row.source==='physical'?'Нет слепка':row.has_files?'Скан на проверке':'Ждём скан из клиники'):
     row.shortage?'Дефицит материала':row.paused?'Приостановлено':executionSummary(row)||statusLabels[row.status]
+  if (row.handed_count>0&&row.active&&row.status==='ready'&&label===statusLabels.ready) return <>
+    Сдано {row.handed_count} из {row.item_count}
+    {row.available_count>0&&<span className={muted}>К выдаче · {row.available_count}</span>}
+    {row.next_pickup&&<PickupSummary row={row}/>}
+  </>
   return <>{row.handed_count>0&&row.active?'Сдано '+row.handed_count+' из '+row.item_count:label}
     <span className={muted}>{row.handed_count>0&&row.active?label:row.handover_mode==='self'&&row.status==='ready'?'Самовывоз':
       firstScan(row)?null:ownerStep(row)?'Ждём владельца · '+ownerStep(row):row.team?.length&&row.assignee===row.responsible?null:row.responsible}</span>
-    {row.next_pickup&&<span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
-      {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>}</>
+    {row.next_pickup&&<PickupSummary row={row}/>}</>
+}
+
+function PickupSummary({row}) {
+  return <span className={muted}>Забор {row.next_pickup.date===row.today?'сегодня':date(row.next_pickup.date)} · {row.next_pickup.start}–{row.next_pickup.end}
+    {row.next_pickup.status==='failed'?' · не состоялся':row.next_pickup.status==='on_way'?' · курьер в пути':row.next_pickup.assigned?' · назначен курьер':''}</span>
 }
 
 function canPay(row) {
@@ -422,7 +431,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
             {compact?<CompactTeam order={row} search={search} href={link(row.id)} onClick={event=>focus.remember(event,row)}/>:<>
               {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
               {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row} search={search}/></span>}
-              {row.active&&row.item_count>1&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
+              {row.active&&row.item_count>1&&row.checked_count<row.item_count&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
             </>}
             <HelpLink row={row}/>
           </TableCell>
@@ -431,7 +440,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
           <TableCell>
             <a className="block hover:text-primary" href={link(row.id)+'?focus=amount'} onClick={event=>focus.remember(event,row)}
               aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
-              <Amount row={row} />
+              <Amount row={row} list />
             </a>
             <InvoiceLink row={row}/>
           </TableCell>
@@ -443,7 +452,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id} className={selection.active?'relative pl-7':''}>
       {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}
       <div className="space-y-2 break-words p-4 text-sm">
-        <a {...bind(row)} className="block">
+        <a {...bind(row)} className="block space-y-1">
         <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
         <PreviousOrder row={row}/>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
@@ -458,7 +467,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
           <ActLink row={row} focus={focus}/><InvoiceLink row={row}/>
         </div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row}/></a>
+          <a onClick={event=>focus.remember(event,row)} href={link(row.id)+'?focus=amount'} aria-label={'Состав и сумма наряда № '+row.number}><Amount row={row} list/></a>
           <RowCommands row={row} focus={focus} print={print} onRemoval={onRemoval}/>
         </div>
       </div>
@@ -531,8 +540,9 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       <p className={muted}>Обновляем позиции и доступные действия…</p>
     </div>}
     <Result state={card}>{order=><div ref={panel} className="space-y-4 p-4 sm:p-5">
-      <div tabIndex={-1} data-part="status" className="flex flex-wrap justify-between gap-3">
-        <div><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}<HelpLink row={order}/></div><div className="text-right"><Amount row={order} /></div>
+      <div tabIndex={-1} data-part="status" className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="space-y-2"><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}<HelpLink row={order}/></div>
+        <div className="border-t pt-3 sm:border-0 sm:pt-0 sm:text-right"><Amount row={order} /></div>
       </div>
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>

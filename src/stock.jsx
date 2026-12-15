@@ -40,13 +40,13 @@ export function Stock({ csrf,role='owner' }) {
       {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
     </Heading>
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
+      <Result state={result}>{rows=>rows.length?<Table className="supply-lines min-w-[590px]">
         <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>На складе</TableHead><TableHead>В резерве</TableHead><TableHead>Доступно</TableHead><TableHead>Минимум</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a><div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
-          <TableCell>{quantity(row.stock)} {row.unit}</TableCell><TableCell>{quantity(row.reserved)} {row.unit}</TableCell>
-          <TableCell>{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
-          <TableCell>{quantity(row.minimum)} {row.unit}</TableCell>
+          <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell><TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
+          <TableCell data-label="Доступно" className="font-semibold">{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
+          <TableCell data-label="Минимум">{quantity(row.minimum)} {row.unit}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
     </section>
@@ -107,7 +107,7 @@ export function Material({ id, csrf,role='owner' }) {
         </DialogContent>
       </Dialog>}
     </Heading>
-    <Card className="mb-4 shadow-none"><CardContent className="grid gap-4 sm:grid-cols-3">
+    <Card className="mb-4 shadow-none"><CardContent className="stock-levels grid gap-4 sm:grid-cols-3">
       {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',available(row)]].map(([label,value])=>
         <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{quantity(value)} {row.unit}</p></div>)}
       {Number(row.blocked_quantity)>0&&<p className="text-sm text-muted-foreground sm:col-span-3">Заблокировано по сроку или на карантине · {quantity(row.blocked_quantity)} {row.unit}</p>}
@@ -124,23 +124,23 @@ export function Material({ id, csrf,role='owner' }) {
         </Button>}
       </div>
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
-      {row.lots.length?<Table className="min-w-[670px]" aria-label="Партии материала">
+      {row.lots.length?<Table className="supply-lines min-w-[670px]" aria-label="Партии материала">
         <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
           <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
-          <TableCell>{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
+          <TableCell data-label="Партия">{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
             {lot.blank&&(role==='owner'?<Button type="button" variant="link" className="block h-auto max-w-52 whitespace-normal px-0 py-1 text-left [overflow-wrap:anywhere]"
               onClick={()=>setOperation({kind:'blank',lot})}>Заготовка {lot.blank}</Button>:
               <small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>)}
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
             {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
             {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
-          <TableCell>{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
-          <TableCell>{quantity(lot.remaining)} {row.unit}
+          <TableCell data-label="Учтено">{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
+          <TableCell data-label="Остаток">{quantity(lot.remaining)} {row.unit}
             {lot.blank&&lot.remaining_cost!=null&&<small className="block text-muted-foreground">{rub(lot.remaining_cost)}</small>}</TableCell>
-          <TableCell>{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
-          <TableCell>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
-          <TableCell><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
+          <TableCell data-label="Годен до">{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
+          <TableCell data-label={'Цена за '+row.unit}>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
+          <TableCell data-label="Действия"><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
             items={[...(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
               text:auditNames[kind],onSelect:()=>setOperation({kind,lot}),
             })),...(!lot.quarantined||role==='owner'?[{
@@ -151,19 +151,19 @@ export function Material({ id, csrf,role='owner' }) {
     </section>
     <section className="panel">
       <h2 className="px-5 py-3 font-[650]">Журнал движений</h2>
-      {row.movements.length?<Table className="min-w-[760px]" aria-label="Журнал движений">
+      {row.movements.length?<Table className="supply-lines min-w-[760px]" aria-label="Журнал движений">
         <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Количество</TableHead><TableHead>Куда</TableHead>
           <TableHead>Заказ</TableHead><TableHead>Основание и партии</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
-          <TableCell>{quantity(item.quantity)} {row.unit}</TableCell>
-          <TableCell>{movementDestinations[item.kind]}{item.clinic&&['reserve','consume','usage_return'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
+          <TableCell data-label="Количество">{quantity(item.quantity)} {row.unit}</TableCell>
+          <TableCell data-label="Куда">{movementDestinations[item.kind]}{item.clinic&&['reserve','consume','usage_return'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
             {item.return_supplier&&<small className="block max-w-52 whitespace-normal break-words">{item.return_supplier}</small>}
             {item.return_batch&&<a href={'#/purchases/'+item.return_batch} className="table-link block text-xs">Закупка № {item.return_batch_number}</a>}
             {item.item_name&&<div className="max-w-52 whitespace-normal text-sm">{[item.item_name,item.item_teeth,item.task_name].filter(Boolean).join(' · ')}</div>}</TableCell>
-          <TableCell>{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
+          <TableCell data-label="Заказ">{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
-          <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
+          <TableCell data-label="Основание и партии" className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
             {item.model_revision&&<small className="block">Модель v{item.model_revision} · {item.usage_basis==='report'?'по отчёту':'измерено'}
               {item.blank&&' · заготовка '+item.blank}{item.loss>0&&' · потери '+quantity(item.loss)+' '+row.unit}</small>}
             {item.manual_origin&&<small className="block">{usageLabel(item.manual_origin)}</small>}
@@ -174,7 +174,7 @@ export function Material({ id, csrf,role='owner' }) {
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
             </small>)}
           </TableCell>
-          <TableCell>{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
+          <TableCell data-label="Дата">{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
     </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />

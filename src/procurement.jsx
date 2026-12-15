@@ -1,6 +1,6 @@
 import { labDay } from './lab-time'
 import { useState } from 'react'
-import { Bell, Building2, ClipboardCopy, ClipboardList, Download, Plus } from 'lucide-react'
+import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -191,9 +191,9 @@ function WaitingOrders({ item }) {
           <span className="text-muted-foreground">Нужно {amount(row.missing)}</span>
         </div>
         <p className="text-muted-foreground">Ближайший срок · {date(row.need_by)}</p>
-        {row.late>0&&<p className="text-amber-800">Придёт позже срока · {amount(row.late)}</p>}
-        {row.unconfirmed>0&&<p className="text-amber-800">Нет даты поставки · {amount(row.unconfirmed)}</p>}
-        {!row.late&&!row.unconfirmed&&<p className="text-emerald-800">Ожидается в срок</p>}
+        {row.late>0&&<p className="flex items-center gap-1.5 text-amber-900"><TriangleAlert aria-hidden size={16}/>Придёт позже срока · {amount(row.late)}</p>}
+        {row.unconfirmed>0&&<p className="flex items-center gap-1.5 text-amber-900"><Clock3 aria-hidden size={16}/>Нет даты поставки · {amount(row.unconfirmed)}</p>}
+        {!row.late&&!row.unconfirmed&&<p className="flex items-center gap-1.5 text-emerald-800"><CircleCheck aria-hidden size={16}/>Ожидается в срок</p>}
       </li>)}
     </ol>
     {rows.length>3&&<Button variant="outline" type="button" className="mt-3" aria-expanded={expanded}
@@ -252,42 +252,47 @@ export function ProcurementOverview({ role='owner',csrf }) {
     </section>}
     {data.alerts.length>0&&<Card className="gap-3 shadow-none">
       <CardHeader><CardTitle className="flex items-center gap-2"><Bell size={16}/>Остатки и дефицит</CardTitle></CardHeader>
-      <CardContent><ul className="grid items-start gap-4 text-sm lg:grid-cols-2">
-        {data.alerts.map(item=><li className="min-w-0 space-y-2 rounded-lg border p-4 [overflow-wrap:anywhere]" key={item.id}>
+      <CardContent><ul className="divide-y border-t text-sm">
+        {data.alerts.map(item=><li className="supply-alert grid min-w-0 items-start gap-3 py-5 last:pb-0 [overflow-wrap:anywhere] lg:grid-cols-2 lg:gap-10" key={item.id}>
+          <div className="space-y-2">
           <div className="flex flex-wrap justify-between gap-2">
             <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
             <span className="text-muted-foreground">К {date(item.need_by)}</span>
           </div>
           <p className="font-medium">{item.shortage>0?'Не хватает '+qty(item.shortage)+' '+item.unit:'Материала хватит с учётом поставок'}</p>
-          <p>Для работ {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
-          {item.ahead>0&&<p>В расчёт вошли {qty(item.ahead)} {item.unit} для нарядов с более поздним сроком. По очереди они получат материал раньше.</p>}
-          <p>Подтверждено в срок {qty(item.confirmed)} {item.unit}</p>
-          {item.required>0&&item.pack_quantity&&<p>С учётом фасовки {item.required/item.pack_quantity} уп. по {qty(item.pack_quantity)} {item.unit}</p>}
           {item.additional>0&&<p className="font-medium">К новому заказу {qty(item.additional)} {item.unit}</p>}
-          {item.review>0&&<p className="text-amber-800">Уточните поставку {qty(item.review)} {item.unit}. Повторный заказ на это количество не создан.</p>}
+          {item.review>0&&<p className="text-amber-900">Уточните поставку {qty(item.review)} {item.unit}. Повторный заказ на это количество не создан.</p>}
           {item.requests.map((line,i)=><div className="text-muted-foreground" key={line.id||i}>
             {line.id?<a className="table-link" href={'#/purchases/'+line.id}>Лист № {line.number}</a>:'Закупка '+(line.reference||'')}
             {' · '}{qty(line.remaining)} {item.unit} · {!line.expected_on?'срок не подтверждён':
               'поставка '+date(line.expected_on)+(line.expected_on<item.today?' (дата прошла)':line.expected_on>item.need_by?' (позже срока)':'')}
           </div>)}
+          <details className="space-y-2 text-muted-foreground">
+            <summary className="cursor-pointer py-1 font-medium text-primary">Как рассчитано</summary>
+            <p>Для работ {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
+            {item.ahead>0&&<p>В расчёт вошли {qty(item.ahead)} {item.unit} для нарядов с более поздним сроком. По очереди они получат материал раньше.</p>}
+            <p>Подтверждено в срок {qty(item.confirmed)} {item.unit}</p>
+            {item.required>0&&item.pack_quantity&&<p>С учётом фасовки {item.required/item.pack_quantity} уп. по {qty(item.pack_quantity)} {item.unit}</p>}
+          </details>
+          </div>
           <WaitingOrders item={item}/>
         </li>)}
       </ul></CardContent>
     </Card>}
     <section className="panel" aria-label="Закупочные листы">
       <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
-      {data.batches.length?<Table className="min-w-[590px]">
+      {data.batches.length?<Table className="supply-lines min-w-[590px]">
         <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
           <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
         <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
           <TableCell><a className="table-link" href={'#/purchases/'+batch.id}>Закупка № {batch.number}</a></TableCell>
-          <TableCell>{batch.supplier_name}</TableCell>{!receiving&&<TableCell className="fin-value">{rub(batch.amount)}</TableCell>}
-          <TableCell><Badge variant="outline">{stages[batch.status]}</Badge>
+          <TableCell data-label="Поставщик">{batch.supplier_name}</TableCell>{!receiving&&<TableCell data-label="Сумма" className="fin-value">{rub(batch.amount)}</TableCell>}
+          <TableCell data-label="Этап"><Badge variant="outline">{stages[batch.status]}</Badge>
             {batch.status==='prepared'&&batch.mail_state&&<span className="mt-1 block text-xs text-muted-foreground">
               {data.mail_issues?.some(row=>row.id===batch.id)?mailIssue(batch.mail_state):mailStates[batch.mail_state]}
             </span>}
             {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
-          </TableCell><TableCell className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
+          </TableCell><TableCell data-label="Дата" className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
     </section>
@@ -449,7 +454,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
     <div className="space-y-4">
       <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
         <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{rub(batch.amount)}</strong>}</div>
-        <Table className="min-w-[630px]" aria-label="Позиции закупочного листа">
+        <Table className="supply-lines min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>
             <TableHead>{batch.status==='short_closed'?'Недопоставка':'Осталось'}</TableHead><TableHead>Цена за ед.</TableHead></TableRow></TableHeader>
@@ -459,14 +464,14 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
                 <Button type="button" size="sm" variant="outline" onClick={()=>setReturnLine(row)}>Оформить возврат</Button>
               </div>}
             </TableCell>
-            <TableCell>{row.item.supplier_sku}</TableCell><TableCell>{qty(row.quantity)} {row.item.unit}
+            <TableCell data-label="Артикул поставщика">{row.item.supplier_sku}</TableCell><TableCell data-label="Заказано">{qty(row.quantity)} {row.item.unit}
               {row.item.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.item.pack_quantity} уп. по {qty(row.item.pack_quantity)} {row.item.unit}</small>}
             </TableCell>
-            <TableCell>{qty(row.received)} {row.item.unit}
+            <TableCell data-label="Принято">{qty(row.received)} {row.item.unit}
               {row.returned>0&&<><small className="block text-muted-foreground">Вернули {qty(row.returned)} {row.item.unit}</small>
                 <small className="block">За вычетом возвратов {qty(row.received-row.returned)} {row.item.unit}</small></>}
-            </TableCell><TableCell>{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
-            <TableCell>{rub(row.item.unit_price)}
+            </TableCell><TableCell data-label={batch.status==='short_closed'?'Недопоставка':'Осталось'} className="font-semibold">{qty(row.quantity-row.received)} {row.item.unit}</TableCell>
+            <TableCell data-label="Цена за ед.">{rub(row.item.unit_price)}
               {row.invoice_unit_cost!=null&&<span className="block text-xs text-muted-foreground">По счёту {rub(row.invoice_unit_cost)}</span>}
             </TableCell>
           </TableRow>)}</TableBody>

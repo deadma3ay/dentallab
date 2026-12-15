@@ -58,7 +58,7 @@ export function OfficeClinic({clinics,csrf,selected,pick,disabled,journal=false,
       same&&d.id.slice(0,6)].filter(Boolean).join(' · ')])
   }
   return <Choice required label="Клиника" name="clinic" value={selected} disabled={disabled} restoreFocus={restoreFocus}
-    placeholder="Название, ИНН или фамилия врача" maxLength={100}
+    placeholder="Клиника, врач или ИНН" maxLength={100}
     options={options} onSearchChange={setTerm} confirmMultiple pending={pending}
     note={error?'Поиск врачей временно недоступен. Выберите клинику.':
       doctors.length&&options.length>1?'Сверьте врача и клинику. Выберите нужную строку.':undefined}

@@ -12,7 +12,7 @@ import { useConsumption, UsedLots } from './production-lots'
 import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
-import { Pause, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
+import { CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -300,10 +300,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
         state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       // Keep active timers in reach after reload, and sort matches by readiness.
       // Stable sort preserves the server's deadline order within each group.
-      if (technician) {
-        const rank=lookup?taskRank:task=>task.started_at?0:1
-        visible.sort((a,b)=>rank(a)-rank(b))
-      }
+      if (technician) visible.sort((a,b)=>taskRank(a)-taskRank(b))
       if (!lookup) {
         const needsAction=t=>Boolean(t.help&&(technician?t.help.answer:!t.help.answer))
         visible.sort((a,b)=>Number(needsAction(b))-Number(needsAction(a)))
@@ -322,11 +319,14 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
           ]} />
         </div>}
         {visible.length?<Table className={technician?'tech-queue':'tech-queue owner-queue'} aria-label="Производственные задания">
-          <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Заказ</TableHead><TableHead>Срок</TableHead>
-            <TableHead>Исполнитель</TableHead><TableHead>Состояние</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Наряд</TableHead><TableHead>Срок</TableHead>
+            {!technician&&<TableHead>Исполнитель</TableHead>}<TableHead>{technician?'Что делать':'Состояние'}</TableHead></TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
             const expanded=technician&&task.started_at&&Boolean(task.material_id||task.extra_materials?.length)
             const preparation=technician&&task.prior_open&&byId.get(task.batch_task_id)
+            const blocked=taskBlocker(task,preparation)
+            const StateIcon=blocked?Clock3:task.started_at?Timer:CircleCheck
+            const lead=task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>
             return <Fragment key={task.id}><TableRow>
             <TableCell>{task.name}
               {technician&&!task.started_at&&<small className="block text-primary">
@@ -340,21 +340,28 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {task.work_basis!=='order'&&task.no_input_reason&&<small className="block max-w-64 whitespace-normal break-words">Без исходника · {task.no_input_reason}</small>}
               {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
               {task.technical_note&&<small className="block max-w-64 whitespace-pre-wrap break-words">{task.technical_note}</small>}
-              {!technician&&<TaskDigitalSource task={task} />}</TableCell>
+              {technician?lead:<TaskDigitalSource task={task} />}</TableCell>
             <TableCell>{technician?<><span>№ {task.number}</span>
               <small className="block max-w-52 whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{task.item_tag||task.case_code}</small>
               <TaskScanAction task={task} run={run} pending={mutation.pending}/></>:
               <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
-            <TableCell>{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
+            <TableCell className="task-deadline">{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
-              {task.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
-            <TableCell>{executor(task)||(task.outsourced?'Внешний этап':task.work_dispatch==='scan'?'По бирке':'Не назначен')}
+              {task.priority==='urgent'&&<small className="mt-1 flex items-center gap-1 text-amber-900"><Flag size={14} aria-hidden/>Срочный</small>}</TableCell>
+            {!technician&&<TableCell>{executor(task)||(task.outsourced?'Внешний этап':task.work_dispatch==='scan'?'По бирке':'Не назначен')}
               {task.contract&&<small className="block">№ {task.contract.reference} · до {date(task.contract.due_on)}</small>}
               {task.contract&&<ContractDeadline task={task}/>}
-              {task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>}
-              {!technician&&!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
-            </TableCell><TableCell className="whitespace-normal">{taskState(task,preparation)}
+              {lead}
+              {!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
+            </TableCell>}<TableCell className="whitespace-normal">
+              <span className={'flex items-start gap-1.5 font-medium '+(blocked?'text-amber-900':task.started_at?'text-primary':'text-emerald-800')}>
+                <StateIcon aria-hidden size={16} className="mt-0.5 shrink-0"/>{taskState(task,preparation)}
+              </span>
+              {task.material&&!task.extra_materials?.length&&shortages(task).length>0&&
+                <small className="block text-muted-foreground">{task.material}</small>}
+              {technician&&task.contract&&<><small className="block">{executor(task)} · № {task.contract.reference} · до {date(task.contract.due_on)}</small>
+                <ContractDeadline task={task}/></>}
               {task.help&&<TaskHelp task={task} technician={technician} csrf={csrf} refresh={reload}/>}
               {technician&&!task.started_at&&task.planned_minutes>0&&<small className="block text-muted-foreground">
                 По плану {task.planned_minutes} мин
@@ -372,7 +379,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {technician&&!task.help&&<TaskHelp task={task} technician csrf={csrf} refresh={reload}/>}
               </>}</TableCell>
             </TableRow>
-            {expanded&&<TableRow><TableCell colSpan={5}>
+            {expanded&&<TableRow><TableCell colSpan={4}>
               <div className="space-y-3 whitespace-normal font-normal">
                 <TaskWork technician scanned={!!lookup} task={task} error={mutation.error} pending={mutation.pending} run={run} />
                 <div className="flex flex-wrap gap-3">
@@ -394,6 +401,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
 function UnplannedOrders({ csrf,onPlanned }) {
   const result=useQuery('production-unplanned')
   const mutation=useMutation(csrf)
+  if (result.data?.length===0&&!result.error&&!mutation.error) return null
   return <section className="panel mt-4">
     <h2 className="px-5 py-4 font-semibold">Заказы с незапланированными позициями</h2>
     {mutation.error&&<div className="px-5 pb-3"><Problem>{mutation.error}</Problem></div>}
@@ -535,6 +543,7 @@ function FinishTime({automatic,started}) {
 function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
   const usage=useConsumption(task)
   const [contributors,setCrew]=useState([])
+  const [manual,setManual]=useState(false)
   const timer=task.elapsed_seconds!=null&&<ProductionTimer task={task}/>
   if (task.order_paused) return timer
   if (task.cad_blocked) return <div className="flex flex-wrap items-center gap-2">
@@ -548,19 +557,23 @@ function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
   if (task.finished_at||task.fitting_blocked||!task.source_ready||task.prior_open||task.no_admission||
     (!task.started_at&&shortages(task).length>0)||(!task.assignee&&!claim)) return timer
   const quick=technician&&(task.can_pause_task||scanned||!!task.started_at)
+  const offerManual=technician&&!claim&&!task.shift_pending&&!quick&&!task.equipment
+  const canFinish=!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&(!offerManual||manual)
   return <>
   {task.started_at&&task.material_id&&!task.shift_pending&&<Manufacturing task={task} run={run} pending={pending} error={error}/>}
   {technician&&<RunHistory task={task}/>}
   <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event=>{
     event.preventDefault()
-    if (!claim&&usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,
+    if (canFinish&&usage.ready) run('production-finish',task,{...fields(event.currentTarget),...usage.data,
       ...(contributors.length?{contributors}:{}),start_version:task.start_version,material_revision:Number(task.material_revision)})
   }}>
     {timer}
     {task.started_at&&task.can_pause_task&&<TaskPause task={task} pending={pending} run={run} />}
-    {!task.started_at&&<Button type="button" variant={quick?'default':'outline'} disabled={pending||task.expired_short||task.equipment?.busy}
+    {!task.started_at&&<Button type="button" variant={technician&&!manual?'default':'outline'} disabled={pending||task.expired_short||task.equipment?.busy}
       onClick={()=>startTask(task,run)}><Timer />{quick?'Взять':'Запустить таймер'}</Button>}
-    {!claim&&!task.shift_pending&&((!quick&&!task.equipment)||task.started_at)&&<>
+    {offerManual&&<Button type="button" variant="outline" aria-expanded={manual} onClick={()=>setManual(!manual)}>
+      <Pencil />{manual?'Скрыть ввод':'Внести вручную'}</Button>}
+    {canFinish&&<>
     <FinishTime automatic={quick&&!!task.started_at} started={!!task.started_at}/>
     {usage.input}
     <Button type="submit" disabled={pending||!usage.ready}>{quick?'Готово':'Завершить операцию'}</Button>
