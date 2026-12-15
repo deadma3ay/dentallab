@@ -48,6 +48,18 @@ def exercise(f):
     a=forecast()
     assert a["ready_at"]==after+"T09:25" and a["assume_scan"] and a["minutes"]==30 and a["queue"]==0,a
     assert a["stages"][2]["start"]==after+"T09:10" and len(a["stages"])==4
+    toggle(f["lab"],False)
+    assert owner.request("journal-calendar")["calendar"]["revision"]==1
+    ordinary=forecast(works=[dict(catalog_id=f["catalog"],kind="single",quantity=2,source="digital")])
+    assert ordinary["ready_at"]==a["ready_at"] and ordinary["assume_scan"]
+    physical=dict(catalog_id=f["catalog"],kind="single",quantity=2,source="physical")
+    assert forecast(works=[physical],sample_mode="pending")["reason"]
+    assert forecast(works=[physical],sample_mode="here")["ready_at"]==a["ready_at"]
+    admin.request("journal-calendar",expect=403)
+    admin.request(save,dict(config,revision=1),expect=403)
+    tech.request(action,draft,expect=403)
+    assert owner.request(save,dict(config,revision=1))["revision"]==2
+    toggle(f["lab"],True)
     b=forecast(handover_mode="delivery")
     assert b["delivery_at"]==after+"T10:00" and b["ready_at"]==a["ready_at"]
     assert forecast(available_at=after+"T16:50")["ready_at"]==(today+timedelta(days=3)).isoformat()+"T09:15"
@@ -83,7 +95,7 @@ def exercise(f):
     for _ in range(2):
         assert forecast()["ready_at"]==busy["ready_at"]
     assert "Блок" in forecast(works=[bridge])["reason"]
-    owner.request(save,dict(config,revision=1,roads=[],enabled=False))
+    owner.request(save,dict(config,revision=2,roads=[],enabled=False))
     assert forecast()==dict(enabled=False)
     saved=admin.request("journal-draft-save",dict(body=dict(clinic=f["clinic"],available_at=start)))
     assert admin.request("journal-draft")["body"]["available_at"]==start

@@ -160,6 +160,26 @@ export function Readiness({owner,csrf,clinic,branch,rows,plan,mode,to,due,setDue
   return enabled?<Forecast request={request} csrf={csrf} owner={owner} due={due} setDue={setDue} setAvailable={setAvailable}/>:null
 }
 
+export function OfficeReadiness({owner,csrf,clinic,branch,plan,source,lines,due,setDue}) {
+  const [open,setOpen]=useState(false)
+  const [available,setAvailable]=useState('')
+  const works=lines.map(({catalog,kind,quantity})=>({catalog_id:catalog?.id,kind,quantity,source}))
+  const units=works.reduce((sum,w)=>sum+(w.kind==='single'?w.quantity:1),0)
+  const missing=lines.some(w=>!w.catalog)?'Для расчёта выберите работы из прайса. Срок для работы вне прайса согласуйте вручную.':
+    lines.some(w=>!w.kind)?'Выберите единицу расчёта в каждой работе.':
+    units>20||lines.some(w=>!w.valid||w.error||(['single','bridge'].includes(w.kind)&&!w.teeth.length))?
+      'Проверьте зубы и количество изделий.':''
+  const request={clinic,branch,works,available_at:available,handover_mode:'self',
+    sample_mode:plan.mode,visit_date:plan.visit_date,window_to:plan.window_to}
+  return <div className="space-y-2">
+    <Button type="button" variant="outline" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      <CalendarClock/>Рассчитать срок изготовления
+    </Button>
+    {open&&(missing?<p role="status" className={muted}>{missing}</p>:
+      <Forecast request={request} csrf={csrf} owner={owner} due={due} setDue={setDue} setAvailable={setAvailable}/>)}
+  </div>
+}
+
 function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
   const state=useQuery('journal-forecast',request,60000,csrf)
   const [active,setActive]=useState(false)

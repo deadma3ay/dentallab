@@ -10,6 +10,7 @@ import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { useClinicScans } from './clinic-scans'
 import { OneTimePrice } from './one-time-price'
+import { OfficeReadiness } from './readiness'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
@@ -801,6 +802,11 @@ function OrderForm({ user, csrf, params,initial }) {
           {simple&&<OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
             disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
             change={next=>{setAdjustment(next);mutation.setError('')}}/>}
+          {simple&&clinic&&rows.length>0&&<OfficeReadiness
+            key={[clinic,branch?.id,pickupId?'physical':sourceKind].join('/')} owner={user.role==='owner'} csrf={csrf}
+            clinic={clinic} branch={branch?.id||pickup.data?.branch?.id} plan={samples}
+            source={pickupId?'physical':sourceKind} due={due} setDue={setDue}
+            lines={rows.map(row=>({...entryLine(row),catalog:row.catalog}))}/>}
           </CardContent>
         </Card>
         </fieldset>

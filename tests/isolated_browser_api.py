@@ -253,6 +253,20 @@ def exercise():
         from office_attention import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--office-readiness"]:
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        from journal_shift import toggle
+        from readiness import seed
+        f=setup()
+        owner,_=seed(f)
+        toggle(f["lab"],False)
+        today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
+        owner.request("journal-calendar-save",dict(enabled=True,qc=5,revision=0,roads=[],
+            weekly=[dict(tech="",start="09:00",end="17:00",days=list(range(1,8)))],
+            closures=[dict(tech="",**{"from":today.isoformat(),"until":today.isoformat()})]))
+        users={"email":owner,"administrator":sign_in(f["administrator"],f["password"])}
+        send({"due":(today+timedelta(days=1)).isoformat()})
     elif sys.argv[2:]==["--order-removal"]:
         from journal_shift import toggle
         f=setup()

@@ -4,7 +4,7 @@ require_once __DIR__.'/production-calendar.php';
 require_once __DIR__.'/readiness-timeline.php';
 
 function previewReadiness(PDO $db,array $user,array $data): array {
-    requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
+    manageClinic($user);
     $db->beginTransaction();
     try {
         $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');

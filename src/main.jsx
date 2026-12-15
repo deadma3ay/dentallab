@@ -336,7 +336,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='settings' && owner) {
     page=user.journal&&id==='start'?<OwnerStart key={user.lab_id} csrf={csrf} refreshSession={refresh} />:
       user.journal&&id==='import'?<TrialImport csrf={csrf} />:
-      user.journal&&id==='calendar'?<ProductionCalendar csrf={csrf} />:
+      id==='calendar'?<ProductionCalendar csrf={csrf} />:
       user.journal&&id==='observations'?<PilotObservations csrf={csrf} />:
       <Settings csrf={csrf} refreshSession={refresh} journal={user.journal} scanner={summary.data?.cad} />
   } else if (section==='subscription' && owner) {

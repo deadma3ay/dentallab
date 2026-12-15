@@ -163,6 +163,7 @@ function journalToday(): string {
 }
 
 function journalRead(PDO $db,array $user,string $action,array $params): array {
+    if ($action==='journal-calendar') return readProductionCalendar($db,$user);
     if ($action==='journal-question-state') {
         manageClinic($user);
         return clarificationState($db,$user['lab_id'],$params);
@@ -180,7 +181,6 @@ function journalRead(PDO $db,array $user,string $action,array $params): array {
         'journal-archive-page'=>trialSearchPage($db,$user,clinicReferenceKey(text($params,'q','Поиск',100,true)),
             countValue($params['page']??null,100000),countValue($params['batch']??null,999999)),
         'journal-draft'=>isset($params['list'])?listJournalDrafts($db,$user,$params):readJournalDraft($db,$user,$params),
-        'journal-calendar'=>readProductionCalendar($db,$user),
         'journal-repeat-preview'=>journalRepeatReview($db,$user,$params),
         'journal-suggestions'=>journalSuggestions($db,$user,$params),
         'journal-reference'=>journalReference($db,$user,$params),
@@ -196,6 +196,7 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
     // The owner sets one catalogue rule for every entry point, including
     // laboratories that only use the ordinary order form.
     if ($action==='journal-tooth-pair') return changeToothPair($db,$user,$data);
+    if ($action==='journal-calendar-save') return saveProductionCalendar($db,$user,$data);
     requireValue(journalEnabled($db,$user),'Журнал недоступен.',403);
     return match ($action) {
         'journal-rate'=>saveDoctorRate($db,$user,$data),
@@ -210,7 +211,6 @@ function journalWrite(PDO $db,array $user,string $action,array $data): array {
         'journal-batch-review','journal-batch-create'=>preparePacking($db,$user,$data,$action==='journal-batch-create'),
         'journal-unpack'=>unpackPickupPlace($db,$user,$data),
         'journal-draft-save'=>saveJournalDraft($db,$user,$data),
-        'journal-calendar-save'=>saveProductionCalendar($db,$user,$data),
         'journal-draft-clear'=>clearJournalDraft($db,$user,$data['revision']??null,false,null,$data['draft_id']??null),
         'journal-repeat'=>repeatJournalComposition($db,$user,$data),
         'journal-sample-link'=>linkPendingSamples($db,$user,$data),

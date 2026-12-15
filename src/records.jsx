@@ -127,7 +127,7 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
   return <>
     <Heading title="Настройки">
       {journal&&<Button variant="outline" asChild><a href="#/settings/start">Первый запуск</a></Button>}
-      {journal&&<Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>}
+      <Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>
     </Heading>
     <CadHealth health={scanner} />
     <Result state={result}>{lab=><><Card className="max-w-3xl shadow-none">
