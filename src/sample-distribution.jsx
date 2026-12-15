@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
 import { Choice, Field, Problem, Result, date } from './ui'
@@ -87,9 +87,8 @@ function Distribution({pickup,action,done}) {
                 <p className="text-xs text-muted-foreground">{short(box.id)} · {status[box.state]}</p>
               </div>
               <Choice label={'Наряд для места '+box.number} value={order?.id||'later'} disabled={blocked}
-                className="min-w-0 grid-cols-1 [&_button]:min-w-0 [&_button>span]:min-w-0 [&_button>span]:overflow-hidden [&_button_span_span]:truncate"
-                options={[['later','Связать позже'],...rows.map(o=>[o.id,
-                  <span className="block min-w-0 max-w-[min(26rem,calc(100vw-6rem))] whitespace-normal [overflow-wrap:anywhere]">{orderTitle(o)}</span>])]}
+                className="min-w-0 grid-cols-1"
+                options={[['later','Связать позже'],...rows.map(o=>[o.id,orderTitle(o)])]}
                 onValueChange={id=>{
                   const next=rows.find(o=>o.id===id)
                   update(box,next,next?.items.length===1?[next.items[0].id]:[])
@@ -122,13 +121,13 @@ function Distribution({pickup,action,done}) {
             missing.length?'Нужны образцы для изделий '+missing.slice(0,3).join(', ')+(missing.length>3?'…':''):
             'Выбрано мест '+links.length+' из '+(state.data?.places.length??'…')+' · нарядов '+cases.length}
         </p>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">Приёмку и проверку подтвердите отдельно.</span>
+        <DialogFooter className="sm:flex-wrap sm:items-center">
           <Button type="button" disabled={blocked||!links.length||!!missing.length||links.some(l=>!l.item_ids.length)}
             onClick={()=>action.send('journal-sample-distribute',{pickup,version,links},done,e=>conflict(e.status===409))}>
             Подтвердить привязку
           </Button>
-        </div>
+          <span className="text-xs text-muted-foreground">Приёмку и проверку подтвердите отдельно.</span>
+        </DialogFooter>
       </>}
     </div>
   </>

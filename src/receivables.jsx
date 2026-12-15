@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Download, History, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
@@ -172,9 +172,9 @@ function Followup({ row,keys,csrf,saved,reload }) {
       <Textarea id="followup-note" name="note" maxLength={600} required placeholder="Что согласовано с клиникой" /></div>
     <p className="text-sm text-muted-foreground">Внутренняя запись для владельца и бухгалтера. Долг изменится только при учёте фактической оплаты.</p>
     <Problem>{mutation.error}</Problem>
-    <div className="flex flex-wrap justify-end gap-2">
+    <DialogFooter className="sm:flex-wrap">
       {mutation.error&&<Button type="button" variant="outline" onClick={reload}>Сверить остаток</Button>}
       <Button type="submit" disabled={mutation.pending}>Сохранить отметку</Button>
-    </div>
+    </DialogFooter>
   </form>
 }

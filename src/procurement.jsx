@@ -652,10 +652,10 @@ export function PurchaseReturnDialog({ material,lots,supplier,number,csrf,close,
       <DialogHeader><DialogTitle>Возврат поставщику</DialogTitle>
         <DialogDescription>{material.name} · Закупка № {number} · {supplier}</DialogDescription>
       </DialogHeader>
-      {lots.length>1&&<Choice className="grid-cols-1 [&_button]:h-auto! [&_button]:min-w-0" label="Партия и приход"
+      {lots.length>1&&<Choice className="min-w-0 grid-cols-1" label="Партия и приход"
         value={selected} disabled={mutation.pending} onValueChange={v=>{select(v);mutation.setError('')}}
-        options={lots.map(row=>[String(row.id),<span key={row.id} className="max-w-[min(24rem,70vw)] text-left whitespace-normal [overflow-wrap:anywhere]">
-          {[lotTag(row.id),row.label,row.waybill_number&&'№ '+row.waybill_number,qty(row.remaining)+' '+material.unit].filter(Boolean).join(' · ')}</span>])} />}
+        options={lots.map(row=>[String(row.id),[lotTag(row.id),row.label,row.waybill_number&&'№ '+row.waybill_number,
+          qty(row.remaining)+' '+material.unit].filter(Boolean).join(' · ')])} />}
       {lot&&<form key={lot.id} className="space-y-4" onSubmit={event=>{
         event.preventDefault()
         mutation.send('stock-lot-audit',{

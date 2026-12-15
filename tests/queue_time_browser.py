@@ -1,5 +1,5 @@
 """Production queue on the isolated API with a real, elapsed synthetic timer."""
-from isolated_browser_client import button, check, choose, expect, launch, session
+from isolated_browser_client import button, check, check_dialog_actions, choose, expect, launch, session
 
 
 def run(pw,peer,folder):
@@ -12,6 +12,7 @@ def run(pw,peer,folder):
             panel=p.get_by_role("dialog")
             panel.get_by_label("Осталось активной работы, мин").fill(str(minutes))
             panel.get_by_label("Причина уточнения").fill(reason)
+            check_dialog_actions(panel)
             return panel
         owner=visit("email",path)
         print("UI",owner.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)

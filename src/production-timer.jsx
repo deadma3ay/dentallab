@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PencilLine, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation } from './api'
 import { date, Field, Problem } from './ui'
 
@@ -86,10 +86,10 @@ export function EstimateControl({task,csrf,refresh,onConflict}) {
           <Field label="Причина уточнения" name="reason" maxLength={240} required/>
           <p className="text-sm text-muted-foreground">Для расчёта очереди. Паузы не расходуют остаток. Норматив, оплата и обещанная дата сохранятся.</p>
           <Problem>{mutation.error}</Problem>
-          <div className="flex flex-wrap justify-end gap-2 max-lg:[&_button]:min-h-11">
+          <DialogFooter className="sm:flex-wrap max-lg:[&_button]:min-h-11">
             <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>open(false)}>Отмена</Button>
             <Button type="submit" disabled={mutation.pending}>Сохранить оценку</Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>}

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -240,7 +240,8 @@ function CatalogConflict({before,latest,accept}) {
   </section>
 }
 
-export function CatalogForm({ item:initial, csrf, onSave }) {
+export function CatalogForm({ item:initial, csrf, onSave, dialog=false }) {
+  const Footer=dialog?DialogFooter:'div'
   const reasonId=useId()
   const units=useQuery('stock-units')
   const mutation=useMutation(csrf)
@@ -298,7 +299,7 @@ export function CatalogForm({ item:initial, csrf, onSave }) {
     </details>
     <Problem>{mutation.error}</Problem>
     {conflict&&<CatalogConflict before={basis} latest={conflict} accept={e=>reconcile(e.currentTarget.form)}/>}
-    <div className="flex justify-end"><Button type="submit" disabled={mutation.pending||!!conflict}>Сохранить</Button></div>
+    <Footer className={dialog?undefined:'flex justify-end'}><Button type="submit" disabled={mutation.pending||!!conflict}>Сохранить</Button></Footer>
   </form>}</Result>
 }
 
@@ -334,7 +335,7 @@ export function CatalogPicker({ owner, csrf, clinic, doctor, onAdd, remaining, d
     {owner && <Dialog open={newItem} onOpenChange={setNewItem}>
       {newItem && <DialogContent>
         <DialogHeader><DialogTitle>Новая позиция каталога</DialogTitle><DialogDescription>Укажите артикул, единицу и цену.</DialogDescription></DialogHeader>
-        <CatalogForm csrf={csrf} onSave={async result=>{
+        <CatalogForm dialog csrf={csrf} onSave={async result=>{
           try {
             const item=await api('catalog',{id:result.id,portal:1,...(clinic?{clinic}:{}),...(doctor?{doctor_id:doctor}:{})})
             setLimit(remaining())
@@ -489,11 +490,11 @@ export function ClinicPricing({ id,csrf }) {
             <p>{comparison.clinic_price===null?'Сейчас действует общий прайс с условиями клиники.':'Сейчас действует индивидуальная цена.'} Введённая сумма сохранена в форме.</p>
             <Button type="button" variant="outline" onClick={()=>{setEditing(comparison);setComparison(null);mutation.setError('')}}>Сверить и продолжить</Button>
           </section>}
-          <div className="flex flex-wrap justify-end gap-2">
-            {!doctor&&editing.clinic_price!==null&&<Button type="button" variant="outline" disabled={mutation.pending||!!comparison}
+          <DialogFooter className="sm:flex-wrap">
+            {!doctor&&editing.clinic_price!==null&&<Button type="button" className="h-auto min-h-9 whitespace-normal" variant="outline" disabled={mutation.pending||!!comparison}
               onClick={()=>savePrice({remove:true})}>Убрать индивидуальную цену</Button>}
             <Button type="submit" disabled={mutation.pending||!!comparison}>Сохранить</Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>}
     </Dialog>

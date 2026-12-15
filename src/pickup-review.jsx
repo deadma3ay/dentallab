@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Problem, date } from './ui'
 
@@ -44,13 +44,13 @@ export function PickupReview({draft,mutation,onBack,onSubmit}) {
       </Label>
       {unknown?<Problem>Связь прервалась. Повторите подтверждение здесь. Если забор уже создан, откроется та же заявка.</Problem>:
         <Problem>{mutation.error}</Problem>}
-      <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+      <DialogFooter className="sm:flex-wrap">
         {unknown?<Button variant="outline" asChild><a href="#/logistics">Проверить заявки</a></Button>:
           <Button type="button" className="max-lg:min-h-11" variant="outline" disabled={mutation.pending} onClick={onBack}>Исправить</Button>}
         <Button type="button" className="max-lg:min-h-11" disabled={!ready||mutation.pending} onClick={confirm}>
           {unknown?'Повторить подтверждение':'Подтвердить забор'}
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   </Dialog>
 }

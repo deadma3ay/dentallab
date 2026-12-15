@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { Eye, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
@@ -104,7 +104,7 @@ function Editing({ current,csrf,units,back,reload,owner }) {
       ()=>{window.location.hash=full})
   }
   const presentPreview=()=>form.current?.reportValidity() && setDialog(true)
-  const preview=<RevisionPreview types={types} snapshot={snapshot} total={total}
+  const preview=<RevisionPreview wide={wide} types={types} snapshot={snapshot} total={total}
     issued={issued} save={save} mutation={mutation} reload={reload} missing={missing} owner={owner} />
 
   return <>
@@ -203,7 +203,8 @@ function PartyFields({title,party,change,missing=[]}) {
   </Card>
 }
 
-function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload,missing,owner }) {
+function RevisionPreview({ wide,types,snapshot,total,issued,save,mutation,reload,missing,owner }) {
+  const Actions=wide?'div':DialogFooter
   return <div className="space-y-3">
     <Tabs defaultValue={types[0].kind}>
       <TabsList aria-label="Предпросмотр документов">{types.map(row=><TabsTrigger key={row.id} value={row.kind}>{docLabels[row.kind]}</TabsTrigger>)}</TabsList>
@@ -215,12 +216,12 @@ function RevisionPreview({ types,snapshot,total,issued,save,mutation,reload,miss
     {!!missing.length&&<Problem>{owner?'Проверьте банковские реквизиты в разделе «Исполнитель».':
       'Для новой редакции попросите владельца заполнить банковские реквизиты в документе.'}</Problem>}
     <Problem>{mutation.error}</Problem>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+    <div className={wide?'flex flex-wrap items-center justify-between gap-2 border-t pt-3':'space-y-3 border-t pt-3'}>
       <span className="text-sm">К оплате <strong>{rub(total)}</strong></span>
-      <div className="flex flex-wrap gap-2">
+      <Actions className={wide?'flex flex-wrap gap-2':'sm:flex-wrap'}>
         {mutation.error?.includes('новая редакция')&&<Button type="button" variant="outline" onClick={reload}>Открыть новую редакцию</Button>}
         <Button type="button" disabled={mutation.pending||!!missing.length} onClick={save}>Сохранить изменения</Button>
-      </div>
+      </Actions>
     </div>
   </div>
 }

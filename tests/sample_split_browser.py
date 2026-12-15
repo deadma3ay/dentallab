@@ -12,8 +12,14 @@ def run(pw,peer,folder):
         expect(dialog.get_by_text("Место 1 · Слепок для 11")).to_be_visible()
         return p,dialog
     def select(dialog,place,order):
-        dialog.get_by_role("combobox",name="Наряд для места "+str(place)).click()
-        dialog.page.get_by_role("option",name=re.compile("^№ "+str(order)+" ·")).click()
+        field=dialog.get_by_role("combobox",name="Наряд для места "+str(place))
+        field.click()
+        label=re.compile("^№ "+str(order)+" ·")
+        option=dialog.page.get_by_role("option",name=label)
+        expect(option).to_be_visible()
+        field.fill("№ "+str(order))
+        option.click()
+        expect(field).to_have_value(label)
     def mark(dialog,place,tooth):
         dialog.get_by_role("checkbox",name=re.compile("^Место "+str(place)+" · "+str(tooth)+" ·")).click()
     def confirm(panel):
@@ -21,6 +27,7 @@ def run(pw,peer,folder):
     p=None
     try:
         other,stale=open_form("owner")
+        print("UI",other.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         select(stale,2,2)
         expect(confirm(stale)).to_be_enabled()
         p,dialog=open_form("admin")
@@ -49,6 +56,7 @@ def run(pw,peer,folder):
                     .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished))
             }""")
             expect(confirm(dialog)).to_be_in_viewport(ratio=0.99)
+            assert abs(confirm(dialog).bounding_box()["x"]-dialog.locator('[data-slot="dialog-title"]').bounding_box()["x"])<1,w
             assert dialog.locator("[data-sample-places]").evaluate("el=>el.clientHeight>80 && el.scrollWidth<=el.clientWidth+1"),w
             assert dialog.get_by_role("combobox").evaluate_all("""buttons=>buttons.length===3&&buttons.every(b=>
                 b.getBoundingClientRect().right<=b.closest("section").getBoundingClientRect().right)"""),w

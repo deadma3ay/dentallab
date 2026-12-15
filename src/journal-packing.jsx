@@ -4,7 +4,7 @@ import { ListChecks, PackageCheck, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
 import { Field, Heading, Problem, Result, date } from './ui'
 import { placeTag, PrintLabels, ScanTag } from './labels'
@@ -87,10 +87,10 @@ function PaperSelection({rows}) {
       </Label>)}
     </div>
     <div className="min-w-0 space-y-4 overflow-x-auto bg-muted/50 p-3 sm:p-5">{sheets}</div>
-    <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-card p-4">
-      <span className={muted}>Нарядов {included.length} из {rows.length} · изделий {included.reduce((n,r)=>n+r.paper.items.length,0)}</span>
+    <DialogFooter className="sticky bottom-0 gap-3 border-t bg-card p-4 sm:flex-wrap sm:items-center sm:px-5">
       <Button disabled={!sheets.length} onClick={()=>window.print()}><Printer/>Распечатать</Button>
-    </div>
+      <span className={muted}>Нарядов {included.length} из {rows.length} · изделий {included.reduce((n,r)=>n+r.paper.items.length,0)}</span>
+    </DialogFooter>
     {createPortal(<div aria-hidden="true" className="batch-paper">{sheets}</div>,document.body)}
   </div>
 }
@@ -141,11 +141,12 @@ function PackingSelection({source,save,reload}) {
       </div>}
       <Label className="items-start leading-normal"><Checkbox checked={confirmed} onCheckedChange={v=>check(v===true)}/>
         Проверены состав, упаковка и назначение каждого места</Label>
-      <div className="flex flex-wrap justify-end gap-2">{alert}
+      {alert}
+      <DialogFooter className="sm:flex-wrap">
         <Button type="button" variant="outline" disabled={save.pending} onClick={()=>{check(false);save.setError('');show(null)}}>К выбору</Button>
         <Button disabled={!confirmed||save.pending} onClick={()=>save.send('journal-batch-create',
           {...input,preview_hash:data.preview_hash,checked:confirmed},r=>{window.location.hash=href(r.id)})}>Подтвердить сборку</Button>
-      </div>
+      </DialogFooter>
     </div>
   }
   return <form className="min-w-0" onSubmit={reviewSelection}>
@@ -173,9 +174,12 @@ function PackingSelection({source,save,reload}) {
         </div>}
       </section>
     })}</div>
-    <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-background p-4">
-      {alert}<Totals orders={chosen.length} items={picked.length}/>
-      <Button type="submit" disabled={!picked.length||save.pending}>Проверить сборку</Button>
+    <div className="sticky bottom-0 space-y-3 border-t bg-background p-4 sm:px-5">
+      {alert}
+      <DialogFooter className="gap-3 sm:flex-wrap sm:items-center">
+        <Button type="submit" disabled={!picked.length||save.pending}>Проверить сборку</Button>
+        <Totals orders={chosen.length} items={picked.length}/>
+      </DialogFooter>
     </div>
   </form>
 }

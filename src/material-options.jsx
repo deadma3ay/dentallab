@@ -127,14 +127,13 @@ function PlanFields({orderId,task,csrf,onSaved,materials}) {
       <p>В резерве {qty(task.reserved_quantity)} из {qty(task.required_quantity)} {task.unit}</p>
       <p className="text-muted-foreground">{options.length===1?'Для этой операции доступен только текущий артикул.':'Выберите разрешённую замену. Свободный запас указан без чужих резервов, карантина и заблокированных партий.'}</p>
     </div>}
-    <Choice className="grid-cols-1 [&_button]:h-auto! [&_button]:min-w-0 [&_button_span]:min-w-0" label="Складской материал" name="material" value={materialId} onValueChange={value=>{
+    <Choice className="min-w-0 grid-cols-1" label="Складской материал" name="material" value={materialId} onValueChange={value=>{
       setMaterialId(value)
       confirm(false)
       setQuantity(restricted||value===task.material_id?qty(task.required_quantity):'')
     }} options={[...(restricted||byUsage||task.adding||(!extra&&task.extra_materials?.length)?[]:[['none',extra?'Убрать материал':'Без материала']]),
-      ...options.map(m=>[m.id,<span key={m.id} className="max-w-[min(24rem,70vw)] text-left whitespace-normal [overflow-wrap:anywhere]">
-        {restricted&&m.id!==task.material_id?m.name+' · '+m.sku+' · свободно '+qty(m.available)+' '+m.unit:stockName(m)}
-      </span>])]} />
+      ...options.map(m=>[m.id,restricted&&m.id!==task.material_id
+        ?m.name+' · '+m.sku+' · свободно '+qty(m.available)+' '+m.unit:stockName(m)])]} />
     {selected&&<Field label={'Норма на всё задание, '+selected.unit} value={quantity}
       inputMode="decimal" required onChange={event=>{setQuantity(event.target.value);confirm(false)}} />}
     {swap&&required>0&&<div className="space-y-2 text-sm" aria-live="polite">

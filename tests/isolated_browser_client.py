@@ -22,6 +22,24 @@ def read_peer(proc):
     raise RuntimeError("Test database stopped")
 
 
+def check_dialog_actions(dialog):
+    """Measure title and actions in the same frame, even during the opening animation."""
+    expect(dialog.locator('[data-slot="dialog-footer"]')).to_be_visible()
+    left, first, last, stacked, overflow = dialog.evaluate("""node => {
+        const title = node.querySelector('[data-slot="dialog-title"]')
+        const footer = node.querySelector('[data-slot="dialog-footer"]')
+        const actions = footer.querySelectorAll('button')
+        const box = el => el.getBoundingClientRect().toJSON()
+        return [box(title).left, box(actions[0]), box(actions[actions.length - 1]),
+                innerWidth < 640, node.scrollWidth - node.clientWidth]
+    }""")
+    assert overflow <= 1 and abs(left-first["left"]) < 1, (left, first, overflow)
+    if stacked:
+        assert abs(left-last["left"]) < 1 and last["bottom"] <= first["top"], (left, first, last)
+    else:
+        assert first["right"] <= last["left"] and abs(first["top"]-last["top"]) < 1, (first, last)
+
+
 def button(page,label):
     return page.get_by_role("button",name=label,exact=True)
 

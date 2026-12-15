@@ -43,7 +43,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
-    from isolated_browser_client import button,expect,session
+    from isolated_browser_client import button,check_dialog_actions,expect,session
     f,visit,saved,errors,browser=session(pw,peer)
     try:
         p=visit("administrator","orders/"+f["order"])
@@ -53,6 +53,12 @@ def run(pw,peer,folder):
         dialog=p.get_by_role("dialog",name="Печать бирок")
         boxes=dialog.get_by_role("checkbox")
         expect(boxes).to_have_count(5)
+        for width in (1366,390):
+            p.set_viewport_size(dict(width=width,height=700))
+            dialog.screenshot(path=folder/f"Dental-tags-{width}.png",animations="disabled")
+            expect(button(dialog,"Печать · 5")).to_be_in_viewport(ratio=.99)
+            check_dialog_actions(dialog)
+        print("PASS left aligned label actions at 1366 and 390",flush=True)
         expect(dialog).not_to_contain_text("Пометка")
         expect(dialog).not_to_contain_text("₽")
         expect(button(dialog,"Печать · 5")).to_be_in_viewport(ratio=.95)

@@ -53,7 +53,7 @@ export function PrintLabels({labels,title='Бирки'}) {
           <TagBody code={code} title={title} subtitle={subtitle} />
         </Label>)}
       </div>
-      <DialogFooter className="no-print flex-row flex-wrap justify-end max-lg:[&_button]:min-h-11">
+      <DialogFooter className="no-print shrink-0 sm:flex-wrap max-lg:[&_button]:min-h-11">
         <Button type="button" variant="outline" onClick={()=>setOpen(false)}>Закрыть</Button>
         <Button type="button" onClick={()=>window.print()} disabled={!count}><Printer />Печать · {count}</Button>
       </DialogFooter>

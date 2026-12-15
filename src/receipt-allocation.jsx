@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, useMutation, useQuery } from './api'
 import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
@@ -321,11 +321,11 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) 
       <AllocationRows plan={plan} hidden={!!plan.purpose&&!expanded}/>
       <p>Зачтено по работам <strong>{rub(plan.amount-plan.free)}</strong></p>
       {plan.free>0&&<p className="rounded-lg bg-muted p-3">На балансе клиники останется <strong>{rub(plan.free)}</strong>. Возврат оформляется отдельно.</p>}
-      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-background py-1">
+      <DialogFooter className="sticky bottom-0 bg-background py-1 sm:flex-wrap">
         <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{setPreview(null);showRows(false);mutation.setError('')}}>Изменить</Button>
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send('receipt-confirm',
           {...preview.body,version:plan.version},onSave)}>{credit?'Подтвердить зачёт':'Записать оплату'}</Button>
-      </div>
+      </DialogFooter>
     </div>}
     <Problem>{mutation.error}</Problem>
   </>
