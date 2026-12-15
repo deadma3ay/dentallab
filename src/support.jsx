@@ -28,10 +28,9 @@ function SupportList({ desk,params,route }) {
   return <>
     <Heading title={desk?'Очередь поддержки':'Поддержка'}>
       {desk&&<Button variant="outline" asChild><a href="#/support-desk/operations">Кабинет оператора</a></Button>}
-      {!desk&&<Button asChild><a href={route+'/new'}><Plus />Новое обращение</a></Button>}
       <Button variant="outline" aria-label="Обновить список" onClick={result.refresh}><RefreshCw /></Button>
     </Heading>
-    <section className="panel">
+    <section className="panel" data-register="">
       <form className="flex flex-wrap items-end gap-3 p-4" key={context.toString()} onSubmit={event=>{
         event.preventDefault()
         const values=fields(event.currentTarget)
@@ -40,9 +39,13 @@ function SupportList({ desk,params,route }) {
         <Field label="Тема" name="q" defaultValue={q} maxLength={160} />
         <Choice label="Статус" name="state" defaultValue={state||'all'} options={[['all','Все'],...Object.entries(states)]} />
         <Button type="submit" variant="outline">Показать</Button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <span data-register-columns="" className="empty:hidden"/>
+          {!desk&&<Button asChild className="register-create"><a href={route+'/new'}><Plus />Новое обращение</a></Button>}
+        </div>
       </form>
       <Result state={result}>{data=><>
-        {data.rows.length?<Table aria-label="Обращения">
+        {data.rows.length?<Table className="register-table" aria-label="Обращения">
           <TableHeader><TableRow><TableHead>Тема</TableHead>{desk&&<TableHead>Автор</TableHead>}
             <TableHead>Статус</TableHead><TableHead>Обновлено</TableHead></TableRow></TableHeader>
           <TableBody>{data.rows.map(ticket=><TableRow key={ticket.id}>

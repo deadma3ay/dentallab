@@ -89,20 +89,18 @@ export function Catalog({csrf,office=false,owner=true,journal=false}) {
   const [clinicName,setClinicName]=useState('')
   const target=clinic==='base'?undefined:clinic
   return <>
-    <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'}>
-      {office&&<Button variant="outline" asChild><a href={journal?'#/journal/new?fresh=1':'#/orders/new'}><Plus/>Новый наряд</a></Button>}
-      {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />{target?'Добавить в общий прайс':'Добавить позицию'}</a></Button>}
-    </Heading>
+    <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'} />
     {office&&<div className="mb-4 flex flex-wrap items-end gap-3">
       <ClinicPrices clinic={clinic} setClinic={(id,name)=>{setClinic(id);setClinicName(name)}}/>
       {owner&&target&&<Button variant="outline" asChild><a href={'#/clinics/'+target+'?mode=pricing'}>Настроить тарифы</a></Button>}
     </div>}
-    <PriceTable key={clinic} clinic={target} clinicName={clinicName} office={office&&journal} owner={owner} csrf={csrf}/>
+    <PriceTable key={clinic} clinic={target} clinicName={clinicName} office={office&&journal} owner={owner} csrf={csrf}
+      newOrder={office&&(journal?'#/journal/new?fresh=1':'#/orders/new')}/>
     {office&&journal&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
   </>
 }
 
-function PriceTable({clinic,clinicName,office,owner,csrf}) {
+function PriceTable({clinic,clinicName,office,owner,csrf,newOrder}) {
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
   const individual=owner&&!!clinic
@@ -115,8 +113,10 @@ function PriceTable({clinic,clinicName,office,owner,csrf}) {
     {individual&&editing&&<RateEditor id={clinic} partyName={clinicName} item={editing} csrf={csrf}
       close={changed=>{setEditing(null);if(changed)setSaved('Цена для «'+clinicName+'» сохранена');search.state.refresh()}}/>}
     <section className="panel price-panel" aria-label="Каталог позиций">
-      <PriceToolbar owner={owner} search={search} filters={filters}
-        apply={next=>{setFilters(next);search.setPage(1)}}/>
+      <PriceToolbar owner={owner} search={search} filters={filters} newOrder={newOrder}
+        apply={next=>{setFilters(next);search.setPage(1)}}>
+        {owner&&<Button asChild className="register-create"><a href="#/catalog/new"><Plus />{individual?'Добавить в общий прайс':'Добавить позицию'}</a></Button>}
+      </PriceToolbar>
       <Result state={search.state}>{data=><div className="border-t">
         {data.rows.length?<Table aria-label="Позиции каталога" className="price-list">
           <TableHeader><TableRow><TableHead>Работа</TableHead><TableHead>Артикул</TableHead>

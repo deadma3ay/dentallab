@@ -1,9 +1,9 @@
-import { FilterPopover } from './ui'
+import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Choice, Field, FilterGroup, Problem, SearchBox } from './ui'
+import { Choice, Field, FilterGroup, FilterPopover, Problem, SearchBox } from './ui'
 import { useQuery } from './api'
 
 const availability=[['all','Все'],['active','Действующие'],['archive','Архив']]
@@ -46,7 +46,7 @@ function PriceFilters({search,applied,apply}) {
   </>
 }
 
-export function PriceToolbar({owner,search,filters,apply}) {
+export function PriceToolbar({owner,search,filters,apply,children,newOrder}) {
   const [open,setOpen]=useState(false)
   const {plan,shape,unit,material,min_price:low,max_price:high}=filters
   const chips=[material,unit,shape!=='all'&&shapes.find(([k])=>k===shape)[1],
@@ -65,7 +65,9 @@ export function PriceToolbar({owner,search,filters,apply}) {
         <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<PriceFilters search={search} applied={filters} apply={next=>{apply(next);setOpen(false)}}/>}
         </FilterPopover>
+        {newOrder&&<Button variant="outline" className="register-shortcut" asChild><a href={newOrder}><Plus/>Новый наряд</a></Button>}
         <span data-price-columns="" className="empty:hidden"/>
+        {children}
       </div>
     </div>
     {(search.query||chips.length>0||filters.availability!=='all')&&<div className="registry-results">

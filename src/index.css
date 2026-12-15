@@ -90,6 +90,11 @@
 }
 .panel { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .toolbar { padding: 12px 20px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.visit-toolbar { padding-bottom: 12px; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) {
+  .visit-toolbar [data-slot="input-group"] { flex-basis: 100%; }
+  .visit-toolbar > .register-create { flex-grow: 1; }
+}
 .table-link { font-weight: 690; text-align: left; }
 .table-link:hover { color: var(--primary); }
 :is([data-slot="table-row"],.workspace-content li):has(:is(a.table-link[href^="#/"],button.table-link[type="button"]:enabled,[data-row-link])) { cursor: pointer; }
@@ -665,7 +670,28 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .price-list th[data-column-source="7"] { width: 64px; }
   .price-list .price-name { font-weight: 550; }
   .price-panel .registry-tools { flex: 1 1 410px; max-width: min(100%, 560px); }
+  :is(.price-panel,.doc-register) .registry-tools:has(.register-create) {
+    flex: 1 1 580px; flex-wrap: wrap; max-width: min(100%, 760px); margin-left: auto; justify-content: flex-end;
+  }
+  :is(.price-panel,.doc-register) .registry-tools:has(.register-create) [data-slot="input-group"] { flex: 1 1 175px; }
+  @media (max-width: 767px) {
+    :is(.price-panel,.doc-register) .registry-tools:has(.register-create) { flex-basis: 100%; }
+    :is(.price-panel,.doc-register) .registry-tools:has(.register-create) [data-slot="input-group"] { flex-basis: 100%; }
+    :is(.price-panel,.doc-register) .registry-tools:has(.register-create) > button { width: auto; flex-grow: 1; }
+    :is(.price-panel,.doc-register) .registry-tools > .register-create { flex-grow: 1; }
+  }
+  @media (max-width: 450px) {
+    :is(.price-panel,.doc-register) .registry-tools > .register-create { flex-basis: 100%; }
+  }
   .price-panel .registry-toolbar { column-gap: 16px; }
+  :is(.price-panel,.doc-register) .registry-tools:has(.register-shortcut) {
+    max-width: min(100%, 880px); flex-basis: 720px; flex-wrap: wrap; justify-content: flex-end;
+  }
+  @media (max-width: 767px) {
+    :is(.price-panel,.doc-register) .registry-tools:has(.register-shortcut) [data-slot="input-group"] { flex-basis:100%; }
+    :is(.price-panel,.doc-register) .registry-tools > .register-shortcut { flex-grow: 1; }
+  }
+  .doctor-directory .registry-tools { margin-block: 12px; }
   .price-panel [data-slot="tabs"] { max-width: 100%; }
   @container (width < 760px) {
     .price-list, .price-list tbody { display: block; width: 100%; min-width: 0; }
@@ -708,8 +734,8 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     .stock-tools .registry-tools [data-slot="input-group"] { max-width: 246px; }
   }
   @media (max-width: 640px) {
-    .page-heading > div:has(> .supply-switch), .supply-switch { width: 100%; }
-    .supply-switch > a { flex-grow: 1; }
+    .page-heading > div:has(> .register-switch), .register-switch { width: 100%; }
+    .register-switch > a { flex-grow: 1; }
     :is(.toolbar,.stock-tools .registry-tools,.supplier-panel .registry-toolbar,.journal-list .registry-tools):has(> .register-create) [data-slot="input-group"] { flex-basis: 100%; }
     .stock-tools .registry-tools > .register-create { flex: 1 1 auto; }
     .supplier-panel .registry-toolbar > .register-create { flex-grow: 1; }
@@ -767,6 +793,11 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     .stock-purchases td [data-slot=button] { white-space: normal; height: auto; }
   }
   @container (width < 790px) {
+    .visit-list.supply-lines tr { position: relative; gap: 8px 12px; padding: 12px; }
+    .visit-list.supply-lines td:first-child { padding-right: 56px; }
+    .visit-list.supply-lines td:first-child div { font-weight: 400; }
+    .visit-list.supply-lines td.visit-actions { position:absolute; top:8px; right:8px; }
+    .visit-list.supply-lines td[data-label="Статус"] [data-slot="badge"] { white-space: normal; }
     .stock-register.supply-lines tr { padding: 8px 12px 12px; gap: 6px 12px; }
     .stock-register.supply-lines td:nth-child(2) { grid-column: 1 / -1; margin-top: -6px; }
     .stock-register.supply-lines td:nth-child(2)::before { display: inline; margin-right: 6px; }
@@ -932,10 +963,6 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   }
 }
 @media screen and (max-width: 767px) {
-  .page-heading:has(.new-order-action) { gap: 12px; margin-bottom: 16px; }
-  .page-heading > div:has(> .new-order-action) { width: 100%; }
-  .new-order-action { order: -1; width: 100%; }
-  .page-heading > div:has(> .new-order-action) > :is(button,a) { flex-grow: 1; }
   .page-heading :is(a,button)[data-size] { max-width: 100%; height: auto; white-space: normal; }
   .panel button[data-variant]:not(.fdi-tooth) { max-width: 100%; white-space: normal; }
   .page-heading > div:first-child { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -1009,9 +1036,9 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .column-grip::after { content: ''; position: absolute; width: 1px; border-radius: 2px; right: 3px; inset-block: 27%; background: var(--input); }
   .column-grip:hover::after, .column-grip:active::after { inset-block: 4px; width: 3px; background: var(--primary); }
   [data-slot="table-container"]:has(.column-grip:active) { user-select: none; cursor: col-resize; }
-  :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-production-columns]) { flex-shrink: 0; }
+  :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-register-columns],[data-production-columns]) { flex-shrink: 0; }
   @media (max-width: 640px) {
-    :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-production-columns]) .column-trigger { padding: 0; width: 44px; height: 44px; }
+    :is([data-order-columns],[data-stock-columns],[data-supplier-columns],[data-price-columns],[data-clinic-columns],[data-register-columns],[data-production-columns]) .column-trigger { padding: 0; width: 44px; height: 44px; }
     .stock-toolbar .registry-tools:has(:is([data-stock-columns],[data-price-columns]) > button) > button:not(.register-create) { width: auto; flex: 1; }
   }
 }

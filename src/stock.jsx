@@ -241,24 +241,7 @@ export function Material({ id, csrf,role='owner',params }) {
   const [view,setView]=useState(!canReceive||canSupply&&params.get('tab')==='suppliers'?'suppliers':
     params.get('tab')==='movements'?'movements':'lots')
   return <Result state={result}>{row=><>
-    <Heading title={row.name} description={'Артикул ' + row.sku + ' · Единица учёта: ' + row.unit} back={supplyRoute('#/stock',params)}>
-      {canReceive&&<Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
-        <DialogTrigger asChild><Button size="lg"><Plus />Зарегистрировать приход</Button></DialogTrigger>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Приход материала</DialogTitle><DialogDescription>{row.name} · {row.unit}</DialogDescription></DialogHeader>
-          <form className="space-y-4" onSubmit={event=>{
-            event.preventDefault()
-            mutation.send('stock-receipt',{material:id,...fields(event.currentTarget)},()=>{setOpen(false);result.refresh()})
-          }}>
-            <Field label={'Количество, '+row.unit} name="quantity" required inputMode="decimal" />
-            <StockLotFields unit={row.unit} />
-            <Field label="Основание прихода" name="note" maxLength={240} required />
-            <Problem>{mutation.error}</Problem>
-            <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить приход</Button></DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>}
-    </Heading>
+    <Heading title={row.name} description={'Артикул ' + row.sku + ' · Единица учёта: ' + row.unit} back={supplyRoute('#/stock',params)}/>
     <dl className="panel mb-4 grid grid-cols-2 gap-3 px-5 py-3 sm:flex sm:flex-wrap sm:gap-x-10">
       {[['На складе',row.stock],['В резерве',row.reserved],...(Number(row.blocked_quantity)>0?[['Заблокировано',row.blocked_quantity]]:[]),
         ['Доступно',available(row)],['Минимум',row.minimum]].map(([label,value])=>
@@ -267,7 +250,7 @@ export function Material({ id, csrf,role='owner',params }) {
           <dd className={'font-semibold '+(label==='Доступно'&&(!value||value<row.minimum)?'text-red-700':'')}>{quantity(value)} {row.unit}</dd>
         </div>)}
     </dl>
-    <Tabs value={view} onValueChange={setView} className="panel gap-0">
+    <Tabs value={view} onValueChange={setView} className="panel gap-0" data-register="">
       <div className="registry-toolbar gap-x-3 border-b">
         <TabsList className="line-tabs" aria-label="Материал">
           {canReceive&&<TabsTrigger value="lots">Партии</TabsTrigger>}
@@ -283,11 +266,28 @@ export function Material({ id, csrf,role='owner',params }) {
             mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
             <Ban/>{row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
           </Button>}
+          <span data-register-columns="" className="empty:hidden"/>
+          <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
+            <DialogTrigger asChild><Button type="button" className="register-create"><Plus />Зарегистрировать приход</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Приход материала</DialogTitle><DialogDescription>{row.name} · {row.unit}</DialogDescription></DialogHeader>
+              <form className="space-y-4" onSubmit={event=>{
+                event.preventDefault()
+                mutation.send('stock-receipt',{material:id,...fields(event.currentTarget)},()=>{setOpen(false);result.refresh()})
+              }}>
+                <Field label={'Количество, '+row.unit} name="quantity" required inputMode="decimal" />
+                <StockLotFields unit={row.unit} />
+                <Field label="Основание прихода" name="note" maxLength={240} required />
+                <Problem>{mutation.error}</Problem>
+                <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить приход</Button></DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
         </div>}
       </div>
       {canReceive&&<TabsContent value="lots">
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
-      {row.lots.length?<Table className="supply-lines lot-register" aria-label="Партии материала">
+      {row.lots.length?<Table className="supply-lines lot-register register-table" aria-label="Партии материала">
         <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Бирка</TableHead>
           {hasPurchases&&<TableHead>Закупка</TableHead>}
           <TableHead>Дата прихода</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>

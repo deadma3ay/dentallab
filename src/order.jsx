@@ -342,7 +342,7 @@ export function Order({ id, params, user, csrf }) {
             <OrderTotals order={order} csrf={csrf} refresh={result.refresh} onRecorded={setRecorded} />}
         </div>
       </TabsContent>
-      <TabsContent value="work">
+      <TabsContent value="work" data-register="">
         {isOwner&&order.warranty&&!order.has_cad_files&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
           <WarrantySourceForm order={order} csrf={csrf} onSave={result.refresh} />}
         {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} onCorrectTime={correctTime} />}
@@ -353,13 +353,14 @@ export function Order({ id, params, user, csrf }) {
               <ProductionTimer seconds={order.timer.seconds} paused={order.timer.paused} />
               {!order.production_paused_at&&<Button variant="ghost" size="sm" disabled={update.pending}
                 onClick={()=>save('timer-cancel',{})}>Сбросить</Button>}
-            </> : !order.production_paused_at&&<Button variant="outline" size="sm" disabled={update.pending}
+            </> : !order.production_paused_at&&<Button variant="outline" disabled={update.pending}
               onClick={()=>save('timer-start',{})}><Timer />Запустить таймер</Button>}
+            <span data-register-columns="" className="empty:hidden"/>
             {!order.production_paused_at&&<OperationForm pending={update.pending} error={update.error} timer={order.timer}
               reserved={order.reserves} onSave={data=>save('operation',data)} />}
           </div>}
         </div>
-        {order.operations.length ? <Table aria-label="Операции">
+        {order.operations.length ? <Table className="register-table" aria-label="Операции">
           <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">К начислению</TableHead>
             {isOwner&&!order.planned_production&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{order.operations.map((work,index) => <TableRow key={work.id??index}>
@@ -562,7 +563,7 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
   const [material,setMaterial] = useState('none')
   const [unit,setUnit] = useState('minute')
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="outline" size="sm"><Plus />{timer?'Завершить работу':'Добавить работу'}</Button></DialogTrigger>
+    <DialogTrigger asChild><Button variant="outline" className="register-create"><Plus />{timer?'Завершить работу':'Добавить работу'}</Button></DialogTrigger>
     <DialogContent>
       <DialogHeader><DialogTitle>Производственная операция</DialogTitle><DialogDescription>Укажите фактическое время и коммерческий тариф.</DialogDescription></DialogHeader>
       <form className="space-y-4" onSubmit={async event => {

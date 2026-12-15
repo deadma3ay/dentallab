@@ -68,7 +68,7 @@ export function PickupReceipts({csrf}) {
   if (!open&&!list.error&&!Number(summary?.total)) return null
   return <Dialog open={open} onOpenChange={v=>{if(!mutation.pending){select('review');setOpen(v)}}}>
     <DialogTrigger asChild>
-      <Button variant="outline" size="lg"><MessagesSquare/>Ответы ботов
+      <Button variant="outline"><MessagesSquare/>Ответы ботов
         {Number(summary?.review)>0&&<Badge variant="secondary">{summary.review}</Badge>}
       </Button>
     </DialogTrigger>

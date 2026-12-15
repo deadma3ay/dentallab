@@ -1,5 +1,5 @@
 import { labDay } from './lab-time'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, Phone, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,7 +14,10 @@ import { routeEta, RoutingInputs } from './routing-inputs'
 import { LoadSummary, StopLoad, manualLoad } from './route-load'
 import { NavigationLink, RouteOverview } from './route-overview'
 import { RoutePickup } from './route-pickup'
+import { LogisticsSwitch, VisitToolbar, useVisitSearch } from './visit-tools'
+import { supplyMatch } from './supply-search'
 
+const VisitRegister=lazy(()=>import('./logistics').then(page=>({default:page.VisitRegister})))
 const today=()=>labDay(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const visitTitle=point=>point.fitting_id?(point.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[point.kind]
@@ -60,18 +63,25 @@ export function CourierPlanner({ csrf,initialDay,showInputs=false,dispatcher=fal
   const [day,setDay]=useState(()=>/^\d{4}-\d{2}-\d{2}$/.test(initialDay)?initialDay:today())
   const [inputs,setInputs]=useState(showInputs)
   const [publication,setPublication]=useState(0)
-  return <><Heading title={dispatcher?'Рейсы':'Маршруты курьеров'} back={dispatcher?undefined:'#/logistics'}>
-    <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
-    {!dispatcher&&<Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>}
+  return <><Heading title={dispatcher?'Рейсы':'Маршруты курьеров'}>
+    {!dispatcher&&<LogisticsSwitch active="routes"/>}
   </Heading>
     {!dispatcher&&<CourierReviews csrf={csrf} />}
-    <Result state={people}>{staff=>staff.length||dispatcher?<>
-      {!staff.length&&<p className="mb-4 text-sm">Нет активных курьеров. Попросите владельца пригласить сотрудника.</p>}
-      <div className="mb-4 grid max-w-xl gap-3 sm:grid-cols-2 no-print">
-        <Choice label="Курьер" value={courier||'all'} onValueChange={value=>setCourier(value==='all'?'':value)}
-          options={ [['all','Все курьеры'],...staff.map(person=>[person.id,person.name])] } />
-        <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
+    <Result state={people}>{staff=><>
+      {!staff.length&&<p className="mb-4 text-sm">{dispatcher?'Нет активных курьеров. Попросите владельца пригласить сотрудника.':'Сначала пригласите курьера'}</p>}
+      <div className="mb-4 flex flex-wrap items-end gap-3 no-print">
+        <div className="grid w-full max-w-xl gap-3 sm:grid-cols-2">
+          <Choice label="Курьер" value={courier||'all'} onValueChange={value=>setCourier(value==='all'?'':value)}
+            options={ [['all','Все курьеры'],...staff.map(person=>[person.id,person.name])] } />
+          <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" onClick={()=>setInputs(value=>!value)} aria-expanded={inputs}>Данные для расчёта</Button>
+          {!dispatcher&&<Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>}
+        </div>
       </div>
+      {!dispatcher&&!courier&&day&&!inputs&&<VisitRegister day={day} key={day}
+        couriers={staff} onChoose={setCourier}/>}
       {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf}
         changed={()=>setPublication(value=>value+1)} showInputs={()=>{
           setInputs(true)
@@ -79,7 +89,7 @@ export function CourierPlanner({ csrf,initialDay,showInputs=false,dispatcher=fal
         }}/>}
       {inputs&&day&&<div id="route-settings" className="mt-4"><RoutingInputs key={day+courier+publication} day={day} courier={courier} csrf={csrf} dispatcher={dispatcher} staff={staff}
         onPublished={()=>setPublication(value=>value+1)} showDay={()=>setCourier('')} /></div>}
-    </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>
+    </>}</Result>
   </>
 }
 
@@ -104,6 +114,13 @@ function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
   const [groups,setGroups]=useState(auto?draft.groups:planned)
   const routeStops=courierStops(points,[...frozen,...groups])
   const load=plan.load?manualLoad(plan.load,routeStops):null
+  const search=useVisitSearch()
+  const matches=supplyMatch(search.query)
+  const {kind,status}=search.filters
+  // Keep the entire stop together, with its published sequence number.
+  const visibleStops=routeStops.map((stop,index)=>({stop,index})).filter(({stop})=>
+    stop.some(point=>(!kind||kind===point.kind)&&(!status||status===point.status)&&
+      matches(point.clinic,point.address,point.contact,point.id.slice(0,8),point.order_number,visitTitle(point))))
   function canMove(index,offset) {
     return routeStops[index]?.every(point=>point.status==='scheduled')&&
       routeStops[index+offset]?.every(point=>point.status==='scheduled')
@@ -171,7 +188,11 @@ function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
           <Download />Версия {version.revision} · {date(version.created_at,true)}</a></Button>
       </li>)}</ul>
     </details>}
-    {points.length?<ol className="divide-y">{routeStops.map((stop,index)=>
+    {!!points.length&&<VisitToolbar search={search} mode="stops"/>}
+    {search.active&&<div className="border-y px-5 py-2 text-sm text-muted-foreground" role="status">
+      Остановок показано {visibleStops.length} из {routeStops.length}. Карта и публикация включают весь маршрут.
+    </div>}
+    {visibleStops.length?<ol className="divide-y">{visibleStops.map(({stop,index})=>
       <li id={'route-stop-'+(index+1)} className="flex flex-wrap items-start justify-between gap-3 p-4" key={stop[0].id}>
         <div className="space-y-2">
           {stop.length>1&&<div><h3 className="font-medium">{index+1}. Совмещённый визит</h3><p className="text-sm">{stop[0].address}</p></div>}
@@ -190,11 +211,11 @@ function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
         <div className="flex gap-2 no-print">
           {[-1,1].map(offset=><Button type="button" variant="outline" size="icon-sm" key={offset}
             aria-label={(offset===-1?'Выше':'Ниже')+' · '+stop[0].clinic}
-            disabled={!canMove(index,offset)} onClick={()=>move(index,offset)}>
+            disabled={search.active||!canMove(index,offset)} title={search.active?'Для перемещения сбросьте поиск и фильтры':undefined} onClick={()=>move(index,offset)}>
             {offset===-1?<ArrowUp />:<ArrowDown />}
           </Button>)}
         </div>
-      </li>)}</ol>:<Empty title="На эту дату нет назначенных визитов" />}
+      </li>)}</ol>:<Empty title={search.active?"Остановки не найдены":"На эту дату нет назначенных визитов"} />}
   </section>
 }
 

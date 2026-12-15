@@ -101,13 +101,17 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
     const clinic=rows.find(row=>row.id===id)
     if (!clinic) return <Empty title="Клиника не найдена" />
     return <>
-      <Heading title="Врачи" description={clinic.name} back="#/clinics">
-        <Button onClick={()=>edit({})}><Plus />Добавить врача</Button>
-      </Heading>
+      <Heading title="Врачи" description={clinic.name} back="#/clinics"/>
       <ClinicSections id={id} current="doctors" owner={owner} />
       {!editing&&<Problem>{mutation.error}</Problem>}
-      <section className="panel clinic-directory doctor-directory">
-        <Result state={doctors}>{list=>list.length?<Table aria-label="Врачи клиники">
+      <section className="panel clinic-directory doctor-directory" data-register="">
+        <div className="registry-toolbar">
+          <div className="registry-tools ml-auto flex-wrap justify-end">
+            <span data-register-columns="" className="empty:hidden"/>
+            <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить врача</Button>
+          </div>
+        </div>
+        <Result state={doctors}>{list=>list.length?<Table className="register-table" aria-label="Врачи клиники">
           <TableHeader><TableRow><TableHead>Врач</TableHead><TableHead>Специальность</TableHead>
             <TableHead>Заказы</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
           <TableBody>{list.map(row=><TableRow key={row.id}>

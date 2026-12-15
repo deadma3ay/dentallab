@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { LogisticsSwitch, VisitToolbar, useVisitSearch, visitKinds as kinds, visitStates } from './visit-tools'
 import { useMutation, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { LinkPickup } from './sample-distribution'
@@ -19,10 +20,8 @@ import { ShipmentIncidents } from './shipment-incidents'
 import { VisitRoutingInputs } from './routing-inputs'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, managesClinics } from './ui'
 
-const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
 const visitTitle=row=>row.fitting_id?(row.kind==='pickup'?'Возврат с примерки':'На примерку'):kinds[row.kind]
-const states={new:'Новая',scheduled:'Запланирована',on_way:'В пути',picked_up:'Забрал у клиники',
-  completed:'Выполнена',failed:'Не выполнена',canceled:'Отменена',rescheduled:'Перенесена',arrived:'Прибыл на точку',
+const states={...visitStates,rescheduled:'Перенесена',arrived:'Прибыл на точку',
   routing_delay:'Сообщил о задержке',branch_updated:'Обновлены данные визита',branch_confirmed:'Согласован прежний адрес'}
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
@@ -74,38 +73,69 @@ function PickupBots({ csrf }) {
 export function Logistics({ user, params, csrf, inline=false }) {
   const order = params.get('order')
   const checkBranch=params.get('check_branch')
-  const result = useQuery('logistics',order ? {order} : checkBranch?{check_branch:checkBranch}:{})
   const create = '#/logistics/new'+(order?'?order='+encodeURIComponent(order):'')
+  const canCreate=inline||!user.clinic_doctor_id||user.standalone_pickup||order
   return <>
     {!inline && <Heading title="Логистика" description="Заборы и доставки по временным окнам">
-      {user.role==='owner'&&<Button size="lg" variant="outline" asChild><a href="#/logistics/routes">Маршруты</a></Button>}
-      {['owner','administrator'].includes(user.role)&&!order&&!checkBranch&&<PickupReceipts csrf={csrf}/>}
+      {user.role==='owner'&&<LogisticsSwitch active="logistics"/>}
       {user.role==='clinic'&&<PickupBots csrf={csrf} />}
-      {(!user.clinic_doctor_id||user.standalone_pickup||order)&&<Button size="lg" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button>}
     </Heading>}
-    {inline && <div className="mb-3 flex justify-end"><Button size="sm" variant="outline" asChild><a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a></Button></div>}
     {checkBranch&&!order&&<div className="mb-3 flex flex-wrap items-center gap-3 text-sm">Визиты филиала на сверке
       <a className="table-link" href="#/logistics">Все заявки</a></div>}
-    <section className={inline?'':'panel'} aria-label="Логистические заявки">
-      <Result state={result}>{rows=>rows.length?<Table aria-label="Заявки" className="min-w-[670px]">
+    <VisitRegister key={order||checkBranch||'all'} order={order} checkBranch={checkBranch} inline={inline}
+      receipts={['owner','administrator'].includes(user.role)&&!order&&!checkBranch&&<PickupReceipts csrf={csrf}/>}>
+      {canCreate&&<Button asChild className="register-create" variant={inline?'outline':'default'}>
+        <a href={create}><Plus />{user.clinic_id?'Вызвать курьера':'Создать заявку'}</a>
+      </Button>}
+    </VisitRegister>
+  </>
+}
+
+export function VisitRegister({order,checkBranch,inline,day,couriers,onChoose,receipts,children}) {
+  const search=useVisitSearch()
+  const {query,filters,page,setPage}=search
+  const [term,setTerm]=useState('')
+  useEffect(()=>{
+    const timer=setTimeout(()=>setTerm(query.trim()),220)
+    return ()=>clearTimeout(timer)
+  },[query])
+  const scope=order?{order}:checkBranch?{check_branch:checkBranch}:day?{route_day:day}:{}
+  const result=useQuery('logistics',{...scope,...filters,...(term&&{q:term}),page})
+  return <section data-register="" className={inline?'':'panel'} aria-label={day?'Визиты на дату':'Логистические заявки'}>
+      <VisitToolbar search={search} mode={day?'day':'requests'}>
+        {receipts}
+        <span data-register-columns="" className="empty:hidden"/>
+        {children}
+      </VisitToolbar>
+      <Result state={result}>{rows=><>
+        {rows.length?<Table aria-label={day?"Визиты курьеров":"Заявки"} className="register-table supply-lines visit-list">
         <TableHeader><TableRow><TableHead>Заявка</TableHead><TableHead>Адрес</TableHead><TableHead>Визит</TableHead><TableHead>Курьер</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map(row=>{
-          const href = '#/logistics/'+row.id
+        <TableBody>{rows.slice(0,50).map(row=>{
+          const href = '#/logistics/'+row.id+(day?'?route_day='+day:'')
           return <TableRow key={row.id}><TableCell>
             <a className="table-link" href={href}>{[row.local_intake?'Приём в лаборатории':visitTitle(row),row.clinic,row.branch_name].filter(Boolean).join(' · ')}</a>
             {row.order_number&&<div className="mt-1 text-xs text-muted-foreground">Заказ № {row.order_number}</div>}
             <div className="mt-1 text-xs text-muted-foreground">Отправлений: {row.shipment_count}
               {row.pickup_channel&&' · '+pickupChannels[row.pickup_channel]}</div>
-          </TableCell><TableCell>{row.address}</TableCell><TableCell>{date(row.visit_date)}<div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
-            <TableCell>{row.courier || '—'}</TableCell><TableCell><Badge variant="outline">{states[row.status]}</Badge>
+          </TableCell><TableCell data-label="Адрес">{row.address}</TableCell><TableCell data-label="Визит"><span className="whitespace-nowrap">{date(row.visit_date)}</span><div className="text-xs text-muted-foreground">{showWindow(row)}</div></TableCell>
+            <TableCell data-label="Курьер">{day&&row.courier_id&&couriers.some(person=>person.id===row.courier_id)?
+              <button type="button" className="table-link text-primary" onClick={()=>onChoose(row.courier_id)}>{row.courier}</button>:
+              row.courier||'—'}</TableCell><TableCell data-label="Статус"><Badge variant="outline">{states[row.status]}</Badge>
               {row.branch_check&&<a href={href} className="block text-xs font-medium text-amber-800">Сверить филиал</a>}
               {Number(row.open_incidents)>0&&<a href={href} className="block text-xs font-medium text-amber-800">На разборе · {row.open_incidents}</a>}</TableCell>
-            <TableCell className="text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
+            <TableCell className="visit-actions text-right"><Actions label={'Действия: '+kinds[row.kind]} items={[{text:'Открыть заявку',icon:Eye,href}]} /></TableCell></TableRow>
         })}</TableBody>
-      </Table>:checkBranch?<Empty icon={Truck} title="Все изменения филиала сверены" />:
-        <Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}</Result>
+      </Table>:page>1||search.active?<Empty icon={Truck} title="Заявки не найдены" message="Измените запрос или фильтры." />:
+        day?<Empty icon={Truck} title="На эту дату нет визитов" />:
+        checkBranch?<Empty icon={Truck} title="Все изменения филиала сверены" />:
+        <Empty icon={Truck} title="Заявок пока нет" message="Создайте забор или назначьте доставку." />}
+        {(page>1||rows.length>50)&&<div className="flex items-center justify-end gap-3 border-t px-4 py-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page===1} onClick={()=>setPage(page-1)}>Назад</Button>
+          <span>Страница {page}</span>
+          <Button size="sm" variant="outline" disabled={rows.length<=50} onClick={()=>setPage(page+1)}>Далее</Button>
+        </div>}
+      </>}</Result>
     </section>
-  </>
 }
 
 function CourierNote({note}) {
@@ -229,7 +259,8 @@ export function NewLogistics({ user, csrf, params }) {
   </>
 }
 
-export function LogisticsItem({ id, csrf, user }) {
+export function LogisticsItem({ id, csrf, user, routeDay }) {
+  const back=user.role==='owner'&&/^\d{4}-\d{2}-\d{2}$/.test(routeDay)?'#/logistics/routes?date='+routeDay:'#/logistics'
   const result=useQuery('logistics-item',{id})
   const mutation=useMutation(csrf)
   const [next,setNext]=useState(null)
@@ -248,7 +279,7 @@ export function LogisticsItem({ id, csrf, user }) {
     const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
       (['failed','canceled','scheduled'].includes(row.status)||(row.status==='on_way'&&row.order_status==='canceled'))
     return <>
-    <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back="#/logistics">
+    <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back={back}>
       {row.fitting_id&&<Button asChild variant="outline"><a href={'#/orders/'+row.order_id}>К примерке</a></Button>}
       <Badge variant="outline">{states[row.status]}</Badge>
       {row.status!=='canceled'&&(managesClinics(user.role)||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({

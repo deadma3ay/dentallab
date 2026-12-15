@@ -49,14 +49,14 @@ const newOrder = '#/orders/new'
 export function OrdersHome() {
   const orders = useQuery('orders')
   return <>
-    <Heading title="Главная" description="Заказы и сроки вашей лаборатории">
-      <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>
-    </Heading>
+    <Heading title="Главная" description="Заказы и сроки вашей лаборатории" />
     <OrderSummary/>
     <section className="panel" aria-labelledby="latest-orders">
-      <div className="flex items-center justify-between gap-3 px-5 py-3">
+      <div className="flex flex-wrap items-center gap-2 px-5 py-3">
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
-        <Button size="sm" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
+        <Button className="ml-auto" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
+        <span data-order-columns="" className="empty:hidden"/>
+        <Button asChild className="register-create"><a href={newOrder}><Plus />Создать заказ</a></Button>
       </div>
       <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from="#/" />}</Result>
     </section>
@@ -267,7 +267,7 @@ const ownerTabs=[...officeTabs.slice(0,-1),['debt','С долгом'],officeTabs
 const officeChoices=[['unplanned','Нужен план'],['work','На производстве'],...filters.filter(([v])=>v!=='all'&&v!=='work'),
   ...extraFilters.filter(([v])=>v!=='active')]
 
-export function Orders({ params, production=false,clinic,office=false,owner=false,drafts=false,csrf,position }) {
+export function Orders({ params, production=false,clinic,createHref,office=false,owner=false,drafts=false,csrf,position }) {
   const searchInput=useRef(null)
   const mobile=useIsMobile()
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
@@ -329,14 +329,14 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     if (value==='drafts') change({tab:'drafts',...(initialQuery!==query.trim()&&{q:query.trim(),page:1})})
     else change({...(showingDrafts&&{tab:''}),status:value,page:value===status?page:1})
   }
-  const createOrder=office&&!production&&!clinic&&<Button asChild className="register-create ml-auto"><a href={newOrder}><Plus />Новый наряд</a></Button>
+  const createOrder=!production&&(!clinic||createHref)&&<Button asChild className="register-create ml-auto">
+    <a href={createHref||newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a>
+  </Button>
   const choices=office?officeChoices:extraFilters
   const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
-    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null}>
-      {!production&&!office&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />Создать заказ</a></Button>}
-    </Heading>}
+    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null} />}
     {office&&!clinic&&!showingDrafts&&<OrderSummary/>}
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}

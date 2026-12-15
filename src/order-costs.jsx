@@ -76,12 +76,13 @@ export function OrderCosts({ order, csrf, refresh }) {
       {planGaps.length>0&&<p>В плане не указаны {planGaps.join(', ')}.</p>}
       {gaps.manual_operations&&<p>Труд и оборудование по ручным операциям учитываются через добавленные расходы.</p>}
     </div>}
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Дополнительные расходы</h2>
-        <Button type="button" variant="outline" onClick={()=>open({})}><Plus />Добавить расход</Button>
+    <section data-register="" className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto font-semibold">Дополнительные расходы</h2>
+        <span data-register-columns="" className="empty:hidden"/>
+        <Button type="button" className="register-create" variant="outline" onClick={()=>open({})}><Plus />Добавить расход</Button>
       </div>
-      {entries.length>0&&<div className="rounded-lg border"><Table aria-label="Дополнительные расходы">
+      {entries.length>0&&<div className="rounded-lg border"><Table className="register-table" aria-label="Дополнительные расходы">
         <TableHeader><TableRow><TableHead>Расход</TableHead><TableHead className="text-right">План</TableHead>
           <TableHead className="text-right">Факт</TableHead><TableHead>Учёт</TableHead></TableRow></TableHeader>
         <TableBody>{entries.map(entry=><TableRow key={entry.id}>

@@ -82,14 +82,15 @@ function LoadRow({row,title,select,active}) {
   </TableRow>
 }
 
-export function TeamLoad({data,selected,select}) {
+export function TeamLoad({data,selected,select,children}) {
   const [query,search]=useState('')
   return <section aria-label="Загрузка техников" className="panel min-w-0">
     <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <div className="flex min-w-0 flex-1 sm:max-w-xs"><SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/></div>
-      <div className="ml-auto flex items-center gap-2">
-        <span data-production-columns="" className="empty:hidden"/>
+      <div className={'flex min-w-0 flex-1 sm:max-w-xs'+(children?' basis-56':'')}><SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/></div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <Button type="button" variant="outline" size="icon" className="max-lg:size-11" title="Обновить загрузку" aria-label="Обновить загрузку" onClick={()=>data.refresh()}><RefreshCw/></Button>
+        <span data-production-columns="" className="empty:hidden"/>
+        {children}
       </div>
     </div>
     <Result state={data}>{rows=>{
@@ -110,7 +111,7 @@ export function TeamLoad({data,selected,select}) {
   </section>
 }
 
-export function TeamOverview() {
+export function TeamOverview({children}) {
   const data=useQuery('orders',{workload:'1'},30000)
-  return <TeamLoad data={data}/>
+  return <TeamLoad data={data}>{children}</TeamLoad>
 }

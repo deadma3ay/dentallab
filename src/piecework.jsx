@@ -54,7 +54,7 @@ function Settings({ csrf }) {
     mutation.send(action,{...fields(e.currentTarget),...extra},()=>{setEdit(null);data.refresh()})
   }
   return <Result state={data}>{config=><div className="space-y-4">
-    <Card className="shadow-none">
+    <Card className="shadow-none" data-register="">
       <CardHeader><CardTitle>Операции</CardTitle>
         <CardDescription>Задайте код, назначьте ставки и выберите этот код в шаблоне производства в <a className="table-link" href="#/catalog">каталоге</a>. Цена клиники задаётся отдельно.</CardDescription>
       </CardHeader>
@@ -65,11 +65,14 @@ function Settings({ csrf }) {
           <Choice label="За что начислять" options={Object.entries(bases)} name="basis" defaultValue="item"/>
           <Choice label="Как брать задание" options={Object.entries(dispatch)} name="dispatch" defaultValue="assign"/>
           <p className="self-center text-sm text-muted-foreground">Изделие и комплект считаются один раз на позицию. Звенья считаются по количеству. Общая подготовка выполняется один раз на наряд.</p>
-          <Button className="justify-self-start self-end sm:justify-self-end" disabled={mutation.pending}><Plus/>Добавить операцию</Button>
+          <div className="flex flex-wrap items-center justify-end gap-2 self-end">
+            <span data-register-columns="" className="empty:hidden"/>
+            <Button className="register-create" disabled={mutation.pending}><Plus/>Добавить операцию</Button>
+          </div>
         </form>
         {!edit&&<Problem>{mutation.error}</Problem>}
       </CardContent>
-      {config.codes.length>0&&<Table aria-label="Операции для выработки">
+      {config.codes.length>0&&<Table className="register-table" aria-label="Операции для выработки">
         <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Единица</TableHead><TableHead>Назначение</TableHead>
           <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{config.codes.map(c=><TableRow key={c.id}>

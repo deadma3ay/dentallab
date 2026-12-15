@@ -24,6 +24,8 @@ def run(pw,peer,folder):
     try:
         doctor=visit("doctor","logistics")
         expect(doctor.get_by_role("row")).to_have_count(4)
+        expect(doctor.get_by_role("navigation",name="Разделы логистики")).to_have_count(0)
+        first_address=doctor.locator(".visit-list td[data-label=Адрес]").first.inner_text()
         button(doctor,"Мессенджеры").click()
         chat=doctor.get_by_role("dialog")
         expect(button(chat,"Отключить")).to_have_count(2)
@@ -31,6 +33,12 @@ def run(pw,peer,folder):
         expect(doctor.get_by_role("button",name=re.compile("Ответы ботов"))).to_have_count(0)
         second=visit("other","logistics")
         expect(second.get_by_text("Заявок пока нет")).to_be_visible()
+        assert first_address
+        with second.expect_response(lambda response:"action=logistics&" in response.url and "q=" in response.url) as reply:
+            second.get_by_role("searchbox",name="Поиск заявок").fill(first_address[:80])
+        assert reply.value.json()==[]
+        expect(second.get_by_text("Заявки не найдены")).to_be_visible()
+        expect(second.locator(".visit-list tbody tr")).to_have_count(0)
         owner,stale=queue("email")
         office,panel=queue("administrator")
         old=select(stale,"Ответ не подтверждён","Клиника получила ответ")

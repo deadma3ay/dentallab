@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pencil, Plus, RefreshCw } from 'lucide-react'
+import { Pencil, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -25,15 +25,13 @@ export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
   const newPath='/new?'+new URLSearchParams({clinic:id,from:back})
   return <Result state={info}>{data=><>
     <Heading title={(data.party??data).name} description={sectionTitles[section]} back="#/clinics">
-      {section==='orders'&&<Button asChild><a href={'#/orders'+newPath}><Plus />Создать заказ</a></Button>}
-      {section==='documents'&&<Button asChild><a href={'#/documents'+newPath}><Plus />Создать документ</a></Button>}
       {section==='finance'&&<Button variant="outline" asChild><a href={'#/finance/reconciliation?'+new URLSearchParams({clinic:id})}>Сверка расчётов</a></Button>}
       {section==='finance'&&<Button variant="outline" asChild><a href={'#/finance/advances?'+new URLSearchParams({clinic:id})}>Платежи и авансы</a></Button>}
       {section==='messages'&&ordersChat&&<Button variant="outline" onClick={()=>setInboxVersion(value=>value+1)}><RefreshCw />Обновить</Button>}
     </Heading>
     <ClinicSections id={id} current={section} owner={owner} />
     {section==='overview'&&<Overview data={data} csrf={csrf} refresh={info.refresh} />}
-    {section==='orders'&&<Orders clinic={id} params={params} />}
+    {section==='orders'&&<Orders createHref={'#/orders'+newPath} clinic={id} params={params} />}
     {section==='messages'&&<>
       <nav className="mb-4 flex gap-2" aria-label="Тип переписки">
         <Button asChild variant={ordersChat?'outline':'secondary'}><a href={back}>Общий чат</a></Button>
@@ -42,7 +40,8 @@ export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
       {ordersChat?<Inbox key={inboxVersion} clinic={id} />:
         <ClinicChat clinic={id} csrf={csrf} user={user} returnTo={back} refreshCount={refreshCount} />}
     </>}
-    {['documents','finance'].includes(section)&&<Documents user={user} clinic={id} params={params} finance={section==='finance'} />}
+    {['documents','finance'].includes(section)&&<Documents user={user} clinic={id}
+      createHref={section==='documents'?'#/documents'+newPath:undefined} params={params} finance={section==='finance'} />}
   </>}</Result>
 }
 

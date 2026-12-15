@@ -203,6 +203,49 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         $filter.=' AND v.branch_id=?';
         $values[]=id($params['check_branch']);
     }
+    $limit='LIMIT 100';
+    $sort='branch_check DESC,open_incidents DESC,visit_date DESC,window_from,created_at DESC,r.id';
+    // Filter the full permitted register. Keep the unpaged API for existing clients.
+    if (isset($params['page'])) {
+        $page=countValue($params['page'],100000);
+        $limit='LIMIT 51 OFFSET '.(($page-1)*50);
+    }
+    $term=text($params,'q','Поиск',160);
+    if ($term!=='') {
+        $target="concat_ws(' ',c.name,r.branch_snapshot->>'name',r.address,r.courier,o.number,left(r.id::text,8))";
+        foreach (preg_split('/[\s№]+/u',$term,8,PREG_SPLIT_NO_EMPTY) as $word) {
+            $filter.=" AND strpos(replace(dental_fold($target),'ё','е'),replace(dental_fold(?),'ё','е'))>0";
+            $values[]=$word;
+        }
+    }
+    $kind=text($params,'kind','Тип визита',16);
+    if ($kind==='local') $filter.=' AND r.local_intake';
+    elseif ($kind!=='') {
+        requireValue(in_array($kind,['delivery','return','pickup'],true),'Проверьте тип визита.');
+        $filter.=' AND NOT r.local_intake AND r.kind=?';
+        $values[]=$kind;
+    }
+    $status=text($params,'status','Статус',16);
+    if ($status!=='') {
+        requireValue(in_array($status,['new','scheduled','on_way','picked_up','completed','failed','canceled'],true),'Проверьте статус визита.');
+        $filter.=' AND r.status=?';
+        $values[]=$status;
+    }
+    $assignment=text($params,'assignment','Курьер',16);
+    if ($assignment!=='') {
+        requireValue(in_array($assignment,['assigned','unassigned'],true),'Проверьте назначение курьера.');
+        $filter.=' AND NOT r.local_intake AND '.($assignment==='assigned'?"(r.courier_id IS NOT NULL OR r.courier<>'')":"r.courier_id IS NULL AND r.courier=''");
+    }
+    $start=optionalDate($params,'start','С даты');
+    $end=optionalDate($params,'end','По дату');
+    requireValue(!$start||!$end||$start<=$end,'Проверьте период визита.');
+    if ($start) { $filter.=' AND r.visit_date>=?'; $values[]=$start; }
+    if ($end) { $filter.=' AND r.visit_date<=?'; $values[]=$end; }
+    if ($day=optionalDate($params,'route_day','Дата маршрута')) {
+        $filter.=" AND r.visit_date=? AND NOT r.local_intake AND r.status<>'canceled'";
+        $values[]=$day;
+        $sort='window_from,window_to,r.id';
+    }
     return query($db,"SELECT r.*,v.request_id IS NOT NULL AS branch_check,r.branch_snapshot->>'name' AS branch_name,c.name AS clinic,o.number AS order_number,
         $incidents AS open_incidents,
         (SELECT count(*) FROM logistics_shipments s WHERE s.lab_id=r.lab_id AND s.request_id=r.id AND NOT EXISTS(
@@ -211,7 +254,7 @@ function logisticsRead(PDO $db, array $user, string $action, array $params): arr
         LEFT JOIN dental_branch_visit_checks v ON v.lab_id=r.lab_id AND v.request_id=r.id
         JOIN clinics c ON r.lab_id=c.lab_id AND r.clinic_id=c.id
         LEFT JOIN orders o ON o.lab_id=r.lab_id AND o.id=r.order_id
-        WHERE r.lab_id=? $filter ORDER BY branch_check DESC,open_incidents DESC,visit_date DESC,window_from,created_at DESC LIMIT 100",$values)->fetchAll();
+        WHERE r.lab_id=? $filter ORDER BY $sort $limit",$values)->fetchAll();
 }
 
 function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $replan=true,?string $pickupChannel=null): array {

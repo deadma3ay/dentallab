@@ -390,7 +390,7 @@ function Workspace({ session, route, refresh }) {
       initialCourier={params.get('courier')} showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
-      : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />
+      : id ? <LogisticsItem id={id} csrf={csrf} user={user} routeDay={params.get('route_day')} /> : <Logistics user={user} params={params} csrf={csrf} />
   } else if (user.journal&&!owner) {
     page=<><PageBack href="#/"/><Problem>Раздел недоступен для этого рабочего места.</Problem></>
   } else if (clinical) page=<Orders params={new URLSearchParams()} office owner={owner} csrf={csrf} position={orderPosition} />

@@ -17,6 +17,15 @@ def run(pw,peer,folder):
     def go(label):
         menu().get_by_role("link",name=label,exact=True).click()
         show(label)
+    def check_position(action):
+        expect(action).to_be_visible()
+        expect(action.locator("xpath=preceding-sibling::span[1]").locator("button.column-trigger")).to_be_visible()
+        assert action.evaluate("""el=>{
+          const columns=el.previousElementSibling.querySelector('.column-trigger').getBoundingClientRect()
+          const button=el.getBoundingClientRect()
+          return Math.abs(columns.top-button.top)<1 && Math.abs(columns.height-button.height)<1 &&
+            button.left>=columns.right && button.left-columns.right<20
+        }""")
     def shot(name):
         p.evaluate("()=>document.fonts.ready")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
@@ -44,13 +53,31 @@ def run(pw,peer,folder):
             expect(link("Сводка")).to_have_count(0)
             expect(link("Аналитика")).to_have_count(int(role=="email"))
             expect(p.get_by_role("region",name="Сводка по нарядам").get_by_role("link")).to_have_count(4)
+            check_position(link("Новый наряд"))
+            go("Клиники")
+            expect(p.get_by_role("table",name="Клиники")).to_be_visible()
+            check_position(button(p,"Добавить клинику"))
             go("Прайс")
             expect(p.get_by_role("table",name="Позиции каталога")).to_be_visible()
             expect(link("Добавить позицию")).to_have_count(int(role=="email"))
             expect(p.locator('a[href^="#/journal/"]')).to_have_count(0)
+            if role=="email":
+                check_position(link("Добавить позицию"))
+                shot("price")
+                for width in (320,390,768,1024):
+                    p.set_viewport_size(dict(width=width,height=820))
+                    shot("price-"+str(width))
+                p.set_viewport_size(dict(width=1366,height=768))
             go("Расчёты")
             link("Документы").click()
             show("Документы")
+            expect(p.locator(".doc-register .register-create")).to_have_text("Создать документ")
+            if role=="email":
+                shot("docs")
+                for width in (320,390,768,1024):
+                    p.set_viewport_size(dict(width=width,height=820))
+                    shot("docs-"+str(width))
+                p.set_viewport_size(dict(width=1366,height=768))
             expect(menu().locator("[aria-current=page]")).to_have_text("Расчёты")
             button(menu(),"Лаборатория").click()
             expect(links()).to_have_count(8 if role=="email" else 6)

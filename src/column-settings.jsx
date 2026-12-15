@@ -50,7 +50,8 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
       if (!columns.length) {setLayout(null);return}
       const key='dental:columns:1:'+scope+':'+(scopeName||table.getAttribute('aria-label')||columns.map(c=>c.key).join('|'))
       if (!cards) measureColumns(table,columns)
-      const slot=table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
+      const slot=table.classList.contains('register-table')?table.closest('[data-register]')?.querySelector('[data-register-columns]'):
+        table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
         table.classList.contains('office-orders')?table.closest('.panel')?.querySelector('[data-order-columns]'):
         table.classList.contains('supplier-register')?table.closest('.supplier-panel')?.querySelector('[data-supplier-columns]'):
         table.classList.contains('stock-register')?table.closest('.panel')?.querySelector('[data-stock-columns]'):

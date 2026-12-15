@@ -653,15 +653,15 @@ function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
 export function Technicians({ csrf }) {
   const mutation=useMutation(csrf)
   const [invite,setInvite]=useState('')
-  return <><Heading back="#/production" title="Техники" description="Загрузка и доступ к заданиям">
-    <Button disabled={mutation.pending} onClick={()=>mutation.send('invite-technician',{},response=>{
-      setInvite(location.origin+'/#/activate/'+response.token)
-    })}>Пригласить техника</Button>
-  </Heading>
+  return <><Heading back="#/production" title="Техники" description="Загрузка и доступ к заданиям" />
     <Problem>{mutation.error}</Problem>
     {invite&&<section className="panel mb-4 p-4"><Field label="Одноразовая ссылка на 24 часа" readOnly value={invite}
       onFocus={event=>event.target.select()} /></section>}
-    <TeamOverview/>
+    <TeamOverview>
+      <Button className="register-create" disabled={mutation.pending} onClick={()=>mutation.send('invite-technician',{},response=>{
+        setInvite(location.origin+'/#/activate/'+response.token)
+      })}>Пригласить техника</Button>
+    </TeamOverview>
   </>
 }
 

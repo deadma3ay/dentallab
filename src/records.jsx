@@ -46,7 +46,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
   function saved() { openDialog(null);result.refresh() }
   function clearSearch() { setTerm('');onSearch({q:'',page:1}) }
   return <>
-    <Heading title="Клиники" description="Контакты и заказы клиник за всё время"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
+    <Heading title="Клиники" description="Контакты и заказы клиник за всё время" />
     {!dialog && <Problem>{mutation.error}</Problem>}
     <section className="panel clinic-directory" aria-label="Реестр клиник">
       <div className="flex flex-wrap items-center gap-3 p-4 sm:px-5">
@@ -57,7 +57,10 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
         <span className="text-sm text-muted-foreground" role="status">{pending||result.loading?'Поиск…':
           result.data&&(search.q?'Найдено · ':'Всего · ')+result.data.count}</span>
         {term&&<Button size="sm" variant="link" onClick={clearSearch}>Сбросить</Button>}
-        <span data-clinic-columns="" className="ml-auto empty:hidden"/>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <span data-clinic-columns="" className="empty:hidden"/>
+          <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить клинику</Button>
+        </div>
       </div>
       <Result state={pending?{loading:true}:result}>{data=>data.rows.length ? <>
         <Table aria-label="Клиники" className="table-fixed">
@@ -102,9 +105,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
           <Button size="sm" variant="outline" disabled={data.page*data.size>=data.count} onClick={()=>onSearch({...search,page:data.page+1})}>Далее</Button>
         </div>}
       </> : search.q?<Empty icon={Building2} title="Клиники не найдены" message="Попробуйте другую часть названия, ИНН или фамилию врача." />:
-      <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы.">
-        <Button onClick={()=>edit({})}><Plus />Добавить клинику</Button>
-      </Empty>}</Result>
+      <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы." />}</Result>
     </section>
     <Dialog open={Boolean(membershipClinic)} onOpenChange={open=>{if (!open) setMembershipClinic(null)}}>
       {membershipClinic&&<ClinicMemberships clinic={membershipClinic} csrf={csrf} />}

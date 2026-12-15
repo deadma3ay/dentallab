@@ -73,7 +73,7 @@ export function InvoiceTotals({ totals,works,clinic,filtered=false }) {
   </CardContent></Card>
 }
 
-export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order }) {
+export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order,createHref }) {
   // A nested register has its own search. It must not replace the order tab,
   // the source list's filters, or the return address stored in the URL.
   const [localParams,setLocalParams]=useState(()=>new URLSearchParams())
@@ -105,33 +105,38 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
     return ()=>clearTimeout(debounce)
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
+  const newDocument=!order&&!finance&&managesClinics(user.role)&&(clinic?createHref:'#/documents/new')
   return <>
     {!order&&!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Долг за работы, счета и авансы всех клиник':'Счета, акты, детализация и заказ-наряды'}>
       {(reception||finance&&managesClinics(user.role))&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
-      {finance&&result.data?.finance_access?.issue&&<Button asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}
       {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
       {!finance&&managesClinics(user.role)&&<>
-        <Button size="lg" variant="outline" asChild><a href="#/documents/new?kind=work_order">Подготовить бланк наряда</a></Button>
         <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
-        <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}
     </Heading>}
     {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} works={result.data.work_totals}
       clinic={clinic} filtered={filtersActive}/>}
-    <section className="panel doc-register" aria-label="Реестр документов">
+    <section className="panel doc-register" data-register="" aria-label="Реестр документов">
       <Tabs value={activeTab} onValueChange={kind=>change({kind,page:1})} className="gap-0">
         <div className="registry-toolbar">
           <TabsList className="line-tabs" aria-label="Тип документа">
             {(finance?[['invoice','Счета']]:types).map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
-          <div className="registry-tools">
+          <div className="registry-tools ml-auto">
             <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <FilterPopover open={filtersOpen} onOpenChange={setFiltersOpen}>
               {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
+            {newDocument&&!clinic&&<Button variant="outline" className="register-shortcut" asChild>
+              <a href="#/documents/new?kind=work_order"><FileText/>Подготовить бланк наряда</a>
+            </Button>}
+            <span data-register-columns="" className="empty:hidden"/>
+            {newDocument&&<Button className="register-create" asChild><a href={newDocument}><Plus />Создать документ</a></Button>}
+            {!order&&!clinic&&finance&&result.data?.finance_access?.issue&&
+              <Button className="register-create" asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}
           </div>
         </div>
         <TabsContent value={activeTab}>
@@ -192,7 +197,7 @@ function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPaymen
 
 function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
   const [selected,setSelected]=useState(null)
-  return <><Table aria-label="Выпущенные документы" className="doc-table min-w-[740px]">
+  return <><Table aria-label="Выпущенные документы" className="register-table doc-table min-w-[740px]">
     <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead>
       <TableHead className="text-right">Сумма</TableHead>{balances&&<TableHead className="text-right">Остаток</TableHead>}<TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(doc=>{
