@@ -94,7 +94,7 @@ function AllocationRows({plan,hidden=false}) {
 
 // The form stays editable while the server calculates a non-posting plan.
 // A change unmounts the previous result, including any pending request.
-function OrderReceiptPlan({body,csrf,mutation,onSave,refresh,retry,setRetry}) {
+function OrderReceiptPlan({body,csrf,mutation,onSave,refresh,retry,setRetry,dismiss}) {
   const serialized=JSON.stringify(body)
   const [result,setResult]=useState(null)
   const [attempt,setAttempt]=useState(0)
@@ -123,8 +123,9 @@ function OrderReceiptPlan({body,csrf,mutation,onSave,refresh,retry,setRetry}) {
     </div>
   }
   const {plan}=result
+  const single=dismiss&&plan.rows.length===1&&plan.rows[0].outstanding===body.expected_balance
   function confirm() {
-    mutation.send('receipt-confirm',{...body,version:plan.version},onSave,error=>{
+    mutation.send('receipt-confirm',{...body,version:plan.version},result=>onSave(result,plan),error=>{
       // An interrupted response may mean the receipt is already registered.
       // Keep exactly this payload and request ID until the server answers.
       if (!error.status||error.status>=500) {
@@ -138,21 +139,28 @@ function OrderReceiptPlan({body,csrf,mutation,onSave,refresh,retry,setRetry}) {
     })
   }
   return <section aria-label="Распределение оплаты" className="min-w-0 space-y-3 text-sm">
-    <div className="flex flex-wrap justify-between gap-2 font-semibold">
-      <h4>По работам</h4><span>{rub(plan.amount)}</span>
-    </div>
-    <AllocationRows plan={plan}/>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <span>Останется по наряду <strong>{rub(body.expected_balance-plan.amount)}</strong></span>
+    {single?<div className="flex flex-wrap items-baseline justify-between gap-2 border-y py-3">
+      <span className="min-w-0 [overflow-wrap:anywhere]">{workTitle(plan.rows[0])}</span>
+      <strong className="whitespace-nowrap">{rub(plan.amount)}</strong>
+    </div>:<>
+      <div className="flex flex-wrap justify-between gap-2 font-semibold">
+        <h4>По работам</h4><span>{rub(plan.amount)}</span>
+      </div>
+      <AllocationRows plan={plan}/>
+    </>}
+    <p>Останется по наряду <strong>{rub(body.expected_balance-plan.amount)}</strong></p>
+    <DialogFooter>
+      {dismiss&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={dismiss}>Отмена</Button>}
       <Button type="button" className="max-sm:w-full" disabled={mutation.pending} onClick={confirm}>
         {retry?'Повторить запрос':'Записать оплату'}
       </Button>
-    </div>
+    </DialogFooter>
   </section>
 }
 
-export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) {
+export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh,onPosting,dismiss }) {
   const mutation=useMutation(csrf)
+  useEffect(()=>{onPosting?.(mutation.pending)},[onPosting,mutation.pending])
   const [preview,setPreview]=useState(null)
   const [lines,setLines]=useState({})
   const [auto,setAuto]=useState(Boolean(order))
@@ -247,7 +255,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) 
     <form hidden={Boolean(plan)} onSubmit={review} className="space-y-4">
       <fieldset disabled={mutation.pending||retry} className="min-w-0 space-y-4">
         {!credit&&<>
-          {order?.receipt_revision&&<p className="text-sm text-muted-foreground">
+          {!dismiss&&order?.receipt_revision&&<p className="text-sm text-muted-foreground">
             Можно принять до {rub(order.balance)} по наряду № {order.number}. Авансы и переплату оформляет бухгалтер.
           </p>}
           {charge&&<p className="text-sm text-muted-foreground">По работе осталось {rub(charge.outstanding)}. Излишек останется на балансе клиники.</p>}
@@ -259,9 +267,12 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) 
               onValueChange={value=>{setMethod(value);mutation.setError('');if (matching) chooseMode('manual')}} />
             <Field label="Номер или основание" {...bind('reference')} maxLength={100} required />
           </div>
-          <Field label="Комментарий" {...bind('note')} maxLength={400} />
+          {dismiss?<details className="text-sm">
+            <summary className="cursor-pointer font-medium text-primary max-lg:py-3">Добавить комментарий</summary>
+            <Field label="Комментарий" {...bind('note')} maxLength={400} />
+          </details>:<Field label="Комментарий" {...bind('note')} maxLength={400} />}
         </>}
-        {order&&<Button type="button" variant="outline" onClick={()=>{
+        {order&&(!dismiss||order.items.filter(i=>i.outstanding>0).length!==1)&&<Button type="button" variant="outline" onClick={()=>{
           if (showPicker) { setLines({});setEntered(null) }
           setAuto(showPicker)
           mutation.setError('')
@@ -304,7 +315,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) 
       </fieldset>
       {direct&&(hint?<p role="status" className="text-sm text-muted-foreground">{hint}</p>:
         <OrderReceiptPlan key={JSON.stringify(draft)} body={draft} csrf={csrf} onSave={onSave} refresh={refresh}
-          mutation={mutation} retry={retry} setRetry={setRetry}/>)}
+          mutation={mutation} retry={retry} setRetry={setRetry} dismiss={dismiss}/>)}
     </form>
     {plan&&<div className="space-y-4 text-sm">
       <div className="flex flex-wrap justify-between gap-2 text-base font-semibold">
@@ -324,7 +335,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh }) 
       <DialogFooter className="sticky bottom-0 bg-background py-1 sm:flex-wrap">
         <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{setPreview(null);showRows(false);mutation.setError('')}}>Изменить</Button>
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send('receipt-confirm',
-          {...preview.body,version:plan.version},onSave)}>{credit?'Подтвердить зачёт':'Записать оплату'}</Button>
+          {...preview.body,version:plan.version},result=>onSave(result,plan))}>{credit?'Подтвердить зачёт':'Записать оплату'}</Button>
       </DialogFooter>
     </div>}
     <Problem>{mutation.error}</Problem>

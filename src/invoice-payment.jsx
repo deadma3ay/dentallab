@@ -3,22 +3,69 @@ import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { useMutation } from './api'
-import { Choice, Field, Problem, fields, rub } from './ui'
+import { useMutation, useQuery } from './api'
+import { Choice, Field, Problem, Result, fields, rub } from './ui'
 import { labDay } from './lab-time'
-import { paymentCents, paymentMethods } from './receipt-allocation'
+import { paymentCents, paymentMethods, ReceiptForm } from './receipt-allocation'
 
 export function OrderPaymentButton({row,onPay}) {
   const bill=row.settlement
   if (!bill||bill.balance<=0||!onPay) return null
-  if (bill.by_work) return bill.journal_enabled?
-    <Button size="sm" variant="outline" asChild><a href={'#/journal/'+row.id+'?focus=payment'}>Оплата</a></Button>:null
-  return <Button size="sm" variant="outline" onClick={()=>onPay(row)}>Оплата</Button>
+  if (bill.by_work&&!bill.journal_enabled) return null
+  return <Button size="sm" className="max-lg:min-h-11" variant="outline" onClick={()=>onPay(row)}>Оплата</Button>
+}
+
+// Do not carry payment rights, handoff totals or the suggested amount across
+// the click. The journal and the register use the same receipt and replay logic.
+function WorkPaymentDialog({row,csrf,close,refresh,onRecorded}) {
+  const card=useQuery('journal',{id:row.id})
+  const [posting,setPosting]=useState(false)
+  function dismiss() {
+    if (posting) return
+    close()
+    refresh()
+  }
+  return <Dialog open onOpenChange={open=>{if(!open)dismiss()}}>
+    <DialogContent className="order-receipt max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>Оплата наряда № {row.number}</DialogTitle>
+        <DialogDescription className="break-words">{row.clinic}</DialogDescription>
+      </DialogHeader>
+      <Result state={card}>{order=>{
+        if (order.balance==null||!order.handover_mode||order.warranty||order.status==='canceled'||order.balance<=0)
+          return <><p role="status">{order.balance===0?'У наряда нет долга.':'Приём оплаты по этому наряду недоступен.'}</p>
+            <DialogFooter><Button variant="outline" onClick={dismiss}>Вернуться</Button></DialogFooter></>
+        const active=order.item_count-order.canceled_count
+        const partial=order.handed_count>0&&order.handed_count<active
+        const due=order.items.filter(item=>item.outstanding>0)
+        const saved=(_,plan)=>{
+          onRecorded({id:order.id,number:order.number,amount:plan.amount,invoice:row.settlement.invoice_id===order.invoice_id?order.invoice_id:null,
+            settled:plan.amount-plan.free===order.balance})
+          close()
+          refresh()
+        }
+        return <>
+          <div className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm">
+            {partial&&<p>Сдано {order.handed_count} из {active} · Весь наряд {rub(order.total)}</p>}
+            {due.length===1&&<p className="break-words">{[due[0].name,due[0].teeth].filter(Boolean).join(' · ')}</p>}
+            <p>{partial&&order.accrual_basis==='handoff'?'Долг за сданные работы':'Долг по наряду'} <strong>{rub(order.balance)}</strong></p>
+            {order.balance!==row.settlement.balance&&<p role="status">Остаток изменился. Проверьте сумму перед записью.</p>}
+          </div>
+          <ReceiptForm order={order} clinic={order.clinic_id} csrf={csrf} onSave={saved} onPosting={setPosting}
+            dismiss={dismiss} refresh={card.refresh}/>
+        </>
+      }}</Result>
+    </DialogContent>
+  </Dialog>
+}
+
+export function OrderPaymentDialog(props) {
+  return props.row.settlement.by_work?<WorkPaymentDialog {...props}/>:<InvoiceOrderPaymentDialog {...props}/>
 }
 
 // Keep the opened bill stable while the register refreshes in the background.
 // The server rechecks the amount and revision before recording the payment.
-export function OrderPaymentDialog({row,csrf,close,refresh,onRecorded}) {
+function InvoiceOrderPaymentDialog({row,csrf,close,refresh,onRecorded}) {
   const bill=row.settlement
   const mutation=useMutation(csrf)
   const [amount,setAmount]=useState((bill.balance/100).toFixed(2).replace('.',','))
@@ -122,7 +169,7 @@ export function RecordedPayment({payment,clear}) {
   if (!payment) return null
   return <div role="status" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border bg-card px-4 py-2 text-sm">
     <span>Оплата учтена · Наряд № {payment.number} · <strong>{rub(payment.amount)}</strong></span>
-    <a className="table-link" href={'#/documents/'+payment.invoice+'?from='+encodeURIComponent(location.hash)}>Открыть счёт</a>
+    {payment.invoice&&<a className="table-link" href={'#/documents/'+payment.invoice+'?from='+encodeURIComponent(location.hash)}>Открыть счёт</a>}
     <Button size="sm" className="ml-auto" variant="ghost" onClick={clear}>Скрыть</Button>
   </div>
 }

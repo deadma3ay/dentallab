@@ -137,13 +137,19 @@ function attachOrderWork(PDO $db,string $lab,string $search,array &$rows): void 
         SELECT i.order_id,i.id,i.name,i.teeth,i.shade,
             CASE WHEN i.id::text=? THEN 3 WHEN ".ORDER_FDI_MATCH." THEN 2 WHEN strpos(dental_fold(i.name),dental_fold(?))>0 THEN 1 ELSE 0 END AS relevance,
             CASE WHEN strpos(dental_fold(i.sku),dental_fold(?))>0 THEN i.sku END AS code,
-            count(*) OVER (PARTITION BY i.order_id)-1 AS others
+            count(*) OVER (PARTITION BY i.order_id)-1 AS others,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM order_handoff_items h
+                WHERE h.lab_id=i.lab_id AND h.order_id=i.order_id AND h.item_id=i.id))
+                OVER (PARTITION BY i.order_id) AS handed
         FROM order_items i WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL
-    ) SELECT DISTINCT ON (order_id) order_id,name,teeth,shade,code,others FROM lines
+    ) SELECT DISTINCT ON (order_id) order_id,name,teeth,shade,code,others,handed FROM lines
         ORDER BY order_id,relevance DESC,(code IS NOT NULL) DESC,id",
         [$target[2]??null,$tooth,$term,$term,$lab,...$ids])->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     foreach ($rows as &$row) {
-        if (isset($items[$row['id']])) $row['work']=$items[$row['id']];
+        if (isset($items[$row['id']])) {
+            $row['work']=$items[$row['id']];
+            if (!$row['work']['handed']) unset($row['work']['handed']);
+        }
         if (isset($history[$row['id']])) $row+=$history[$row['id']];
     }
 }

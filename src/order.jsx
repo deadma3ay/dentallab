@@ -183,7 +183,7 @@ export function Order({ id, params, user, csrf }) {
         })),...orderRemovalItems(order,setRemoval)]} />}
     </Heading>
     <div className="mb-3"><Problem>{update.error}</Problem>
-      {isOwner&&recorded?.id===id&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
+      {canManage&&recorded?.id===id&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
       <IntakeDecision order={order}/>
       {canManage&&tab==='main'&&<OfficeRequest order={order} owner={isOwner} busy={update.pending} refresh={result.refresh}
         price={()=>setShowPricing(true)} accept={()=>save('status',{status:'accepted',inquiry_version:order.inquiry.version})}/>}
@@ -277,6 +277,7 @@ export function Order({ id, params, user, csrf }) {
             <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
             <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
             {order.planned_production&&<TableCell className="max-w-60 whitespace-pre-line [overflow-wrap:anywhere]">{item.fitting_id?'Назначена примерка':
+              item.production_state==='delivered'&&order.handover_mode==='self'?'Выдана':
               order.team&&['queued','active','blocked'].includes(item.production_state)?
                 itemExecution(order,item,positionState[item.production_state]):positionState[item.production_state]}</TableCell>}
             <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
@@ -469,6 +470,9 @@ function MaterialChangeCell({ snapshot }) {
 function OrderTotals({ order,csrf,refresh,onRecorded }) {
   const [payment,setPayment]=useState(null)
   const bill=order.settlement
+  const active=order.items.filter(i=>!i.canceled_at)
+  const handed=active.filter(i=>i.production_state==='delivered').length
+  const partial=bill?.basis==='handoff'&&handed>0&&handed<active.length
   const billing=order.invoice_breakdown
   const rows=[['Стоимость работ и позиций',order.total]]
   const delta=order.items.reduce((sum,i)=>sum+(i.canceled_at?0:Number(i.price_adjustment||0)),0)
@@ -484,7 +488,7 @@ function OrderTotals({ order,csrf,refresh,onRecorded }) {
     rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id+'?from='+encodeURIComponent(location.hash)}>{label}</a>:label,order.invoice_total])
   }
   if (bill) {
-    if (!bill.invoice_id) rows.push(['Начислено',bill.amount])
+    if (!order.invoice_id) rows.push([partial?'Начислено за сданные работы':'Начислено',bill.amount])
     if (bill.balance<bill.amount) rows.push(['Зачтено',bill.amount-bill.balance])
     if (bill.balance!==0) rows.push([bill.balance>0?'Долг по наряду':'Переплата',Math.abs(bill.balance)])
   }
@@ -495,7 +499,7 @@ function OrderTotals({ order,csrf,refresh,onRecorded }) {
     </div>)}
     </dl>
     {bill&&<div className="mt-2 flex justify-end text-sm font-medium">
-      {bill.balance===0&&bill.amount>0?'Оплачено':<OrderPaymentButton row={order} onPay={setPayment}/>}
+      {bill.balance===0&&bill.amount>0?(partial?'Сданное оплачено':'Оплачено'):<OrderPaymentButton row={order} onPay={setPayment}/>}
     </div>}
     {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={refresh} onRecorded={onRecorded}/>}
   </div>

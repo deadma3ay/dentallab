@@ -156,16 +156,24 @@ function OfficeAction({row,from,owner,filter,csrf,refresh}) {
   </>
 }
 
-function OrderAmount({row,from}) {
+function OrderAmount({row,from,onPay}) {
   const bill=row.settlement
   if (!bill) return row.unpriced?'Нужна оценка':row.no_charge?'Без оплаты':rub(row.total)
+  const partial=row.work?.handed>0&&row.work.handed<=row.work.others&&bill.basis==='handoff'
+  const due=bill.balance>0?'Долг '+rub(bill.balance):bill.balance<0?'Переплата '+rub(-bill.balance):
+    bill.amount>0?(partial?'Сданное оплачено':'Оплачено'):'Без оплаты'
   const title=bill.grouped?'В сводном счёте':bill.invoice_id?'По счёту':'Начислено'
   return <div className="space-y-1">
-    {bill.invoice_id?<a className="table-link" href={'#/documents/'+bill.invoice_id+'?from='+encodeURIComponent(from)}>
-      {rub(bill.amount)}</a>:<span>{rub(bill.amount)}</span>}
-    {(bill.grouped||Number(row.total)!==bill.amount)&&<span className="block text-xs font-normal text-muted-foreground">{title}</span>}
-    <span className="block text-xs font-medium text-muted-foreground">{bill.balance>0?'Долг '+rub(bill.balance):
-      bill.balance<0?'Переплата '+rub(-bill.balance):bill.amount>0?'Оплачено':'Без оплаты'}</span>
+    {partial?<><span>{rub(row.total)}</span>
+      <span className="block text-xs font-normal text-muted-foreground">Начислено {rub(bill.amount)}</span></>:<>
+      {bill.invoice_id?<a className="table-link" href={'#/documents/'+bill.invoice_id+'?from='+encodeURIComponent(from)}>
+        {rub(bill.amount)}</a>:<span>{rub(bill.amount)}</span>}
+      {(bill.grouped||Number(row.total)!==bill.amount)&&<span className="block text-xs font-normal text-muted-foreground">{title}</span>}
+    </>}
+    {bill.by_work&&bill.journal_enabled&&bill.balance>0&&onPay?
+      <button type="button" className="ml-auto block min-h-7 text-right text-xs font-semibold text-primary hover:underline max-lg:min-h-11"
+        aria-label={'Учесть оплату по наряду № '+row.number+' · '+due} onClick={()=>onPay(row)}>{due}</button>:
+      <span className="block text-xs font-medium text-muted-foreground">{due}</span>}
   </div>
 }
 
@@ -196,6 +204,8 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
             {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:<OrderTeam order={row} search={search}/>}
       </TableCell>}
       <TableCell className={showTeam?'max-w-48 whitespace-normal':''}><Status value={row.status} />
+        {row.work?.handed>0&&row.work.handed<=row.work.others&&
+          <span className="mt-1 block text-sm">Сдано {row.work.handed} из {row.work.others+1}</span>}
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
         {showTeam?<OfficeAction row={row} from={from} owner={owner} filter={filter} csrf={csrf} refresh={refresh}/>:
         row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
@@ -206,7 +216,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}
         {row.today_reason&&<span className="mt-1 block whitespace-normal text-foreground">{todayLabels[row.today_reason]}</span>}
       </TableCell>
-      <TableCell className="fin-value text-right"><OrderAmount row={row} from={from}/>
+      <TableCell className="fin-value text-right"><OrderAmount row={row} from={from} onPay={onPay}/>
         {row.office_ready?.partial&&row.total>0&&<span className="mt-1 block text-xs font-normal text-muted-foreground">
           Готово на {rub(row.office_ready.amount)}</span>}
       </TableCell>
@@ -303,7 +313,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
-    {owner&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
+    {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
     <section className="panel" ref={root} aria-label="Реестр заказов">
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
@@ -356,7 +366,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} csrf={csrf} refresh={result.refresh}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={office?setPayment:undefined} csrf={csrf} refresh={result.refresh}
             onRemoval={office?setRemoval:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here}
             sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
@@ -372,7 +382,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
     </section>
     {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={result.refresh}
       onRecorded={receipt=>{
-        rememberRow(payment,receipt.amount===payment.settlement.balance)
+        rememberRow(payment,receipt.settled??(receipt.amount===payment.settlement.balance))
         setRecorded(receipt)
       }}/>}
   </>

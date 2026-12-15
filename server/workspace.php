@@ -259,8 +259,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             $order['invoice_id']=$invoice['id'];
             $order['invoice_breakdown']=$invoice['billing']?json_decode($invoice['billing'],true,8,JSON_THROW_ON_ERROR):null;
         }
-        if ($user['role']==='owner'&&($included||$invoice||$order['handover_mode'])) {
-            $balances=officeBalances($db,$lab,[$order['id']]);
+        if (canManageClinic($user)&&($included||$invoice||$order['handover_mode'])) {
+            $balances=officeVisibleBalances($db,$user,[$order]);
             if (isset($balances[$order['id']])) $order['settlement']=$balances[$order['id']];
         }
         if ($order['invoice_id']??false) {
@@ -608,8 +608,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $rows=json_decode($result['rows']??'[]',true,8,JSON_THROW_ON_ERROR);
         $count=(int)$result['count'];
     }
-    if ($user['role']==='owner'&&$status!=='debt'&&$rows) {
-        $balances=officeBalances($db,$lab,array_column($rows,'id'));
+    if ($office&&$status!=='debt'&&$rows) {
+        $balances=officeVisibleBalances($db,$user,$rows);
         foreach ($rows as &$row) if (isset($balances[$row['id']])) $row['settlement']=$balances[$row['id']];
         unset($row);
     }

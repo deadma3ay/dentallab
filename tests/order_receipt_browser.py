@@ -154,5 +154,101 @@ def run(pw,peer,folder):
         browser.close()
 
 
+def office(pw,peer,folder):
+    from isolated_browser_client import check, check_dialog_actions
+    f,visit,_,errors,browser=session(pw,peer)
+    def state(step="read"):
+        print(json.dumps({"simulation":step}),file=peer.stdin,flush=True)
+        return read_peer(peer)
+    def line(page):
+        return page.locator("tbody tr").filter(has=page.locator('[data-order-link="'+f["order"]+'"]'))
+    def form(page,sum_text,reference):
+        dialog=page.get_by_role("dialog")
+        expect(dialog.get_by_label("Сумма оплаты, ₽",exact=True)).to_have_value(sum_text)
+        dialog.get_by_label("Номер или основание",exact=True).fill(reference)
+        expect(button(dialog,"Записать оплату")).to_be_enabled()
+        return dialog
+    try:
+        path="orders?status=active&q="+str(f["number"])+"&sort=due"
+        p=visit("administrator",path)
+        print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+        row=line(p)
+        expect(p.get_by_role("tab",name="С долгом")).to_have_count(0)
+        expect(row).to_contain_text("Сдано 1 из 2")
+        expect(row).to_contain_text(re.compile(r"9\s*000,00"))
+        expect(row).to_contain_text(re.compile(r"Начислено 4\s*500,00"))
+        expect(row.get_by_role("link",name="Сдать",exact=True)).to_be_visible()
+        check(p,row,folder,"partial","office-receipt")
+        row.get_by_role("button",name=re.compile("Учесть оплату по наряду")).click()
+        d=form(p,"4500.00","ОП-1")
+        expect(d).to_contain_text("Сдано 1 из 2")
+        expect(d.get_by_text("Коронка ZrO₂ · 11",exact=True)).to_be_visible()
+        expect(button(d,"Выбрать работы")).to_have_count(0)
+        d.get_by_text("Добавить комментарий").click()
+        d.get_by_label("Комментарий",exact=True).fill("Первая выдача")
+        d.get_by_text("Добавить комментарий").click()
+        d.get_by_label("Сумма оплаты, ₽",exact=True).fill("1500")
+        expect(d).to_contain_text(re.compile(r"Останется по наряду 3\s*000,00"))
+        for width in (320,390,1366):
+            p.set_viewport_size(dict(width=width,height=890))
+            check_dialog_actions(d)
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            button(d,"Записать оплату").scroll_into_view_if_needed()
+            expect(button(d,"Записать оплату")).to_be_in_viewport()
+            if width!=320:
+                d.screenshot(path=folder/f"Dental-office-receipt-pay-{width}.png",animations="disabled")
+        button(d,"Записать оплату").click()
+        expect(d).to_have_count(0)
+        expect(row).to_contain_text(re.compile(r"Долг 3\s*000,00"))
+        expect(p.get_by_role("status").filter(has_text="Оплата учтена")).to_contain_text(re.compile(r"1\s*500,00"))
+        expect(p.get_by_role("link",name="Открыть счёт")).to_have_count(0)
+        expect(row.locator("[data-order-link]")).to_be_focused()
+        assert p.url.endswith("#/"+path) and state()["balance"]==300000
+        print("PASS ordinary administrator pays 1500 for one of two crowns. Filter, row focus, remaining 3000 and no invoice link.",flush=True)
+        row.locator("[data-order-link]").click()
+        expect(p.get_by_text("Выдана",exact=True)).to_be_visible()
+        expect(p.get_by_text("Начислено за сданные работы",exact=True)).to_be_visible()
+        button(p,"Оплата").click()
+        d=form(p,"3000.00","ОП-2")
+        button(d,"Записать оплату").click()
+        expect(p.get_by_text("Сданное оплачено",exact=True)).to_be_visible()
+        assert state()["balance"]==0
+        p.get_by_role("link",name="Назад",exact=True).click()
+        expect(row).to_contain_text("Сданное оплачено")
+        expect(button(row,"Оплата")).to_have_count(0)
+        expect(row.get_by_role("link",name="Сдать",exact=True)).to_be_visible()
+        assert state("finish")["balance"]==450000
+        p=visit("administrator","orders?status=all")
+        row=line(p)
+        button(row,"Оплата").click()
+        d=form(p,"4500.00","ОП-3")
+        assert state("revoke")["balance"]==450000
+        with p.expect_response(lambda r:"action=receipt-confirm" in r.url) as reply:
+            button(d,"Записать оплату").click()
+        assert reply.value.status==403
+        button(d,"Обновить наряд").click()
+        expect(d).to_contain_text("Приём оплаты по этому наряду недоступен")
+        button(d,"Вернуться").click()
+        expect(button(row,"Оплата")).to_have_count(0)
+        expect(row).not_to_contain_text("Долг")
+        assert state()["balance"]==450000
+        print("PASS card settles the first crown only. Second handoff adds 4500. Revocation after preview rejects posting and hides debt.",flush=True)
+        p=visit("email","orders?status=debt")
+        row=line(p)
+        button(row,"Оплата").click()
+        d=form(p,"4500.00","ОП-4")
+        button(d,"Записать оплату").click()
+        expect(p.get_by_role("status").filter(has_text="Долг по наряду №")).to_contain_text("погашен")
+        expect(row).to_have_count(0)
+        assert state()["balance"]==0 and not errors,errors
+        print("PASS owner settles second crown, row leaves debt filter. Two handoffs, total paid 9000.",flush=True)
+    finally:
+        browser.close()
+
+
 if __name__=="__main__":
-    launch(run)
+    import sys
+    ordinary=sys.argv[1:2]==["--office"]
+    if ordinary:
+        sys.argv.pop(1)
+    launch(office if ordinary else run)

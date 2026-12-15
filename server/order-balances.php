@@ -6,7 +6,7 @@ declare(strict_types=1);
 // Always split the whole invoice before selecting a doctor's or worker's rows.
 function officeOrderLedger(): string {
     $shares=journalInvoiceShares(false,true,true);
-    return "SELECT c.id AS order_id,c.number,c.due_on,c.by_work,c.journal_enabled,
+    return "SELECT c.id AS order_id,c.number,c.due_on,c.by_work,c.journal_enabled,c.accrual_basis AS basis,
             inv.id AS invoice_id,inv.invoice_number,inv.revision,inv.grouped,inv.invoice_total,inv.invoice_due,inv.pay_due_on,
             COALESCE(inv.amount,charge.amount+COALESCE(adj.delta,0)) AS amount,
             COALESCE(inv.due,charge.amount+COALESCE(adj.delta,0)-COALESCE(cash.paid,0)-COALESCE(credit.paid,0)) AS balance
@@ -23,26 +23,44 @@ function officeOrderLedger(): string {
         WHERE inv.id IS NOT NULL OR charge.amount IS NOT NULL";
 }
 
-const OFFICE_BALANCE_KEYS="o.id,o.lab_id,o.number,o.due_on,o.handover_mode IS NOT NULL AS by_work,
+const OFFICE_BALANCE_KEYS="o.id,o.lab_id,o.number,o.due_on,o.handover_mode IS NOT NULL AS by_work,o.accrual_basis,
     (SELECT journal_enabled FROM labs WHERE id=o.lab_id) AS journal_enabled";
 
 function officeSettlement(array $entry): array {
     unset($entry['number'],$entry['due_on']);
+    if (!$entry['by_work']) unset($entry['basis']);
     if (!$entry['by_work'] && $entry['balance']>0) {
         $entry['version']=hash('sha256',json_encode($entry,JSON_THROW_ON_ERROR));
     }
     return $entry;
 }
 
-function officeBalances(PDO $db,string $lab,array $ids): array {
+// A receiver sees only the charged portion of the individual journal order.
+// Check the enabled grant in the same snapshot as the bill. Do not send the
+// rest of a grouped invoice or a legacy payment token to a delegated user.
+function officeVisibleBalances(PDO $db,array $user,array $rows): array {
+    if ($user['role']==='owner') return officeBalances($db,$user['lab_id'],array_column($rows,'id'));
+    if ($user['role']!=='administrator') return [];
+    $orders=array_filter($rows,static fn($r)=>$r['handover_mode']&&!$r['warranty']&&$r['status']!=='canceled');
+    if (!$orders||!journalReceiptRevision($db,$user)) return [];
+    return officeBalances($db,$user['lab_id'],array_column($orders,'id'),$user['id']);
+}
+
+function officeBalances(PDO $db,string $lab,array $ids,?string $receiver=null): array {
     if (!$ids) return [];
     $in=implode(',',array_fill(0,count($ids),'?'));
+    $access=$receiver?" AND o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status<>'canceled'
+        AND EXISTS (SELECT 1 FROM dental_journal_receivers r WHERE r.lab_id=o.lab_id AND r.member_id=? AND r.enabled)
+        AND EXISTS (SELECT 1 FROM order_charges ch WHERE ch.lab_id=o.lab_id AND ch.order_id=o.id)":'';
+    $fields=$receiver?'order_id,by_work,journal_enabled,basis,amount,balance':'*';
     $sql='WITH candidates AS MATERIALIZED (SELECT '.OFFICE_BALANCE_KEYS."
-        FROM orders o WHERE o.lab_id=? AND o.id IN ($in)), ledger AS (".officeOrderLedger().')
-        SELECT jsonb_agg(ledger) AS entries FROM ledger';
-    $data=journalPage($db,$sql,[$lab,...$ids,$lab,$lab,$lab,$lab]);
+        FROM orders o WHERE o.lab_id=? AND o.id IN ($in)$access), ledger AS (".officeOrderLedger().")
+        SELECT jsonb_agg(b) AS entries FROM (SELECT $fields FROM ledger) b";
+    $data=journalPage($db,$sql,[$lab,...$ids,...($receiver?[$receiver]:[]),$lab,$lab,$lab,$lab]);
     $entries=json_decode($data['entries']??'[]',true,6,JSON_THROW_ON_ERROR);
-    return array_column(array_map('officeSettlement',$entries),null,'order_id');
+    $balances=array_column(array_map('officeSettlement',$entries),null,'order_id');
+    if ($receiver) foreach ($balances as $key=>$entry) unset($balances[$key]['order_id']);
+    return $balances;
 }
 
 function officeDebtPage(PDO $db,array $user,string $fields,string $where,array $scope,string $sort,int $offset): array {

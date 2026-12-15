@@ -2,6 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
+require_once 'server/photos.php';
 foreach (['core','staff','operation-billing','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
@@ -70,6 +71,20 @@ try {
         'received_on'=>$day,'receipt_revision'=>1];
     $plan=fn($req)=>applyChange($db,$admin,'receipt-plan',$req);
     $pay=fn($req)=>applyChange($db,$admin,'receipt-confirm',$req);
+    $ordinary=function($who,$id,$status='all') use ($db) {
+        $list=readWorkspace($db,$who,'orders',['status'=>$status]);
+        if ($who['role']==='administrator') checked(!isset($list['debt']),'No office debt total');
+        return array_column($list['rows'],null,'id')[$id];
+    };
+    $details=fn($who,$id)=>readWorkspace($db,$who,'order',['id'=>$id]);
+    $limited=function($id,$expected,$balance,$basis='handoff') use ($admin,$ordinary,$details) {
+        $bill=$ordinary($admin,$id)['settlement']??null;
+        checked($bill&&$bill['amount']===$expected&&$bill['balance']===$balance,'Granted admin must see charged amount and balance in ordinary register');
+        checked($bill['by_work']&&$bill['journal_enabled']&&$bill['basis']===$basis
+            &&count($bill)===5,'No invoice details, versions or global balances');
+        checked($details($admin,$id)['settlement']===$bill,'Order and register agree');
+    };
+    checked(!isset($ordinary($admin,$order)['settlement'])&&!isset($details($admin,$order)['settlement']),'No ordinary receipt rights by default');
     checked(!isset($view($order)['balance'])&&!journalReceiptRevision($db,$admin),'No payment rights by default');
     blocked(fn()=>$plan($input),403);
     blocked(fn()=>$access(true,0,null,$admin),403);
@@ -79,6 +94,13 @@ try {
         VALUES (?,'QA',gen_random_uuid()::text||'@example.test','!','administrator') RETURNING id",[$foreign])->fetchColumn();
     blocked(fn()=>$access(true,0,$elsewhere),409);
     $access(true,0);
+    $limited($order,450000,450000);
+    blocked(fn()=>$ordinary($admin,$order,'debt'),403);
+    foreach ([$admin,$owner] as $who) {
+        $row=$ordinary($who,$order,'active');
+        checked($row['total']===900000&&$row['work']['handed']===1&&$row['work']['others']===1
+            &&$row['settlement']['amount']===450000&&$row['office_action']==='handoff','Only one crown handed over, the next remains available');
+    }
     $members=array_column(officeStaff($db,$owner)['accounts'],null,'id');
     checked($members[$admin['id']]['receipt_enabled']&&$members[$admin['id']]['receipt_revision']===1,'Staff grant');
     blocked(fn()=>$access(false,0),409);
@@ -102,6 +124,7 @@ try {
     checked($due['count']===1&&$due['rows'][0]['item_id']===$first,'Exact scope');
     $stale=$input+['version'=>$plan($input)['version']];
     $access(false,1);
+    checked(!isset($ordinary($admin,$order)['settlement'])&&!isset($details($admin,$order)['settlement']),'Revoked grant removes ordinary payment data');
     blocked(fn()=>$pay($stale),403);
     blocked(fn()=>receiptTargets($db,$admin,$input),403);
     checked(!isset($view($order)['balance'])&&$card($order)['balance']===450000,'Revoked');
@@ -111,12 +134,17 @@ try {
     blocked(fn()=>$pay($input+['version'=>$stale['version']]),409);
     $request=$input+['version'=>$plan($input)['version']];
     $receipt=$pay($request);
+    $limited($order,450000,300000);
+    checked($ordinary($owner,$order,'debt')['settlement']['balance']===300000,'Same owner balance');
     checked($pay($request)===$receipt&&$view($order)['balance']===300000,'Replay must not duplicate money');
     query($db,"UPDATE clinics SET billing_mode='monthly' WHERE lab_id=? AND id=?",[$lab,$clinic]);
     $contains=fn($user,$filter)=>in_array($order,array_column(journalRows($db,$user,['filter'=>$filter])['rows'],'id'),true);
     checked($contains($owner,'active')&&!isset($card($order)['invoice_month']),'Partly issued work remains active');
     checked(query($db,'SELECT author_id FROM clinic_advances WHERE lab_id=? AND id=?',[$lab,$receipt['id']])->fetchColumn()===$admin['id'],'Receiver');
     $deliver($order,[$second]);
+    $limited($order,900000,750000);
+    checked($ordinary($admin,$order,'attention')['work']['handed']===2,'Final handoff in ordinary list');
+    echo "PASS ordinary register and card, limited grant, revocation, 4500 of 9000, 1500 received and 7500 due after final handoff.\n";
     checked($view($order)['command']==='payment'&&$view($order)['balance']===750000,'Second handoff');
     checked(!$contains($owner,'active')&&!$contains($admin,'active')&&$contains($owner,'debt')
         &&$contains($admin,'attention')&&$contains($owner,'attention'),'Delivered debt remains actionable outside production');
@@ -136,9 +164,12 @@ try {
     $policy('ready',0);
     $ready=$new([$line('13')]);
     $finishAll($ready);
+    $limited($ready,450000,450000,'ready');
+    checked(empty($ordinary($admin,$ready)['work']['handed']),'Readiness charge before pickup');
     $other=['order'=>$ready,'amount'=>'4500','reference'=>'R2']+$input;
     blocked(fn()=>$plan(['lines'=>[['item_id'=>$first,'amount'=>'50']]]+$other),409);
     $pay($other+['version'=>$plan($other)['version']]);
+    $limited($ready,450000,0,'ready');
     checked($view($ready)['balance']===0&&$view($ready)['command']==='handoff'&&$card($order)['balance']===750000,'Ready contract');
     $deliver($ready,[$card($ready)['items'][0]['id']]);
     $needs=fn($who)=>in_array($ready,array_column(journalRows($db,$who,['filter'=>'attention'])['rows'],'id'),true);
@@ -171,6 +202,7 @@ try {
         VALUES (?,?,?,'Коронка','11','','A2',1,450000)",[$lab,$old['id'],$item]);
     $before=readWorkspace($db,$owner,'document-preview',['id'=>$old['id'],'kind'=>'invoice']);
     $doc=issueDocument($db,$old,['kind'=>'invoice','with_act'=>true,'preview_hash'=>$before['preview_hash']])['id'];
+    checked(!isset($ordinary($admin,$old['id'])['settlement'])&&!isset($details($admin,$old['id'])['settlement']),'Old invoice outside delegated scope');
     $sibling=query($db,"SELECT id FROM documents WHERE lab_id=? AND order_id=? AND kind='act'",[$lab,$old['id']])->fetchColumn();
     blocked(fn()=>reviseDocument($db,$owner,['id'=>$sibling,'revision'=>1,'items'=>[['original_index'=>0,'quantity'=>1]],
         'seller'=>['bank_account'=>'']]),409);
