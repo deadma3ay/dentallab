@@ -74,7 +74,7 @@ def main():
         assert "QA бот A" in replies[3] and "QA бот B" in replies[3]
         assert "QA филиал A" in replies[4] and "QA филиал B" in replies[4]
         assert "QA адрес B" in replies[5] and "10:00–12:00" in replies[6] and "QA контакт B" in replies[7]
-        assert "Мест: 2" in replies[9]
+        assert "Отправлений: 2" in replies[9]
         assert "создана" in replies[10] and replies[10] == replies[11] and "уже создана" in replies[12]
         rows = [row for row in beta.request("logistics") if row["pickup_channel"] == channel]
         assert len(rows) == 1

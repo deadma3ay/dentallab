@@ -1,16 +1,40 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { Minus, Plus, ListPlus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Field, date } from './ui'
 
 export function ShipmentFields() {
+  const id=useId()
   const [count,setCount]=useState('1')
+  const [expanded,setExpanded]=useState(false)
+  const [items,setItems]=useState([])
   const size=Math.max(0,Math.min(20,Math.floor(Number(count))))||0
-  return <section className="space-y-3 rounded-lg border p-3" aria-label="Отправления">
-    <Field label="Количество отправлений" name="shipment_count" type="number" min={1} max={20} required
-      value={count} onChange={event=>setCount(event.target.value)} />
-    {Array.from({length:size},(_,index)=><Field key={index} label={'Состав отправления '+(index+1)}
-      name="shipment_contents" maxLength={240} placeholder="Например, слепки и модели" />)}
+  return <section className="space-y-3" aria-label="Отправления">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-1">
+        <Label htmlFor={id}>Количество отправлений</Label>
+        <p id={id+'-hint'} className="text-sm text-muted-foreground">Одна коробка или пакет — одно отправление.</p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button type="button" className="size-11" size="icon" variant="outline" aria-label="Убрать одно отправление"
+          disabled={size<=1} onClick={()=>setCount(String(size-1))}><Minus /></Button>
+        <Input id={id} className="h-11 w-16 text-center tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+          name="shipment_count" type="number" inputMode="numeric" min={1} max={20} required aria-describedby={id+'-hint'}
+          value={count} onChange={event=>setCount(event.target.value)} />
+        <Button type="button" className="size-11" size="icon" variant="outline" aria-label="Добавить одно отправление"
+          disabled={size>=20} onClick={()=>setCount(String(size+1))}><Plus /></Button>
+      </div>
+    </div>
+    {!expanded&&<Button type="button" variant="ghost" className="text-primary" disabled={!size}
+      onClick={()=>setExpanded(true)}><ListPlus />Указать содержимое</Button>}
+    {Array.from({length:size},(_,index)=>expanded?
+      <Field key={index} label={'Состав отправления '+(index+1)} autoFocus={index===0}
+        name="shipment_contents" maxLength={240} placeholder="Например, слепки и модели" value={items[index]??''}
+        onChange={event=>{const next=items.slice();next[index]=event.target.value;setItems(next)}} />:
+      <input key={index} type="hidden" name="shipment_contents" value="" />)}
   </section>
 }
 

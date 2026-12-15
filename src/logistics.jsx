@@ -1,4 +1,4 @@
-import { Truck, Plus, Eye } from 'lucide-react'
+import { Truck, Plus, Eye, MapPin, Clock3, Package, MessageSquarePlus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -108,6 +108,21 @@ export function Logistics({ user, params, csrf, inline=false }) {
   </>
 }
 
+function CourierNote({note}) {
+  const [open,setOpen]=useState(Boolean(note))
+  if (!open) return <>
+    <input type="hidden" name="comment" value="" />
+    <Button type="button" variant="ghost" className="text-primary" onClick={()=>setOpen(true)}>
+      <MessageSquarePlus />Добавить комментарий
+    </Button>
+  </>
+  return <div className="field">
+    <Label htmlFor="courier-comment">Комментарий для курьера</Label>
+    <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={note}
+      autoFocus={!note} placeholder="Например, вход со двора" />
+  </div>
+}
+
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
   const from=params.get('from')
@@ -128,7 +143,7 @@ export function NewLogistics({ user, csrf, params }) {
   }
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
-    <Heading title={title} description="Адрес, контакт и временное окно визита" back={back} />
+    <Heading title={title} description={kind==='pickup'?'Перед отправкой вы сможете проверить заявку.':undefined} back={back} />
     <Result state={sourceOrder}>{source=>{
       const alreadyLinked=kind==='pickup'&&source.office_samples?.samples.length>0
       const target=kind==='delivery'&&source.result_point
@@ -138,11 +153,11 @@ export function NewLogistics({ user, csrf, params }) {
       const byItem=positionDelivery&&source.handover_mode==='delivery'
       const sampleReturns=kind==='return'&&source.return_draft?.sample_ids
       const positions=source.delivery_positions??[]
+      const pointKey=point?.id??'manual'
       return <Result state={availableClinics}>{clinics=>!user.clinic_id&&!order&&!clinics.length?<Empty icon={Truck} title="Добавьте клинику">
       <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty>:
-      <Card className="max-w-3xl shadow-none">
-        <CardHeader><CardTitle>Параметры визита</CardTitle></CardHeader>
-        <CardContent><form className="space-y-4" onSubmit={event=>{
+      <Card className="max-w-3xl py-5 shadow-none sm:py-6">
+        <CardContent className="px-4 sm:px-6"><form className="space-y-5" onSubmit={event=>{
           event.preventDefault()
           const form=new FormData(event.currentTarget)
           const values=Object.fromEntries(form.entries())
@@ -157,7 +172,9 @@ export function NewLogistics({ user, csrf, params }) {
             clinics.find(c=>c.id===clinic)?.name
           setReview({request,clinic:source.clinic||client,lab:user.lab_name,branch:point,orderNumber:source.number})
         }}>
-          <div className="form-grid">
+          <h2 className="flex items-center gap-2 font-semibold"><MapPin aria-hidden className="size-5 text-primary" />
+            {kind==='pickup'?'Откуда забрать':'Куда доставить'}</h2>
+          <div className="form-grid empty:hidden">
             {!user.clinic_id && <Choice label="Тип визита" name="kind" options={Object.entries(kinds)} value={kind} onValueChange={setKind} />}
             {!user.clinic_id&&!order&&<Choice required label="Клиника" name="clinic" value={clinic} onValueChange={value=>{
               setClinic(value);setBranch(null);mutation.setError('')
@@ -174,24 +191,33 @@ export function NewLogistics({ user, csrf, params }) {
               <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}</span>
             </Label>):<p className="text-sm text-muted-foreground">Нет проверенных позиций без назначенной доставки.</p>}
           </fieldset>}
-          <div className="space-y-4" key={[source.clinic_id??clinic,order,kind,point?.id??'manual'].join(':')}>
-          <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
-            defaultValue={point?.address??prefilled?.address} />
-          <Field label="Контакт на точке" name="contact" required readOnly={!!target&&!target.id} maxLength={200}
-            defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · ')||prefilled?.contact:prefilled?.contact} />
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Дата визита" name="visit_date" type="date" required />
-            <Field label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
-            <Field label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
+          <div className="space-y-5" key={[source.clinic_id??clinic,order,kind].join(':')}>
+          <div className="form-grid" key={pointKey}>
+            <Field label="Адрес" name="address" required readOnly={Boolean(point?.address)} maxLength={240}
+              placeholder="Город, улица, дом" defaultValue={point?.address??prefilled?.address} />
+            <Field label={kind==='pickup'?'Кому позвонить':'Контакт на точке'} name="contact" required
+              readOnly={!!target&&!target.id} maxLength={200} placeholder="Имя и телефон"
+              defaultValue={point?[point.contact,point.phone].filter(Boolean).join(' · ')||prefilled?.contact:prefilled?.contact} />
           </div>
+          <section className="space-y-4 border-t pt-5">
+            <h2 className="flex items-center gap-2 font-semibold"><Clock3 aria-hidden className="size-5 text-primary" />Когда приехать</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field className="col-span-2 sm:col-span-1" label="Дата визита" name="visit_date" type="date" required />
+              <Field key={'from-'+pointKey} label="Время с" name="window_from" type="time" required defaultValue={point?.opens_at?.slice(0,5)} />
+              <Field key={'to-'+pointKey} label="Время до" name="window_to" type="time" required defaultValue={point?.closes_at?.slice(0,5)} />
+            </div>
+          </section>
+          <div className="space-y-3 border-t pt-5">
+          <h2 className="flex items-center gap-2 font-semibold"><Package aria-hidden className="size-5 text-primary" />
+            {kind==='pickup'?'Что забрать':'Что доставить'}</h2>
           {sampleReturns?<p className="text-sm">К возврату · {sampleReturns.map(id=>id.slice(0,8).toUpperCase()).join(', ')}</p>:
             byItem?<p className="text-sm text-muted-foreground">Для каждого выбранного изделия будет создано отдельное место.
             {source.allow_partial_handoff?'':' Клиника принимает только полный комплект.'}</p>:<ShipmentFields />}
-          <div className="field"><Label htmlFor="courier-comment">Комментарий для курьера</Label>
-            <Textarea id="courier-comment" name="comment" maxLength={500} defaultValue={point?.courier_note} placeholder="Например, вход со двора" /></div>
+          <CourierNote key={'note-'+pointKey} note={point?.courier_note}/>
+          </div>
           </div>
           {!review&&<Problem>{mutation.error}</Problem>}
-          <Button type="submit" disabled={mutation.pending||!!review||(positionDelivery&&!positions.length)}>
+          <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={mutation.pending||!!review||(positionDelivery&&!positions.length)}>
             {kind==='pickup'?'Проверить заявку':'Создать заявку'}
           </Button>
           </>}

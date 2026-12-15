@@ -96,6 +96,8 @@ def run(pw,peer,folder):
             return p.get_by_label("Дата визита",exact=True)
         return p.locator('[name="'+name+'"]')
     pick("Клиника",a)
+    button(p,"Добавить комментарий").click()
+    button(p,"Указать содержимое").click()
     for name,value in [("address","Кабинет А"),("contact","Стойка А"),("comment","Вход А"),
                        ("shipment_count","2"),("visit_date",day)]:
         field(name).fill(value)
@@ -186,7 +188,8 @@ def run(pw,peer,folder):
     button(stale,"Загрузить сохранённые цены").click()
     expect(stale).to_have_count(0)
     expect(second.get_by_role("table",name="Позиции заказа")).to_contain_text(re.compile(r"2\s*350,00"))
-    second.get_by_role("tab",name="История",exact=True).click()
+    second.get_by_role("combobox",name="Раздел наряда").click()
+    second.get_by_role("option",name="История",exact=True).click()
     expect(second.get_by_role("region",name="История цен")).to_contain_text("По договору")
     after=request("order",id=order)
     assert after["total"]==235000 and after["intake"]["version"]!=before["intake"]["version"]

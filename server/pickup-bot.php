@@ -114,12 +114,15 @@ function pickupBotChoice(array $draft,string $value): ?string {
     return $draft['choices'][(int)$value-1]??null;
 }
 
+const PICKUP_ASK_ADDRESS='Откуда забрать отправления? Напишите адрес одним сообщением, например «Пермь, ул. Мира, 10, кабинет 5».';
+const PICKUP_ASK_COUNT='Сколько коробок или пакетов забрать? Напишите число от 1 до 20.';
+
 function pickupBotBranch(PDO $db,array &$draft,array $workspace): string {
     $branches=pickupBotBranches($db,$workspace);
     $draft=['member'=>$workspace['id'],'access'=>pickupBotStamp($workspace),'branches'=>pickupBotStamp($branches)];
     if ($branches===[]) {
         $draft['step']='address';
-        return 'Введите адрес забора.';
+        return PICKUP_ASK_ADDRESS;
     }
     if (count($branches)===1) return pickupBotDatePrompt($draft,$branches[0]);
     $choices=array_map(static fn(array $branch): array=>['id'=>$branch['id'],'label'=>$branch['name'].' · '.$branch['address']],$branches);
@@ -133,17 +136,20 @@ function pickupBotDatePrompt(array &$draft,array $branch): string {
     unset($draft['choices'],$draft['options'],$draft['page'],$draft['question']);
     $prompt=$branch['address']."\nУкажите дату визита, например «завтра», «сегодня» или ДД.ММ.ГГГГ.";
     if ($branch['opens_at']&&$branch['closes_at']&&branchContact($branch)!=='')
-        $prompt.="\nДля забора в часы работы филиала сразу добавьте число мест, например «завтра 2».";
+        $prompt.="\nЕсли подойдёт любое время работы филиала, укажите и число коробок или пакетов, например «завтра 2».";
     return $prompt;
 }
 
 function pickupBotSummary(array &$draft,array $workspace): string {
     $draft['step']='confirm';
     $draft['readiness_shown']=true;
-    return "Проверьте заявку на забор\n".pickupBotWorkspaceName($workspace)."\n".$draft['address']."\n".
-        $draft['date'].' · '.$draft['from'].'–'.$draft['to']."\n".$draft['contact']."\nМест: ".$draft['count'].
-        "\nК началу окна все места должны быть готовы. Если нужно больше времени, ответьте «Окно».".
-        "\nДля других правок ответьте «Контакт» или «Места».\nЕсли всё верно, ответьте «Подтвердить». Для отмены отправьте /cancel.";
+    $day=(new DateTimeImmutable($draft['date']))->format('d.m.Y');
+    $options=isset($draft['branch'])?'':'«Адрес», ';
+    return "Проверьте вызов курьера\n".pickupBotWorkspaceName($workspace)."\n".$draft['address']."\n".
+        $day.' · '.$draft['from'].'–'.$draft['to']."\n".$draft['contact']."\nОтправлений: ".$draft['count'].
+        "\nПодготовьте все отправления к ".$draft['from'].".".
+        "\nДля исправления напишите ".$options."«Время», «Контакт» или «Количество».".
+        "\nЕсли всё верно, ответьте «Подтвердить». Для отмены отправьте /cancel.";
 }
 
 function pickupBotVisitDay(string $value,?DateTimeZone $zone=null): string {
@@ -220,9 +226,12 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         return pickupBotDatePrompt($draft,$branch);
     }
     if ($step==='address') {
+        if (in_array($command,['подтвердить','адрес','время','окно','контакт','места','количество','да','нет','сегодня','завтра'],true)
+            ||str_starts_with($value,'/')||!preg_match('/\p{L}/u',$value)) return PICKUP_ASK_ADDRESS;
         $draft['address']=text(['value'=>$value],'value','Адрес',240,true);
+        if (isset($draft['count'])) return pickupBotSummary($draft,$workspace);
         $draft['step']='date';
-        return 'Введите дату визита в формате ДД.ММ.ГГГГ.';
+        return 'Когда приехать? Напишите «сегодня», «завтра» или дату в формате ДД.ММ.ГГГГ.';
     }
     $zone=new DateTimeZone($workspace['time_zone']);
     $branch=selectClinicBranch($db,$workspace['lab_id'],$workspace['clinic_id'],$draft['branch']??null);
@@ -244,7 +253,7 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         if (($branch['opens_at']??null)&&($branch['closes_at']??null))
             return 'Часы филиала '.substr($branch['opens_at'],0,5).'–'.substr($branch['closes_at'],0,5).
                 '. Ответьте 1, чтобы использовать их, или укажите окно, например 10:00–12:00.';
-        return 'Укажите окно визита, например 10:00–12:00.';
+        return 'В какое время можно приехать? Например, 10:00–12:00.';
     }
     if ($step==='window') {
         if ($value==='1'&&($branch['opens_at']??null)&&($branch['closes_at']??null))
@@ -262,7 +271,7 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
         $draft['contact']=$value==='1'?$default:text(['value'=>$value],'value','Контакт',200,true);
         if (isset($draft['count'])) return pickupBotSummary($draft,$workspace);
         $draft['step']='count';
-        return 'Сколько мест забрать? Укажите число от 1 до 20.';
+        return PICKUP_ASK_COUNT;
     }
     if ($step==='count') {
         $draft['count']=countValue($value,20);
@@ -270,13 +279,17 @@ function pickupBotStep(PDO $db,string $root,string $channel,array &$draft,string
     }
     if ($step==='confirm') {
         if ($command==='контакт') return pickupBotContactPrompt($draft,$branch);
-        if ($command==='окно') {
-            $draft['step']='window';
-            return 'Укажите новое окно визита, например 10:00–12:00.';
+        if ($command==='адрес'&&!isset($draft['branch'])) {
+            $draft['step']='address';
+            return PICKUP_ASK_ADDRESS;
         }
-        if ($command==='места') {
+        if ($command==='окно'||$command==='время') {
+            $draft['step']='window';
+            return 'Укажите новое время, например 10:00–12:00.';
+        }
+        if ($command==='места'||$command==='количество') {
             $draft['step']='count';
-            return 'Сколько мест забрать? Укажите число от 1 до 20.';
+            return PICKUP_ASK_COUNT;
         }
         if (empty($draft['readiness_shown'])) return pickupBotSummary($draft,$workspace);
         if ($command!=='подтвердить') return 'Ответьте «Подтвердить» или отправьте /cancel.';

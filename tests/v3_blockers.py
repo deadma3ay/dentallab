@@ -24,6 +24,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
+    "subscription-state.test.php": "T19 (one extension per confirmed payment event)",
+    "subscription_gate.py": "T20 (expiry while a delivery is in transit)",
     "order_removal.py": "Delete mistaken orders and cancel with a reason",
     "lab_clock.py": "02 (local day, first launch and frozen history)",
     "invoice_bank.py": "02 07 T22 (bank setup, invoice issue and PDF integrity)",
@@ -34,6 +36,7 @@ CASES = {
     "clinic_directory.py": "02 (clinic search and duplicates)",
     "doctor_archive.py": "02 (archive, history and personal access)",
     "clinic_access.py": "02 (clinic access and restoration)",
+    "clinic_order_scope.py": "T01 T02 (same number and private attachment in two labs)",
     "incoming_scans.py": "UX 3.2 (scan receipt to order)",
     "clinic_scans.py": "UX 3.2 (submit doctor order with private scan set)",
     "task_scans.py": "06 U04 (technician scans for the assigned operation)",

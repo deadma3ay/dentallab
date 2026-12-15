@@ -49,7 +49,8 @@ def request(channel,number,mode="normal",hold=False):
     prompts=send(channel,[message(421,number+i,value) for i,value in enumerate(turns)])
     assert "Боковой" in prompts[0]["reply"] and "Центральный" in prompts[0]["reply"]
     assert "Тестовая 2" in prompts[1]["reply"] and "10:00" in prompts[2]["reply"]
-    assert "Смирнова" in prompts[-1]["reply"] and "Мест: 2" in prompts[-1]["reply"]
+    assert "Смирнова" in prompts[-1]["reply"] and "Отправлений: 2" in prompts[-1]["reply"]
+    assert "«Адрес»" not in prompts[-1]["reply"]
     confirm=message(421,number+6,"Подтвердить")
     return confirm if hold else (send(channel,[confirm],mode)[0],confirm)
 
@@ -129,9 +130,10 @@ def exercise():
     before=send("max",[max_message(421,n,value) for n,value in enumerate(turns,160)])
     tomorrow=(datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()+timedelta(days=1)).isoformat()
     assert "завтра 2" in before[1]["reply"] and "Проверьте" in before[2]["reply"]
-    assert "Мест: 2" in before[3]["reply"] and tomorrow in before[3]["reply"] and "Новая стойка" in before[3]["reply"]
-    assert "10:30–11:45" in before[-1]["reply"] and "Встречает врач" in before[-1]["reply"] and "Мест: 3" in before[-1]["reply"]
-    assert "К началу окна все места должны быть готовы" in before[-1]["reply"]
+    assert "Отправлений: 2" in before[3]["reply"] and datetime.fromisoformat(tomorrow).strftime("%d.%m.%Y") in before[3]["reply"]
+    assert "Новая стойка" in before[3]["reply"]
+    assert "10:30–11:45" in before[-1]["reply"] and "Встречает врач" in before[-1]["reply"] and "Отправлений: 3" in before[-1]["reply"]
+    assert "Подготовьте все отправления к 10:30" in before[-1]["reply"]
     assert len(doctor.request("logistics"))==8
     confirm=max_message(421,170,"Подтвердить")
     one,replay,again=send("max",[confirm,confirm,max_message(421,171,"Подтвердить")])
@@ -149,7 +151,34 @@ def exercise():
     assert len(owner.request("logistics"))==9 and not other.request("logistics")
     print("PASS contact revision, disconnect before transport, pre-upgrade pending blocked, access revoked before confirmation")
     portal_review(f,owner,admin,other)
+    manual_address(f,owner)
     toggle(lab,False)
+
+
+def manual_address(f,owner):
+    clinic=owner.request("clinic",dict(name="Новая клиника без адреса"))["id"]
+    clerk=Client()
+    clerk.register("Регистратор",owner.request("invite",dict(id=clinic,clinic_doctor_id="clinic"))["token"],f["password"])
+    for channel,message in (("telegram",telegram),("max",max_message)):
+        code=clerk.request("pickup-bot-connect",dict(channel=channel))["url"].split("?start=")[1]
+        start=telegram(722,1,"/start "+code) if channel=="telegram" else max_start(722,1,code)
+        assert "подключён" in send(channel,[start])[0]["reply"]
+        turns=["Вызвать курьера","Подтвердить","1","Тестовая, 6","завтра","10:00–12:00",
+               "Регистратура 101","2","Адрес","Подтвердить","Тестовая, 7","Время","11:30–12:00","Количество","1"]
+        answers=send(channel,[message(722,n,value) for n,value in enumerate(turns,2)])
+        assert not any(a["receipt"] for a in answers)
+        replies=[a["reply"] for a in answers]
+        assert all("Напишите адрес" in replies[n] for n in (0,1,2,8,9)),replies
+        assert "«завтра»" in replies[3] and "коробок или пакетов" in replies[6]
+        assert "«Адрес»" in replies[7] and "Тестовая, 6" in replies[7]
+        assert all(s in replies[-1] for s in ("Тестовая, 7","11:30–12:00","Регистратура 101","Отправлений: 1"))
+        assert not any(v["pickup_channel"]==channel for v in clerk.request("logistics"))
+        confirm=message(722,30,"Подтвердить")
+        one,replay=send(channel,[confirm,confirm])
+        assert one["receipt"] and one["receipt"]==replay["receipt"] and not replay["calls"]
+        visit,=[v for v in clerk.request("logistics") if v["pickup_channel"]==channel]
+        assert visit["id"]==one["receipt"] and visit["address"]=="Тестовая, 7" and int(visit["shipment_count"])==1
+    print("PASS T25 Telegram and MAX simulations, missing address, premature confirmation, corrections and replay")
 
 
 def portal_review(f,owner,admin,doctor):
