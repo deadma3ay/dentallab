@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // No customer data. Every fixture and side effect is rolled back.
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','photos','operation-billing','operation-corrections','usage-corrections','workspace','journal','warranty','fittings','samples','logistics','stock','stock-lots','stock-audit',
+foreach (['core','photos','operation-billing','operation-corrections','usage-corrections','workspace','journal','warranty','fittings','samples','logistics','logistics-shipments','route-calculations','stock','stock-lots','stock-audit',
     'catalog','procurement','production','production-pause','billing','production-reserve','position-delivery','cad','support','parties','work-order','order-costs','profitability','branches','doctors',
     'clinic-advances','receipt-allocation','reconciliation','pricing','notifications','statement','trial-import','journal-draft','invoice-cancellation','invoice-corrections','document-edit','payment-transfers'] as $name) require_once 'server/'.$name.'.php';
 
@@ -173,10 +173,38 @@ try {
     checked($adjusted['total']===107000&&$adjusted['operation_time_history'][0]['new_minutes']===7,'legacy manual correction');
     blocked(fn()=>$status($legacy,'ready'),409);
     applyChange($db,$owner,'operation',['id'=>$legacy,'name'=>'Финиш','rate'=>0,'included'=>true,'use_timer'=>true]);
+    $db->exec('SAVEPOINT legacy_delivery_scenario');
+    $branchId=query($db,"INSERT INTO clinic_branches(lab_id,clinic_id,name,address,contact,phone)
+        VALUES (?,?,'Выдача','Тестовая улица, 9','Стойка','+79990001234') RETURNING id",[$lab,$clinic])->fetchColumn();
+    $branch=selectClinicBranch($db,$lab,$clinic,$branchId);
+    query($db,'UPDATE orders SET branch_snapshot=? WHERE lab_id=? AND id=?',
+        [json_encode($branch,JSON_THROW_ON_ERROR),$lab,$legacy]);
     $status($legacy,'ready');
     $finished=$card($legacy);
     checked(!$finished['timer']&&count($finished['operations'])===2&&$finished['total']===107000,'legacy cost and work');
     checked(!count($finished['reserves'])&&stockMaterial($db,$lab,$mid)['stock']===4750,'legacy stock');
+    checked($finished['delivery_draft']['address']===$branch['address']&&
+        $finished['delivery_draft']['contact']===branchContact($branch),'legacy draft copies saved branch');
+    query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$legacy]);
+    $readyRow=array_column(readWorkspace($db,$admin,'orders',['status'=>'attention'])['rows'],null,'id');
+    checked(($readyRow[$legacy]['office_action']??null)==='delivery',
+        'older ready orders appear in attention: '.($readyRow[$legacy]['office_action']??'missing'));
+    checked($card($legacy)['delivery_draft']==$finished['delivery_draft'],'older ready orders also have a prefilled draft');
+    $delivery=['order_id'=>$legacy,'kind'=>'delivery','visit_date'=>journalToday(),'window_from'=>'10:00','window_to'=>'11:00'];
+    $visit=logisticsWrite($db,$admin,'logistics-new',$delivery)['id'];
+    checked(!$card($legacy)['delivery_draft'],'draft consumed when visit saved');
+    blocked(fn()=>logisticsWrite($db,$admin,'logistics-new',$delivery),409);
+    logisticsWrite($db,$owner,'logistics-status',['id'=>$visit,'status'=>'canceled']);
+    checked($card($legacy)['delivery_draft']['address']===$branch['address'],'canceled visit reopens draft');
+    $visit=logisticsWrite($db,$admin,'logistics-new',$delivery)['id'];
+    logisticsWrite($db,$owner,'logistics-status',['id'=>$visit,'status'=>'scheduled','courier'=>'Курьер'],false);
+    logisticsWrite($db,$owner,'logistics-status',['id'=>$visit,'status'=>'on_way']);
+    checked($card($legacy)['status']==='transferred','courier dispatch advances the order');
+    logisticsWrite($db,$owner,'logistics-status',['id'=>$visit,'status'=>'completed']);
+    checked($card($legacy)['status']==='delivered'&&$card($legacy)['total']===$finished['total'],'delivery advances order without editing price');
+    $db->exec('ROLLBACK TO legacy_delivery_scenario');
+    $status($legacy,'ready');
+    echo "Legacy delivery draft, contact, cancellation, duplicate guard and order handoff OK.\n";
     echo "Existing jobs OK. Manual stock, actual work, pause, timer, correction, total and release.\n";
     $chain=$make([$manual]);
     $status($chain,'accepted');

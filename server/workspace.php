@@ -188,6 +188,11 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['scan_state']=query($db,'SELECT '.ORDER_SCAN_STATE.' FROM orders o WHERE o.lab_id=? AND o.id=?',$scope)->fetchColumn();
         $order['branch']=$order['branch_snapshot']?json_decode($order['branch_snapshot'],true,8,JSON_THROW_ON_ERROR):null;
         $order['result_point']=resultPoint($order);
+        if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
+        elseif (canManageClinic($user)&&$order['status']==='ready'
+            &&!$order['planned_production']&&!$order['handover_mode']&&
+            query($db,"SELECT 1 FROM orders o WHERE o.lab_id=? AND o.id=? AND ".CAN_DRAFT_LEGACY_DELIVERY,$scope)->fetchColumn())
+            $order['delivery_draft']=deliveryDraftDetails($db,$order);
         unset($order['branch_snapshot'],$order['result_destination']);
         // A template added after acceptance can fill an empty route. Existing tasks keep their snapshot.
         $preview=canManageClinic($user)&&in_array($order['status'],['new','waiting','accepted','production'],true)
@@ -266,7 +271,6 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 $order['invoice_total']=false;
             }
         }
-        if (!$clinic&&$order['delivery_draft']) $order['delivery_draft']=json_decode($order['delivery_draft'],true,8,JSON_THROW_ON_ERROR);
         $positions=$order['items'];
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
@@ -1283,7 +1287,6 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
             requireValue((bool)query($db,'SELECT 1 FROM operations WHERE lab_id=? AND order_id=? LIMIT 1',[$lab,$order['id']])->fetchColumn(),
                 'Зафиксируйте фактическую работу перед контролем качества.',409);
             requireValue(!activeTimer($db,$lab,$order['id']),'Сначала завершите операцию с работающим таймером.',409);
-            if ($order['warranty']) prepareDeliveryDraft($db,$order);
         }
         $portal=$next==='accepted'&&confirmPortalIntake($db,$user,$order,$data,true);
         if ($next==='accepted'&&!$portal&&!$order['warranty']&&!$order['handover_mode']) {
@@ -1305,7 +1308,13 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
             query($db,'UPDATE orders SET planned_production=true WHERE lab_id=? AND id=? AND NOT planned_production',
                 [$lab,$order['id']]);
         }
-        if ($next==='ready') prepareBilling($db,$order);
+        if ($next==='ready') {
+            prepareBilling($db,$order);
+            if ($order['warranty']||query($db,"SELECT 1 FROM orders o WHERE o.lab_id=? AND o.id=? AND ".CAN_DRAFT_LEGACY_DELIVERY,
+                [$lab,$order['id']])->fetchColumn()) prepareDeliveryDraft($db,$order);
+        }
+        if (in_array($next,['transferred','delivered','closed'],true)&&$order['delivery_draft'])
+            query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$order['id']]);
         if (in_array($next,['canceled','ready'],true)) {
             if ($next==='canceled') finishTimer($db,$lab,$order['id'],'canceled');
             releaseOrderStock($db,$user,$order['id']);

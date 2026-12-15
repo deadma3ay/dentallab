@@ -524,7 +524,7 @@ function readProductionMaterialChanges(PDO $db,array $scope): array {
     return $rows;
 }
 
-function prepareDeliveryDraft(PDO $db,array $order): void {
+function deliveryDraftDetails(PDO $db,array $order): array {
     $clinic=query($db,'SELECT address,delivery_address,mailing_address,contact,phone FROM clinics WHERE lab_id=? AND id=?',
         [$order['lab_id'],$order['clinic_id']])->fetch();
     $draft=['address'=>$clinic['delivery_address']?:($clinic['mailing_address']?:$clinic['address']),
@@ -533,8 +533,12 @@ function prepareDeliveryDraft(PDO $db,array $order): void {
     if ($branch) {
         $draft=['address'=>$branch['address'],'contact'=>branchContact($branch),'branch'=>$branch['name']];
     }
+    return $draft;
+}
+
+function prepareDeliveryDraft(PDO $db,array $order): void {
     query($db,'UPDATE orders SET delivery_draft=? WHERE lab_id=? AND id=?',
-        [json_encode($draft,JSON_THROW_ON_ERROR),$order['lab_id'],$order['id']]);
+        [json_encode(deliveryDraftDetails($db,$order),JSON_THROW_ON_ERROR),$order['lab_id'],$order['id']]);
 }
 
 function confirmProductionQuality(PDO $db,array $user,array $order,array $data): array {

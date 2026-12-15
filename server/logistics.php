@@ -267,8 +267,9 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
         $positionDelivery=$kind==='delivery'&&($order['planned_production']??false);
         $items=$positionDelivery?deliverySelection($db,$order,$data):[];
         $mapped=$positionDelivery&&($order['handover_mode']??null)==='delivery';
-        if (!$positionDelivery&&$kind==='delivery'&&($order['warranty']??false)) {
-            requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
+        if (!$positionDelivery&&$kind==='delivery'&&$order) {
+            if ($order['warranty'])
+                requireValue(in_array($order['status'],['ready','transferred'],true),'Доставка доступна после контроля качества.',409);
             requireValue(!query($db,"SELECT 1 FROM logistics_requests WHERE lab_id=? AND order_id=? AND kind='delivery'
                 AND status<>'canceled' LIMIT 1",[$lab,$orderId])->fetchColumn(),'Доставка уже создана.',409);
         }
@@ -328,7 +329,7 @@ function logisticsWrite(PDO $db, array $user, string $action, array $data,bool $
                 VALUES (?,?,?,?,?)',[$lab,$request,$orderId,$item,$mapped?$packages[$index]['id']:null]);
             if (!$target) $order['branch_snapshot']=$snapshot;
             syncPositionDeliveryDraft($db,$order);
-        } elseif ($orderId&&$kind==='delivery'&&$order['warranty']) {
+        } elseif ($orderId&&$kind==='delivery') {
             query($db,'UPDATE orders SET delivery_draft=NULL WHERE lab_id=? AND id=?',[$lab,$orderId]);
         }
         recordLogisticsEvent($db,$user,$request,$status,$note);
@@ -427,13 +428,19 @@ function advanceLogistics(PDO $db,array $user,array $current,string $status,stri
         } elseif ($order['planned_production']) {
             requireValue($status==='canceled','Отмените эту заявку и создайте доставку по проверенным позициям.',409);
             syncPositionDeliveryDraft($db,$order,$current);
-        } elseif ($order['warranty']) {
+        } elseif ($order['warranty']||(!$order['handover_mode']&&in_array($order['status'],['ready','transferred'],true))) {
             if ($status==='canceled') {
                 if (in_array($order['status'],['ready','transferred'],true)) {
                     restoreDeliveryDraft($db,$order,$current);
                 }
             } else {
                 $next=$status==='on_way'?'transferred':'delivered';
+                if (!$order['warranty']&&$status==='completed'&&$order['status']==='ready') {
+                    // A visit scheduled before production finished can have
+                    // departed before QC. Closing it still records both steps.
+                    productionStatus($db,$user,$order,'transferred');
+                    $order['status']='transferred';
+                }
                 if ($order['status']!==$next) {
                     requireValue(in_array($next,STAGES[$order['status']],true),'Статус заказа не позволяет завершить этот этап доставки.',409);
                     productionStatus($db,$user,$order,$next);

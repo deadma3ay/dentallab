@@ -93,6 +93,14 @@ def exercise(f, cancel=False):
     final = read()
     assert final["status"] == "delivered" and final["balance"] == 900000 and len(final["handoffs"]) == 2
     assert detail()["status"] == "completed"
+    previous=part["handoffs"][0]["id"]
+    following=next(h["id"] for h in final["handoffs"] if h["id"]!=previous)
+    repeat=admin.request("document-preview",id=order,kind="act",handoff_id=previous)
+    second_act=admin.request("document-preview",id=order,kind="act",handoff_id=following)
+    assert repeat["total"]==second_act["total"]==450000
+    assert len(repeat["snapshot"]["items"])==len(second_act["snapshot"]["items"])==1
+    assert repeat["snapshot"]["items"][0]["name"].endswith("11")
+    assert second_act["snapshot"]["items"][0]["name"].endswith("12")
     print("OK delivery · office confirmed remainder, two receipts, 9000 due")
 
 

@@ -14,7 +14,11 @@ const ORDER_VACANCY = "EXISTS (SELECT 1 FROM production_tasks t
 const ORDER_OWNER_HELP = "EXISTS (SELECT 1 FROM dental_open_task_help h
     WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND h.answered_at IS NULL)";
 
-const OFFICE_ACTION_FIELDS = 'o.lab_id,o.delivery_draft IS NOT NULL AS draft_ready';
+const NO_LINKED_DELIVERY = "NOT EXISTS (SELECT 1 FROM logistics_requests l
+    WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='delivery' AND l.status<>'canceled')";
+const CAN_DRAFT_LEGACY_DELIVERY = "(o.status='ready' AND NOT o.planned_production
+    AND o.handover_mode IS NULL AND ".NO_LINKED_DELIVERY.")";
+const OFFICE_ACTION_FIELDS = 'o.lab_id,(o.delivery_draft IS NOT NULL OR '.CAN_DRAFT_LEGACY_DELIVERY.') AS draft_ready';
 
 // Only return the next operation, never the private question or its author.
 // Check the recipient of a material request even for an owner.
@@ -31,7 +35,8 @@ function officeNextAction(bool $owner): string {
     $intake=$owner?"WHEN o.unpriced THEN 'price'":"WHEN o.unpriced THEN NULL";
     $help=$owner?"WHEN o.help_needed THEN 'help'":'';
     return "CASE
-        WHEN o.status IN ('closed','canceled','transferred') THEN NULL
+        WHEN o.status IN ('closed','canceled') THEN NULL
+        WHEN o.status='transferred' THEN CASE WHEN o.draft_ready THEN 'delivery' END
         $help
         WHEN o.status='delivered' AND o.handover_mode IS NULL THEN 'close'
         WHEN o.status='delivered' THEN NULL
@@ -83,7 +88,7 @@ function officeQueuePage(PDO $db,array $user,string $status,string $fields,strin
     $field=$attention?'office_action':'today_reason';
     $reason=$attention?officeNextAction($user['role']==='owner'):OFFICE_TODAY;
     $first=$exact.($attention?"(o.office_action='help') DESC,":'');
-    $eligible=$attention?"o.status NOT IN ('closed','canceled','transferred')":"o.status<>'canceled'";
+    $eligible=$attention?"o.status NOT IN ('closed','canceled')":"o.status<>'canceled'";
     $rows=officePageRows($user['role']==='owner',$first.$sort,$attention);
     // Apply the authorised search scope first. Derive and count the queue
     // before LIMIT, in the same snapshot even when the last row disappears.

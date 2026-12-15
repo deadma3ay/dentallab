@@ -253,6 +253,13 @@ def exercise():
         from office_attention import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--legacy-delivery"]:
+        from journal_shift import toggle
+        from legacy_delivery_browser import fixture
+        f=setup()
+        toggle(f["lab"],False)
+        users,context=fixture(f)
+        send(context)
     elif sys.argv[2:]==["--office-readiness"]:
         from datetime import datetime, timedelta
         from zoneinfo import ZoneInfo
