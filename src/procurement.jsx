@@ -649,6 +649,8 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
       {batch.status==='prepared'&&<Card className="min-w-0 shadow-none" aria-label="Запрос счёта">
         <CardHeader><CardTitle>Запрос счёта</CardTitle></CardHeader>
         <CardContent className="space-y-3">
+          {batch.mail_from&&<p className="text-sm break-all">Отправитель · {batch.mail_from}</p>}
+          {!batch.mail_ready&&role==='owner'&&<a href="#/settings" className="table-link">Подключить почту лаборатории</a>}
           <p className="text-sm break-all">Поставщику · {batch.recipient||'Почта в карточке не указана'}</p>
           <pre className="whitespace-pre-wrap rounded-lg border bg-background p-3 font-sans text-sm [overflow-wrap:anywhere]">{batch.subject}{'\n\n'}{batch.message}</pre>
           {batch.mail_state&&<p className="text-sm text-muted-foreground">

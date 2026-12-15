@@ -25,6 +25,14 @@ function ingestPurchaseInvoice(PDO $db,array $data): int {
     $matches=$lookup();
     foreach ($matches as $row) if ($row['lab_id']!==$lab) return 0;
     $single=count($matches)===1?$matches[0]:null;
+    // A personal inbox must only contribute replies to this lab's actual requests.
+    if (isset($data['connection_id'])) {
+        if (!$single||!$single['sender_matches']||count($replies)!==1||!query($db,"SELECT 1
+            FROM purchase_mailboxes b JOIN purchase_mail m ON m.lab_id=b.lab_id
+            WHERE b.lab_id=? AND b.connection_id=? AND m.id=? AND m.batch_id=?
+            AND lower(m.recipient)=lower(?) AND m.state IN ('submitted','sending')",
+            [$lab,id($data['connection_id']),$replies[0],$single['id'],$sender])->fetchColumn()) return 0;
+    }
     $known=(bool)array_filter($matches,static fn($r)=>$r['sender_matches']);
     if (!$known&&$dedicated) $known=(bool)query($db,'SELECT 1 FROM suppliers WHERE lab_id=? AND lower(email)=lower(?) LIMIT 1',[$lab,$sender])->fetchColumn();
     $reason=match(true) {

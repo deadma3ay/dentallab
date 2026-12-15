@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DocumentPaper, documentScopeLabel } from './document-preview'
+import { LabMail } from './lab-mail'
 import { PartyEditor } from './party-editor'
 import { ClinicAccrualRule, ClinicBillingRule, accrualLabels } from './billing'
 import { IntakeRule, IntakeStatus } from './auto-intake'
@@ -140,7 +141,7 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
       <Button variant="outline" asChild><a href="#/settings/calendar">Календарь производства</a></Button>
     </Heading>
     <CadHealth health={scanner} />
-    <Result state={result}>{lab=><><Card className="max-w-3xl shadow-none">
+    <Result state={result}>{lab=><><LabMail initial={lab.mailbox} csrf={csrf}/><Card className="max-w-3xl shadow-none">
       <CardHeader><CardTitle>Реквизиты лаборатории</CardTitle></CardHeader>
       <CardContent>
         <PartyEditor party={lab} mutation={mutation} lab onSave={async()=>{

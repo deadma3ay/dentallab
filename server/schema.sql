@@ -3321,3 +3321,18 @@ INSERT INTO notifications(lab_id,user_id,type,event_key,target,reference_id,deli
     CROSS JOIN (VALUES ('due',-1,time '09:00'),('overdue',1,time '00:00')) x(type,offset_days,local_time)
     WHERE o.status IN ('new','waiting','accepted','modeling','production','quality')
     ON CONFLICT(lab_id,user_id,event_key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS purchase_mailboxes (
+    lab_id uuid PRIMARY KEY REFERENCES labs(id) ON DELETE CASCADE,
+    connection_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    address text NOT NULL,
+    provider text NOT NULL,
+    secret text NOT NULL,
+    uid_validity bigint NOT NULL,
+    last_uid bigint NOT NULL,
+    checked_at timestamptz NOT NULL DEFAULT now(),
+    problem text NOT NULL DEFAULT '',
+    test_id uuid,
+    tested_at timestamptz,
+    test_state text NOT NULL DEFAULT ''
+);

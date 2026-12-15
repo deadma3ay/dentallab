@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/purchase-mail.php';
+require_once __DIR__.'/lab-mail.php';
 require_once __DIR__.'/purchase-replies.php';
 require_once __DIR__.'/purchase-returns.php';
 require_once __DIR__.'/order-supplies.php';
@@ -199,7 +200,8 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
     if ($batch['status']==='prepared'&&$batch['mail_state']!=='sending')
         $batch['mail_problem']=purchaseMailProblem($db,$batch,$batch['items']);
     $batch['discrepancy']=purchaseDiscrepancy($batch,$batch['items']);
-    $batch['mail_ready']=purchaseMailSender()!==null;
+    $batch['mail_from']=labMailStatus($db,$lab)['address']??purchaseMailSender();
+    $batch['mail_ready']=$batch['mail_from']!==null;
     return $batch;
 }
 
@@ -340,7 +342,7 @@ function purchaseMailSender(): ?string {
 function queuePurchaseMail(PDO $db,array $batch,?string $actor=null): void {
     requireValue($batch['status']==='prepared','Закупочный лист уже обработан.',409);
     requireValue(filter_var($batch['recipient'],FILTER_VALIDATE_EMAIL)!==false,'Заполните почту поставщика.');
-    requireValue(purchaseMailSender()!==null,'Для отправки подключите почту закупок.',409);
+    requireValue(labMailStatus($db,$batch['lab_id'])!==null||purchaseMailSender()!==null,'Для отправки подключите почту закупок.',409);
     $lines=purchaseLines($db,$batch['lab_id'],$batch['id']);
     $problem=purchaseMailProblem($db,$batch,$lines);
     requireValue($problem==='',$problem,409);

@@ -179,10 +179,14 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope);
         return $overview;
     }
+    if ($action==='lab-mail-status') {
+        owner($user);
+        return labMailStatus($db,$lab)??[];
+    }
     if ($action === 'settings') {
         owner($user);
         $seller=query($db,'SELECT ' . partyColumns('lab') . ',production_reserve_allowance,viewer_enabled FROM labs WHERE id=?',[$lab])->fetch();
-        return $seller+reserveRuleSettings($db,$lab)+['bank_version'=>labBankVersion($lab,$seller)];
+        return $seller+reserveRuleSettings($db,$lab)+['mailbox'=>labMailStatus($db,$lab),'bank_version'=>labBankVersion($lab,$seller)];
     }
     if ($action === 'order') {
         require_once __DIR__.'/samples.php';

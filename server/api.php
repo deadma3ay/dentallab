@@ -221,6 +221,7 @@ try {
             }
             if ($scanUpload) requireSubscriptionWrite($db,$user,$action,$_POST);
             $result=match ($action) {
+                'lab-mail-connect','lab-mail-test','lab-mail-disconnect'=>changeLabMail($db,$user,$action,$data),
                 'clinic-directory'=>clinicDirectory($db,$user,$data),
                 'office-doctor-search'=>officeDoctorSearch($db,$user,$data),
                 'office-assignment'=>officeAssignmentPreview($db,$user,$data),
