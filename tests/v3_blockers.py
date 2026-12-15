@@ -85,6 +85,8 @@ CASES = {
     "routing_regression.py": "05 (whole day, assigned driver, simulated provider, replan and manual publishing)",
     "routing_scope.py": "05 (partial plan, held visits, stale proposal and full window)",
     "routing_load.py": "05 (vehicle capacity, custody, manual sequence, handoff and calculated plans)",
+    "route_solver.php": "05 (local route timings and limits)",
+    "route_local.py": "05 (local route, pinned stop and mid-run pickup)",
     "routing_morning.py": "05 (calendar, day opening, local preparation, single notice and opt-out)",
     "dispatcher.py": "05 (dispatcher, independent day planning, publication, role revocation)",
     "routing_reconciliation.py": "05 (missing receipt, retry protection, spending ledger and stale results)",

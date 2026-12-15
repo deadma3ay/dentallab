@@ -16,6 +16,7 @@ def fixture():
 
 def run(pw,peer,folder):
     import re
+    from draft_tabs_browser import open_drafts,resume_back
     from isolated_browser_client import session,button,add,expect,ORIGIN,choose
     f,visit,saved,errors,browser=session(pw,peer)
     p=visit("administrator","journal")
@@ -94,12 +95,13 @@ def run(pw,peer,folder):
         expect(p.get_by_role("dialog")).to_contain_text("Ким")
         assert len(saved)==1
         p.goto(ORIGIN+"/#/journal")
-        drafts()
-        expect(panel).to_contain_text("Смирнова")
-        expect(panel).not_to_contain_text("Ким")
-        panel.get_by_role("link",name="Продолжить").click()
+        table=open_drafts(p,1)
+        expect(table).to_contain_text("Смирнова")
+        expect(table).not_to_contain_text("Ким")
+        table.get_by_role("link",name="Продолжить",exact=True).click()
         p.wait_for_url(first)
         expect(field("Название заказа")).to_have_value("Две коронки A2")
+        resume_back(p)
         expect(field("Приоритет")).to_have_value("Срочный")
         print("PASS inline details, same draft, restored title, priority, FDI, date, doctor and shade")
         expect(field("Зубы FDI")).to_have_value("11 12")
@@ -128,8 +130,8 @@ def run(pw,peer,folder):
         linked=p.url
         assert linked not in [first,urgent]
         p.goto(ORIGIN+"/#/journal")
-        drafts()
-        expect(panel.get_by_role("link",name="Заявка на забор")).to_have_attribute("href","#/logistics/"+f["pickup"])
+        table=open_drafts(p,2)
+        expect(table.get_by_role("link",name="Заявка на забор")).to_have_attribute("href","#/logistics/"+f["pickup"])
         capture("pickup")
         p.goto(pickup)
         p.wait_for_url(linked)

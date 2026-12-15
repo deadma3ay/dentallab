@@ -111,6 +111,14 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     requireValue(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=100&&count($ids)===count($assigned),
         'Маршрут должен включать все точки дня, до 100 точек.');
     $order=array_map('id',$ids);
+    $etas=[];
+    if (isset($data['suggestion'])) {
+        $current=localRouteSuggestion($db,$user,$plan);
+        foreach ($current['forecast']['stops'] as $stop)
+            foreach ($stop['visit_ids'] as $id) $etas[$id]=$stop['arrival_seconds'];
+        requireValue($current['fingerprint']===$data['suggestion']&&$current['points']===$order&&
+            $current['groups']===($data['groups']??[]),'Предложение изменилось. Обновите маршрут.',409);
+    }
     $byId=array_column($assigned,null,'id');
     requireValue(count(array_unique($order))===count($assigned)&&!array_diff($order,array_keys($byId)),
         'В маршруте есть повторяющиеся или недоступные точки.');
@@ -123,7 +131,7 @@ function publishCourierRoute(PDO $db,array $user,array $data): array {
     $points=array_map(static fn(string $id): array=>$byId[$id],$order);
     if ($user['role']==='dispatcher') validateDispatchSequence($db,$plan,$user['lab_id'],$points,$stops);
     return ['revision'=>saveCourierRouteVersion($db,$user,$plan,$points,
-        array_combine($order,range(1,count($order))),$stops,[])];
+        array_combine($order,range(1,count($order))),$stops,$etas,$current['forecast']??null)];
 }
 
 function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,array $positions,array $stops,array $etas,?array $forecast=null): int {
@@ -137,7 +145,7 @@ function saveCourierRouteVersion(PDO $db,array $user,array $plan,array $points,a
     foreach($points as $row) {
         $point=$row['id'];
         $row['route_position']=$positions[$point];
-        $row['eta_seconds']=$etas[$point]??null;
+        $row['eta_seconds']=$etas[$point]??($row['status']!=='scheduled'?$row['eta_seconds']??null:null);
         [$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to']]=$stops[$point]??[null,null,null];
         query($db,'UPDATE logistics_requests SET route_position=?,route_stop_id=?,route_stop_from=?,route_stop_to=?
             WHERE lab_id=? AND id=?',[$row['route_position'],$row['route_stop_id'],$row['route_stop_from'],$row['route_stop_to'],$lab,$point]);

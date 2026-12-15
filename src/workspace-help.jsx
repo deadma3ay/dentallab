@@ -1,4 +1,4 @@
-import { Building2, Check, ChevronDown, Info, Settings2 } from 'lucide-react'
+import { Building2, Check, ChevronDown, Info } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -26,7 +26,7 @@ export function WorkspaceTitle({session,onWorkspace}) {
   const organization=clinic?.clinic_name||user.lab_name
   const hasChoices=(user.role==='clinic'?workspaces:staffWorkspaces)?.length>1
   const label=organization+' · '+role
-  if (user.journal&&!hasChoices) return <span className="min-w-0 max-w-[57%] truncate max-sm:max-w-none max-sm:flex-1" title={label}>{label}</span>
+  if (!hasChoices) return <span className="min-w-0 max-w-[57%] truncate max-sm:max-w-none max-sm:flex-1" title={label}>{label}</span>
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -42,9 +42,6 @@ export function WorkspaceTitle({session,onWorkspace}) {
           <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">{clinic?user.lab_name+' · ':''}{user.name}</span>
         </DropdownMenuLabel>
         <WorkspaceChoices {...{user,workspaces,staffWorkspaces,onWorkspace}}/>
-        {!user.journal&&<DropdownMenuSeparator/>}
-        {!user.journal&&user.role==='owner'&&<DropdownMenuItem asChild><a href="#/settings"><Settings2/>Настройки лаборатории</a></DropdownMenuItem>}
-        {!user.journal&&<DropdownMenuItem asChild><a href="#/support">Поддержка</a></DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   )

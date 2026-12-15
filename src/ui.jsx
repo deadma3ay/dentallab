@@ -38,13 +38,15 @@ export function journalReturn(path) {
 }
 
 export function Heading({ title, description, back, children }) {
-  return <div className="page-heading no-print">
-    <div className="flex items-start gap-3">
-      {back && <Button asChild size="icon" variant="outline"><a href={back} aria-label="Назад"><ArrowLeft /></a></Button>}
-      <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+  return <>
+    {back && <Button asChild variant="ghost" size="sm" className="page-back no-print mb-2 -ml-2.5 text-muted-foreground">
+      <a href={back}><ArrowLeft aria-hidden="true"/>Назад</a>
+    </Button>}
+    <div className="page-heading no-print">
+      <div className="min-w-0 max-w-full [overflow-wrap:anywhere]"><h1>{title}</h1>{description && <p>{description}</p>}</div>
+      {children && <div className="flex max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
-    {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
-  </div>
+  </>
 }
 
 // A quiet red action in the form, a solid button only for the final decision.

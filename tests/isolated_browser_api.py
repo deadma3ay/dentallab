@@ -30,6 +30,10 @@ def exercise():
         if ordinary:
             toggle(f["lab"],False)
         send({"due":f["due"],"ordinary":ordinary})
+    elif sys.argv[2:]==["--stock-search"]:
+        from stock_search_browser import fixture
+        users,context=fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--project-stock"]:
         from project_stock import fixture
         users,context=fixture()
@@ -391,6 +395,10 @@ def exercise():
         from routing_morning import setup_morning
         owner,courier,f=setup_morning()
         users={"email":owner,"courier":courier}
+        send(f)
+    elif sys.argv[2:]==["--route-local"]:
+        from route_local import fixture
+        users,f=fixture()
         send(f)
     elif sys.argv[2:]==["--routing-load"]:
         from routing_load import setup_load

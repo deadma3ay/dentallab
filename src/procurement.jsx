@@ -1,3 +1,4 @@
+import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { labDay } from './lab-time'
 import { useRef, useState } from 'react'
 import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert } from 'lucide-react'
@@ -12,7 +13,7 @@ import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
 import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
-import { HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, SearchBox, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
@@ -25,33 +26,49 @@ const mailIssue=state=>state==='sending'?'Результат отправки н
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 
-export function SupplierRegister() {
+export function SupplierRegister({params}) {
   const result=useQuery('suppliers')
+  const query=params.get('q')||''
+  const matches=supplyMatch(query)
+  const change=q=>changeSupplySearch('#/suppliers',params,{q})
+  const rows=result.data?.filter(s=>matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
   return <>
     <Heading title="Контрагенты лаборатории" description="Поставщики материалов и производственные подрядчики">
       <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить контрагента</a></Button>
     </Heading>
     <section className="panel">
-      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]" aria-label="Контрагенты лаборатории">
-        <TableHeader><TableRow><TableHead>Поставщик</TableHead><TableHead>Почта закупок</TableHead><TableHead>Контакт</TableHead>
+      <div className="toolbar pb-3">
+        <SearchBox label="Найти контрагента" placeholder="Название, ИНН или контакт" value={query} maxLength={160} onChange={e=>change(e.target.value)}/>
+      </div>
+      <Result state={result}>{all=><>
+        {query&&<div className="registry-results">
+          <span role="status">Найдено {rows.length} из {all.length}</span>
+          <Button size="sm" variant="ghost" onClick={()=>change('')}>Сбросить поиск</Button>
+        </div>}
+        <div className="border-t">{rows.length?<Table className="supply-lines supplier-register" aria-label="Контрагенты лаборатории">
+        <TableHeader><TableRow><TableHead>Поставщик</TableHead><TableHead>ИНН</TableHead><TableHead>Почта закупок</TableHead><TableHead>Телефон</TableHead><TableHead>Контакт</TableHead>
           <TableHead>Автоотправка</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(supplier=><TableRow key={supplier.id}>
-          <TableCell><a className="table-link" href={'#/suppliers/'+supplier.id}>{supplier.name}</a>
-            {supplier.inn&&<div className="text-xs text-muted-foreground">ИНН {supplier.inn}</div>}</TableCell>
-          <TableCell>{supplier.email||'—'}</TableCell><TableCell>{[supplier.phone,supplier.contact].filter(Boolean).join(' · ')||'—'}</TableCell>
-          <TableCell><Badge variant="outline">{supplier.auto_email?'Разрешена':'Выключена'}</Badge></TableCell>
+          <TableCell><a className="table-link" href={supplyRoute('#/suppliers/'+supplier.id,params)}>{supplier.name}</a></TableCell>
+          <TableCell data-label="ИНН">{supplier.inn||'—'}</TableCell>
+          <TableCell data-label="Почта закупок">{supplier.email||'—'}</TableCell>
+          <TableCell data-label="Телефон">{supplier.phone||'—'}</TableCell>
+          <TableCell data-label="Контакт">{supplier.contact||'—'}</TableCell>
+          <TableCell data-label="Автоотправка"><Badge variant="outline">{supplier.auto_email?'Разрешена':'Выключена'}</Badge></TableCell>
         </TableRow>)}</TableBody>
-      </Table>:<Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте контрагента и назначьте его в карточке материала." />}</Result>
+      </Table>:query?<Empty icon={Building2} title="Контрагенты не найдены" message="Измените запрос или сбросьте поиск."/>:
+        <Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте контрагента и назначьте его в карточке материала." />}</div>
+      </>}</Result>
     </section>
   </>
 }
 
-export function Supplier({ id,csrf,role='owner' }) {
+export function Supplier({ id,csrf,role='owner',params }) {
   const result=useQuery(id?'supplier':'session',id?{id}:{})
   const mutation=useMutation(csrf)
   const auto=useMutation(csrf)
   return <>
-    <Heading title={id?'Реквизиты поставщика':'Новый контрагент'} back="#/suppliers" />
+    <Heading title={id?'Реквизиты поставщика':'Новый контрагент'} back={supplyRoute('#/suppliers',params)} />
     <Result state={result}>{source=><>
       <Card className="mb-4 shadow-none">
         <CardHeader><CardTitle>Контрагент</CardTitle></CardHeader>

@@ -14,6 +14,7 @@ require_once __DIR__.'/accrual.php';
 require_once __DIR__.'/receivables.php';
 require_once __DIR__.'/billable-claim.php';
 require_once __DIR__.'/dispatch.php';
+require_once __DIR__.'/route-pickup.php';
 
 const STAGES = [
     'new'=>['waiting','accepted','canceled'],
@@ -143,7 +144,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $active=$user['role']==='dispatcher'?' AND disabled_at IS NULL':'';
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='courier' $active ORDER BY name,id",[$lab])->fetchAll();
     }
-    if ($action==='courier-route') return courierRoute($db,$user,$params);
+    if ($action==='routing-pickup-options') return routePickupOptions($db,$user);
+    if ($action==='courier-route') {
+        $plan=courierRoute($db,$user,$params);
+        if (($params['suggest']??'')==='1'&&in_array($user['role'],['owner','dispatcher'],true)) {
+            try { $plan['suggestion']=localRouteSuggestion($db,$user,$plan); }
+            catch (RequestError $error) { $plan['suggestion']=['issue'=>$error->getMessage()]; }
+        }
+        return $plan;
+    }
     if ($action==='courier-receipt') return courierReceipt($db,$user,$params);
     if ($action==='courier-reviews') return courierReviews($db,$user,$params);
     if ($action==='routing-inputs') {
@@ -1109,6 +1118,7 @@ function deleteMistakenOrder(PDO $db,array $user,array $order): array {
 function applyChange(PDO $db, array $user, string $action, array $data,array &$written=[]): array {
     require_once __DIR__.'/samples.php';
     if ($action==='dispatch-assign') return dispatchAssign($db,$user,$data);
+    if ($action==='routing-pickup') return addRoutePickup($db,$user,$data);
     if ($user['role']==='dispatcher'&&in_array($action,['routing-visit','logistics-reschedule','logistics-branch-review'],true)) {
         $visit=checkDispatchVisit($db,$user,$data);
         if ($action==='routing-visit') requireValue($visit['can_edit'],'Визит нельзя изменить.',409);
@@ -1147,6 +1157,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='courier-review-close') return closeCourierReview($db,$user,$data);
     if ($action==='courier-publish') return publishCourierRoute($db,$user,$data);
     if (in_array($action,['routing-depot','routing-shift','routing-visit'],true)) return writeRouteInputs($db,$user,$action,$data);
+    if ($action==='routing-optimize') return calculateLocalDay($db,$user,$data);
     if ($action==='routing-calculate') return queueRouteCalculation($db,$user,$data);
     if ($action==='routing-day-save') return saveRoutingDay($db,$user,$data);
     if ($action==='routing-reconcile') return reconcileRoutingSubmission($db,$user,$data);

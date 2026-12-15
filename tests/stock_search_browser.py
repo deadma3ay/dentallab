@@ -1,0 +1,145 @@
+"""UX-50, only against the disposable --stock-search peer."""
+from datetime import datetime
+import re
+from zoneinfo import ZoneInfo
+
+
+def fixture(f):
+    from supply_roles import sign_in,invite
+    from journal_shift import toggle,setup
+    from production_lots import receive
+    owner=sign_in(f["email"],f["password"])
+    tech=sign_in(f["technician"],f["password"])
+    store,_=invite(owner,"storekeeper",f["password"],"stock")
+    buyer,_=invite(owner,"purchaser",f["password"],"stock")
+    def add(name,sku,minimum,unit="г"):
+        return owner.request("material",dict(name=name,sku=sku,unit=unit,minimum=minimum,target="20"))["id"]
+    zr=add("Заготовка ZrO₂","SYN-ZR","6")
+    receive(owner,zr,"A","8","120")
+    receive(owner,zr,"B","2","125")
+    def hold(mid):
+        lot=next(l for l in owner.request("material",id=mid)["lots"] if l["label"]=="B")
+        owner.request("stock-lot-quarantine",dict(material=mid,lot_id=lot["id"],quarantined=True,revision=0,reason="Проверка"))
+    hold(zr)
+    item=owner.request("catalog-item",dict(name="Коронка",sku="C-01",unit="шт.",price="4500"))["id"]
+    owner.request("production-template",dict(id=item,steps=[dict(name="Фрезеровка",minutes=10,
+        technician_id=tech.session()["id"],material_id=zr,quantity="3")]))
+    scope=dict(clinic=f["clinic"],catalog_id=item,doctor_id=f["doctors"][0])
+    quote=owner.request("journal-quote",**scope)
+    day=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    owner.request("journal-create",dict(scope,version=quote["version"],kind="single",teeth=["11"],
+        branch=f["branch"],shade="A2",due_on=day,handover_mode="self",input_kinds=["digital"]))
+    exp=add("Гипс","SYN-G","0")
+    receive(owner,exp,"B","1","13","2020-01-01")
+    hold(exp)
+    owner.request("stock-expiry-policy",dict(material=exp,block_expired=True))
+    other=add("Заготовка ПММА","ZZ-PMM","1","шт.")
+    receive(owner,other,"M","1","20")
+    owner.request("supplier",dict(name="Тестовая керамика",inn="7712345678",contact="Ильина"))
+    owner.request("supplier",dict(name="Склад материалов"))
+    for actor in [owner,buyer,store]:
+        materials=actor.request("stock")
+        assert len(materials)==3
+        assert {m["sku"]:int(m["blocked_quantity"]) for m in materials}=={"SYN-ZR":2000,"SYN-G":1000,"ZZ-PMM":0}
+        assert next(m for m in materials if m["id"]==zr)["reserved"]==3000
+    store.request("suppliers",expect=403)
+    tech.request("stock",expect=403)
+    second=setup()
+    assert sign_in(second["email"],second["password"]).request("stock")==[]
+    toggle(f["lab"],False)
+    print("PASS isolated lab, roles, expiry/quarantine intersection and reserve",flush=True)
+    return dict(email=owner,store=store,buyer=buyer),dict(zr=zr)
+
+
+def run(pw,peer,folder):
+    from isolated_browser_client import session,expect,button
+    f,visit,saved,errors,browser=session(pw,peer)
+    try:
+        p=visit("email","stock")
+        def table():
+            return p.get_by_role("table",name="Материалы на складе")
+        def tab(label):return p.get_by_role("tab",name=label,exact=True)
+        def search():return p.get_by_role("searchbox",name="Найти материал")
+        def rows():return table().locator("tbody tr")
+        expect(rows()).to_have_count(3)
+        expect(p.get_by_role("button",name=re.compile("Рабочее место"))).to_have_count(0)
+        button(p,"Управление").click()
+        expect(p.get_by_role("menuitem",name="Настройки",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
+        r=rows().filter(has_text="SYN-ZR")
+        expect(r).to_contain_text("Карантин")
+        assert [x.split()[0] for x in r.locator("td").all_inner_texts()[2:]]==["10","3","2","5","6"]
+        for width in [1920,1440,1280,1024,768,390,320]:
+            p.set_viewport_size(dict(width=width,height=870))
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            assert table().evaluate("e=>e.parentElement.scrollWidth<=e.parentElement.clientWidth+1"),width
+            if width>=1280:
+                assert rows().filter(has_text="ZZ-PMM").evaluate("e=>e.offsetHeight<=50"),width
+            if width in (1920,390,320,1280):
+                p.screenshot(path=folder/f"Dental-stock-search-{width}.png",animations="disabled")
+        search().fill("заготовка")
+        expect(rows()).to_have_count(2)
+        tab("Дефицит").click()
+        expect(rows()).to_have_count(1)
+        search().fill("sYnzr")
+        expect(r).to_be_visible()
+        search().fill("zro2")
+        expect(r).to_be_visible()
+        button(p,"Фильтры").click()
+        sheet=p.get_by_role("dialog")
+        sheet.get_by_text("Карантин",exact=True).click()
+        sheet.get_by_text("шт.",exact=True).click()
+        expect(button(sheet,"Показать · 0")).to_be_visible()
+        sheet.get_by_text("г",exact=True).click()
+        button(sheet,"Показать · 1").click()
+        r.get_by_role("link").click()
+        expect(p.get_by_role("heading",name="Партии",exact=True)).to_be_visible()
+        back=p.get_by_role("link",name="Назад",exact=True)
+        expect(back).to_have_count(1)
+        for width in (1440,1024,390,320):
+            p.set_viewport_size(dict(width=width,height=910))
+            left=button(p,"Бирки").bounding_box()
+            right=button(p,"Блокировать просроченные партии").bounding_box()
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            if width>=1024:
+                assert 0<right["x"]-left["width"]-left["x"]<=10 and abs(right["height"]-left["height"])<1,(width,left,right)
+            assert back.bounding_box()["y"]+back.bounding_box()["height"]<=p.locator("h1").bounding_box()["y"]+1
+            if width!=1024:p.screenshot(path=folder/f"Dental-stock-lots-{width}.png",animations="disabled")
+        back.click()
+        expect(search()).to_have_value("zro2")
+        expect(tab("Дефицит")).to_have_attribute("aria-selected","true")
+        expect(rows()).to_have_count(1)
+        p.reload()
+        expect(search()).to_have_value("zro2")
+        search().fill("пусто")
+        expect(p.get_by_text("Материалы не найдены")).to_be_visible()
+        button(p,"Сбросить фильтры").click()
+        expect(rows()).to_have_count(3)
+        for label,sku in [("Нет доступных","SYN-G"),("В резерве","SYN-ZR")]:
+            tab(label).click()
+            expect(rows()).to_have_count(1)
+            expect(rows()).to_contain_text(sku)
+        for role in ["store","buyer"]:
+            p.context.close()
+            p=visit(role,"stock")
+            search().fill("zr")
+            expect(rows()).to_have_count(1)
+            expect(button(p,"Добавить материал")).to_have_count(int(role=="store"))
+        p.goto(p.url.split("#")[0]+"#/suppliers")
+        term=p.get_by_role("searchbox",name="Найти контрагента")
+        term.fill("7712 345 678")
+        expect(p.get_by_role("link",name="Тестовая керамика")).to_be_visible()
+        expect(p.get_by_role("link",name="Склад материалов")).to_have_count(0)
+        term.fill("Ильина")
+        p.get_by_role("link",name="Тестовая керамика").click()
+        p.get_by_role("link",name="Назад",exact=True).click()
+        expect(term).to_have_value("Ильина")
+        assert not errors and not saved,(errors,saved)
+        print("PASS UX-50 stock roles, supplier INN, 10-3-2=5, 7 widths, back/reset, lot actions",flush=True)
+    finally:
+        browser.close()
+
+
+if __name__=="__main__":
+    from isolated_browser_client import launch
+    launch(run)

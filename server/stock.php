@@ -164,8 +164,11 @@ function stockRead(PDO $db, array $user, string $action, array $params): array {
     supplyAccess($user,'storekeeper','purchaser');
     $lab = $user['lab_id'];
     if ($action==='stock') {
-        return query($db,'SELECT m.*,'.STOCK_EXPIRED_QUANTITY.' AS expired_quantity,'.STOCK_UNAVAILABLE_QUANTITY.'
-            AS blocked_quantity FROM materials m WHERE lab_id=? ORDER BY name,id',[$lab])->fetchAll();
+        // A quarantined lot may also be expired. Only the union reduces availability.
+        return query($db,'SELECT m.*,'.STOCK_EXPIRED_QUANTITY.' AS expired_quantity,'.STOCK_UNAVAILABLE_QUANTITY.' AS blocked_quantity,
+            COALESCE((SELECT sum(l.remaining) FROM stock_lots l WHERE l.lab_id=m.lab_id AND l.material_id=m.id
+                AND l.remaining>0 AND l.quarantined),0) AS quarantined_quantity
+            FROM materials m WHERE m.lab_id=? ORDER BY m.name,m.id',[$lab])->fetchAll();
     }
     if ($action==='purchases') {
         $filter=$user['role']==='storekeeper'?" AND p.status='ordered'":'';

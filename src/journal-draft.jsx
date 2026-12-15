@@ -2,31 +2,109 @@ import { useEffect, useState } from 'react'
 import { Files, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { api, useQuery } from './api'
-import { DeleteButton, Problem, Result, date } from './ui'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TabsTrigger } from '@/components/ui/tabs'
+import { api, useMutation, useQuery } from './api'
+import { DeleteButton, Empty, Problem, Result, date } from './ui'
 import { catalogWork, makeWork } from './journal-works'
 import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
 
 export const draftLink=id=>id?'#/journal/new?draft='+id:'#/journal/new'
 
-export function DeleteDraft({disabled,onDelete,error}) {
+export function DeleteDraft({disabled,onDelete,error,summary,onConflict}) {
   return <Dialog>
-    <DialogTrigger asChild><DeleteButton disabled={disabled} size="sm">Удалить черновик</DeleteButton></DialogTrigger>
+    <DialogTrigger asChild>{summary?
+      <DeleteButton disabled={disabled} size="icon-sm" aria-label="Удалить черновик"/>:
+      <DeleteButton disabled={disabled} size="sm">Удалить черновик</DeleteButton>}
+    </DialogTrigger>
     <DialogContent>
       <DialogHeader>
         <DialogTitle>Удалить черновик?</DialogTitle>
-        <DialogDescription>Введённые данные исчезнут. Наряды и заявки курьерам останутся без изменений.</DialogDescription>
+        <DialogDescription>
+          {summary&&<span className="mb-2 block font-medium text-foreground [overflow-wrap:anywhere]">{summary}</span>}
+          Введённые данные исчезнут. Наряды и заявки курьерам останутся без изменений.
+        </DialogDescription>
       </DialogHeader>
       <Problem>{error}</Problem>
       <DialogFooter>
         <DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
-        <DeleteButton confirm disabled={disabled} onClick={onDelete}>Удалить</DeleteButton>
+        {onConflict?<Button type="button" onClick={onConflict}>Обновить список</Button>:
+          <DeleteButton confirm disabled={disabled} onClick={onDelete}>Удалить</DeleteButton>}
       </DialogFooter>
     </DialogContent>
   </Dialog>
 }
 const startAnother=()=>{window.location.hash='#/journal/new?fresh='+crypto.randomUUID()}
+
+function DraftSource({row}) {
+  const source=row.incoming?['Входящие сканы','#/messages/incoming?scan='+row.incoming]:
+    row.pickup?['Заявка на забор','#/logistics/'+row.pickup]:row.project?['DentalCAD','#/journal/dental?project='+row.project]:null
+  return source?<a href={source[1]} className="table-link inline-flex items-center max-lg:min-h-11">{source[0]}</a>:null
+}
+
+function DeleteFromList({row,action,csrf,refresh,onClear}) {
+  const mutation=useMutation(csrf)
+  const [conflict,setConflict]=useState(false)
+  const summary=[row.clinic,row.doctor,row.work,row.teeth?.join(', '),date(row.updated_at,true)].filter(Boolean).join(' · ')
+  function remove() {
+    // Never delete a newer version on the strength of an earlier confirmation.
+    mutation.send(action+'-clear',{draft_id:row.draft_id,revision:row.revision},result=>{
+      onClear?.(result)
+      refresh()
+    },failure=>setConflict(failure.status===409))
+  }
+  return <DeleteDraft summary={summary} disabled={mutation.pending||!row.revision} onDelete={remove}
+    error={conflict?'Черновик уже изменили, оформили или удалили. Обновите список перед удалением.':mutation.error}
+    onConflict={conflict?refresh:null}/>
+}
+
+// Fetch only the personal count until the tab opens. Drafts have their own
+// pagination and never inherit the filters and search term of the order list.
+export function DraftRegister({active,children,csrf,action='journal-draft',link=draftLink,onClear}) {
+  const [page,setPage]=useState(1)
+  const params={list:1,...(active?{page}:{count_only:1})}
+  const state=useQuery(action,params)
+  const current=state.dataKey===JSON.stringify(params)||state.error?state:{loading:true}
+  const tab=<TabsTrigger value="drafts">Черновики{state.data&&' · '+state.data.count}</TabsTrigger>
+  const list=active&&<Result state={current}>{data=>!data.count?
+    <Empty icon={Files} title="Черновиков пока нет" message="Здесь появятся ваши незавершённые наряды."/>:<>
+    <p className="border-y px-5 py-3 text-sm text-muted-foreground">Видны только вам. Заданий и начислений пока нет.</p>
+    <Table aria-label="Мои черновики" className="supply-lines table-fixed">
+      <TableHeader><TableRow>
+        <TableHead>Клиника</TableHead><TableHead>Врач</TableHead><TableHead>Работа</TableHead>
+        <TableHead className="w-36">Изменено</TableHead><TableHead className="w-48 text-right">Действия</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{data.rows.map(row=><TableRow key={row.draft_id}>
+        <TableCell className="font-medium">{row.clinic}
+          {row.branch&&<span className="block font-normal text-muted-foreground">{row.branch}</span>}
+        </TableCell>
+        <TableCell className="whitespace-normal [overflow-wrap:anywhere]" data-label="Врач">{row.doctor||'Не указан'}</TableCell>
+        <TableCell className="whitespace-normal [overflow-wrap:anywhere]" data-label="Работа">
+          {[row.work||'Работа не выбрана',row.teeth?.join(', ')].filter(Boolean).join(' · ')}
+          {row.work_count>1?' и ещё '+(row.work_count-1):''}
+          <div><DraftSource row={row}/></div>
+          {row.link_state&&<p className={row.link_state==='attached'?'text-muted-foreground':'font-medium text-amber-900'}>
+            {{download:'Нужно скачать файлы',expired:'Нужна новая ссылка на сканы',attached:'Сканы прикреплены'}[row.link_state]}
+          </p>}
+        </TableCell>
+        <TableCell className="col-span-full whitespace-normal text-muted-foreground" data-label="Изменено">
+          <time dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
+        </TableCell>
+        <TableCell className="col-span-full"><div className="flex flex-wrap gap-2 lg:justify-end">
+          <Button asChild size="sm" className="max-lg:min-h-11" variant="outline"><a href={link(row.draft_id)}>Продолжить</a></Button>
+          <DeleteFromList key={row.revision} row={row} action={action} csrf={csrf} refresh={state.refresh} onClear={onClear}/>
+        </div></TableCell>
+      </TableRow>)}</TableBody>
+    </Table>
+    {data.count>20&&<div className="flex flex-wrap items-center gap-3 border-t px-5 py-3 text-sm">
+      <Button type="button" variant="outline" disabled={data.page<=1} onClick={()=>setPage(data.page-1)}>Назад</Button>
+      {data.page} из {Math.ceil(data.count/20)}
+      <Button type="button" variant="outline" disabled={data.page*20>=data.count} onClick={()=>setPage(data.page+1)}>Далее</Button>
+    </div>}
+  </>}</Result>
+  return children(tab,list)
+}
 
 function DraftRows({active}) {
   const [page,setPage]=useState(1)
@@ -36,15 +114,13 @@ function DraftRows({active}) {
       <div className="divide-y rounded-lg border">
         {data.rows.map(row=>{
           const current=row.draft_id===active
-          const source=row.incoming?['Входящие сканы','#/messages/incoming?scan='+row.incoming]:
-            row.pickup?['Заявка на забор','#/logistics/'+row.pickup]:row.project?['DentalCAD','#/journal/dental?project='+row.project]:null
           return <div key={row.draft_id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
             <div className="min-w-0 flex-1 basis-52 space-y-1 [overflow-wrap:anywhere]">
               <p className="font-semibold">{[row.clinic,row.branch].filter(Boolean).join(' · ')}</p>
               <p>{[row.doctor,row.work||'Работа не выбрана',row.teeth?.join(', ')].filter(Boolean).join(' · ')}{row.work_count>1?' и ещё '+(row.work_count-1):''}</p>
               <div className="flex flex-wrap items-center gap-x-3 text-muted-foreground">
                 <time dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
-                {source&&<a href={source[1]} className="table-link inline-flex items-center max-lg:min-h-11">{source[0]}</a>}
+                <DraftSource row={row}/>
               </div>
             </div>
             {current?<span className="text-primary">Открыт сейчас</span>:

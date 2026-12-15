@@ -27,12 +27,12 @@ import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignmen
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
-import { JournalDraft, DraftSwitcher } from './journal-draft'
+import { DraftRegister, JournalDraft } from './journal-draft'
 import { ProjectDecision } from './dental-projects'
 import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
-import { OrderLookup, PreviousOrder, hasClinicNumber } from './order-lookup'
+import { OrderLookup, PreviousOrder, hasClinicNumber, useRegisterWidth } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels, ScanTag } from './labels'
@@ -57,6 +57,7 @@ export function Journal({id,params,user,csrf}) {
 
 function Registry({id,route,user,csrf,storage}) {
   const owner=user.role==='owner'
+  const showingDrafts=!id&&route.get('tab')==='drafts'
   const from=route.get('from')
   const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:'#/'
   const selection=useAssembly()
@@ -98,7 +99,16 @@ function Registry({id,route,user,csrf,storage}) {
     navigate()
   }
   function selectWorker(value) {
+    if (showingDrafts) window.location.hash='#/journal'
     setTerm('');setQuery('');setFilter('open');setWait('');applyTeam(value)
+  }
+  function selectTab(value) {
+    if (value==='drafts') {
+      window.location.hash='#/journal?tab=drafts'
+      return
+    }
+    if (showingDrafts) window.location.hash='#/journal'
+    if (value!==filter) {setFilter(value);navigate()}
   }
   const [query,setQuery]=useState(term)
   const [page,setPage]=useState(()=>Number(sessionStorage.getItem(storage+'-page'))||1)
@@ -131,7 +141,6 @@ function Registry({id,route,user,csrf,storage}) {
     <Heading title="Наряды">
       <TeamLoadButton orderLink={link} onSelect={selectWorker}/>
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
-      <DraftSwitcher/>
       <Button asChild className="new-order-action"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
     </Heading>
     {!!current?.incoming&&<div className="mb-3">
@@ -142,14 +151,16 @@ function Registry({id,route,user,csrf,storage}) {
         <p className="text-sm text-muted-foreground">Добавьте клинику и врача, проверьте цену и шаблон на пробном наряде.</p></div>
       <Button variant="outline" asChild><a href="#/settings/start">Настроить лабораторию</a></Button>
     </section>}
+    <DraftRegister active={showingDrafts} csrf={csrf}>{(draftTab,draftRows)=>
     <section className="panel journal-list" aria-label="Журнал нарядов" ref={focus.root}>
       <div className="registry-toolbar">
-        <Tabs className="min-w-0 max-sm:w-full" value={filter} onValueChange={value=>{setFilter(value);navigate()}}>
+        <Tabs className="min-w-0 max-sm:w-full" value={showingDrafts?'drafts':filter} onValueChange={selectTab}>
           <TabsList className="line-tabs" aria-label="Фильтр нарядов">
             {options.map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
+            {draftTab}
           </TabsList>
         </Tabs>
-        <div className="registry-tools">
+        {!showingDrafts&&<div className="registry-tools">
           <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
             onChange={event=>{setTerm(event.target.value);navigate()}}>
             <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
@@ -168,8 +179,9 @@ function Registry({id,route,user,csrf,storage}) {
             </SheetContent>
           </Sheet>
           {view.menu}
-        </div>
+        </div>}
       </div>
+      {showingDrafts?draftRows:<>
       <OrderLookup value={term} choose={value=>{setTerm(value);setQuery(value);navigate()}}/>
       <WorkerSuggestions value={term} select={selectWorker}/>
       <Result state={reg}>{data=><>
@@ -201,7 +213,9 @@ function Registry({id,route,user,csrf,storage}) {
           </div>
         </div>}
       </>}</Result>
+      </>}
     </section>
+    }</DraftRegister>
     {paper&&!id&&<SinglePrint request={paper} close={()=>print(null)}/>}
     {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash=back}}>
       <SheetContent key={id} onCloseAutoFocus={event=>event.preventDefault()} className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
@@ -435,15 +449,29 @@ function RowCommands({row,focus,print,onRemoval}) {
 
 function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
   const {compact,columns}=view
+  const [panel,width]=useRegisterWidth(!compact)
+  const separateTeam=!compact&&width>=920
+  const separateDoctor=!compact&&width>=980
+  const showLead=!columns.some(col=>col.key==='lead')
+  const headings=separateDoctor?
+    [['Наряд и клиника',15],['Врач',10],['Работа',13],['Исполнитель',12],['Срок',10],['Состояние',11],['Сумма',11]]:
+    separateTeam?
+    [['Наряд и врач',18],['Работа',15],['Исполнитель',14],['Срок',11],['Состояние',12],['Сумма',12]]:
+    [['Наряд и врач',22],['Работа',19],['Срок',11],['Состояние',15],['Сумма',13]]
+  const team=row=><>
+    {showLead&&row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
+    {!!row.team?.length&&<OrderTeam order={row} search={search}/>}
+    {separateTeam&&!row.team?.length&&!(showLead&&row.lead_name)&&'—'}
+  </>
   const bind=row=>({
     'data-journal-id':row.id,href:link(row.id),onClick:event=>focus.remember(event,row),onKeyDown:event=>focus.move(event,row)
   })
   return <>
-    <div className="journal-grid hidden lg:block">
+    <div ref={panel} className="journal-grid hidden lg:block">
       <Table aria-label="Наряды" className={compact?'journal-compact':'journal-normal'}
         style={columns.length?{minWidth:1000+columns.length*158}:undefined}>
-        <TableHeader><TableRow>{['Наряд и врач','Работа','Срок','Состояние','Сумма'].map((title,i)=>
-          <TableHead key={title} style={{width:columns.length?[234,177,104,161,142][i]:[22,19,11,15,13,20][i]+'%'}}>{title}</TableHead>)}
+        <TableHeader><TableRow>{headings.map(([title,size],i)=>
+          <TableHead key={title} style={{width:columns.length?(compact?[234,177,104,161,142][i]:size*10):size+'%'}}>{title}</TableHead>)}
           {columns.map(col=><TableHead key={col.key} style={{width:158}}>{col.title}</TableHead>)}
           <TableHead className="text-right">Следующий шаг</TableHead>
         </TableRow></TableHeader>
@@ -453,22 +481,23 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
             <a className="table-link" {...bind(row)} title={['№ '+row.number,row.clinic,row.doctor,row.case_code,row.prior_case,row.clinic_reference].filter(Boolean).join(' · ')}>
               № {row.number} · {row.clinic}</a>
             <PreviousOrder row={row}/>
-            <span className={muted}>{row.doctor}{row.doctor&&row.case_code?' · ':''}
-              {row.case_code&&<bdi className="whitespace-nowrap">{row.case_code}</bdi>}
+            <span className={muted}>{!separateDoctor&&row.doctor}{!separateDoctor&&row.doctor&&row.case_code?' · ':''}
+              {row.case_code&&<bdi className={compact?'whitespace-nowrap':'[overflow-wrap:anywhere]'}>{row.case_code}</bdi>}
               {compact&&hasClinicNumber(row)&&((row.doctor||row.case_code?' · ':'')+row.clinic_reference)}</span>
             {!compact&&hasClinicNumber(row)&&<span className={muted+' break-all'}>№ клиники · {row.clinic_reference}</span>}</TableCell>
+          {separateDoctor&&<TableCell>{row.doctor||'—'}</TableCell>}
           <TableCell className="max-w-56 whitespace-normal" title={description(row)}>
             <span>{description(row)}</span>
             {compact?<CompactTeam order={row} search={search} href={link(row.id)} onClick={event=>focus.remember(event,row)}/>:<>
-              {row.lead_name&&<span className={muted}>Главный техник · {row.lead_name}</span>}
-              {!!row.team?.length&&<span className="mt-1 block"><OrderTeam order={row} search={search}/></span>}
+              {!separateTeam&&team(row)}
               {row.active&&row.item_count>1&&row.checked_count<row.item_count&&<span className={muted}>Готово {row.checked_count}/{row.item_count}</span>}
             </>}
             <HelpLink row={row}/>
           </TableCell>
+          {separateTeam&&<TableCell>{team(row)}</TableCell>}
           <TableCell><ControlDate row={row}/></TableCell>
-          <TableCell><div><Stage row={row} list /></div><ActLink row={row} focus={focus}/></TableCell>
-          <TableCell>
+          <TableCell className="journal-state"><div><Stage row={row} list /></div><ActLink row={row} focus={focus}/></TableCell>
+          <TableCell className="journal-amount">
             <a className="block hover:text-primary" href={link(row.id)+'?focus=amount'} onClick={event=>focus.remember(event,row)}
               aria-label={'Состав и сумма наряда № '+row.number} title={Object.hasOwn(row,'balance')?payment(row):'Состав и сумма'}>
               <Amount row={row} list />
@@ -484,13 +513,14 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
       {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}
       <div className="space-y-2 break-words p-4 text-sm">
         <a {...bind(row)} className="block space-y-1">
-        <strong>№ {row.number} · {row.clinic} · {row.doctor}</strong>
+        <strong>№ {row.number} · {row.clinic}</strong>
         <PreviousOrder row={row}/>
+        {row.doctor&&<p><span className="text-muted-foreground">Врач · </span>{row.doctor}</p>}
+        <p>{description(row)}</p>
         {row.lead_name&&<p className={muted}>Главный техник · {row.lead_name}</p>}
-        {!!row.team?.length&&<OrderTeam order={row} search={search}/>}
+        {!!row.team?.length&&<><span className={muted}>Исполнитель</span><OrderTeam order={row} search={search}/></>}
         {row.case_code&&<p className={muted}>{row.case_code}</p>}
         {hasClinicNumber(row)&&<p className={muted+' break-all'}>№ клиники · {row.clinic_reference}</p>}
-        <p>{description(row)}</p>
         <div className="flex flex-wrap justify-between gap-2"><div><Stage row={row} list /></div><ControlDate row={row}/></div>
         </a>
         <HelpLink row={row}/>

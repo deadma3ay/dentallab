@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/route-load.php';
+require_once __DIR__.'/route-replan.php';
 
 function routeCoordinatePair(array $data,string $prefix='',bool $required=false): ?array {
     $lat=str_replace(',','.',text($data,$prefix.'latitude','Широта',16));
@@ -190,6 +191,8 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
             (SELECT 1 FROM sample_assignments a WHERE a.lab_id=s.lab_id AND a.shipment_id=s.id AND a.withdrawn_at IS NOT NULL)) AS cargo,
         CASE WHEN r.strict_handoff THEN (SELECT max(e.id) FROM logistics_shipment_events e
             WHERE e.lab_id=r.lab_id AND e.request_id=r.id) END AS shipment_revision,
+        CASE WHEN r.status='on_way' THEN (SELECT max(e.created_at) FROM logistics_events e
+            WHERE e.lab_id=r.lab_id AND e.request_id=r.id AND e.status='on_way') END AS departed,
         r.route_stop_from,r.route_stop_to,r.arrived_at,r.route_latitude,r.route_longitude,r.route_service_minutes,r.route_delay_until,
         r.branch_snapshot->>'id' AS branch_id,o.number AS order_number,
         (r.route_urgent OR COALESCE(o.priority='urgent',false)) AS urgent,
@@ -229,8 +232,18 @@ function routingInputSnapshot(PDO $db,array $user,array $params): array {
             $pending[]=$item;
             if (!$item['point']) $issues[]=['code'=>'coordinates_missing','visit_id'=>$item['id'],'address'=>$item['address']];
         } else {
-            $fixed[]=$item;
             $courier=$visit['courier_id'];
+            if ($courier&&$visit['status']==='on_way') {
+                $item['arrival']=$visit['arrived_at'];
+                $item['departed']=$visit['departed'];
+                if (!isset($etaByDriver[$courier])) {
+                    $latest=query($db,'SELECT points FROM courier_route_versions WHERE lab_id=? AND courier_id=? AND visit_date=?
+                        ORDER BY revision DESC LIMIT 1',[$lab,$courier,$day])->fetchColumn();
+                    $etaByDriver[$courier]=$latest?array_column(json_decode($latest,true,16,JSON_THROW_ON_ERROR),'eta_seconds','id'):[];
+                }
+                $item['published_eta']=$etaByDriver[$courier][$item['id']]??null;
+            }
+            $fixed[]=$item;
             if ($courier&&$item['point']&&$visit['arrived_at']&&$visit['arrived_at']>($lastConfirmed[$courier]['at']??''))
                 $lastConfirmed[$courier]=['point'=>$item['point'],'at'=>$visit['arrived_at'],'visit_id'=>$item['id']];
             if ($courier&&$visit['status']==='on_way'&&$visit['route_delay_until']&&$visit['route_delay_until']>($delayUntil[$courier]??''))

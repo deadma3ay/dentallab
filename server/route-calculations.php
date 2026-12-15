@@ -222,6 +222,8 @@ function queueRouteCalculation(PDO $db,array $user,array $data): array {
 }
 
 function validateShiftWindows(array $snapshot,array $proposal): void {
+    if (!empty($proposal['local'])) requireValue(time()-$proposal['calculated_at']<=300,
+        'С расчёта прошло больше пяти минут. Пересчитайте рейс перед публикацией.',409);
     $visits=array_column($snapshot['pending'],null,'id');
     $vehicles=array_column($snapshot['vehicles'],null,'id');
     foreach ($proposal['routes'] as $route) {

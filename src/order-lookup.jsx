@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
 // Offer plain-language choices only when a possible FDI code is entered.
@@ -30,10 +30,38 @@ export function hasClinicNumber(row) {
   return !!row.clinic_reference&&row.clinic_reference!==row.legacy_number?.replace(/^№\s*/,'')
 }
 
-export function OrderWork({row}) {
+// Measure the available panel, not the viewport or a table widened by
+// optional columns. Changing the sidebar should not squeeze the same grid.
+export function useRegisterWidth(active=true) {
+  const ref=useRef(null)
+  const [width,setWidth]=useState(0)
+  useLayoutEffect(()=>{
+    const node=ref.current
+    if (!active||!node) return
+    const measure=()=>setWidth(node.clientWidth)
+    measure()
+    const observer=new ResizeObserver(measure)
+    observer.observe(node)
+    return ()=>observer.disconnect()
+  },[active])
+  return [ref,width]
+}
+
+export function orderCaption(row) {
+  const name=row.work?.name
+  if (!name) return row.title
+  const fold=s=>String(s??'').trim().replace(/\s+/g,' ').toLowerCase().replaceAll('ё','е')
+  // The form suggests the first work followed by the number of other
+  // constructions. Keep custom titles and search matches on another work.
+  const title=fold(row.title)
+  if (title===fold(name)||row.work.others>0&&title.replace(/ и еще \d+$/,'')===fold(name)) return ''
+  return row.title
+}
+
+export function OrderWork({row,separate=false}) {
   const w=row.work
   if (!w) return null
-  const line=[w.name!==row.title&&w.name,w.code,w.teeth,w.shade,w.others>0&&'ещё '+w.others].filter(Boolean)
+  const line=[(separate||orderCaption(row))&&w.name,w.code,w.teeth,w.shade,w.others>0&&'ещё '+w.others].filter(Boolean)
   if (!line.length) return null
   return <div data-order-work="" className="mt-1 text-sm leading-5">{line.join(' · ')}</div>
 }

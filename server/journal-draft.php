@@ -6,10 +6,11 @@ const DRAFT_CONFLICT='Черновик изменён или уже принят
 function listJournalDrafts(PDO $db,array $user,array $params): array {
     $scope=[$user['lab_id'],$user['id']];
     $count=(int)query($db,'SELECT count(*) FROM journal_drafts WHERE lab_id=? AND author_id=?',$scope)->fetchColumn();
+    if (($params['count_only']??null)==='1') return ['count'=>$count];
     $page=max(1,min((int)($params['page']??1),(int)ceil($count/20)));
     $offset=($page-1)*20;
     // Keep case notes, attachments, contact details and pricing out of the switcher.
-    $rows=query($db,"SELECT d.draft_id,d.updated_at,c.name AS clinic,t.name AS doctor,b.name AS branch,
+    $rows=query($db,"SELECT d.draft_id,d.revision,d.updated_at,c.name AS clinic,t.name AS doctor,b.name AS branch,
         COALESCE(d.body#>'{works,0,teeth}',d.body->'teeth','[]'::jsonb) AS teeth,
         d.body->>'incoming_id' AS incoming,d.body->>'pickup' AS pickup,d.body->>'project_id' AS project,
         COALESCE(d.body#>>'{works,0,item,name}',d.body#>>'{item,name}') AS work,

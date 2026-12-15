@@ -165,9 +165,10 @@ function readOfficeDraft(PDO $db,array $user,array $params): array {
     $scope=officeDraftScope($db,$user);
     if (!isset($params['draft'])) {
         $count=(int)query($db,"SELECT count(*) FROM office_drafts WHERE lab_id=? AND author_id=? AND body->>'clinic_batch' IS NULL",$scope)->fetchColumn();
+        if (($params['count_only']??null)==='1') return ['count'=>$count];
         $page=max(1,min((int)($params['page']??1),(int)ceil($count/20)));
         $offset=($page-1)*20;
-        $rows=query($db,"SELECT d.draft_id,d.updated_at,c.name AS clinic,t.name AS doctor,
+        $rows=query($db,"SELECT d.draft_id,d.revision,d.updated_at,c.name AS clinic,t.name AS doctor,
             d.body#>>'{rows,0,name}' AS work,jsonb_array_length(d.body->'rows') AS work_count,
             CASE WHEN d.body->>'source'='digital' AND d.body->>'source_url' IS NOT NULL THEN
                 CASE WHEN d.body->>'link_expired'='true' THEN 'expired'
@@ -332,12 +333,12 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
 function clearOfficeDraft(PDO $db,array $user,array $data,?array $order=null): array {
     $scope=officeDraftScope($db,$user);
     $row=query($db,"DELETE FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? AND body->>'clinic_batch' IS NULL
-        RETURNING body->>'clinic' AS clinic,body->>'pickup' AS pickup,body->>'scan_issue' AS scan_issue",
+        RETURNING body->>'clinic' AS clinic,body->>'pickup' AS pickup,body->>'scan_issue' AS scan_issue,body->>'selection' AS selection",
         [...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();
     requireValue((bool)$row,OFFICE_CONFLICT,409);
     if (($order['accept_now']??false)===true)
         requireValue($row['scan_issue']!=='true','Сначала проверьте список сканов или сохраните заявку без приёмки.',409);
     if ($order!==null) requireValue(($row['pickup']??'')===($order['pickup']??'')
         &&$row['clinic']===($order['clinic']??null),'Черновик относится к другой клинике или заявке на забор.',409);
-    return ['cleared'=>true];
+    return ['cleared'=>true]+($order===null&&$row['selection']?['selection'=>$row['selection']]:[]);
 }

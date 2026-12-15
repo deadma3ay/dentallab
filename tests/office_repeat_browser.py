@@ -91,6 +91,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
+    from draft_tabs_browser import draft_tab
     from isolated_browser_client import button,check,expect,session
     f,visit,saved,errors,browser=session(pw,peer)
     path="orders/"+f["source"]
@@ -158,7 +159,7 @@ def run(pw,peer,folder):
         assert len(saved)==1 and saved[0][2]["id"]!=f["source"] and saved[0][2]["total"]==420000,saved
         expect(trigger).to_be_visible()
         p.goto(p.url.split("#")[0]+"#/orders")
-        expect(button(p,"Мои черновики · 1")).to_be_visible()
+        draft_tab(p,1)
         print("PASS mobile selection, no duplicate, draft reloaded, doctor rate, accepted with fresh code, other draft preserved",flush=True)
         p.evaluate("()=>{window.print=()=>{window.printed=true}}")
         p.get_by_role("button",name=re.compile("Напечатать наряд")).click()

@@ -307,9 +307,9 @@ function Workspace({ session, route, refresh }) {
       section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply) {
-    if (section==='stock') page=id?<Material id={id} csrf={csrf} role={user.role} />:<Stock csrf={csrf} role={user.role} />
+    if (section==='stock') page=id?<Material params={params} id={id} csrf={csrf} role={user.role} />:<Stock params={params} csrf={csrf} role={user.role} />
     else if (section==='suppliers'&&user.role==='purchaser')
-      page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister />
+      page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister params={params} />
     else page=section==='purchases'&&id?<PurchaseBatch id={id} csrf={csrf} role={user.role} />:<Purchases csrf={csrf} role={user.role} />
   } else if (standardList) {
     page=<Orders params={params} office owner={owner} csrf={csrf} drafts={!user.portal_pricing} position={orderPosition}/>
@@ -361,14 +361,14 @@ function Workspace({ session, route, refresh }) {
       id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
       id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
   } else if (section==='stock' && owner) {
-    page=id?<Material id={id} csrf={csrf} />:<Stock csrf={csrf} />
+    page=id?<Material params={params} id={id} csrf={csrf} />:<Stock params={params} csrf={csrf} />
   } else if (section==='purchases' && owner) {
     page=id?<PurchaseBatch id={id} csrf={csrf} />:<Purchases csrf={csrf} />
   } else if (section==='suppliers' && owner) {
-    page=id?<Supplier id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister />
+    page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister params={params} />
   } else if (section==='logistics') {
     page=id==='routes'?(owner?<CourierPlanner key={params.toString()} csrf={csrf} initialDay={params.get('date')}
-      showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
+      initialCourier={params.get('courier')} showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='couriers'?(owner?<CourierStaff csrf={csrf} />:<Logistics user={user} params={params} csrf={csrf} />):
       id==='new' ? <NewLogistics key={[params.get('order'),params.get('kind')].join(':')} user={user} csrf={csrf} params={params} />
       : id ? <LogisticsItem id={id} csrf={csrf} user={user} /> : <Logistics user={user} params={params} csrf={csrf} />

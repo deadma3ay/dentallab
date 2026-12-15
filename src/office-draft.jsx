@@ -1,10 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Files } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, transferMesh, useQuery } from './api'
-import { date, Problem, Result, rub } from './ui'
-import { DeleteDraft, editor } from './journal-draft'
+import { Heading, Problem, Result, rub } from './ui'
+import { DeleteDraft, DraftRegister, editor } from './journal-draft'
 
 const FileContext=createContext(null)
 const link=id=>'#/orders/new?draft='+id
@@ -26,48 +24,19 @@ export function OfficeFiles({children}) {
   return <FileContext.Provider value={cache}>{children}</FileContext.Provider>
 }
 
-export function OfficeDraftList() {
-  const [page,setPage]=useState(1)
-  const [open,setOpen]=useState(false)
-  const state=useQuery('office-draft',{page})
-  if (!state.loading&&!state.error&&!state.data?.count&&!open) return null
-  return <Dialog open={open} onOpenChange={v=>{setOpen(v);if(v)state.refresh()}}>
-    {!state.loading||open?<DialogTrigger asChild>
-      <Button type="button" className="max-lg:min-h-11" variant="outline"><Files/>Мои черновики{state.data?.count?' · '+state.data.count:''}</Button>
-    </DialogTrigger>:null}
-    <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
-      <DialogHeader className="pr-6 text-left">
-        <DialogTitle>Мои черновики</DialogTitle>
-        <DialogDescription>Видны только вам в этой лаборатории. По ним ещё нет заданий и начислений.</DialogDescription>
-      </DialogHeader>
-      <Result state={state}>{data=><>
-        {!data.count&&<p>Черновиков пока нет.</p>}
-        <div className="divide-y">
-          {data.rows.map(row=><div key={row.draft_id} className="flex flex-wrap items-center gap-3 py-4 text-sm">
-            <div className="min-w-0 flex-1 basis-52 space-y-1 [overflow-wrap:anywhere]">
-              <strong>{[row.clinic,row.doctor].filter(Boolean).join(' · ')}</strong>
-              <p>{row.work||'Работа не выбрана'}{row.work_count>1?' и ещё '+(row.work_count-1):''}</p>
-              {row.link_state&&<p className={row.link_state==='attached'?'text-muted-foreground':'font-medium text-amber-900'}>
-                {{download:'Нужно скачать файлы',expired:'Нужна новая ссылка на сканы',attached:'Сканы прикреплены'}[row.link_state]}
-              </p>}
-              <time className="text-muted-foreground" dateTime={row.updated_at}>{date(row.updated_at,true)}</time>
-            </div>
-            <Button asChild size="sm" className="max-lg:min-h-11" variant="outline"><a href={link(row.draft_id)}>Продолжить</a></Button>
-          </div>)}
-        </div>
-        {data.count>20&&<DialogFooter>
-          <Button variant="outline" disabled={data.page<=1} onClick={()=>setPage(data.page-1)}>Назад</Button>
-          <Button variant="outline" disabled={data.page*20>=data.count} onClick={()=>setPage(data.page+1)}>Далее</Button>
-        </DialogFooter>}
-      </>}</Result>
-    </DialogContent>
-  </Dialog>
+export function OfficeDraftList({enabled,children,...props}) {
+  const cache=useContext(FileContext)
+  if (!enabled) return children()
+  return <DraftRegister {...props} action="office-draft" link={link}
+    onClear={({selection})=>{if(selection)cache?.delete(selection)}}>{children}</DraftRegister>
 }
 
 export function OfficeResume({id,children}) {
   const state=useQuery('office-draft',{draft:id})
-  return <><a href="#/orders" className="table-link">К списку нарядов</a>
-    <Result state={state}>{data=>children(data)}</Result></>
+  return <>
+    {state.error&&<Heading title="Черновик" back="#/orders?tab=drafts"/>}
+    <Result state={state}>{data=>children(data)}</Result>
+  </>
 }
 
 function savedRow({catalog,...row}) {

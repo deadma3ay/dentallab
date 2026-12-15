@@ -154,9 +154,9 @@ function officeRoute(array $user,string $method,string $action): void {
     $notifications=['notification-read','notification-read-all','notification-settings'];
     $allowed=match ([$user['role'],$method]) {
         ['dispatcher','GET']=>['notifications','couriers','dispatch-visit','courier-route','courier-route-pdf',
-            'routing-inputs','routing-calculation'],
+            'routing-inputs','routing-calculation','routing-pickup-options'],
         ['dispatcher','POST']=>[...$notifications,'dispatch-assign','logistics-reschedule','logistics-branch-review',
-            'routing-shift','routing-visit','routing-calculate','routing-publish','courier-publish'],
+            'routing-shift','routing-visit','routing-calculate','routing-optimize','routing-publish','courier-publish','routing-pickup'],
         ['controller','GET']=>['quality-queue','cad-download','notifications'],
         ['controller','POST']=>[...$notifications,'production-quality','production-rework'],
         ['storekeeper','GET']=>[...$shared,'stock-units'],

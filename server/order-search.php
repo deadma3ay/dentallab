@@ -96,7 +96,9 @@ function orderSearchFilter(PDO $db,string $lab,string $term,bool $staff,array &$
     if ($target&&($staff||in_array($target[0],['number','tooth'],true))) return restrictOrderTarget($target,$scope);
     $fold=orderSearchFold($db);
     $matches=static fn(string $sql): string=>"strpos(".$fold($sql).",".$fold('?::text').")>0";
-    $header=$matches("concat_ws(' ',o.number,o.title,o.case_code,o.clinic_reference,o.doctor,c.name)");
+    // A short number like 12 must not match random digits embedded in a generated label.
+    $case=preg_match('/^[0-9]{1,3}$/D',$term)?"CASE WHEN o.case_code !~ '^DL-[0-9A-F]{12}$' THEN o.case_code END":'o.case_code';
+    $header=$matches("concat_ws(' ',o.number,o.title,$case,o.clinic_reference,o.doctor,c.name)");
     $scope[]=$term;
     $where=" AND ($header";
     if ($staff) $where.=' OR '.orderPerformerSearch($fold,$lab,$term,$scope);

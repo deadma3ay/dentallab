@@ -27,7 +27,7 @@ const reasons={
 }
 
 const calculationLabels={
-  queued:'Заявка на расчёт сохранена. Ожидается подключение сервиса маршрутизации.',
+  queued:'Данные рейса изменились. Пересчитайте маршрут в Dental.',
   running:'Расчёт выполняется.',
   ready:'Предложение готово.',
   published:'Предложение опубликовано.',
@@ -148,7 +148,7 @@ function PartialRoute({scope,count,disabled,onConfirm}) {
         </DialogHeader>
         <DialogFooter className="gap-2">
           <DialogClose asChild><Button type="button" variant="outline">Отмена</Button></DialogClose>
-          <DialogClose asChild><Button type="button" disabled={disabled} onClick={onConfirm}>Поставить в очередь</Button></DialogClose>
+          <DialogClose asChild><Button type="button" disabled={disabled} onClick={onConfirm}>Рассчитать маршрут</Button></DialogClose>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -163,11 +163,10 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
   const [confirm,setConfirm]=useState(false)
   const {partial,ready,fingerprint}=inputs
   const outdated=state.data?.fingerprint&&state.data.fingerprint!==fingerprint
-  const held=state.data?.review_required||!!state.data?.submissions?.pending.length
-  const busy=held||['queued','running','ready','provider_waiting','submission_unknown'].includes(state.data?.calculation?.state)
+  const busy=state.data?.calculation?.state==='running'
   const disabled=mutation.pending||busy||!!outdated
   function calculate() {
-    mutation.send('routing-calculate',{...params,fingerprint,...(partial?{partial:true}:{})},state.refresh)
+    mutation.send('routing-optimize',{...params,fingerprint,...(partial?{partial:true}:{})},state.refresh)
   }
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Предложение маршрута">
     <h3 className="text-sm font-semibold">Предложение маршрута</h3>
@@ -200,6 +199,8 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
         {'Причины перерасчёта — '+calculation.replan_reasons.map(reason=>replanLabels[reason]??reason).join(', ')+'.'}
       </p>}
       {calculation?.result&&<>
+        {calculation.result.local&&<p className="text-sm">{calculation.result.pace.samples>=3?
+          'Оценка по недавним поездкам ваших курьеров.':'Примерное время по расстоянию. Недостаточно поездок для оценки загруженности дорог.'}</p>}
         <p className="text-sm text-muted-foreground">Время местное. Курьер увидит только опубликованный маршрут.</p>
         <RouteComparison rows={calculation.result.comparison??[]} />
         {calculation.result.routes.map(route=><div key={route.courier_id}>
@@ -253,7 +254,7 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
       <div className="flex flex-wrap gap-2">
         {!partial&&<Button type="button" size="sm" onClick={calculate}
           disabled={!ready||disabled}>
-          Запросить расчёт
+          Рассчитать маршрут
         </Button>}
         <Button type="button" variant="outline" size="sm" onClick={state.refresh}>Обновить статус</Button>
         <Button type="button" variant="outline" size="sm" onClick={refreshInputs}>Обновить данные</Button>

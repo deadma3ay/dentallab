@@ -102,6 +102,7 @@ def exercise():
         assert row["id"]==one and row["work"]["teeth"]==tooth and row["work"]["others"]==2
         if q=="zr-crown": assert row["work"]["code"]=="ZR-CROWN"
     assert search("КЛ-547")["count"]==1 and search("зуб 12")["count"]==0
+    assert search("12")["count"]==1
     assert search("зуб 11",doctor_id=f["doctors"][1])["count"]==1
     assert search("№ 9999999999999999999999")["count"]==0
     assert search("%_")["count"]==0 and search("зуб 11",page=3)["rows"]==[]

@@ -12,6 +12,7 @@ import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
 import { LoadSummary, StopLoad, manualLoad } from './route-load'
+import { RoutePickup } from './route-pickup'
 
 const today=()=>labDay(new Date())
 const kinds={pickup:'Забор',delivery:'Доставка',return:'Возврат'}
@@ -70,25 +71,36 @@ export function CourierPlanner({ csrf,initialDay,showInputs=false,dispatcher=fal
           options={ [['all','Все курьеры'],...staff.map(person=>[person.id,person.name])] } />
         <Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} />
       </div>
-      {inputs&&day&&<RoutingInputs key={day+courier} day={day} courier={courier} csrf={csrf} dispatcher={dispatcher} staff={staff}
-        onPublished={()=>setPublication(value=>value+1)} showDay={()=>setCourier('')} />}
-      {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf} />}
+      {courier&&day&&<PlanningDay key={courier+day+publication} courier={courier} day={day} csrf={csrf}
+        changed={()=>setPublication(value=>value+1)} showInputs={()=>{
+          setInputs(true)
+          requestAnimationFrame(()=>document.getElementById('route-settings')?.scrollIntoView({block:'start'}))
+        }}/>}
+      {inputs&&day&&<div id="route-settings" className="mt-4"><RoutingInputs key={day+courier+publication} day={day} courier={courier} csrf={csrf} dispatcher={dispatcher} staff={staff}
+        onPublished={()=>setPublication(value=>value+1)} showDay={()=>setCourier('')} /></div>}
     </>:<section className="panel"><Empty title="Сначала пригласите курьера" /></section>}</Result>
   </>
 }
 
-function PlanningDay({ courier,day,csrf }) {
-  const result=useQuery('courier-route',{courier,date:day})
-  return <Result state={result}>{plan=><PlannerRows key={plan.validator} plan={plan} csrf={csrf} refresh={result.refresh} />}</Result>
+function PlanningDay({ courier,day,csrf,changed,showInputs }) {
+  const result=useQuery('courier-route',{courier,date:day,suggest:'1'})
+  return <Result state={result}>{plan=><PlannerRows key={plan.validator} plan={plan} csrf={csrf} refresh={result.refresh}
+    changed={changed} showInputs={showInputs}/>}</Result>
 }
 
-function PlannerRows({ plan,csrf,refresh }) {
+function PlannerRows({ plan,csrf,refresh,changed,showInputs }) {
   const mutation=useMutation(csrf)
-  const [points,setPoints]=useState(plan.points)
+  const draft=plan.suggestion
+  const staged=plan.points.some(point=>!point.route_position)
+  const byId=new Map(plan.points.map(p=>[p.id,p]))
+  const suggested=draft?.points?.map(id=>byId.get(id))
+  const auto=!!(staged&&plan.published&&suggested)
+  const [preview,setPreview]=useState(auto)
+  const [points,setPoints]=useState(auto?suggested:plan.points)
   const persisted=courierStops(plan.points).filter(group=>group.length>1)
   const frozen=persisted.filter(group=>group.some(point=>point.status!=='scheduled')).map(group=>group.map(point=>point.id))
   const planned=persisted.filter(group=>group.every(point=>point.status==='scheduled')).map(group=>group.map(point=>point.id))
-  const [groups,setGroups]=useState(planned)
+  const [groups,setGroups]=useState(auto?draft.groups:planned)
   const routeStops=courierStops(points,[...frozen,...groups])
   const load=plan.load?manualLoad(plan.load,routeStops):null
   function canMove(index,offset) {
@@ -97,10 +109,12 @@ function PlannerRows({ plan,csrf,refresh }) {
   }
   function move(index,offset) {
     if (!canMove(index,offset)) return
+    setPreview(false)
     const neighbor=index+offset
     setPoints(routeStops.map((stop,i)=>i===index?routeStops[neighbor]:i===neighbor?routeStops[index]:stop).flat())
   }
   function applySuggestions() {
+    setPreview(false)
     const next=plan.stop_suggestions.map(suggestion=>suggestion.ids)
     setPoints(list=>courierStops(list,next).flat())
     setGroups(next)
@@ -112,16 +126,30 @@ function PlannerRows({ plan,csrf,refresh }) {
       <div><h2 className="font-semibold">{plan.courier.name} · {date(plan.date)}</h2>
         <p className="text-sm text-muted-foreground">{plan.published?'Опубликована версия '+plan.published.revision:'Маршрут ожидает публикации'}</p></div>
       <div className="flex flex-wrap gap-2 no-print">
+        <RoutePickup plan={plan} csrf={csrf} disabled={mutation.pending||(edited&&!preview)} done={changed}/>
         <Button type="button" variant="outline" onClick={refresh}><RefreshCw />Обновить</Button>
         {plan.published&&plan.points.some(point=>point.route_position)&&<Button asChild variant="outline">
           <a href={routeSheet(plan,{courier:plan.courier.id})}><Download />PDF маршрута</a></Button>}
         <Button type="button" disabled={!points.length||points.length>100||mutation.pending||!!load?.issue||(!unpublished&&!edited)} onClick={()=>{
           mutation.send('courier-publish',{courier:plan.courier.id,date:plan.date,validator:plan.validator,
-            points:points.map(point=>point.id),groups},refresh)
+            points:points.map(point=>point.id),groups,...(preview&&{suggestion:draft.fingerprint})},changed)
         }}>Опубликовать маршрут</Button>
       </div>
     </div>
     <Problem>{mutation.error}</Problem>
+    {draft&&plan.points.some(p=>p.status==='scheduled')&&<div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 text-sm">
+      {draft.issue?<><div className="max-w-2xl" role="status">
+        <strong>{staged?'Новые точки ещё не опубликованы. ':''}</strong>{draft.issue}</div>
+        <Button type="button" variant="outline" onClick={showInputs}>Уточнить данные</Button></>:
+        preview?<><div role="status" className="space-y-1">
+          <strong>Предложенный маршрут · финиш около {routeEta(draft.finish)}</strong>
+          <p>{draft.start.in_transit?'Продолжение от текущей остановки. ':''}
+            {draft.pace.samples>=3?'Время по недавним поездкам курьеров.':'Время примерное, по расстоянию без данных о пробках.'}</p>
+          <p className="text-muted-foreground">Курьер увидит новый порядок после публикации.</p>
+        </div><Button type="button" variant="outline" onClick={()=>{setPreview(false);setPoints(plan.points);setGroups(planned)}}>Вернуть порядок</Button></>:
+        <><span>{staged?'Есть неопубликованные точки. ':''}Можно пересчитать оставшиеся остановки.</span>
+          <Button type="button" variant="outline" onClick={()=>{setPreview(true);setPoints(suggested);setGroups(draft.groups)}}>Предложить порядок</Button></>}
+    </div>}
     {!!points.length&&load&&<div className="px-4 pt-3"><LoadSummary profile={load} showIssue/></div>}
     {(plan.stop_suggestions?.length>0||groups.length>0)&&<div className="space-y-2 border-b px-4 py-3 text-sm">
       {plan.stop_suggestions?.length>0&&<ul className="space-y-1">
@@ -131,7 +159,7 @@ function PlannerRows({ plan,csrf,refresh }) {
       </ul>}
       <div className="flex flex-wrap gap-2">
         {plan.stop_suggestions?.length>0&&<Button size="sm" variant="outline" onClick={applySuggestions}>Совместить предложенные визиты</Button>}
-        {groups.length>0&&<Button size="sm" variant="ghost" onClick={()=>setGroups([])}>Разъединить запланированные визиты</Button>}
+        {groups.length>0&&<Button size="sm" variant="ghost" onClick={()=>{setPreview(false);setGroups([])}}>Разъединить запланированные визиты</Button>}
       </div>
     </div>}
     {plan.versions?.length>0&&<details className="border-b px-4 py-3 text-sm">
@@ -148,6 +176,8 @@ function PlannerRows({ plan,csrf,refresh }) {
           {stop.map(point=><div key={point.id} className="space-y-1">
             <a className="table-link font-medium" href={'#/logistics/'+point.id}>
               {stop.length===1&&(index+1)+'. '}{point.clinic} · {visitTitle(point)}</a>
+            {!point.route_position&&<span className="ml-2 text-sm text-primary">Новая точка</span>}
+            {preview&&draft.times[point.id]!=null&&<p className="text-sm font-medium">Ориентировочно {routeEta(draft.times[point.id])}</p>}
             {stop.length===1&&<p className="text-sm">{point.address}</p>}
             {point.branch_check&&<p className="text-sm font-medium text-amber-800">Сверьте филиал в заявке до выезда</p>}
             <p className="text-sm text-muted-foreground">{visitTime(point)} · {point.contact} · {pointStatus(point)}</p>

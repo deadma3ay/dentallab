@@ -144,6 +144,7 @@ def fixture():
 
 
 def run(pw,peer,folder):
+    from draft_tabs_browser import open_drafts,resume_back
     from isolated_browser_client import button,check,choose,expect,session
     from scan_replacement_browser import mesh
     f,visit,saved,errors,browser=session(pw,peer)
@@ -219,13 +220,13 @@ def run(pw,peer,folder):
             assert p.url==link and not saved
         preview(1366)
         button(p,"Отложить").click()
-        p.get_by_role("button",name=re.compile("Мои черновики.*1")).click()
-        modal=p.get_by_role("dialog",name="Мои черновики")
-        expect(modal).to_contain_text("Смирнова")
-        expect(modal).not_to_contain_text("ABC-27")
-        check(p,modal,folder,"list","office-draft")
-        p.get_by_role("link",name="Продолжить",exact=True).click()
+        table=open_drafts(p,1)
+        expect(table).to_contain_text("Смирнова")
+        expect(table).not_to_contain_text("ABC-27")
+        check(p,table,folder,"list","office-draft")
+        table.get_by_role("link",name="Продолжить",exact=True).click()
         expect(field("Оттенок")).to_have_value("A2")
+        resume_back(p)
         expect(field("Номер работы в клинике")).to_have_value("ABC-27")
         expect(field("Зубы FDI")).to_have_value("11 12")
         expect(field("Срок")).to_have_value("03.02.2031")

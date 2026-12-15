@@ -10,6 +10,7 @@ def run(pw,peer,folder):
     try:
         p=visit("administrator","journal" if journal else "orders")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+        p.set_default_timeout(30000)
         p.set_viewport_size(dict(width=1366,height=768))
         box=p.get_by_role("searchbox",name="Найти наряд" if journal else "Поиск заказов",exact=True)
         controls=p.get_by_role("group",name="Где искать номер")
@@ -65,7 +66,7 @@ def run(pw,peer,folder):
         expect(box).to_have_value("зуб 11")
         expect(rows).to_have_count(3)
         print("PASS restore same search, page, order focus and scroll position",flush=True)
-        for w in (1366,1024,768,390,360,320):
+        for w in (1920,1440,1366,1024,768,390,360,320):
             p.set_viewport_size(dict(width=w,height=768 if w>400 else 844))
             p.evaluate("window.scrollTo(0,0)")
             assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
@@ -73,7 +74,10 @@ def run(pw,peer,folder):
             assert panel.locator('[data-slot="table-container"]').evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
             if w<=390:
                 assert button(controls,"Зуб 11").bounding_box()["height"]>=44
-            if w in (1366,390):
+            if w>=1440:
+                for name in ['Работа','Врач','Исполнитель']:
+                    expect(panel.locator('thead').get_by_text(name,exact=True)).to_be_visible()
+            if w in (1920,1366,390):
                 p.screenshot(path=folder/f"Dental-lookup-tooth-{w}.png",animations="disabled")
         box.fill("ВИНиР")
         count(1)
@@ -88,7 +92,7 @@ def run(pw,peer,folder):
         count(1)
         expect(rows).to_contain_text("№ 12")
         assert not errors,errors
-        print("PASS secondary work and SKU, empty tooth, return to general results, 320–1366",flush=True)
+        print("PASS secondary work and SKU, empty tooth, return to general results, 320–1920",flush=True)
     except Exception:
         if not p.is_closed():
             p.screenshot(path=folder/"Dental-lookup-problem.png",animations="disabled")

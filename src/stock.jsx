@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
-import { Boxes, Plus, ShoppingCart } from 'lucide-react'
+import { Boxes, Plus, ShoppingCart, SlidersHorizontal, SearchX } from 'lucide-react'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { HistorySummary, Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, Actions, Choice, Empty, Field, FilterGroup, SearchBox, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
@@ -29,7 +32,112 @@ const purchaseStates={draft:'Черновик',ordered:'Подтверждена
 const available = row => Math.max(0,Number(row.stock)-row.reserved-Number(row.blocked_quantity||0))
 const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
 
-export function Stock({ csrf,role='owner' }) {
+const stockStates=[['all','Все'],['low','Дефицит'],['empty','Нет доступных'],['reserved','В резерве']]
+const lotStates=[['all','Все'],['blocked','Заблокированы'],['hold','Карантин'],['expired','Истёк срок']]
+const clearStock={state:'all',lots:'all',unit:'all'}
+
+function stockMatches(row,{state,lots,unit}) {
+  const free=available(row)
+  if (unit!=='all'&&row.unit!==unit) return false
+  if (lots==='blocked'&&!(row.blocked_quantity>0)) return false
+  if (lots==='hold'&&!(row.quarantined_quantity>0)) return false
+  if (lots==='expired'&&!(row.expired_quantity>0)) return false
+  return state==='low'?free<row.minimum:state==='empty'?free===0:state==='reserved'?row.reserved>0:true
+}
+
+function StockFilters({applied,units,rows,apply}) {
+  const [draft,setDraft]=useState(applied)
+  const count=rows.filter(row=>stockMatches(row,draft)).length
+  return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
+    <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Материалы на складе</SheetDescription></SheetHeader>
+    <div className="filters-body">
+      <FilterGroup label="Остаток" value={draft.state} values={stockStates} onChange={state=>setDraft({...draft,state})} />
+      <FilterGroup label="Партии" value={draft.lots} values={lotStates} onChange={lots=>setDraft({...draft,lots})} />
+      <FilterGroup label="Единица учёта" value={draft.unit} values={units} onChange={unit=>setDraft({...draft,unit})} />
+    </div>
+    <SheetFooter>
+      <Button variant="outline" onClick={()=>setDraft(clearStock)}>Сбросить</Button>
+      <Button onClick={()=>apply(draft)}>Показать · {count}</Button>
+    </SheetFooter>
+  </SheetContent>
+}
+
+function BlockedStock({row}) {
+  if (!(row.blocked_quantity>0)) return '—'
+  const hold=Number(row.quarantined_quantity||0)
+  const expiry=row.block_expired&&row.expired_quantity>0
+  return <>
+    {quantity(row.blocked_quantity)} {row.unit}
+    <span className="block whitespace-normal text-xs text-muted-foreground">
+      {hold>0&&expiry?'Карантин и истёк срок':expiry?'Истёк срок':'Карантин'}
+    </span>
+  </>
+}
+
+function StockRegister({rows,params}) {
+  const [open,setOpen]=useState(false)
+  const query=params.get('q')||''
+  const units=[['all','Все'],...Array.from(new Set(rows.map(r=>r.unit))).sort().map(unit=>[unit,unit])]
+  const choice=(list,key)=>list.find(([id])=>id===params.get(key))||list[0]
+  const [state]=choice(stockStates,'state')
+  const [lots,lotLabel]=choice(lotStates,'lots')
+  const [unit]=choice(units,'unit')
+  const applied={state,lots,unit}
+  const matches=supplyMatch(query)
+  const searched=rows.filter(row=>matches(row.name,row.sku))
+  const visible=searched.filter(row=>stockMatches(row,applied))
+  const showBlocked=visible.some(row=>row.blocked_quantity>0)
+  const active=query||state!=='all'||lots!=='all'||unit!=='all'
+  const change=updates=>changeSupplySearch('#/stock',params,updates)
+  return <Tabs value={state} onValueChange={state=>change({state})} className="gap-0">
+    <div className="registry-toolbar stock-toolbar">
+      <TabsList className="line-tabs" aria-label="Остаток">
+        {stockStates.map(([id,label])=><TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
+      </TabsList>
+      <div className="registry-tools">
+        <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
+          onChange={e=>change({q:e.target.value})}/>
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild><Button variant="outline"><SlidersHorizontal/>Фильтры</Button></SheetTrigger>
+          {open&&<StockFilters rows={searched} units={units} applied={applied}
+            apply={next=>{change(next);setOpen(false)}}/>}
+        </Sheet>
+      </div>
+    </div>
+    <TabsContent value={state}>
+      {active&&<div className="registry-results">
+        <span role="status">Найдено {visible.length} из {rows.length}</span>
+        {lots!=='all'&&<Badge variant="secondary">{lotLabel}</Badge>}
+        {unit!=='all'&&<Badge variant="secondary">{unit}</Badge>}
+        <Button size="sm" variant="ghost" onClick={()=>change({...clearStock,q:''})}>Сбросить фильтры</Button>
+      </div>}
+      <div className="border-t">
+        {!visible.length?<Empty icon={SearchX} title="Материалы не найдены" message="Измените запрос или сбросьте фильтры."/>:
+        <Table className="supply-lines stock-register" aria-label="Материалы на складе">
+          <TableHeader><TableRow>
+            <TableHead>Материал</TableHead><TableHead>Артикул</TableHead>
+            <TableHead>На складе</TableHead><TableHead>В резерве</TableHead>
+            {showBlocked&&<TableHead>Заблокировано</TableHead>}
+            <TableHead>Доступно</TableHead><TableHead>Минимум</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{visible.map(row=><TableRow key={row.id}>
+            <TableCell><a className="table-link" href={supplyRoute('#/stock/'+row.id,params)}>{row.name}</a></TableCell>
+            <TableCell data-label="Артикул" className="text-muted-foreground">{row.sku}</TableCell>
+            <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell>
+            <TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
+            {showBlocked&&<TableCell data-label="Заблокировано"><BlockedStock row={row}/></TableCell>}
+            <TableCell data-label="Доступно" className="font-semibold">{quantity(available(row))} {row.unit}
+              {available(row)<row.minimum&&<Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}
+            </TableCell>
+            <TableCell data-label="Минимум">{quantity(row.minimum)} {row.unit}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>}
+      </div>
+    </TabsContent>
+  </Tabs>
+}
+
+export function Stock({ csrf,role='owner',params }) {
   const result=useQuery('stock')
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
@@ -40,15 +148,7 @@ export function Stock({ csrf,role='owner' }) {
       {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
     </Heading>
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<Table className="supply-lines min-w-[590px]">
-        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>На складе</TableHead><TableHead>В резерве</TableHead><TableHead>Доступно</TableHead><TableHead>Минимум</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map(row=><TableRow key={row.id}>
-          <TableCell><a className="table-link" href={'#/stock/'+row.id}>{row.name}</a><div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
-          <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell><TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
-          <TableCell data-label="Доступно" className="font-semibold">{quantity(available(row))} {row.unit} {available(row)<row.minimum && <Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}</TableCell>
-          <TableCell data-label="Минимум">{quantity(row.minimum)} {row.unit}</TableCell>
-        </TableRow>)}</TableBody>
-      </Table>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
+      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params}/>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
     </section>
   </>
 }
@@ -67,7 +167,7 @@ function NewMaterial({ csrf }) {
           }}>
             <Field label="Название материала" name="name" required maxLength={120} />
             <div className="form-grid">
-              <Field label="SKU" name="sku" required maxLength={48} />
+              <Field label="Артикул (SKU)" name="sku" required maxLength={48} />
               <Choice label="Единица учёта" name="unit" placeholder="Выберите единицу" options={options} required />
             </div>
             <div className="form-grid">
@@ -82,14 +182,14 @@ function NewMaterial({ csrf }) {
   </Dialog>
 }
 
-export function Material({ id, csrf,role='owner' }) {
+export function Material({ id, csrf,role='owner',params }) {
   const result=useQuery('material',{id})
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   const [operation,setOperation]=useState(null)
   const canReceive=role!=='purchaser'
   return <Result state={result}>{row=><>
-    <Heading title={row.name} description={'SKU ' + row.sku + ' · Единица учёта: ' + row.unit} back="#/stock">
+    <Heading title={row.name} description={'Артикул ' + row.sku + ' · Единица учёта: ' + row.unit} back={supplyRoute('#/stock',params)}>
       {canReceive&&<Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
         <DialogTrigger asChild><Button size="lg"><Plus />Зарегистрировать приход</Button></DialogTrigger>
         <DialogContent>
@@ -113,34 +213,38 @@ export function Material({ id, csrf,role='owner' }) {
       {Number(row.blocked_quantity)>0&&<p className="text-sm text-muted-foreground sm:col-span-3">Заблокировано по сроку или на карантине · {quantity(row.blocked_quantity)} {row.unit}</p>}
     </CardContent></Card>
     {canReceive&&<><section className="panel mb-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+      <div className="flex flex-wrap items-center gap-3 px-5 py-3">
         <h2 className="font-[650]">Партии</h2>
-        <PrintLabels labels={row.lots.filter(lot=>Number(lot.remaining)>0).map(lot=>({
-          code:lotTag(lot.id),title:row.name,subtitle:lotName(lot)+(lot.expires_on?' · до '+date(lot.expires_on):''),
-        }))} />
-        {role==='owner'&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
-          mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
-          {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
-        </Button>}
+        <div className="lot-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <PrintLabels labels={row.lots.filter(lot=>Number(lot.remaining)>0).map(lot=>({
+            code:lotTag(lot.id),title:row.name,subtitle:lotName(lot)+(lot.expires_on?' · до '+date(lot.expires_on):''),
+          }))} />
+          {role==='owner'&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
+            mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
+            {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
+          </Button>}
+        </div>
       </div>
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
-      {row.lots.length?<Table className="supply-lines min-w-[670px]" aria-label="Партии материала">
-        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
-          <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader>
+      {row.lots.length?<Table className="supply-lines lot-register" aria-label="Партии материала">
+        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Бирка</TableHead><TableHead>Приход</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
+          <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
-          <TableCell data-label="Партия">{lotName(lot)}<small className="block text-muted-foreground">{lotTag(lot.id)}</small>
+          <TableCell data-label="Партия">{lotName(lot)}
             {lot.blank&&(role==='owner'?<Button type="button" variant="link" className="block h-auto max-w-52 whitespace-normal px-0 py-1 text-left [overflow-wrap:anywhere]"
               onClick={()=>setOperation({kind:'blank',lot})}>Заготовка {lot.blank}</Button>:
               <small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>)}
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
             {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
             {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
-          <TableCell data-label="Учтено">{quantity(lot.quantity)} {row.unit}{!lot.opening_balance&&<small className="block text-muted-foreground">{date(lot.received_at,true)}</small>}</TableCell>
+          <TableCell data-label="Бирка" className="text-muted-foreground">{lotTag(lot.id)}</TableCell>
+          <TableCell data-label="Приход">{lot.opening_balance?'—':date(lot.received_at,true)}</TableCell>
+          <TableCell data-label="Учтено">{quantity(lot.quantity)} {row.unit}</TableCell>
           <TableCell data-label="Остаток">{quantity(lot.remaining)} {row.unit}
             {lot.blank&&lot.remaining_cost!=null&&<small className="block text-muted-foreground">{rub(lot.remaining_cost)}</small>}</TableCell>
           <TableCell data-label="Годен до">{date(lot.expires_on)}{lot.expired&&Number(lot.remaining)>0&&<small className="block text-amber-800">{row.block_expired?'Заблокирована':'Просрочена'}</small>}</TableCell>
           <TableCell data-label={'Цена за '+row.unit}>{lot.unit_cost===null?'Нет данных':rub(lot.unit_cost)}</TableCell>
-          <TableCell data-label="Действия"><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
+          <TableCell data-label="Действия" className="text-right"><Actions label={'Действия · '+lotName(lot)} disabled={mutation.pending}
             items={[...(Number(lot.remaining)>0?['count','waste','supplier_return']:['count']).map(kind=>({
               text:auditNames[kind],onSelect:()=>setOperation({kind,lot}),
             })),...(!lot.quarantined||role==='owner'?[{
@@ -151,9 +255,9 @@ export function Material({ id, csrf,role='owner' }) {
     </section>
     <section className="panel">
       <h2 className="px-5 py-3 font-[650]">Журнал движений</h2>
-      {row.movements.length?<Table className="supply-lines min-w-[760px]" aria-label="Журнал движений">
+      {row.movements.length?<Table className="supply-lines stock-history" aria-label="Журнал движений">
         <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Количество</TableHead><TableHead>Куда</TableHead>
-          <TableHead>Заказ</TableHead><TableHead>Основание и партии</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
+          <TableHead>Заказ</TableHead><TableHead>Основание</TableHead><TableHead>Партии</TableHead><TableHead>Дата</TableHead><TableHead>Сотрудник</TableHead></TableRow></TableHeader>
         <TableBody>{row.movements.map(item=><TableRow key={item.id}><TableCell>{movementNames[item.kind]}</TableCell>
           <TableCell data-label="Количество">{quantity(item.quantity)} {row.unit}</TableCell>
           <TableCell data-label="Куда">{movementDestinations[item.kind]}{item.clinic&&['reserve','consume','usage_return'].includes(item.kind)&&<div className="mt-1 text-xs text-muted-foreground">{item.clinic}</div>}
@@ -163,18 +267,21 @@ export function Material({ id, csrf,role='owner' }) {
           <TableCell data-label="Заказ">{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
-          <TableCell data-label="Основание и партии" className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
+          <TableCell data-label="Основание" className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
             {item.model_revision&&<small className="block">Модель v{item.model_revision} · {item.usage_basis==='report'?'по отчёту':'измерено'}
               {item.blank&&' · заготовка '+item.blank}{item.loss>0&&' · потери '+quantity(item.loss)+' '+row.unit}</small>}
             {item.manual_origin&&<small className="block">{usageLabel(item.manual_origin)}</small>}
             {item.run_reference&&<small className="block">Отчёт № {item.run_reference}</small>}
             {item.estimate!=null&&<small className="block text-muted-foreground">{estimateLabel(item,row.unit)}</small>}
             {item.return_number&&<small className="block break-words">Возвратная накладная № {item.return_number}</small>}
+          </TableCell>
+          <TableCell data-label="Партии">{!item.lots.length&&'—'}
             {item.lots.map(lot=><small className="block text-muted-foreground" key={lot.id}>
               {lotName(lot)} · {lotTag(lot.id)} · {quantity(lot.quantity)} {row.unit} · {lot.cost===null?'Стоимость неизвестна':rub(lot.cost)}
             </small>)}
           </TableCell>
-          <TableCell data-label="Дата">{date(item.created_at,true)}<small className="block text-muted-foreground">{item.author}</small></TableCell></TableRow>)}</TableBody>
+          <TableCell data-label="Дата">{date(item.created_at,true)}</TableCell>
+          <TableCell data-label="Сотрудник">{item.author}</TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
     </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
@@ -431,16 +538,17 @@ export function Purchases({ csrf,role='owner' }) {
     <ProcurementOverview role={role} csrf={csrf} />
     <section className="panel" aria-label="Закупочные заявки">
       <h2 className="px-5 py-3 font-[650]">{receiving?'Поставки по отдельным материалам':'Черновики по материалам'}</h2>
-      <Result state={result}>{rows=>rows.length?<Table className="min-w-[630px]">
-        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+      <Result state={result}>{rows=>rows.length?<Table className="supply-lines stock-purchases">
+        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
-          <TableCell className="font-medium">{row.material}<div className="mt-1 text-xs text-muted-foreground">{row.sku}</div></TableCell>
-          <TableCell>{quantity(row.quantity)} {row.unit}
+          <TableCell className="font-medium">{row.material}</TableCell>
+          <TableCell data-label="Артикул">{row.sku}</TableCell>
+          <TableCell data-label="Потребность">{quantity(row.quantity)} {row.unit}
             {row.status==='draft'&&row.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.pack_quantity} уп. по {quantity(row.pack_quantity)} {row.unit}</small>}
-          </TableCell><TableCell>{quantity(row.received)} {row.unit}</TableCell>
-          <TableCell>{row.supplier || row.preferred_supplier || '—'}
+          </TableCell><TableCell data-label="Получено">{quantity(row.received)} {row.unit}</TableCell>
+          <TableCell data-label="Поставщик">{row.supplier || row.preferred_supplier || '—'}
             {row.legacy_reference&&<small className="block text-muted-foreground">До переноса · № {row.legacy_reference}</small>}
-          </TableCell><TableCell><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
+          </TableCell><TableCell data-label="Статус"><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
           <TableCell className="text-right">{row.status==='draft'&&(row.supplier_id?
             <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}>Сформировать лист</Button>
             : <Button size="sm" variant="outline" asChild><a href={'#/stock/'+row.material_id}>Назначить поставщика</a></Button>)}
