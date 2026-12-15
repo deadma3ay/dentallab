@@ -53,17 +53,34 @@ try {
         ['id'=>$first,'expected_on'=>$when,'revision'=>$revision,'note'=>'Ответ поставщика']);
     blocked(fn()=>$arrival($owner,0,$today),409);
     checked(!$alerts()['confirmed']&&$alerts()['unconfirmed']===4000&&!$draft(),'Draft is not supply or a second order');
+    $needs=[$id=>[$today=>3000]];
+    $materialDate=fn($requirements)=>readinessMaterials($db,$lab,$requirements)['material_expected_on'];
+    checked($materialDate($needs)===null,'Prepared list does not supply a new draft');
     procurementWrite($db,$purchaser,'purchase-sent',['id'=>$first]);
     blocked(fn()=>$arrival(['role'=>'storekeeper']+$owner,0,$today),403);
     blocked(fn()=>$arrival($owner,0,'2020-01-01'),422);
     $arrival($purchaser,0,$today);
+    checked($materialDate($needs)===$today,'Only the confirmed date is shown for the draft');
+    checked($materialDate([$id=>[$today=>5000]])===null,'Confirmed quantity must cover the whole draft');
     blocked(fn()=>$arrival($owner,0,$later),409);
     checked($alerts()['confirmed']===4000&&!$alerts()['shortage'],'Confirmed on time');
     $arrival($owner,1,'');
+    checked($materialDate($needs)===null,'Withdrawal clears the date');
     checked($alerts()['unconfirmed']===4000,'Promise withdrawn');
     $arrival($purchaser,2,$today);
     $history=procurementRead($db,$owner,'purchase-batch',['id'=>$first])['arrival_history'];
     checked(array_column($history,'expected_on')===[$today,null,$today],'Audit dates');
+    $db->exec('SAVEPOINT multi_material_forecast');
+    $extra=stockWrite($db,$owner,'material',['name'=>'QA2','sku'=>'QA-2','unit'=>'г','minimum'=>'1','target'=>'3'])['id'];
+    $save($owner,['material_id'=>$extra]);
+    $second=preparePurchase($db,$lab,$supplier);
+    procurementWrite($db,$purchaser,'purchase-sent',['id'=>$second]);
+    $both=$needs+[$extra=>[$today=>2000]];
+    checked($materialDate($both)===null,'A dated supply for only one material is insufficient');
+    procurementWrite($db,$purchaser,'purchase-arrival',
+        ['id'=>$second,'expected_on'=>$later,'revision'=>0,'note'=>'Остальные материалы']);
+    checked($materialDate($both)===$later,'Both materials are covered only by the last delivery');
+    $db->exec('ROLLBACK TO multi_material_forecast');
     $save($owner,['pack_quantity'=>'5','auto_limit'=>'5']);
     blocked(fn()=>$save($owner,['pack_quantity'=>'0']),422);
     $item=query($db,"INSERT INTO catalog_items(lab_id,name,sku,unit,price) VALUES (?,'Коронка','QA','шт.',450000) RETURNING id",[$lab])->fetchColumn();
@@ -75,6 +92,7 @@ try {
         SELECT ?::uuid,?::uuid,?::uuid,'Коронка',n::text,'','A2',1,450000,'digital'
         FROM generate_series(11,12) n RETURNING id::text",[$lab,$o['id'],$item])->fetchAll(PDO::FETCH_COLUMN);
     buildProductionPlan($db,$owner,$o,true);
+    checked($materialDate($needs)===null,'The current queue has priority over the unaccepted draft');
     checked($alerts()['production_deficit']===6000&&$alerts()['required']===5000&&$draft()===5000,'Demand after confirmation');
     [$head,$tail]=array_column(productionMaterialQueue($db,$lab,$id),'id');
     $gaps=fn($user)=>orderSupplyGaps($db,$user,[$o['id']]);

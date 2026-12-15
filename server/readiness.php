@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/production-calendar.php';
 require_once __DIR__.'/readiness-timeline.php';
+require_once __DIR__.'/order-supplies.php';
 
 function previewReadiness(PDO $db,array $user,array $data): array {
     manageClinic($user);
@@ -181,15 +182,15 @@ function projectWorkload(ReadinessTimeline $line,int $now,int $qc,array $tasks,i
         'placements'=>$placements,'options'=>$options,'checks'=>$checks];
 }
 
-function readinessMaterials(PDO $db,string $lab,array $needs): void {
-    if (!$needs) return;
+function readinessMaterials(PDO $db,string $lab,array $needs): array {
+    if (!$needs) return [];
     $args=array_keys($needs);
     $keys=implode(',',array_fill(0,count($args),'?'));
+    $open=PRODUCTION_DEMAND_OPEN;
     $rows=query($db,"SELECT m.id,m.name,m.stock,m.reserved,m.block_expired,
-        COALESCE((SELECT sum(d.required_quantity-d.reserved_quantity) FROM dental_production_demands d
-            JOIN orders o ON d.lab_id=o.lab_id AND d.order_id=o.id
-            WHERE d.lab_id=m.lab_id AND d.material_id=m.id AND d.finished_at IS NULL
-            AND o.status IN ('accepted','modeling','production','quality')),0) AS waiting
+        COALESCE((SELECT sum(t.required_quantity-t.reserved_quantity) FROM dental_production_demands t
+            JOIN orders o ON t.lab_id=o.lab_id AND t.order_id=o.id
+            WHERE t.lab_id=m.lab_id AND t.material_id=m.id AND $open),0) AS waiting
         FROM materials m WHERE m.lab_id=? AND m.id IN ($keys)",[$lab,...$args])->fetchAll();
     if (count($rows)!==count($needs)) throw new ReadinessPending('Проверьте материалы в маршруте.');
     $lots=query($db,"SELECT material_id,expires_on,quarantined,sum(remaining) AS amount FROM stock_lots
@@ -197,18 +198,44 @@ function readinessMaterials(PDO $db,string $lab,array $needs): void {
         GROUP BY material_id,expires_on,quarantined",[$lab,...$args])->fetchAll();
     $blocked=[];
     foreach ($lots as $lot) $blocked[$lot['material_id']][]=$lot;
+    $available=static function(array $material,string $day) use ($blocked): int {
+        $free=(int)$material['stock'];
+        foreach ($blocked[$material['id']]??[] as $lot)
+            if ($lot['quarantined']||($material['block_expired']&&$lot['expires_on']<$day)) $free-=$lot['amount'];
+        return $free;
+    };
+    $requiredByMaterial=$lastDay=[];
+    $reason=null;
     foreach ($rows as $m) {
         $days=$needs[$m['id']];
         krsort($days);
         $required=$m['reserved']+$m['waiting'];
         foreach ($days as $day=>$quantity) {
             $required+=$quantity;
-            $free=$m['stock'];
-            foreach ($blocked[$m['id']]??[] as $lot)
-                if ($lot['quarantined']||($m['block_expired']&&$lot['expires_on']<$day)) $free-=$lot['amount'];
-            if ($free<$required) throw new ReadinessPending('К дате операции не хватает доступного материала «'.$m['name'].'».');
+            if ($available($m,$day)<$required) $reason??='К дате операции не хватает доступного материала «'.$m['name'].'».';
         }
+        $requiredByMaterial[$m['id']]=$required;
+        $lastDay[$m['id']]=array_key_first($days);
     }
+    if ($reason===null) return [];
+    $confirmed=CONFIRMED_MATERIAL_ARRIVAL;
+    $arrivals=query($db,"SELECT b.expected_on,p.material_id,sum(p.quantity-p.received) AS amount
+        FROM purchase_orders p JOIN purchase_batches b ON b.lab_id=p.lab_id AND b.id=p.batch_id
+        WHERE p.lab_id=? AND p.material_id IN ($keys) AND $confirmed
+        GROUP BY b.expected_on,p.material_id ORDER BY b.expected_on",[$lab,...$args])->fetchAll();
+    $byDate=$incoming=[];
+    foreach ($arrivals as $line) $byDate[$line['expected_on']][$line['material_id']]=(int)$line['amount'];
+    // Compare the entire draft, including other materials that could expire
+    // while it waits. Reserve prior commitments before considering this draft.
+    foreach ($byDate as $day=>$delivery) {
+        foreach ($delivery as $id=>$amount) $incoming[$id]=($incoming[$id]??0)+$amount;
+        foreach ($rows as $m) {
+            $id=$m['id'];
+            if ($available($m,max($day,$lastDay[$id]))+($incoming[$id]??0)<$requiredByMaterial[$id]) continue 2;
+        }
+        return ['reason'=>$reason,'material_expected_on'=>$day];
+    }
+    return ['reason'=>$reason,'material_expected_on'=>null];
 }
 
 function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $data): array {
@@ -269,7 +296,8 @@ function calculateReadiness(PDO $db,array $user,array $calendar,int $now,array $
         }
         $ends[$unit]=$after;
     }
-    readinessMaterials($db,$lab,$needs);
+    $shortage=readinessMaterials($db,$lab,$needs);
+    if ($shortage) return $shortage;
     asort($ends);
     $ready=$now;
     foreach ($ends as $index=>$after) {

@@ -6,6 +6,8 @@ declare(strict_types=1);
 const PRODUCTION_DEMAND_OPEN = "t.finished_at IS NULL AND t.required_quantity>t.reserved_quantity
     AND o.status IN ('accepted','modeling','production','quality')";
 const PRODUCTION_ALLOCATION_ORDER = "(o.priority='urgent') DESC,o.due_on,o.number,t.item_id,t.position,t.id";
+const CONFIRMED_MATERIAL_ARRIVAL = "p.status='ordered' AND p.received<p.quantity AND b.status IN ('sent','invoiced','paid','partial')
+    AND b.expected_on>=(now() AT TIME ZONE dental_zone(p.lab_id))::date";
 const ORDER_SHORT_MATERIAL = "EXISTS (SELECT 1 FROM dental_production_demands t
     JOIN order_items i ON i.lab_id=t.lab_id AND i.order_id=t.order_id AND i.id=t.item_id
     WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND i.canceled_at IS NULL AND i.quality_checked_at IS NULL
@@ -19,6 +21,7 @@ function orderSupplyGaps(PDO $db,array $user,array $ids): array {
     $lab=$user['lab_id'];
     $open=PRODUCTION_DEMAND_OPEN;
     $priority=PRODUCTION_ALLOCATION_ORDER;
+    $confirmed=CONFIRMED_MATERIAL_ARRIVAL;
     $rows=query($db,"WITH wanted AS MATERIALIZED (
         SELECT t.id,t.material_id,t.ordinal,m.name,m.unit,t.required_quantity-t.reserved_quantity AS missing,
             least(o.due_on,t.agreed_due_on,(ft.finish_by AT TIME ZONE dental_zone(t.lab_id))::date) AS need_by
@@ -35,8 +38,7 @@ function orderSupplyGaps(PDO $db,array $user,array $ids): array {
                 ORDER BY b.expected_on,b.number,p.id ROWS UNBOUNDED PRECEDING) AS supplied
         FROM purchase_orders p JOIN purchase_batches b ON b.lab_id=p.lab_id AND b.id=p.batch_id
         WHERE p.lab_id=? AND p.material_id IN (SELECT material_id FROM wanted)
-            AND p.status='ordered' AND p.received<p.quantity AND b.status IN ('sent','invoiced','paid','partial')
-            AND b.expected_on>=(now() AT TIME ZONE dental_zone(p.lab_id))::date
+            AND $confirmed
     ), queue AS (
         SELECT t.id,t.material_id,sum(t.required_quantity-t.reserved_quantity)
             OVER (PARTITION BY t.material_id ORDER BY $priority ROWS UNBOUNDED PRECEDING) AS demand

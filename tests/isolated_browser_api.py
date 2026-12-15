@@ -265,8 +265,20 @@ def exercise():
         owner.request("journal-calendar-save",dict(enabled=True,qc=5,revision=0,roads=[],
             weekly=[dict(tech="",start="09:00",end="17:00",days=list(range(1,8)))],
             closures=[dict(tech="",**{"from":today.isoformat(),"until":today.isoformat()})]))
+        material=owner.request("material",dict(name="Блок для коронки",sku="WAIT-M",unit="г",minimum="1",target="3"))["id"]
+        supplier=owner.request("supplier",dict(name="Учебный поставщик",email="readiness@example.test"))["id"]
+        owner.request("supplier-material",dict(supplier_id=supplier,material_id=material,supplier_sku="WAIT-M",
+            preferred=True,unit_price="100"))
+        batch=owner.request("purchase-prepare",dict(supplier_id=supplier))["id"]
+        owner.request("purchase-sent",dict(id=batch))
+        supply=today+timedelta(days=3)
+        owner.request("purchase-arrival",dict(id=batch,revision=0,expected_on=supply.isoformat(),note="Учебное подтверждение"))
+        work=owner.request("catalog-item",dict(name="Коронка с поставкой",sku="WAIT-WORK",
+            journal_kind="single",price="4500",unit="шт."))["id"]
+        owner.request("production-template",dict(id=work,steps=[dict(name="Фрезеровка",minutes=10,
+            technician_id=f["tech"],material_id=material,quantity="1")]))
         users={"email":owner,"administrator":sign_in(f["administrator"],f["password"])}
-        send({"due":(today+timedelta(days=1)).isoformat()})
+        send({"due":(today+timedelta(days=1)).isoformat(),"supply":supply.strftime("%d.%m.%Y")})
     elif sys.argv[2:]==["--order-removal"]:
         from journal_shift import toggle
         f=setup()

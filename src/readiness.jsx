@@ -5,7 +5,7 @@ import { CalendarClock, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { Choice, Field, Heading, Problem, Result } from './ui'
+import { Choice, Field, Heading, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
 
 const weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
@@ -202,6 +202,10 @@ function Forecast({request,csrf,owner,due,setDue,setAvailable}) {
       <Button type="button" variant="outline" onClick={state.refresh}>Обновить прогноз</Button></div>}
     {result?.enabled&&<>
       {result.reason&&<p role="status">{result.reason}</p>}
+      {Object.hasOwn(result,'material_expected_on')&&<p className={muted}>
+        {result.material_expected_on?'По подтверждённым поставкам материала должно хватить к '+date(result.material_expected_on)+'. Пересчитайте срок после приёмки.':
+          'По подтверждённым поставкам материала пока не хватает. Уточните дату у ответственного за закупки.'}
+      </p>}
       {result.ready_at&&<>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap gap-x-8 gap-y-2">
