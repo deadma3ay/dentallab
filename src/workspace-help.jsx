@@ -8,6 +8,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { staffRoleLabels } from './ui'
 import { findTopics, helpTopics } from './help'
 
+function helpExample(user) {
+  const examples={
+    owner:'Кто выполняет наряд?', administrator:'Кто выполняет наряд?',
+    technician:'Забыл включить таймер', clinic:'Где скачать счёт?',
+    storekeeper:'Привезли меньше', purchaser:'Не хватает материала',
+    courier:'Лист рейса', controller:'Проверка', accountant:'Сверка расчётов', dispatcher:'Рейсы'
+  }
+  return examples[user.role]||'Уведомления'
+}
+
 export function WorkspaceChoices({user,workspaces,staffWorkspaces,onWorkspace}) {
   const clinics=user.role==='clinic'
   const choices=clinics?workspaces:staffWorkspaces
@@ -59,7 +69,7 @@ export function WorkspaceTitle({session,onWorkspace,section}) {
       <DialogContent className="workspace-help flex h-[min(42rem,90dvh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         <DialogHeader className="px-5 pt-5 pr-12">
           <DialogTitle>Где это теперь?</DialogTitle>
-          <DialogDescription>Разделы и действия для роли «{role}»</DialogDescription>
+          <DialogDescription>Например, «{helpExample(user)}»</DialogDescription>
         </DialogHeader>
         <TopicSearch user={user} section={section} close={()=>setOpen(false)}/>
       </DialogContent>
@@ -79,7 +89,7 @@ function TopicSearch({user,section,close}) {
     if (index===-1&&event.target!==search.current) return
     if (event.key==='Enter'&&index===-1) {
       event.preventDefault()
-      links[0]?.click()
+      if (/[а-яёa-z0-9]/i.test(text)) links[0]?.click()
     } else if (['ArrowDown','ArrowUp'].includes(event.key)) {
       event.preventDefault()
       const next=index+(event.key==='ArrowDown'?1:-1)
@@ -92,7 +102,7 @@ function TopicSearch({user,section,close}) {
       <InputGroup>
         <InputGroupAddon><Search/></InputGroupAddon>
         <InputGroupInput ref={search} type="search" autoComplete="off" autoFocus aria-label="Найти действие"
-          value={text} placeholder="Введите привычное название"
+          value={text} placeholder="Что хотите сделать?"
           onChange={event=>{setText(event.target.value);list.current.scrollTop=0}}/>
       </InputGroup>
     </div>

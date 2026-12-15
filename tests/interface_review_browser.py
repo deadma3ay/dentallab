@@ -18,10 +18,10 @@ MEASURE="""() => {
     const smallTargets=hit.filter(e=>innerWidth<768&&e.getAttribute("aria-hidden")!=="true"&&
         (e.closest("label")||e).getBoundingClientRect().height<44)
     const height=e=>Math.round(e.getBoundingClientRect().height)
-    const clippedTables=[...root.querySelectorAll('.tech-queue,.supply-lines,.office-orders,.journal-grid table')]
+    const clippedTables=[...root.querySelectorAll('.tech-queue,.supply-lines,.office-orders,.journal-grid table,.price-list')]
         .filter(t=>visible(t)&&t.parentElement.scrollWidth>t.parentElement.clientWidth+1)
     const smallActions=controls.filter(e=>innerWidth<768&&e.matches(
-        '.page-heading [data-size],.office-orders [data-size],.tech-queue [data-size],.toolbar [data-size],.registry-tools [data-size],.journal-commands [data-size],.supply-lines [data-size]')&&
+        '.page-heading [data-size],.office-orders [data-size],.tech-queue [data-size],.toolbar [data-size],.registry-tools [data-size],.journal-commands [data-size],.supply-lines [data-size],.price-list [data-size],.filter-choices [data-slot="toggle-group-item"]')&&
         (e.getBoundingClientRect().height<43.9||e.getBoundingClientRect().width<43.9))
     const splitDates=[...root.querySelectorAll('.task-deadline')].filter(e=>{
         const range=document.createRange()
@@ -37,6 +37,43 @@ MEASURE="""() => {
         under13:small.length,textExamples:small.slice(0,8).map(e=>[label(e),getComputedStyle(e).fontSize]),
         primary:[...root.querySelectorAll('[data-variant=default][data-slot=button]')].filter(visible).map(label).slice(0,8)}
 }"""
+
+
+def check_help(p,key,folder,label):
+    examples={
+        "orders":("кто делает наряд","orders","Исполнители","перенос"),
+        "office":("что значит запросить исходные данные","orders","Отправить запрос","несуществующее"),
+        "journal":("как выдать часть наряда","journal","переданные изделия","оплата труда"),
+        "technician":("забыл включить таймер","production","Внести вручную","прайс"),
+        "purchasing":("не хватает материала","purchases","Как рассчитано","привезли меньше"),
+    }
+    if key not in examples:
+        return
+    phrase,path,step,unavailable=examples[key]
+    original=p.url
+    p.get_by_role("button",name="Помощь",exact=True).click()
+    panel=p.get_by_role("dialog",name="Где это теперь?")
+    field=panel.get_by_role("searchbox")
+    expect(field).to_be_focused()
+    field.press("Enter")
+    expect(panel).to_be_visible()
+    field.fill(unavailable)
+    expect(panel.get_by_role("link")).to_have_count(0)
+    panel.get_by_role("button",name="Все действия").click()
+    expect(field).to_be_focused()
+    field.fill(phrase)
+    first=panel.get_by_role("link").first
+    expect(first).to_have_attribute("href","#/"+path)
+    expect(first).to_contain_text(step)
+    field.press("ArrowDown")
+    expect(first).to_be_focused()
+    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    assert first.evaluate("el=>el.offsetHeight>=44")
+    if key=="technician":
+        p.screenshot(path=folder/f"{label}-help-320.png",animations="disabled")
+    p.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    assert p.url==original
 
 
 def interactions(p,key):
@@ -72,6 +109,18 @@ def interactions(p,key):
         expect(row).not_to_contain_text("Начислено")
         row.get_by_role("link",name="Состав и сумма",exact=False).click()
         expect(p.get_by_role("dialog")).to_contain_text("Начислено")
+    elif key in ("prices","pricelist"):
+        expect(p.get_by_role("heading",name="Прайс",exact=True)).to_be_visible()
+        expect(p.locator('a[href^="#/catalog/"]')).to_have_count(0)
+        pick=p.get_by_role("link",name="В наряд",exact=True)
+        if key=="prices":
+            expect(pick.first).to_be_visible()
+            pick.first.click()
+            expect(p.get_by_role("heading",name="Новый наряд",exact=True).first).to_be_visible()
+            assert "#/journal/new?work=" in p.url
+        else:
+            expect(pick).to_have_count(0)
+            expect(p.get_by_role("link",name="Новый наряд",exact=True)).to_have_attribute("href","#/orders/new")
 
 
 def run(pw,peer,folder):
@@ -80,19 +129,34 @@ def run(pw,peer,folder):
     pages=([
         ("journal","administrator","journal"),("quick","administrator","journal/new?fresh=1"),
         ("delivery","email","journal/"+f["order"]),("billing","email","documents"),
+        ("prices","administrator","catalog"),
     ] if journal else [
         ("orders","administrator","orders"),("office","email","orders?status=attention"),
         ("entry","administrator","orders/new"),("detail","email","orders/"+f["normal"]),
         ("technician","technician","production"),("lead","email","production"),
         ("purchasing","purchaser","purchases"),("supplies","email","stock"),
         ("material","email","stock/"+f["material"]),("buyer","email","purchases/"+f["po"]),
+        ("pricelist","administrator","catalog"),("ownerprices","email","catalog"),
     ])
     label=os.getenv("DENTAL_REVIEW","audit")
     report={}
     issues=[]
     try:
         for key,role,path in pages:
-            p=visit(role,path)
+            if key in ("prices","pricelist"):
+                p=visit(role,"journal" if journal else "orders")
+                p.get_by_role("button",name="Помощь",exact=True).click()
+                panel=p.get_by_role("dialog",name="Где это теперь?")
+                field=panel.get_by_role("searchbox")
+                field.fill("прайс")
+                expect(panel.get_by_role("link").first).to_have_attribute("href","#/catalog")
+                field.press("Enter")
+                expect(panel).to_be_hidden()
+                expect(p.get_by_role("heading",name="Прайс",exact=True)).to_be_visible()
+            else:
+                p=visit(role,path)
+            if path=="catalog":
+                expect(p.locator(".price-list tbody tr").first).to_be_visible()
             p.locator("h1").first.wait_for(timeout=15000)
             p.locator('[aria-label="Загрузка"]').first.wait_for(state="hidden")
             if key=="delivery":
@@ -113,6 +177,7 @@ def run(pw,peer,folder):
                     p.screenshot(path=folder/f"{label}-{key}-{w}.png",animations="disabled")
                 if result["overflow"]>1 or result["clipped"] or result["smallActions"] or result["splitDates"]:
                     issues.append((key,w))
+            check_help(p,key,folder,label)
             interactions(p,key)
             p.context.close()
         assert not errors,errors

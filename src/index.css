@@ -422,6 +422,20 @@
   .tech-queue td:last-child > small { margin-left: 22px; }
   .topline .text-xs { font-size: 13px; line-height: 18px; }
   .order-sections { container-type: inline-size; }
+  [data-slot="table-container"]:has(> .price-list) { container-type: inline-size; }
+  .price-list .price-name { white-space: normal; overflow-wrap: anywhere; }
+  @container (width < 700px) {
+    .price-list, .price-list tbody { display: block; width: 100%; min-width: 0; }
+    .price-list thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    .price-list tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,0.6fr) minmax(0,1.35fr); gap: 12px; padding: 16px; }
+    .price-list td[data-slot="table-cell"] { padding: 0; white-space: normal; overflow-wrap: anywhere; }
+    .price-list .price-name, .price-list .price-actions { grid-column: 1 / -1; }
+    .price-list .price-name { font-weight: 600; font-size: 15px; }
+    .price-list .price-name > .table-link { display: flex; align-items: center; min-height: 44px; }
+    .price-list .price-actions { display: flex; align-items: center; gap: 8px; }
+    .price-list .price-actions a[data-variant="link"] { background: var(--secondary); min-height: 44px; flex-grow: 1; }
+    .price-list td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--muted-foreground); margin-bottom: 2px; }
+  }
   .order-sections .section-picker { display: none; }
   @container (width < 990px) {
     .order-sections .section-picker { display: block; }
@@ -451,6 +465,7 @@
   .supply-alert > section { margin-top: 0; border-top: 0; padding-top: 0; }
 }
 @media screen and (max-width: 767px), screen and (pointer: coarse) {
+  .filter-choices [data-slot="toggle-group-item"] { min-width: 44px; min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
   :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) :is(button,a)[data-size][data-variant]:not(:where(.fdi-grid *, .journal-compact *, .print-document *)),
   .filters-body [data-slot="toggle-group-item"],
   [data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"], [data-slot="select-item"],

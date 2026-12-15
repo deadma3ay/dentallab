@@ -106,19 +106,19 @@ function PriceTable({clinic,office,owner,csrf}) {
           onChange={value=>{setPlan(value);search.setPage(1)}}/>
       </div>
       <Result state={search.state}>{data=><>
-        {data.rows.length?<Table aria-label="Позиции каталога" className="min-w-[530px]">
+        {data.rows.length?<Table aria-label="Позиции каталога" className="price-list min-w-[530px]">
           <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
             <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead>{(office||owner)&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
-            <TableCell>{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
+            <TableCell className="price-name">{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
               {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}
               <PlanHint steps={item.template_steps}/></TableCell>
-            <TableCell>{item.sku}</TableCell><TableCell>{item.unit}</TableCell><TableCell className="fin-value text-right">{rub(item.price)}
+            <TableCell data-label="Артикул">{item.sku}</TableCell><TableCell data-label="Ед.">{item.unit}</TableCell><TableCell data-label="Цена" className="fin-value text-right">{rub(item.price)}
               {clinic&&<span className="block text-xs font-normal text-muted-foreground">
                 {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted?'Тариф клиники':'Базовый прайс'}
               </span>}</TableCell>
-            {(office||owner)&&<TableCell className="text-right">
+            {(office||owner)&&<TableCell className="price-actions text-right">
               {office&&item.active&&<Button size="sm" variant="link" asChild>
                 <a href={'#/journal/new?work='+item.id+(clinic?'&clinic='+clinic:'')}>В наряд</a>
               </Button>}
