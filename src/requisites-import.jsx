@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { ScanText, Upload } from 'lucide-react'
+import { Paperclip, ScanText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -78,7 +78,7 @@ export function RequisitesImport({ onReview }) {
       onDrop={event=>{event.preventDefault();if(!busy)choose(event.dataTransfer.files[0])}}>
       <Input id={inputId} ref={input} type="file" accept=".png,.jpg,.jpeg,.txt,.csv" className="sr-only" tabIndex={-1}
         onChange={event=>{choose(event.target.files[0]);event.target.value=''}} />
-      <Button type="button" variant="outline" disabled={busy} onClick={()=>input.current?.click()}><Upload />Выбрать файл</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={()=>input.current?.click()}><Paperclip />Выбрать файл</Button>
       <p className="mt-2 text-muted-foreground">{file?file.name:'PNG, JPG, TXT или CSV до 5 МБ. Можно перетащить файл сюда.'}</p>
       {file&&<DeleteButton disabled={busy} onClick={()=>setFile(null)}>Убрать файл</DeleteButton>}
     </div>

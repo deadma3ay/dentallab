@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import scanCrown from './scan-crown.svg'
 import { ArrowRightLeft, Ban, Building2, Check, ChevronDown, CircleCheck, ClipboardCheck,
-  Clock3, FileCheck2, FileSearch, Package, Pause, ScanLine, Upload, UserRound, Wrench } from 'lucide-react'
+  Clock3, FileCheck2, FileSearch, Package, Paperclip, Pause, ScanLine, UserRound, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
@@ -117,7 +117,7 @@ function ScanCard({order,owner,open,csrf,refresh}) {
     replace:['Нужна замена скана','В разделе «Файлы» есть причина отказа и форма загрузки исправленного скана.','Заменить скан'],
     verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
   }[state]
-  const Icon=state==='missing'||state==='replace'?Upload:FileSearch
+  const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
   return <section aria-label="Скан наряда" className="order-scan flex min-w-0 items-center gap-5 rounded-xl border bg-card p-5">
     <img className="scan-art shrink-0" alt="" width="108" height="108" src={scanCrown}/>
     <div className="min-w-0">

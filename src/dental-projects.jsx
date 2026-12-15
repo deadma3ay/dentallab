@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react'
 import { FileBox, Link2, Package, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMutation, useQuery } from './api'
@@ -166,9 +165,7 @@ function Inbox({clinic,csrf,onAttach,filled,orderGuid,onChange}) {
   }
   return <div className="mt-3 min-w-0 space-y-3 text-sm">
     <p className="text-muted-foreground">Выберите .dentalProject до 1 МБ или ZIP с одним проектом. Браузер читает только описание работ. Сканы загрузите в «Файлы» после приёмки.</p>
-    <Label className="block space-y-2"><span>Файл проекта</span>
-    <Input aria-label="Файл проекта" type="file" ref={input} accept=".dentalProject,.zip" disabled={busy} onChange={pick}
-      className="block h-10 w-full min-w-0 rounded-lg border bg-background px-2 py-1 text-sm file:mr-2 file:cursor-pointer file:rounded-md file:bg-muted file:px-2 file:py-1" /></Label>
+    <Field label="Файл проекта" type="file" ref={input} accept=".dentalProject,.zip" disabled={busy} onChange={pick}/>
     {busy&&<p role="status">Читаем проект…</p>}
     <Problem>{error}</Problem>
     <div className="flex flex-wrap gap-2">

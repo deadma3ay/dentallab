@@ -1,3 +1,4 @@
+import { Paperclip } from 'lucide-react'
 import { OrderProgress } from './order-progress'
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -185,7 +186,7 @@ function OrderMenu({row,from,office,showTeam,step,print,onPay,onRemoval,ref,onCl
     <Actions triggerRef={ref} label={'Действия заказа № ' + row.number} items={[
       ...(step?.text?[{...step,onSelect:step.inspect?inspect:undefined}]:[]),
       ...(reply?[{text:'Ответить лаборатории',icon:ArrowRight,href:card}]:[]),
-      ...(scan?[{text:row.scan_state==='replace'?'Заменить скан':'Загрузить скан',icon:Files,href:toFiles}]:[]),
+      ...(scan?[{text:row.scan_state==='replace'?'Заменить скан':'Загрузить скан',icon:Paperclip,href:toFiles}]:[]),
       ...(!reply&&step?.href!==card?[{text:'Открыть заказ',icon:Eye,href:card}]:[]),
       ...(canPayOrder(row,onPay)?[{text:'Оплата',icon:CreditCard,onSelect:()=>onPay(row)}]:[]),
       ...(office&&canPrint(row)?[{text:'Напечатать наряд',icon:Printer,onSelect:printCopy}]:[]),

@@ -727,6 +727,7 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .filter-choices [data-slot="toggle-group-item"] { min-width: 44px; min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
   :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) :is(button,a)[data-size][data-variant]:not(:where(.fdi-grid *, .journal-compact *, .print-document *)),
   .filters-body [data-slot="toggle-group-item"],
+  [data-slot="button"]:has(> input[type="file"]),
   [data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"], [data-slot="select-item"],
   [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], .supply-alert summary {
     min-height: 44px;

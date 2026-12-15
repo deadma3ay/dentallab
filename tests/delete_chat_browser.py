@@ -189,6 +189,43 @@ def run(pw,peer,folder):
         assert page.url==url
         assert len(writes)==2 and not saved and not errors,(writes,saved,errors)
         print("PASS one order page, author menus, cancel, confirm, preserved replies and both drafts",flush=True)
+        from smoke import sample_photo
+        page.get_by_role("tab",name="С клиникой",exact=True).click()
+        photo=page.get_by_label("Фото (до трёх)",exact=True)
+        picker=page.locator("[data-file-picker]")
+        expect(picker.locator("svg.lucide-paperclip")).to_be_visible()
+        expect(picker).to_have_text("Прикрепить фото")
+        with page.expect_file_chooser() as chooser:
+            photo.click(position={"x":12,"y":12})
+        def png(name):
+            return dict(name=name+".png",mimeType="image/png",buffer=sample_photo())
+        assert chooser.value.is_multiple()
+        chooser.value.set_files(png("Файл"))
+        expect(picker).to_contain_text("Файл.png")
+        form=photo.locator("xpath=ancestor::form")
+        for width in (1440,390,320):
+            page.set_viewport_size(dict(width=width,height=820))
+            photo.set_input_files(png("Длинное имя файла "*8))
+            assert form.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),width
+            button(picker,"Убрать выбранные фото").click()
+            expect(picker).to_have_text("Прикрепить фото")
+            expect(message).to_have_value(public_draft)
+            height=picker.locator('[data-slot="button"]').bounding_box()["height"]
+            assert height==button(form,"Отправить").bounding_box()["height"],(width,height)
+            form.screenshot(path=folder/f"Dental-attach-{width}.png",animations="disabled")
+        photo.set_input_files([png("Файл"),png("Снимок")])
+        expect(picker).to_contain_text("Фото · 2")
+        message.fill("")
+        assert not message.evaluate("el=>el.required")
+        # The isolated peer only carries JSON. File access is covered by the fixture.
+        page.route("**/api.php?action=chat-photo&*",lambda r:r.fulfill(content_type="image/png",body=sample_photo()))
+        with page.expect_response(lambda r:action(r.request)=="message") as sent:
+            button(form,"Отправить").click()
+        assert sent.value.ok and len(writes[-1][1]["photos"])==2
+        expect(picker).to_have_text("Прикрепить фото")
+        expect(button(picker,"Убрать выбранные фото")).to_have_count(0)
+        assert message.evaluate("el=>el.required") and not errors,errors
+        print("PASS paperclip, multiple files, long names, clear, send and reset",flush=True)
     finally:
         browser.close()
 

@@ -12,7 +12,7 @@ import { itemExecution } from './order-team'
 import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './order-overview'
 import { useState } from 'react'
 import { Fittings } from './fittings'
-import { ArrowRight, ClipboardList, FileText, Pause, Play, Plus, Timer } from 'lucide-react'
+import { ArrowRight, ClipboardList, FileText, Paperclip, Pause, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -184,7 +184,7 @@ export function Order({ id, params, user, csrf }) {
         (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
         <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники.</p>
         {!!order.inquiry?.recipients.length&&<Button size="sm" onClick={()=>setShowWait(true)}>Уточнить у врача</Button>}
-        {order.scan_state==='missing'&&tab!=='files'&&<Button size="sm" variant="outline" onClick={()=>setTab('files')}>Загрузить скан</Button>}
+        {order.scan_state==='missing'&&tab!=='files'&&<Button size="sm" variant="outline" onClick={()=>setTab('files')}><Paperclip/>Загрузить скан</Button>}
         <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
       </div>}
       <OrderOverview order={order} owner={isOwner} office={canManage} main={tab==='main'} open={()=>setTab('files')}

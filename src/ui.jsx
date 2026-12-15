@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FilePicker } from '@/components/ui/file-picker'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import { Combobox } from '@/components/ui/combobox'
@@ -70,7 +71,7 @@ export function HistorySummary({ children, count }) {
 
 export function Field({ label, className, ...props }) {
   const id = useId()
-  const Control = ['date','month','datetime-local'].includes(props.type) ? CalendarField : Input
+  const Control = props.type==='file' ? FilePicker : ['date','month','datetime-local'].includes(props.type) ? CalendarField : Input
   return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Control {...props} id={id} /></div>
 }
 
