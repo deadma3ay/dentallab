@@ -89,6 +89,14 @@ def exercise():
     for identifier,content in files.items():
         assert pdf_bytes(owner,identifier)==content
     assert owner.request("journal",id=order)["balance"]==900000
+    edit=dict(id=doc["id"],revision=1,client=dict(address="Контрольный адрес"))
+    other.request("document-revise",edit,expect=404)
+    book.request("document-revise",edit,expect=403)
+    detail=next(i for i in files if owner.request("document",id=i)["kind"]=="detail")
+    admin.request("document-revise",dict(edit,id=detail))
+    assert owner.request("document",id=detail)["snapshot"]["client"]["address"]=="Контрольный адрес"
+    assert pdf_bytes(owner,detail+"&version=1")==files[detail] and pdf_bytes(owner,detail)!=files[detail]
+    assert pdf_bytes(owner,doc["id"])==files[doc["id"]]
     print("PASS T22. Missing bank blocks invoice, group and month before issue. Unrelated papers allowed. Stale and cross-lab rejected, one invoice #1, four PDFs unchanged.")
 
 

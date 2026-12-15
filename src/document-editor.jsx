@@ -38,8 +38,14 @@ export function DocumentEditor({ id,params,csrf,owner=true }) {
   const data=useQuery('document',{id})
   const from=params.get('from')??''
   const back=isClinicActivityPath(from)||/^#\/(?:documents|finance)(?:\?|$)/.test(from)||/^#\/orders\/[a-f0-9-]{36}\?tab=docs$/.test(from)?from:'#/documents'
-  return <Result state={data}>{current=>current.kind==='work_order'?<WorkOrderEditor current={current} csrf={csrf} back={back} />:
-    <BillingDocumentEditor current={current} csrf={csrf} back={back} reload={data.refresh} owner={owner} />}</Result>
+  return <Result state={data}>{current=>{
+    if (current.editable===false||params.has('version')) return <Heading title="Документ доступен для просмотра" back={back}>
+      <Button asChild><a href={'#/documents/'+id+'?from='+encodeURIComponent(back)}>Открыть документ</a></Button>
+    </Heading>
+    if (current.kind==='work_order') return <WorkOrderEditor current={current} csrf={csrf} back={back} />
+    const Editor=current.edit_scope==='details'?Editing:BillingDocumentEditor
+    return <Editor key={current.id+':'+current.revision} current={current} csrf={csrf} back={back} reload={data.refresh} owner={owner} />
+  }}</Result>
 }
 
 function BillingDocumentEditor(props) {
@@ -48,6 +54,7 @@ function BillingDocumentEditor(props) {
 }
 
 function Editing({ current,csrf,units,back,reload,owner }) {
+  const detailsOnly=current.edit_scope==='details'
   const mutation=useMutation(csrf)
   const form=useRef(null)
   const [dialog,setDialog]=useState(false)
@@ -58,10 +65,10 @@ function Editing({ current,csrf,units,back,reload,owner }) {
   const [delivery,setDelivery]=useState(textMoney(current.snapshot.billing?.delivery))
   const [issued,setIssued]=useState(current.issued_on??todayFormat.format(new Date(current.created_at)))
   const [due,setDue]=useState(current.pay_due_on??'')
-  const [lines,setLines]=useState(()=>current.snapshot.items.map((row,index)=>({
+  const [lines,setLines]=useState(()=>detailsOnly?[]:current.snapshot.items.map((row,index)=>({
     ...row,original_index:index,key:crypto.randomUUID(),unit:row.unit??'шт.',price:textMoney(row.unit_price),
   })))
-  const types=[current,...current.related.filter(row=>row.kind!=='work_order')]
+  const types=detailsOnly?[current]:[current,...current.related.filter(row=>row.kind!=='work_order')]
   const missing=types.some(row=>row.kind==='invoice')?missingBank(parties.seller):[]
   const consolidated=Boolean(current.snapshot.period)
   const freeAct=current.kind==='act'&&!Number(current.total)&&current.snapshot.items.some(row=>row.no_charge)
@@ -77,11 +84,14 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     distributeAdjustment(shares,bp)
     for (const part of shares) calculated[part.number].price_adjustment=part.change
   }
-  const base=calculated.reduce((sum,row)=>sum+workTotal(row),0)+
-    current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0)
+  const financialEdit=!detailsOnly&&owner&&!consolidated&&!freeAct
+  const base=financialEdit?calculated.reduce((sum,row)=>sum+workTotal(row),0)+
+    current.snapshot.operations.reduce((sum,row)=>sum+operationAmount(row),0):0
   const reduction=Math.round(base*Math.min(cents(discount),10000)/10000)
-  const financialEdit=owner&&!consolidated&&!freeAct
   const total=financialEdit?base-reduction+cents(delivery):current.total
+  const amount=detailsOnly&&current.kind==='invoice'&&current.snapshot.paid_before_issue!=null?
+    <>К оплате на дату выпуска <strong>{rub(Math.max(0,total-current.snapshot.paid_before_issue))}</strong></>:
+    <>{detailsOnly?'Сумма':'К оплате'} <strong>{rub(total)}</strong></>
   const snapshot={...current.snapshot,...parties,conditions,
     ...(financialEdit&&{items:calculated,
       billing:{base,discount:reduction,discount_rate:cents(discount),delivery:cents(delivery)}}),
@@ -97,19 +107,20 @@ function Editing({ current,csrf,units,back,reload,owner }) {
     return true
   }
   function save() {
-    if (missing.length||!form.current?.reportValidity() || !lines.length) return
+    if (missing.length||!form.current?.reportValidity()||(!detailsOnly&&!lines.length)) return
     mutation.send('document-revise',{id:current.id,revision:current.revision,client:parties.client,...(owner&&{seller:parties.seller}),
       ...(financialEdit&&{items:lines.map(({key,...item})=>item),discount,delivery}),
-      conditions,issued_on:issued,pay_due_on:due},
+      conditions,...(!detailsOnly&&{issued_on:issued,pay_due_on:due})},
       ()=>{window.location.hash=full})
   }
   const presentPreview=()=>form.current?.reportValidity() && setDialog(true)
   const preview=<RevisionPreview wide={wide} types={types} snapshot={snapshot} total={total}
-    issued={issued} save={save} mutation={mutation} reload={reload} missing={missing} owner={owner} />
+    amount={amount} issued={issued} save={save} mutation={mutation} reload={reload} missing={missing} owner={owner} />
 
   return <>
     <Heading title={'Редактирование '+editTitles[current.kind]+' № '+current.number} back={full}
-      description={freeAct?'Акт без оплаты. Можно уточнить реквизиты, дату и условия.':
+      description={detailsOnly?'Изменятся только реквизиты и условия этого документа. Номер, даты и сумма сохранятся. Прежняя версия останется в истории.':
+        freeAct?'Акт без оплаты. Можно уточнить реквизиты, дату и условия.':
         consolidated?'Реквизиты и условия можно уточнить в редакции. Для изменений состава или суммы требуется корректировка.':
         !owner?'Можно уточнить реквизиты контрагента, даты и условия. Состав и сумму меняет владелец.':
         types.length>1?'Правки реквизитов и позиций попадут в связанные документы. Номера сохранятся.':'Правки сохранятся новой редакцией.'} />
@@ -148,20 +159,20 @@ function Editing({ current,csrf,units,back,reload,owner }) {
         <Card className="shadow-none">
           <CardHeader><CardTitle>Параметры документа</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <div className="form-grid">
+            {!detailsOnly&&<div className="form-grid">
               <Field label="Дата документа" type="date" required value={issued} onChange={event=>setIssued(event.target.value)} />
               {current.kind==='invoice'&&<Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />}
               {financialEdit&&<>
                 <Field label="Скидка, %" inputMode="decimal" required value={discount} onChange={event=>setDiscount(event.target.value)} />
                 <Field label="Доставка, ₽" inputMode="decimal" required value={delivery} onChange={event=>setDelivery(event.target.value)} />
               </>}
-            </div>
+            </div>}
             <div className="field"><Label htmlFor="edit-document-conditions">Условия поставки</Label>
               <Textarea id="edit-document-conditions" maxLength={1200} value={conditions} onChange={event=>setConditions(event.target.value)} /></div>
           </CardContent>
         </Card>
         {!wide&&<div className="flex items-center justify-between gap-2 rounded-xl border bg-card p-3">
-          <p>К оплате <strong>{rub(total)}</strong></p><Button type="submit" variant="outline"><Eye />Предпросмотр</Button>
+          <p>{amount}</p><Button type="submit" variant="outline"><Eye />Предпросмотр</Button>
         </div>}
       </form>
       {wide&&<aside aria-label="Предпросмотр" className="document-preview-panel">
@@ -172,8 +183,8 @@ function Editing({ current,csrf,units,back,reload,owner }) {
       </aside>}
     </div>
     {!wide&&<Dialog open={dialog} onOpenChange={setDialog}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
-        <DialogHeader><DialogTitle>Предпросмотр</DialogTitle><DialogDescription>Проверьте новую редакцию перед сохранением.</DialogDescription></DialogHeader>
+      <DialogContent className="flex max-h-[90svh] flex-col overflow-y-auto sm:max-w-[896px]">
+        <DialogHeader className="text-left"><DialogTitle>Предпросмотр</DialogTitle><DialogDescription>Проверьте новую редакцию перед сохранением.</DialogDescription></DialogHeader>
         {preview}
       </DialogContent>
     </Dialog>}
@@ -195,29 +206,31 @@ function PartyFields({title,party,change,missing=[]}) {
       {!!missing.length&&<p className="mb-3 text-sm text-destructive">Для связанного счёта проверьте поля «{missing.join('», «')}» в дополнительных реквизитах.</p>}
       {!expanded&&<p className="text-sm">{party.legal_name || party.name}</p>}
       <div hidden={!expanded}>
-        <div className="form-grid">{partyMain.map(field)}</div>
+        <div className="form-grid items-end">{partyMain.map(field)}</div>
         <Button type="button" variant="ghost" size="sm" className="my-2" aria-expanded={extra} onClick={()=>setExtra(!extra)}>Дополнительные реквизиты</Button>
-        {extra&&<div className="form-grid">{partyMore.map(field)}</div>}
+        {extra&&<div className="form-grid items-end">{partyMore.map(field)}</div>}
       </div>
     </CardContent>
   </Card>
 }
 
-function RevisionPreview({ wide,types,snapshot,total,issued,save,mutation,reload,missing,owner }) {
+function RevisionPreview({ wide,types,snapshot,total,amount,issued,save,mutation,reload,missing,owner }) {
   const Actions=wide?'div':DialogFooter
-  return <div className="space-y-3">
-    <Tabs defaultValue={types[0].kind}>
+  const paper=(row,index)=><DocumentPaper snapshot={snapshot} kind={row.kind} total={total}
+    title={docLabels[row.kind]+' № '+row.number+' от '+date(index===0&&issued?issued:row.issued_on??row.created_at)} />
+  return <div className="flex min-h-0 min-w-0 flex-col gap-3">
+    {types.length===1?<div className="document-preview-scroll min-h-24">{paper(types[0],0)}</div>:
+    <Tabs defaultValue={types[0].kind} className="min-h-24">
       <TabsList aria-label="Предпросмотр документов">{types.map(row=><TabsTrigger key={row.id} value={row.kind}>{docLabels[row.kind]}</TabsTrigger>)}</TabsList>
       {types.map((row,index)=><TabsContent key={row.id} value={row.kind} className="document-preview-scroll">
-        <DocumentPaper snapshot={snapshot} kind={row.kind} total={total}
-          title={docLabels[row.kind]+' № '+row.number+' от '+date(index===0&&issued?issued:row.issued_on??row.created_at)} />
+        {paper(row,index)}
       </TabsContent>)}
-    </Tabs>
+    </Tabs>}
     {!!missing.length&&<Problem>{owner?'Проверьте банковские реквизиты в разделе «Исполнитель».':
       'Для новой редакции попросите владельца заполнить банковские реквизиты в документе.'}</Problem>}
     <Problem>{mutation.error}</Problem>
     <div className={wide?'flex flex-wrap items-center justify-between gap-2 border-t pt-3':'space-y-3 border-t pt-3'}>
-      <span className="text-sm">К оплате <strong>{rub(total)}</strong></span>
+      <span className="text-sm">{amount}</span>
       <Actions className={wide?'flex flex-wrap gap-2':'sm:flex-wrap'}>
         {mutation.error?.includes('новая редакция')&&<Button type="button" variant="outline" onClick={reload}>Открыть новую редакцию</Button>}
         <Button type="button" disabled={mutation.pending||!!missing.length} onClick={save}>Сохранить изменения</Button>

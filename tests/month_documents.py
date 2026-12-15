@@ -126,8 +126,16 @@ def exercise(f):
     assert not any(r["id"]==partial for r in admin.request("document-orders",with_handoffs="1"))
     inv=second["files"][0]["id"]
     assert owner.request("journal",id=partial)["invoice_id"]==inv
+    old_pdf=pdf_bytes(owner,inv)
+    edit=dict(id=inv,revision=1,client=dict(address="Адрес для сверки"))
+    owner.request("document-revise",edit)
+    assert pdf_bytes(owner,inv+"&version=1")==old_pdf!=pdf_bytes(owner,inv)
+    owner.request(archive,id=second["id"],expect=409)
+    assert owner.request("journal",id=partial)["invoice_id"]==inv
     cancellation=owner.request("invoice-cancellation-preview",id=inv)
     owner.request("invoice-cancel",dict(id=inv,version=cancellation["version"],reason="Повторная сверка"))
+    assert not owner.request("document",id=inv)["editable"]
+    owner.request("document-revise",dict(edit,revision=2),expect=409)
     owner.request(archive,id=second["id"],expect=409)
     reopened=inspect()
     restored=owner.request("journal",id=partial)

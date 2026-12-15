@@ -113,6 +113,38 @@ def exercise(f):
     admin.request("documents",payment="partial",expect=403)
     admin.request("documents",finance="1",expect=403)
     print("PASS reception sees the invoice, not receipts or balances. Filter and finance restricted.")
+    from finance_shift import pdf_bytes
+    before={i:pdf_bytes(owner,i) for i in (first,second,inv)}
+    original=admin.request("document",id=first)
+    edit=dict(id=first,revision=1,client=dict(address="Учебный переулок, 11"))
+    key=str(uuid.uuid4())
+    assert admin.request("document-revise",edit,key=key)==admin.request("document-revise",edit,key=key)
+    admin.request("document-revise",edit,expect=409)
+    revised=admin.request("document",id=first)
+    old=admin.request("document",id=first,version=1)
+    assert revised["revision"]==2 and revised["number"]==original["number"] and revised["total"]==450000
+    assert old["archived"] and not old["editable"] and old["snapshot"]==original["snapshot"]
+    assert revised["snapshot"]==dict(old["snapshot"],client=dict(old["snapshot"]["client"],**edit["client"]))
+    assert admin.request("document-revise",dict(edit,revision=2))["revision"]==2
+    assert pdf_bytes(owner,first+"&version=1")==before[first]!=pdf_bytes(owner,first)
+    assert pdf_bytes(owner,second)==before[second] and pdf_bytes(owner,inv)==before[inv]
+    assert owner.request("document",id=second)["snapshot"]["handoff"]["id"]==b["handoff_id"]
+    assert doc["editable"] and registry["rows"][0]["editable"] and doc["snapshot"]["paid_before_issue"]==300000
+    change=dict(id=inv,revision=1,seller=dict(bank_name="Учебный банк 2"))
+    tech.request("document-revise",change,expect=403)
+    admin.request("document-revise",change,expect=403)
+    for field in ("items","discount","delivery","total","issued_on","pay_due_on","handoff_id","paid_before_issue"):
+        owner.request("document-revise",{**change,field:None},expect=409)
+    owner.request("document-revise",dict(change,seller=dict(bik="")),expect=409)
+    owner.request("document-revise",change)
+    updated=owner.request("document",id=inv)
+    assert updated["snapshot"]==dict(doc["snapshot"],seller=dict(doc["snapshot"]["seller"],**change["seller"]))
+    assert updated["revision"]==2 and updated["payments"]==doc["payments"] and updated["total"]==900000
+    assert pdf_bytes(owner,inv+"&version=1")==before[inv]!=pdf_bytes(owner,inv)
+    assert read()["balance"]==600000 and owner.request("settings")["bank_name"]!=change["seller"]["bank_name"]
+    now_report=owner.request("reconciliation",clinic=f["clinic"],to=today,**{"from":today})
+    assert now_report["rows"]==settlement["rows"] and int(now_report["closing"])==600000
+    print("PASS isolated revisions: independent acts, preserved PDFs, locked financial data, 3000 paid, 6000 outstanding, unchanged reconciliation")
     key=str(uuid.uuid4())
     final=dict(id=inv,amount="6000",reference="TEST-FINAL-"+order)
     owner.request("payment",final,key=key)

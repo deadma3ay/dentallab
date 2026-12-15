@@ -8,14 +8,20 @@ function reviseDocument(PDO $db,array $user,array $data): array {
     $document=query($db,'SELECT d.*,o.clinic_id,o.handover_mode FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
         WHERE d.lab_id=? AND d.id=?',[$lab,$id])->fetch();
     requireValue((bool)$document,'Документ не найден.',404);
+    requireValue(!$document['cancelled_at'],'Отменённый документ нельзя изменить.',409);
     requireValue((int)$document['revision']===countValue($data['revision']??null,999999),
         'У документа есть более новая редакция. Откройте её и повторите изменение.',409);
     if ($document['kind']==='work_order') {
         $snapshot=confirmedWorkOrder($db,visibleOrder($db,$user,$document['order_id']),$data);
         return saveDocumentRevision($db,$user,$document,$snapshot,0,optionalDate($data,'issued_on','Дата документа'),null);
     }
-    requireValue(!$document['handover_mode'],'После сдачи оформите изменение суммы корректировкой к счёту.',409);
+    $single=(bool)$document['handover_mode'];
+    if ($single) {
+        requireValue(!array_diff(array_keys($data),['id','revision','seller','client','conditions']),
+            'Можно исправить только реквизиты и условия. Для изменения суммы нужна корректировка.',409);
+    }
     $snapshot=json_decode($document['snapshot'],true,16,JSON_THROW_ON_ERROR);
+    $original=$snapshot;
     foreach (['seller'=>'lab','client'=>'clinic'] as $side=>$kind) {
         if ($side==='seller'&&$user['role']==='administrator') {
             requireValue(!array_key_exists('seller',$data),'Реквизиты лаборатории может изменить владелец.',403);
@@ -23,7 +29,18 @@ function reviseDocument(PDO $db,array $user,array $data): array {
         }
         $submitted = $data[$side]??[];
         requireValue(is_array($submitted),'Проверьте реквизиты.');
-        $snapshot[$side]=partyValues($submitted+$snapshot[$side],$kind);
+        if ($single&&!$submitted) continue;
+        $validated=partyValues($submitted+$snapshot[$side],$kind);
+        $snapshot[$side]=$single?array_replace($snapshot[$side],array_intersect_key($validated,$submitted)):$validated;
+    }
+    if ($single) {
+        if (array_key_exists('conditions',$data)) {
+            $conditions=text($data,'conditions','Условия поставки',1200);
+            if ($conditions!==($snapshot['conditions']??'')) $snapshot['conditions']=$conditions;
+        }
+        if ($snapshot===$original) return ['id'=>$id,'revision'=>(int)$document['revision']];
+        return saveDocumentRevision($db,$user,$document,$snapshot,(int)$document['total'],
+            $document['issued_on'],$document['pay_due_on']);
     }
     $freeAct=$document['kind']==='act'&&!$document['total']&&in_array(true,array_column($snapshot['items'],'no_charge'),true);
     if ($freeAct||isset($snapshot['period'])||$user['role']==='administrator') {
@@ -126,7 +143,10 @@ function saveDocumentRevision(PDO $db,array $user,array $document,array $snapsho
     $lab=$user['lab_id'];
     $id=$document['id'];
     $scope=$document['kind']==='work_order'?"kind='work_order'":"kind<>'work_order'";
-    $family=query($db,"SELECT * FROM documents WHERE lab_id=? AND order_id=? AND $scope",[$lab,$document['order_id']])->fetchAll();
+    // A handoff act can cover just one tooth. Its siblings can have different
+    // recipients, items, payments, or even cover a whole month.
+    $family=!empty($document['handover_mode'])?[$document]:
+        query($db,"SELECT * FROM documents WHERE lab_id=? AND order_id=? AND $scope",[$lab,$document['order_id']])->fetchAll();
     if (in_array('invoice',array_column($family,'kind'),true)) requireInvoiceBank($snapshot['seller']??[]);
     $encoded=json_encode($snapshot,JSON_THROW_ON_ERROR);
     require_once __DIR__.'/statement.php';

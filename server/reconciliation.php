@@ -23,6 +23,7 @@ function reconciliation(PDO $db,array $user,array $params,bool $full=false,bool 
     ), versions AS (
         SELECT i.id,i.number,r.revision,r.total,r.valid_from AS recorded_at
         FROM invoices i JOIN document_revisions r ON r.lab_id=i.lab_id AND r.document_id=i.id
+        WHERE i.handover_mode IS NULL
         UNION ALL
         SELECT id,number,revision,total,COALESCE(revised_at,created_at) FROM invoices WHERE handover_mode IS NULL
     ), charges AS (

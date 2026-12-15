@@ -367,7 +367,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
-        if ($order['handover_mode']) $doc['editable']=false;
+        if ($order['handover_mode']&&$doc['kind']!=='work_order') {
+            $doc['edit_scope']='details';
+            $doc['editable']=canManageClinic($user)&&!$doc['cancelled_at']&&empty($doc['archived']);
+        }
         if ($doc['kind']==='work_order') $doc['editable']=in_array($order['status'],WORK_ORDER_STATUSES,true);
         $doc['snapshot'] = json_decode($doc['snapshot'],true,16,JSON_THROW_ON_ERROR);
         if ($doc['kind']==='invoice'&&empty($doc['archived'])&&isset($doc['snapshot']['period'])) {
@@ -911,7 +914,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $result = [
         'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
             d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,d.cancelled_at,
-            d.cancelled_at IS NULL AND (o.handover_mode IS NULL OR d.kind='work_order') AS editable,
+            d.cancelled_at IS NULL AND ".(canManageClinic($user)?'true':'false')." AS editable,
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
             (SELECT parent.number FROM dental_current_documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=COALESCE(
                 (SELECT anchor_order_id FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id),d.order_id)
