@@ -311,6 +311,10 @@ def exercise():
                 owner.request("order-cancel",dict(id=order["id"],reason="Создали по ошибке"))
             rows[key]=owner.request("order",id=order["id"])["number"]
         send(rows)
+    elif sys.argv[2:]==["--last-reserve"]:
+        from last_reserve import fixture,advance
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--office-supply"]:
         from office_supply_browser import fixture,receive
         users,context=fixture(setup())
@@ -395,6 +399,9 @@ def exercise():
         if waits and data.get("simulation")=="receive":
             resolve_stock(users["email"],context)
             send({"ready":True})
+            continue
+        if sys.argv[2:]==["--last-reserve"] and "simulation" in data:
+            send(advance(users,context,data["simulation"]))
             continue
         if sys.argv[2:]==["--office-supply"] and data.get("simulation") in ("part","rest"):
             receive(users,context,data["simulation"])

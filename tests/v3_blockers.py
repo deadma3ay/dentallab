@@ -102,6 +102,7 @@ CASES = {
     "legacy_lookup.py": "03 U03 (same old number in two clinics, years and visibility)",
     "partial_cancel.py": "PR03",
     "production_lots.py": "PR15 ST02",
+    "last_reserve.py": "T06 (two concurrent technicians and the last usable balance)",
     "contract_work.py": "UX 3.2 (external production)",
     "task_supplies.php": "UX 3.2 (per-material consumption sources)",
     "purchase_planning.php": "ST09 (confirmed supplies across orders and partial receipts)",

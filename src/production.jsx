@@ -29,7 +29,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } fro
 
 import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
 
-const reserveStates={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён',canceled:'Отменён'}
+const reserveStates={pending:'На согласовании',approved:'Согласовано дополнительно',rejected:'Запрос отклонён',canceled:'Запрос отменён'}
 const reportAction=action=>action==='production-run'||action==='production-output'
 const familiar=(task,result)=>result?.duplicate&&[...(task?.outputs||[]),...(task?.runs||[])].some(r=>r.id===result.id)
 
@@ -450,22 +450,24 @@ function ReserveLine({ task,pending,error,run,reviewer }) {
   const [extra,setExtra]=useState('')
   const request=task.reserve_request
   const review=request?.status==='pending'
+  const waiting=request?.status==='approved'&&deficit(task)>0
   const editable=task.started_at&&!task.finished_at&&!task.order_paused&&Boolean(task.material)
   const quantityLabel='Количество, '+task.unit
   return <div className="space-y-2 text-sm">
     {request&&<p className="text-muted-foreground">{reserveStates[request.status]} · {qty(request.quantity)} {task.unit}
-      {request.status==='approved'&&!task.finished_at&&deficit(task)>0?' · Ожидается материал':''}
+      {waiting&&reviewer?' · Ожидается материал':''}
       {request.decision_note?' · '+request.decision_note:''}</p>}
     {review&&<><p className="text-muted-foreground">{request.reason}</p>
       <ReserveDelta unit={task.unit} request={request}/></>}
     {editable&&(!review||reviewer)&&<Dialog open={open} onOpenChange={value=>{setOpen(value);setExtra('')}}>
-      <DialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={pending}>
-        {review?'Рассмотреть запрос':'Запросить материал'}{task.extra_materials?.length?' · '+task.material_sku:''}
+      <DialogTrigger asChild><Button type="button" size="sm" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal [overflow-wrap:anywhere]" disabled={pending}>
+        {review?'Рассмотреть запрос':waiting?'Запросить сверх '+qty(task.required_quantity)+' '+task.unit:'Запросить материал'}{task.extra_materials?.length?' · '+task.material_sku:''}
       </Button></DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{review?'Дополнительный резерв':'Запросить дополнительный материал'}</DialogTitle>
-          <DialogDescription>{task.material}{review?' · '+qty(request.quantity)+' '+task.unit+' · '+request.reason:''}</DialogDescription>
+          <DialogDescription>{task.material}{review?' · '+qty(request.quantity)+' '+task.unit+' · '+request.reason:
+            waiting?' · Уже ждём '+qty(deficit(task))+' '+task.unit+'. Укажите только дополнительное количество.':''}</DialogDescription>
         </DialogHeader>
         <form className="space-y-3" onSubmit={async event=>{
           event.preventDefault()

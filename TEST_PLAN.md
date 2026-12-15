@@ -60,7 +60,7 @@ done
 | T03 | Три импорта одного проекта | Проверить на реальном разрешённом образце. Одна работа без дубликата | [project_handoff.py](tests/project_handoff.py) |
 | T04 | Обновление после согласования | Новая версия требует отдельного решения | [cad-version.test.php](tests/cad-version.test.php) |
 | T05 | Смена материала | Отдельно старый и новый резерв | [production_materials.py](tests/production_materials.py) |
-| T06 | Два техника и последний остаток | Одновременная проверка в двух сеансах. Суммарный резерв не превышает запас | [production_extra_reserve.py](tests/production_extra_reserve.py) |
+| T06 | Два техника и последний остаток | Свободно 0,5 г. Два одновременных запроса по 0,5 г. Резерв не превышает запас. Повтор команды, расход последней партии и допоставка | [Параллельная проверка](tests/last_reserve.py), [форма техника](tests/last_reserve_browser.py) |
 | T07 | Повтор завершения | Списание и начисление один раз | [mixed_shift.py](tests/mixed_shift.py) |
 | T08 | Отмена начатой работы | История и ранее понесённые расходы остаются | [partial_cancel.py](tests/partial_cancel.py) |
 | T09 | Закупка в пути | Не заказать повторно уже ожидаемое количество | [purchase_planning.php](tests/purchase_planning.php) |

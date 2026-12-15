@@ -96,9 +96,12 @@ with tempfile.TemporaryDirectory(prefix="reserve-",ignore_cleanup_errors=True) a
 
     p.goto(ORIGIN+"/#/settings")
     field=p.get_by_label("Старший техник",exact=True)
-    expect(field).to_contain_text("Только владелец")
+    expect(field).to_have_value("Только владелец")
     field.click()
+    field.fill("Крыл")
+    expect(p.get_by_role("option",name="Только владелец")).to_have_count(0)
     p.get_by_role("option",name=member["name"]).click()
+    expect(field).to_have_value(member["name"])
     p.locator("[name=allowance]").fill("25")
     p.get_by_role("button",name="Сохранить допуск").click()
     expect(p.get_by_text("Допуск сохранён")).to_be_visible()
@@ -108,9 +111,11 @@ with tempfile.TemporaryDirectory(prefix="reserve-",ignore_cleanup_errors=True) a
     capture(card,"settings")
     assert sent[0]==("production-reserve-allowance",dict(allowance="25",revision=0,reviewer_id=member["id"])),sent
     print("PASS owner settings, opt-in and history, 6 sizes")
+    # Leave the owner session before changing the role. A hash-only navigation
+    # would send the owner's request for unplanned work before the new login.
+    p.goto("about:blank")
     user.update(role="technician",name=member["name"],journal=False,piecework=True,id=member["id"])
     p.goto(ORIGIN+"/#/production")
-    p.reload()
     queue=p.get_by_role("region",name="Согласование материалов")
     expect(queue).to_contain_text("Дополнительный материал · 2")
     capture(queue,"queue")
