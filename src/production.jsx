@@ -245,7 +245,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   useEffect(()=>{
     const timer=setTimeout(()=>setLookup(valid?code:''),160)
     return ()=>clearTimeout(timer)
-  },[code,valid])
+  },[code,valid,legacy])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
   const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
   const result=useQuery('production-queue',params,20000)
@@ -254,6 +254,13 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     bump(v=>v+1)
   }
   const changeTag=value=>{setTag(value);setState('all');setNotice(null);mutation.setError('')}
+  function changeTagType(checked) {
+    const old=checked===true
+    // Drop the previous lookup before switching between two number systems.
+    setLookup('')
+    setLegacy(old)
+    changeTag(old&&isTag(code)?'':tag)
+  }
   function run(action,task,data={}) {
     setNotice(null)
     const scan=lookup&&action==='production-start'?{tag:effectiveTag}:{}
@@ -277,18 +284,18 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       <a className="table-link" href="#/piecework">Моя выработка</a></p>}
     {technician&&<div className="mb-4 flex flex-wrap items-end gap-3 max-lg:[&_[data-slot=button]]:min-h-11 max-lg:[&_input]:h-11">
       <Field className="min-w-0 max-sm:w-full sm:w-80" ref={tagInput} label={legacy?'Старый номер или код случая':'Код бирки или номер наряда'}
-        type="search" maxLength={legacy?80:48} autoComplete="off" value={tag} placeholder={legacy?'Старый номер':'Например, 125'}
+        type="search" maxLength={80} autoComplete="off" value={tag} placeholder={legacy?'Старый номер':'Например, 125'}
         onKeyDown={event=>{if (event.key==='Enter'&&valid) {
           event.preventDefault()
           setLookup(code)
           event.currentTarget.select()
         }}}
         onChange={event=>changeTag(event.target.value)} />
-      <ScanTag legacy={legacy} manualRef={tagInput} onRead={changeTag} />
-      {tag&&<Button variant="ghost" onClick={()=>{setLegacy(false);changeTag('')}}>Все задания</Button>}
-      {(legacy||!isTag(code))&&<Label className="basis-full gap-2 max-lg:min-h-11"><Checkbox checked={legacy} onCheckedChange={v=>{
-        changeTag('');setLookup('');setLegacy(v===true)
-      }}/>Старая бирка перенесённого наряда</Label>}
+      <ScanTag legacy={legacy} onLegacyChange={changeTagType} manualRef={tagInput} onRead={changeTag} />
+      {(tag||legacy)&&<Button variant="ghost" onClick={()=>{setLegacy(false);setLookup('');changeTag('')}}>Все задания</Button>}
+      {(legacy||code&&!isTag(code))&&<Label className="basis-full gap-2 max-lg:min-h-11">
+        <Checkbox checked={legacy} onCheckedChange={changeTagType}/>Старая бирка перенесённого наряда
+      </Label>}
     </div>}
     <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null

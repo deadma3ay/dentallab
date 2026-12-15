@@ -1,5 +1,5 @@
 import { labDay } from './lab-time'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Bell, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -311,7 +311,8 @@ function ReceiptForm({batch,mutation,role,refresh}) {
   }
   const price=row=>Number(row.invoice_unit_cost??row.item.unit_price)
   const entries=pending.map(row=>[row,receiptLine(lotsById[row.id]??[blankLot(price(row))],row.quantity-row.received)])
-  const invalid=entries.some(([,line])=>line.error)
+  const invalid=entries.some(([,line])=>line.error||line.total==null)
+  const short=entries.filter(([,line])=>line.total<line.expected)
   const diffs=entries.flatMap(([row,line])=>line.parts.flatMap((part,index)=>{
     const actual=Number(part.quantity.replace(',','.'))
     const raw=part.unit_cost.trim()
@@ -335,7 +336,14 @@ function ReceiptForm({batch,mutation,role,refresh}) {
     <WaybillFields onDateChange={invalidate} />
     <div className="form-grid items-start">{entries.map(([row,line])=><div key={row.id}
       className={'min-w-0 space-y-2 rounded-lg border p-3'+(entries.length===1||line.parts.length>1?' col-span-full':'')}>
-      <h3 className="font-medium">{row.item.name}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium [overflow-wrap:anywhere]">{row.item.name}</h3>
+        {line.parts.length===1&&!line.parts[0].quantity&&<Button type="button" size="sm" variant="outline"
+          disabled={mutation.pending} onClick={()=>{
+            setLots({...lotsById,[row.id]:[{...line.parts[0],quantity:String(line.expected/1000).replace('.',',')}]})
+            invalidate()
+          }}>Ввести {qty(line.expected)} {row.item.unit}</Button>}
+      </div>
       <p className="text-sm text-muted-foreground">Ожидается {qty(row.quantity-row.received)} {row.item.unit} ·
         {row.invoice_unit_cost==null?' По листу ':' По счёту '}{rub(price(row))} за {row.item.unit}</p>
       <ReceiptLots line={line} unit={row.item.unit} id={row.id} price={price(row)}
@@ -353,6 +361,11 @@ function ReceiptForm({batch,mutation,role,refresh}) {
       </>:<p>Передайте накладную владельцу для сверки. До подтверждения цены приход не проведён.</p>}
     </section>}
     <Field label="Комментарий к приёмке" name="note" maxLength={500}/>
+    {!invalid&&short.length>0&&<div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <p className="flex items-center gap-2 font-semibold"><TriangleAlert aria-hidden className="size-4 shrink-0"/>Поступило не всё</p>
+      {short.map(([row,line])=><p key={row.id} className="[overflow-wrap:anywhere]">{row.item.name} · не хватает {qty(line.expected-line.total)} {row.item.unit}</p>)}
+      <p>На склад попадёт только полученное количество. Закупка останется открытой.</p>
+    </div>}
     <Label className="gap-2"><Checkbox checked={checked} onCheckedChange={v=>setChecked(v===true)} name="checked" required />Фактические количества проверены</Label>
     <Problem>{mutation.error}</Problem>
     <Button type="submit" disabled={mutation.pending||invalid||!checked||(review&&!reviewed)}>Подтвердить приёмку</Button>
@@ -396,6 +409,14 @@ function CancelPrepared({batch,csrf,refresh}) {
 }
 
 export function PurchaseBatch({ id,csrf,role='owner' }) {
+  const receipt=useRef(null)
+  const canReceive=batch=>['owner','storekeeper'].includes(role)&&['paid','partial'].includes(batch.status)
+  function goToReceipt() {
+    const form=receipt.current
+    if (!form) return
+    form.scrollIntoView({block:'start'})
+    form.focus({preventScroll:true})
+  }
   const result=useQuery('purchase-batch',{id})
   const mutation=useMutation(csrf)
   const [copied,setCopied]=useState('')
@@ -450,6 +471,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
     <Heading title={'Закупочный лист № '+batch.number} description={batch.supplier_name} back="#/purchases">
       <Badge variant="outline">{stages[batch.status]}</Badge>
       {!receiving&&<Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>}
+      {canReceive(batch)&&<Button type="button" onClick={goToReceipt}><ClipboardList/>Перейти к приёмке</Button>}
     </Heading>
     <div className="space-y-4">
       <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
@@ -621,7 +643,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <Field label="Платёжное поручение" name="payment_reference" required maxLength={100} /></div>
           <Button type="submit" disabled={mutation.pending}>Отметить оплату</Button>
         </form></CardContent></Card>}
-      {role!=='purchaser'&&['paid','partial'].includes(batch.status)&&<Card className="shadow-none">
+      {canReceive(batch)&&<Card ref={receipt} role="region" tabIndex={-1} aria-label="Проверка поставки" className="scroll-mt-14 shadow-none focus-visible:outline-primary">
         <CardHeader><CardTitle>Проверка поставки</CardTitle></CardHeader>
         <CardContent><ReceiptForm key={batch.id+'-'+batch.receipts.length} batch={batch} role={role} mutation={mutation} refresh={result.refresh} /></CardContent>
       </Card>}

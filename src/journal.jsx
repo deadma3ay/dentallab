@@ -9,7 +9,7 @@ import { useCadTransfer } from './cad-transfer'
 import { WaitFilter, WaitHistory, WaitSummary, waitOptions } from './order-waits'
 import { MaterialShortages } from './material-options'
 import { useEffect, useRef, useState } from 'react'
-import { ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, Plus, SlidersHorizontal, Wallet } from 'lucide-react'
+import { ArrowDown, ChartNoAxesColumn, Download, EllipsisVertical, FileCheck2, Files, PackageCheck, Plus, SlidersHorizontal, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -281,10 +281,52 @@ function ActLink({row,focus}) {
     onClick={event=>focus.remember(event,row)}>{actCaption(row)}</a>
 }
 
+function partialPickup(order) {
+  return order.active&&order.command==='handoff'&&order.handed_count>0&&order.available_count>0
+}
+
+function PickupOverview({order,panel}) {
+  const financial=Object.hasOwn(order,'balance')&&!order.warranty&&order.total>0
+  return <section aria-label="Частичная выдача" className="space-y-3 rounded-xl border bg-card p-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h3 className="flex items-center gap-2 font-semibold"><PackageCheck aria-hidden className="size-5 text-primary"/>К выдаче · {order.available_count}</h3>
+        <span className={muted}>Сдано {order.handed_count} из {order.item_count}</span>
+      </div>
+      {financial&&<div className="text-sm sm:text-right">
+        <span className="block text-muted-foreground">{order.balance>0?'Текущий долг':order.balance<0?'Переплата':'Долга нет'}</span>
+        {order.balance!==0&&<strong className="fin-value text-base">{rub(Math.abs(order.balance))}</strong>}
+      </div>}
+      {(order.warranty||!order.total)&&<Amount row={order}/>}
+    </div>
+    <Button type="button" className="w-full" onClick={()=>focusCardPart(panel.current,'action')}>
+      <ArrowDown/>Перейти к выдаче
+    </Button>
+    {!order.warranty&&order.total>0&&<details data-part="calculation" tabIndex={-1} className="text-sm">
+      <summary className="cursor-pointer py-2 font-medium text-primary max-md:min-h-11">Расчёт наряда</summary>
+      <dl className="space-y-2 border-t pt-3">
+        <div className="flex flex-wrap justify-between gap-1"><dt>Весь наряд</dt><dd className="fin-value">{rub(order.total)}</dd></div>
+        {order.available_total!=null&&<div className="flex flex-wrap justify-between gap-1"><dt>Готово к выдаче</dt><dd className="fin-value">{rub(order.available_total)}</dd></div>}
+        {financial&&order.charged!=null&&<div className="flex flex-wrap justify-between gap-1"><dt>Начислено</dt><dd className="fin-value">{rub(order.charged)}</dd></div>}
+      </dl>
+      <AccrualNote order={order}/>
+      <Button type="button" variant="link" className="px-0" onClick={()=>focusCardPart(panel.current,'amount')}>Показать изделия</Button>
+    </details>}
+  </section>
+}
+
+function AccrualNote({order}) {
+  return <p className="mt-2 text-sm text-muted-foreground">
+    Начисление {order.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'}
+    {order.accrual_revision>0&&' · версия '+order.accrual_revision}
+    {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
+  </p>
+}
+
 function HandoffStatus({order,panel}) {
   if (!order.handover_mode||order.warranty||!order.handoff_count&&!order.invoice_month&&!order.invoice_id) return null
   return <section aria-label="Выдача и документы" className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
-    <strong>Выдано {order.handed_count} из {order.item_count}</strong>
+    {!partialPickup(order)&&<strong>Выдано {order.handed_count} из {order.item_count}</strong>}
     {!!order.handoff_count&&<button type="button" className={paperLink} onClick={()=>focusCardPart(panel.current,'act')}>
       {actCaption(order)}</button>}
     <InvoiceLink row={order} detail/>
@@ -504,7 +546,8 @@ function useCardTarget(target,row,newHandoff) {
       destinations.documents='act'
       if (!row.active) destinations.open='act'
     }
-    const name=target==='action'?(destinations[row.command]||'action'):
+    const name=target==='amount'&&panel.current.querySelector('[data-part="calculation"]')?'calculation':
+      target==='action'?(destinations[row.command]||'action'):
       target==='payment'&&row.command==='payment'?'action':target
     const frame=requestAnimationFrame(()=>{
       if (focusCardPart(panel.current,name,receipt)) {
@@ -540,10 +583,16 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       <p className={muted}>Обновляем позиции и доступные действия…</p>
     </div>}
     <Result state={card}>{order=><div ref={panel} className="space-y-4 p-4 sm:p-5">
-      <div tabIndex={-1} data-part="status" className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+      {partialPickup(order)?<div tabIndex={-1} data-part="status" className="space-y-2">
+        <PickupOverview order={order} panel={panel}/>
+        {order.wait&&<WaitSummary wait={order.wait}/>}
+        {order.next_pickup&&<PickupSummary row={order}/>}
+        {!!order.team?.length&&<OrderTeam order={order}/>}
+        <HelpLink row={order}/>
+      </div>:<div tabIndex={-1} data-part="status" className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="space-y-2"><Stage row={order} />{!!order.team?.length&&<OrderTeam order={order} detail/>}<HelpLink row={order}/></div>
         <div className="border-t pt-3 sm:border-0 sm:pt-0 sm:text-right"><Amount row={order} /></div>
-      </div>
+      </div>}
       <p className={muted}>{order.case_code&&order.case_code+' · '}Срок {date(order.due_on)}
         {order.handover_mode==='self'?' · Самовывоз':order.handover_mode==='delivery'?' · Доставка':''}</p>
       {order.cancellation_reason&&<p className="text-sm break-words">Причина отмены — {order.cancellation_reason}</p>}
@@ -566,16 +615,16 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
       {order.clinic_reference&&<p className="break-all text-sm">№ клиники · {order.clinic_reference}
         {order.reference_duplicate_of&&<> · <a className="table-link" href={link(order.reference_duplicate_of)}>Предыдущий случай с этим номером</a></>}
       </p>}
-      {order.handover_mode&&!order.warranty&&!order.request&&order.total>0&&<p className="text-sm text-muted-foreground">
-        Начисление {order.accrual_basis==='ready'?'после ОТК всего наряда':'при получении изделий'}
-        {order.accrual_revision>0&&' · версия '+order.accrual_revision}
-        {order.accrual_basis==='ready'&&order.first_charged_on&&' · начислено '+date(order.first_charged_on)}
-      </p>}
+      {!partialPickup(order)&&order.handover_mode&&!order.warranty&&!order.request&&order.total>0&&<AccrualNote order={order}/>}
       {order.handover_mode==='delivery'&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=logistics'}>Заявки и движение мест</a>}
       {order.incoming_id&&<a className="table-link block text-sm" href={'#/messages/incoming?scan='+order.incoming_id}>Исходные сканы и задание врача</a>}
       {order.original_order&&<a className="table-link block text-sm" href={order.original_order.journal?link(order.original_order.id):'#/orders/'+order.original_order.id}>
         {order.original_order.decision==='billable'?'Платная работа по рекламации · ':''}Исходный наряд № {order.original_order.number}</a>}
       {owner&&!order.warranty&&order.handed_count>0&&<a className="table-link block text-sm" href={'#/orders/'+id+'?tab=warranty'}>Рекламации и гарантия</a>}
+      {partialPickup(order)&&!!order.team?.length&&<details className="text-sm">
+        <summary className="cursor-pointer py-2 font-medium text-primary max-md:min-h-11">Кто выполнял работы</summary>
+        <OrderTeam order={order} detail/>
+      </details>}
       <div tabIndex={-1} data-part="amount" aria-label="Состав и стоимость" className="panel divide-y">{order.items.map(item=><div key={item.id} className="p-3 text-sm">
         <strong>{[item.name,item.teeth,item.shade].filter(Boolean).join(' · ')}</strong>
         {item.input_kind&&<span className={muted}>{[inputLabels[item.input_kind],item.no_input_reason].filter(Boolean).join(' · ')}</span>}
@@ -850,7 +899,10 @@ function NextAction({row,owner,csrf,refresh}) {
           pickForHandoff(v===true?[...picked,i.id]:picked.filter(id=>id!==i.id))} />}
         {[workTitle(i),i.no_charge?'Без оплаты':rub(workTotal(i))].filter(Boolean).join(' · ')}
       </Label>)}
-      {row.warranty?<p>Гарантийная замена без начисления.</p>:<p aria-live="polite">Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>}
+      {row.warranty?<p>Гарантийная замена без начисления.</p>:<div aria-live="polite">
+        {choose&&<p className="text-sm text-muted-foreground">Выбрано {selected.length} из {available.length} готовых</p>}
+        <p>Сумма выдачи <strong>{rub(selected.reduce((s,i)=>s+workTotal(i),0))}</strong></p>
+      </div>}
       <PickupChecks key={places.map(i=>i.pickup_place.id).join()} items={places} verified={verified} onChange={values=>{verify(values);setChecked(false)}}/>
       <Field name="recipient" required label="Получатель" maxLength={140} onChange={()=>setChecked(false)} />
       <Field name="handed_on" type="date" label="Дата сдачи" defaultValue={row.today} max={row.today} required onChange={()=>setChecked(false)} />

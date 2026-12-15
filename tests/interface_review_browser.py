@@ -1,6 +1,7 @@
 """Screen audit on the disposable --office-supply and --row-actions fixtures."""
 import json
 import os
+import re
 from isolated_browser_client import session,launch,expect
 
 
@@ -76,8 +77,60 @@ def check_help(p,key,folder,label):
     assert p.url==original
 
 
+def check_receipt(p,f,folder,label):
+    writes=[]
+    p.on("request",lambda req:writes.append(req.post_data_json) if "action=purchase-check" in req.url else None)
+    go=p.get_by_role("button",name="Перейти к приёмке",exact=True)
+    receipt=p.get_by_role("region",name="Проверка поставки")
+    go.click()
+    expect(receipt).to_be_focused()
+    field=receipt.locator('input[name="actual-'+f["line"]+'"]')
+    expect(field).to_be_in_viewport()
+    confirmed=receipt.get_by_role("checkbox",name="Фактические количества проверены")
+    submit=receipt.get_by_role("button",name="Подтвердить приёмку")
+    def waybill(number):
+        receipt.get_by_label("Номер накладной").fill(number)
+        receipt.get_by_label("Дата накладной").fill(".".join(reversed(f["day"].split("-"))))
+    waybill("УЧ-1")
+    receipt.get_by_role("button",name="Ввести 3 г",exact=True).click()
+    expect(field).to_have_value("3")
+    expect(confirmed).not_to_be_checked()
+    expect(submit).to_be_disabled()
+    confirmed.click()
+    field.fill("3,01")
+    expect(receipt).to_contain_text("больше, чем осталось")
+    expect(confirmed).not_to_be_checked()
+    field.fill("2,5")
+    expect(receipt).to_contain_text("не хватает 0,5 г")
+    expect(submit).to_be_disabled()
+    assert not writes
+    receipt.screenshot(path=folder/f"{label}-partial-supply.png",animations="disabled")
+    def save():
+        confirmed.click()
+        with p.expect_response(lambda r:"action=purchase-check" in r.url) as reply:
+            submit.click()
+        assert reply.value.ok
+    save()
+    expect(p.get_by_text("Письмо о недопоставке",exact=True)).to_be_visible()
+    expect(p.locator("pre").filter(has_text="разница")).to_contain_text("0,5")
+    go.click()
+    waybill("УЧ-2")
+    receipt.get_by_role("button",name="Ввести 0,5 г",exact=True).click()
+    expect(field).to_have_value("0,5")
+    expect(receipt).not_to_contain_text("Поступило не всё")
+    expect(confirmed).not_to_be_checked()
+    save()
+    expect(p.get_by_text("Приёмка завершена",exact=True)).to_be_visible()
+    expect(go).to_have_count(0)
+    expect(receipt).to_have_count(0)
+    assert [r["quantities"][f["line"]] for r in writes]==["2,5","0,5"]
+    assert [r["expected"][f["line"]] for r in writes]==[3000,500]
+    print("PASS receipt shortcut, reset, delivery 2.5/3, shortage letter, remainder 0.5 and closure",flush=True)
+
+
 def interactions(p,key):
     if key=="technician":
+        expect(p.get_by_role("checkbox",name="Старая бирка перенесённого наряда")).to_have_count(0)
         rows=p.locator(".tech-queue tbody tr")
         expect(rows.first).to_contain_text("Можно начать")
         expect(rows.first.get_by_role("button",name="Запустить таймер")).to_be_enabled()
@@ -108,7 +161,28 @@ def interactions(p,key):
         expect(row).to_contain_text("Сдано 1 из 2")
         expect(row).not_to_contain_text("Начислено")
         row.get_by_role("link",name="Состав и сумма",exact=False).click()
-        expect(p.get_by_role("dialog")).to_contain_text("Начислено")
+        calc=p.locator('[data-part="calculation"]')
+        expect(calc).to_be_focused()
+        expect(calc.get_by_text("Начислено",exact=True)).to_be_visible()
+        calc.get_by_role("button",name="Показать изделия",exact=True).click()
+        expect(p.locator('[data-part="amount"]')).to_be_focused()
+    elif key=="delivery":
+        card=p.get_by_role("region",name="Частичная выдача")
+        expect(card).to_contain_text("Сдано 1 из 2")
+        expect(card).to_contain_text("К выдаче · 1")
+        expect(card).to_contain_text(re.compile(r"Текущий долг\s*4\s*500,00"))
+        calc=card.locator('[data-part="calculation"]')
+        expect(calc.get_by_text("Начислено",exact=True)).to_be_hidden()
+        calc.locator("summary").click()
+        expect(calc).to_contain_text(re.compile(r"Весь наряд\s*9\s*000,00"))
+        expect(calc).to_contain_text(re.compile(r"Начислено\s*4\s*500,00"))
+        calc.locator("summary").click()
+        card.get_by_role("button",name="Перейти к выдаче").click()
+        action=p.locator('[data-part="action"]')
+        expect(action).to_be_focused()
+        expect(action.get_by_label("Получатель",exact=True)).to_be_in_viewport()
+        expect(action).to_contain_text(re.compile(r"Сумма выдачи\s*4\s*500,00"))
+        expect(action.get_by_role("button",name="Сдать",exact=True)).to_be_disabled()
     elif key in ("prices","pricelist"):
         expect(p.get_by_role("heading",name="Прайс",exact=True)).to_be_visible()
         expect(p.locator('a[href^="#/catalog/"]')).to_have_count(0)
@@ -160,7 +234,7 @@ def run(pw,peer,folder):
             p.locator("h1").first.wait_for(timeout=15000)
             p.locator('[aria-label="Загрузка"]').first.wait_for(state="hidden")
             if key=="delivery":
-                expect(p.get_by_role("dialog")).to_contain_text("Начислено")
+                expect(p.get_by_role("region",name="Частичная выдача")).to_be_visible()
             p.evaluate("document.fonts.ready")
             entry=p.locator('script[src*="assets/index-"]').get_attribute("src")
             if not report:
@@ -179,7 +253,21 @@ def run(pw,peer,folder):
                     issues.append((key,w))
             check_help(p,key,folder,label)
             interactions(p,key)
+            if key=="buyer":
+                check_receipt(p,f,folder,label)
             p.context.close()
+        if journal:
+            from isolated_browser_client import read_peer
+            print(json.dumps({"simulation":"revoke"}),file=peer.stdin,flush=True)
+            read_peer(peer)
+            p=visit("administrator","journal/"+f["order"]+"?focus=amount")
+            summary=p.get_by_role("region",name="Частичная выдача")
+            expect(summary.get_by_text("Весь наряд",exact=True)).to_be_visible()
+            for text in ("Текущий долг","Переплата","Долга нет","Начислено"):
+                expect(summary.get_by_text(text,exact=True)).to_have_count(0)
+            expect(p.get_by_label("Сумма оплаты, ₽",exact=True)).to_have_count(0)
+            p.context.close()
+            print("PASS partial pickup, exact quantities, safe focus, no balance after grant withdrawal",flush=True)
         assert not errors,errors
         assert not issues,issues
         print("PASS",len(pages),"views",len(pages)*6,"measurements",flush=True)

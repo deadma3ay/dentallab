@@ -162,14 +162,14 @@ function Camera({accept,validate}) {
 
 const isLegacyTag=value=>typeof value==='string'&&/^[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]{0,79}$/iu.test(value)
 
-export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести номер вручную',manualRef,compact=false}) {
+export function ScanTag({onRead,lot=false,legacy=false,onLegacyChange,fallback='Ввести номер вручную',manualRef,compact=false}) {
   const [open,setOpen]=useState(false)
   const manual=useRef(false)
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild>{compact?
       <Button size="icon" className="size-8" variant="ghost" type="button" aria-label="Найти наряд по бирке" title="Найти наряд по бирке"><ScanLine /></Button>:
       <Button variant="outline" type="button"><ScanLine />{lot?'Сканировать партию':'Сканировать'}</Button>}</DialogTrigger>
-    <DialogContent onCloseAutoFocus={event=>{
+    <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={event=>{
       if (manual.current&&manualRef?.current) {
         event.preventDefault()
         const group=manualRef.current.closest('details')
@@ -182,7 +182,10 @@ export function ScanTag({onRead,lot=false,legacy=false,fallback='Ввести н
       <DialogHeader><DialogTitle>{lot?'Сканировать партию':'Сканировать бирку'}</DialogTitle>
         <DialogDescription>Наведите камеру на один QR-код. Изображение обрабатывается на устройстве. Сервер получает только код бирки.</DialogDescription>
       </DialogHeader>
-      {open&&<Camera validate={lot?isLotTag:legacy?isLegacyTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
+      {open&&<Camera key={String(legacy)} validate={lot?isLotTag:legacy?isLegacyTag:isTag} accept={value=>{onRead(value);setOpen(false)}} />}
+      {onLegacyChange&&<Label className="min-h-11 gap-2 leading-5">
+        <Checkbox checked={legacy} onCheckedChange={onLegacyChange}/>Старая бирка перенесённого наряда
+      </Label>}
       <DialogFooter><Button variant="outline" type="button" onClick={()=>{manual.current=true;setOpen(false)}}>{fallback}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
