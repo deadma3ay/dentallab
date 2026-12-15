@@ -1,11 +1,11 @@
 import { useEffect, useId, useState } from 'react'
-import { Download, Paperclip, X } from 'lucide-react'
+import { Download, Paperclip } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { readFdi } from './fdi'
 import { fieldNames, workFields } from './work-fields'
 import { explicitQuantity } from './work-kinds'
-import { Choice, Field, Problem, rub } from './ui'
+import { DeleteButton, Choice, Field, Problem, rub } from './ui'
 import { distributeAdjustment, oneTimeCents, percentText, percentValue, priceTargets, ruleText } from './journal-amounts'
 import { api, cadDownloadUrl } from './api'
 import { ScanDialog } from './scan-dialog'
@@ -329,9 +329,9 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
             <a href={cadDownloadUrl(saved)} aria-label={'Скачать '+file.name}><Download/>Скачать</a>
           </Button>
         </div>}
-        <Button type="button" size="icon-sm" className="col-start-2 row-start-1 max-lg:size-11 sm:col-start-3" variant="ghost"
+        <DeleteButton size="icon-sm" className="col-start-2 row-start-1 max-lg:size-11 sm:col-start-3"
           aria-label={'Убрать '+file.name} disabled={busy}
-          onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}><X/></Button>
+          onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}/>
       </li>
     })}</ul>}
     {!!files.length&&<div role="status" className="space-y-2">

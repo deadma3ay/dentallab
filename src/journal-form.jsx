@@ -13,7 +13,7 @@ import { DentalIntake } from './dental-projects'
 import { LeadChoice } from './order-leads'
 import { Readiness } from './readiness'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
+import { DeleteButton, Choice, Field, Heading, Problem, Result, fields, rub } from './ui'
 import { SamplePlan, samplePayload, mappedSamples } from './samples'
 import { OneTimePrice } from './one-time-price'
 import { estimate, percentText, percentValue, ruleText } from './journal-amounts'
@@ -206,7 +206,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       {archived&&<div className="sm:col-span-2"><Problem>Врач из черновика недоступен. Выберите действующего врача для расчёта.</Problem></div>}
       {unavailable&&<div className="space-y-2 sm:col-span-2">
         <Problem>Сохранённый филиал недоступен. Проверьте адрес и условия получения образцов.</Problem>
-        {!branches.data.length&&<Button variant="outline" onClick={()=>{setBranch('');delivery.change('self');setPlan({})}}>Убрать филиал и данные забора</Button>}
+        {!branches.data.length&&<DeleteButton onClick={()=>{setBranch('');delivery.change('self');setPlan({})}}>Убрать филиал и данные забора</DeleteButton>}
       </div>}
       <div className="entry-pair contents">
       <DeliveryChoice state={delivery} clinic={clinic} origin={branches.data?.find(b=>b.id===site)} rows={branches.data||[]} />
@@ -230,7 +230,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       due={due} onChange={setAssignment} apply={fillAssignment}/>:assignment&&<details className="text-sm">
         <summary className="cursor-pointer text-primary">Текст задания врача</summary>
         <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{assignment}</p>
-        <Button type="button" size="sm" variant="ghost" onClick={()=>setAssignment('')}>Убрать текст из черновика</Button>
+        <DeleteButton size="sm" onClick={()=>setAssignment('')}>Убрать текст из черновика</DeleteButton>
       </details>}
     {incoming&&<section className="space-y-3 border-y py-4">
       <h2 className="font-semibold">Задание врача</h2>

@@ -2,12 +2,12 @@ import { PresetField } from './dental-presets'
 import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
 import { workParameters, fieldNames } from './work-fields'
 import { useId } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { CatalogPicker, QuickWork } from './catalog'
-import { Choice, Field, Problem } from './ui'
+import { DeleteButton, Choice, Field, Problem } from './ui'
 import { inputLabels } from './samples'
 import { ToothGrid, FdiField, readFdi } from './fdi'
 
@@ -164,7 +164,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
           {checked.issues[work.key]&&<span className="block text-destructive">{checked.issues[work.key]}</span>}
         </button>
         <Button type="button" variant="outline" size="icon" aria-label={'Изменить работу '+(index+1)} onClick={()=>select(work.key)}><Pencil /></Button>
-        {!locked&&<Button type="button" variant="ghost" size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}><Trash2 /></Button>}
+        {!locked&&<DeleteButton size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}/>}
       </div>)}
     </div>}
     <div className="entry-work-title flex flex-wrap items-center justify-between gap-3 border-t pt-4">
@@ -196,9 +196,9 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     {!!retired.length&&<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
       <strong>Эти значения больше не подходят для выбранной работы</strong>
       {retired.map(key=><p key={key}>{fieldNames[key]} · {w[key]}</p>)}
-      <Button type="button" variant="outline" onClick={()=>patch(Object.fromEntries(retired.map(k=>[k,''])))}>
+      <DeleteButton onClick={()=>patch(Object.fromEntries(retired.map(k=>[k,''])))}>
         Убрать прежние значения
-      </Button>
+      </DeleteButton>
     </div>}
     {!locked&&kind!=='model'&&<div role="group" aria-label="Выбор зубов" className="min-w-0 space-y-2">
       <div className="grid items-end gap-2 sm:grid-cols-2 sm:gap-4">
@@ -228,7 +228,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
       <Button type="button" variant="outline" onClick={addBlank}
         disabled={!item||!!incomplete&&(checked.invalidWork||checked.invalidFdi)||works.length>=20||works.some(row=>!hasWork(row))||checked.units.length>=20}>
         <Plus />Добавить работу</Button>
-      {works.length===1&&hasWork(w)&&<Button variant="ghost" type="button" onClick={()=>remove(w.key)}>Убрать работу</Button>}
+      {works.length===1&&hasWork(w)&&<DeleteButton onClick={()=>remove(w.key)}>Убрать работу</DeleteButton>}
     </div>}
     </>}
   </>

@@ -1,6 +1,6 @@
 import { zonedFormatter } from './lab-time'
 import { useId } from 'react'
-import { ArrowLeft, CircleAlert, Ellipsis, History, Search } from 'lucide-react'
+import { ArrowLeft, CircleAlert, Ellipsis, History, Search, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -45,6 +45,14 @@ export function Heading({ title, description, back, children }) {
     </div>
     {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
   </div>
+}
+
+// A quiet red action in the form, a solid button only for the final decision.
+export function DeleteButton({ children, confirm=false, type='button', ...props }) {
+  return <Button type={type} variant={confirm?'destructive':'ghost'} data-action="delete"
+    title={children?undefined:props['aria-label']} {...props}>
+    <Trash2 aria-hidden="true"/>{children}
+  </Button>
 }
 
 export function HistorySummary({ children, count }) {

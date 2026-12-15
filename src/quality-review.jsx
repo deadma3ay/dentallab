@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { Check, Plus, Trash2, Undo2 } from 'lucide-react'
+import { Check, Plus, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { HistorySummary, Choice, Field, Problem, date, fields } from './ui'
+import { DeleteButton, HistorySummary, Choice, Field, Problem, date, fields } from './ui'
 
 const checks=item=>item.review_source?.checks??[]
 const marked=(item,answers={})=>answers[item.review_version]??[]
@@ -31,8 +31,8 @@ export function CheckEditor({rows,onChange,manual}) {
       <Field className="min-w-0 flex-1" label={'Пункт '+(index+1)} value={entry.label} required maxLength={180}
         placeholder="Например, сверить маркировку с нарядом"
         onChange={event=>onChange(rows.map((row,i)=>i===index?{...row,label:event.target.value}:row))}/>
-      <Button type="button" size="icon" variant="outline" aria-label={'Удалить пункт '+(index+1)}
-        onClick={()=>onChange(rows.filter((_,i)=>i!==index))}><Trash2/></Button>
+      <DeleteButton size="icon" aria-label={'Удалить пункт '+(index+1)}
+        onClick={()=>onChange(rows.filter((_,i)=>i!==index))}/>
     </div>)}
     <Button type="button" variant="outline" size="sm" disabled={rows.length>=24}
       onClick={()=>onChange([...rows,{key:crypto.randomUUID(),label:''}])}><Plus/>Добавить пункт</Button>

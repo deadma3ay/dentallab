@@ -1,14 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Files, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, useQuery } from './api'
-import { Problem, Result, date } from './ui'
+import { DeleteButton, Problem, Result, date } from './ui'
 import { catalogWork, makeWork } from './journal-works'
 import { AssignmentPreview } from './incoming-scans'
 import { NewJournalOrder } from './journal-form'
 
 export const draftLink=id=>id?'#/journal/new?draft='+id:'#/journal/new'
+
+export function DeleteDraft({disabled,onDelete,error}) {
+  return <Dialog>
+    <DialogTrigger asChild><DeleteButton disabled={disabled} size="sm">Удалить черновик</DeleteButton></DialogTrigger>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Удалить черновик?</DialogTitle>
+        <DialogDescription>Введённые данные исчезнут. Наряды и заявки курьерам останутся без изменений.</DialogDescription>
+      </DialogHeader>
+      <Problem>{error}</Problem>
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline">Вернуться</Button></DialogClose>
+        <DeleteButton confirm disabled={disabled} onClick={onDelete}>Удалить</DeleteButton>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
 const startAnother=()=>{window.location.hash='#/journal/new?fresh='+crypto.randomUUID()}
 
 function DraftRows({active}) {
@@ -161,15 +178,7 @@ function SavedForm({initial,params,owner,csrf,reload}) {
       disabled={!draft.ready()} onClick={startAnother}>Отложить и начать новый</Button>}
     {draft.conflict?<Button className="h-auto whitespace-normal" variant="outline" type="button" onClick={()=>reload(draft.id)}>Отбросить мой ввод и загрузить сохранённое</Button>:
       draft.error?<Button variant="outline" type="button" onClick={draft.flush}>Повторить сохранение</Button>:
-      draft.revision&&<Dialog>
-        <DialogTrigger asChild><Button disabled={!draft.ready()} type="button" variant="ghost" size="sm">Удалить черновик</Button></DialogTrigger>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Удалить черновик?</DialogTitle>
-            <DialogDescription>Введённые данные будут удалены. Наряды и заявки курьерам останутся без изменений.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter><Button type="button" variant="destructive" disabled={!draft.ready()} onClick={clear}>Удалить</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>}
+      draft.revision&&<DeleteDraft disabled={!draft.ready()} onDelete={clear}/>}
     <Problem>{draft.error}</Problem>
   </div>
   if (incoming) return <FromIncoming id={incoming} params={params} owner={owner} csrf={csrf} draft={draft} controls={controls}/>

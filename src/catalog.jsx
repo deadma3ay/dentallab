@@ -16,7 +16,7 @@ import { ruleText } from './journal-amounts'
 import { labDay } from './lab-time'
 import { PresetField } from './dental-presets'
 import { ProductionTemplate } from './production'
-import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, fields, rub } from './ui'
+import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, fields, rub } from './ui'
 
 export function PlanHint({steps}) {
   if (steps==null) return null
@@ -491,8 +491,8 @@ export function ClinicPricing({ id,csrf }) {
             <Button type="button" variant="outline" onClick={()=>{setEditing(comparison);setComparison(null);mutation.setError('')}}>Сверить и продолжить</Button>
           </section>}
           <DialogFooter className="sm:flex-wrap">
-            {!doctor&&editing.clinic_price!==null&&<Button type="button" className="h-auto min-h-9 whitespace-normal" variant="outline" disabled={mutation.pending||!!comparison}
-              onClick={()=>savePrice({remove:true})}>Убрать индивидуальную цену</Button>}
+            {!doctor&&editing.clinic_price!==null&&<DeleteButton className="h-auto min-h-9 whitespace-normal" disabled={mutation.pending||!!comparison}
+              onClick={()=>savePrice({remove:true})}>Убрать индивидуальную цену</DeleteButton>}
             <Button type="submit" disabled={mutation.pending||!!comparison}>Сохранить</Button>
           </DialogFooter>
         </form>

@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, useMutation, useQuery } from './api'
-import { Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
+import { DeleteButton, Choice, Field, FilterGroup, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
 export const paymentMethods={bank:'Банковский перевод',cash:'Наличные',card:'Карта',other:'Другой способ'}
 const today=()=>labDay(new Date())
@@ -291,7 +291,7 @@ export function ReceiptForm({ clinic,credit,order,charge,csrf,onSave,refresh,onP
           {!matching&&Object.values(lines).map(({row,value})=><div key={row.item_id} className="flex items-end gap-2">
             <Field label={workTitle(row)+' · ₽'} className="min-w-0 flex-1" required inputMode="decimal" value={value}
               onChange={e=>changeLine(row,e.target.value)} />
-            <Button type="button" variant="outline" onClick={()=>changeLine(row,null)}>Убрать</Button>
+            <DeleteButton onClick={()=>changeLine(row,null)}>Убрать</DeleteButton>
           </div>)}
           {picking&&!bySelection&&selected.length>0&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>Распределено вручную · <strong>{rub(allocated)}</strong></span>

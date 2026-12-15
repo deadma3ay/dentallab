@@ -395,7 +395,7 @@ function Workspace({ session, route, refresh }) {
       onWorkspace={onWorkspace} onLogout={onLogout} />
     <SidebarInset className="workspace">
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
-        <WorkspaceTitle session={session} onWorkspace={onWorkspace} section={journal?'journal':section}/>
+        <WorkspaceTitle session={session} onWorkspace={onWorkspace}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
         {clinical?<OfficeTools owner={owner} section={section} unread={summary.data?.unread??0}/>:
           <NotificationLink unread={summary.data?.unread??0} />}</header>

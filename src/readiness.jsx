@@ -1,11 +1,11 @@
 import { labCity } from './lab-time'
 import { quantity } from './work-kinds'
 import { useEffect, useState } from 'react'
-import { CalendarClock, Plus, Trash2 } from 'lucide-react'
+import { CalendarClock, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { Choice, Field, Heading, Problem, Result, date } from './ui'
+import { DeleteButton, Choice, Field, Heading, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
 
 const weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
@@ -35,9 +35,9 @@ function CalendarEditor({data,csrf,reload}) {
   function actions(name,index) {
     const row=form[name][index]
     const update=values=>patch({[name]:form[name].map((r,i)=>i===index?{...row,...values}:r)})
-    const remove=<Button type="button" className="max-lg:size-11" size="icon" variant="outline"
+    const remove=<DeleteButton className="max-lg:size-11" size="icon"
       aria-label={'Удалить '+({weekly:'смену',closures:'выходной',roads:'маршрут',rules:'правило'})[name]+' '+(index+1)}
-      onClick={()=>patch({[name]:form[name].filter((_,i)=>i!==index)})}><Trash2/></Button>
+      onClick={()=>patch({[name]:form[name].filter((_,i)=>i!==index)})}/>
     const assignee=<Choice label="График" value={row.tech||'lab'} options={staff}
       placeholder="Выберите сотрудника" onValueChange={v=>update({tech:v==='lab'?'':v})}/>
     return {remove,assignee,update}

@@ -1,6 +1,6 @@
-import { Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Field, rub } from './ui'
+import { DeleteButton, Field, rub } from './ui'
 
 export function WaybillFields({onDateChange}) {
   return <div className="form-grid">
@@ -61,8 +61,8 @@ export function ReceiptLots({line,onChange,unit,price,id}) {
       return <fieldset key={index} className="min-w-0 space-y-2 border-t pt-3">
         {split&&<div className="flex items-center justify-between">
           <span className="text-sm font-medium">Партия {index+1}</span>
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={'Убрать партию '+(index+1)}
-            onClick={()=>onChange(parts.filter((_,i)=>i!==index))}><X /></Button>
+          <DeleteButton size="icon-sm" aria-label={'Убрать партию '+(index+1)}
+            onClick={()=>onChange(parts.filter((_,i)=>i!==index))}/>
         </div>}
         <div className="form-grid">
           <Field label={(split?'В партии, ':id?'Проверено по факту, ':'Получено, ')+unit} {...bind('quantity')} required inputMode="decimal" />

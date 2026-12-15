@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
-import { AlertTriangle, Plus, X } from 'lucide-react'
+import { AlertTriangle, Plus } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { ScanTag, lotTag } from './labels'
-import { Choice, Field, date, rub } from './ui'
+import { DeleteButton, Choice, Field, date, rub } from './ui'
 import { usageLabel, VersionEstimate } from './consumption-source'
 import { deficit, outstanding, qty, supplies } from './task-status'
 
@@ -155,8 +155,8 @@ function consumptionLine(task,correction,state,patch) {
         <div className="flex items-end gap-2">
           <Field className="min-w-0 flex-1" label={'Фактический расход, '+unit} required inputMode="decimal" value={row.quantity}
             onChange={event=>update(index,{quantity:event.target.value})} />
-          {lines.length>1&&<Button type="button" variant="outline" size="icon" aria-label={'Убрать партию '+(index+1)}
-            onClick={()=>{setLines(lines.filter((_,i)=>i!==index));setError('')}}><X /></Button>}
+          {lines.length>1&&<DeleteButton size="icon" aria-label={'Убрать партию '+(index+1)}
+            onClick={()=>{setLines(lines.filter((_,i)=>i!==index));setError('')}}/>}
         </div>
         {amount===null&&row.quantity&&<p className="text-destructive">Укажите до трёх знаков после запятой.</p>}
         {amount===0&&lines.length>1&&<p className="text-destructive">Укажите расход или уберите строку.</p>}

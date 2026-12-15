@@ -3,7 +3,7 @@ import { Ban, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation } from './api'
-import { Field, Problem } from './ui'
+import { DeleteButton, Field, Problem } from './ui'
 
 export function orderRemovalItems(row, choose) {
   if (!choose) return []
@@ -38,7 +38,8 @@ export function OrderRemoval({decision,close,csrf,onDone}) {
         <Problem>{mutation.error}</Problem>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={mutation.pending} onClick={close}>Вернуться</Button>
-          <Button type="submit" variant="destructive" disabled={mutation.pending||(!remove&&!reason.trim())}>{label}</Button>
+          {remove?<DeleteButton type="submit" confirm disabled={mutation.pending}>{label}</DeleteButton>:
+            <Button type="submit" variant="destructive" disabled={mutation.pending||!reason.trim()}><Ban aria-hidden="true"/>{label}</Button>}
         </DialogFooter>
       </form>
     </DialogContent>

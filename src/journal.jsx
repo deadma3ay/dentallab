@@ -31,7 +31,6 @@ import { JournalDraft, DraftSwitcher } from './journal-draft'
 import { ProjectDecision } from './dental-projects'
 import { LeadAssignment } from './order-leads'
 import { AssemblyTools, PackingPage, PickupChecks, useAssembly } from './journal-packing'
-import { journalShortcut } from './help'
 import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './journal-view'
 import { OrderLookup, PreviousOrder, hasClinicNumber } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
@@ -98,7 +97,6 @@ function Registry({id,route,user,csrf,storage}) {
     setEditing(null)
     navigate()
   }
-  const shortcut=journalShortcut(user,term)
   function selectWorker(value) {
     setTerm('');setQuery('');setFilter('open');setWait('');applyTeam(value)
   }
@@ -174,15 +172,6 @@ function Registry({id,route,user,csrf,storage}) {
       </div>
       <OrderLookup value={term} choose={value=>{setTerm(value);setQuery(value);navigate()}}/>
       <WorkerSuggestions value={term} select={selectWorker}/>
-      {shortcut&&<div className="flex flex-wrap items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
-        Перейти к действию
-        <Button size="sm" variant="link" asChild><a href={shortcut.href}
-          onClick={event=>{
-            if (!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey) {
-              setTerm('');setQuery('');navigate()
-            }
-          }}>{shortcut.title}</a></Button>
-      </div>}
       <Result state={reg}>{data=><>
         <div className="registry-results" aria-live="polite">
           <span>{data.archive?.length?'В рабочем журнале':'Найдено'} {data.count}</span>

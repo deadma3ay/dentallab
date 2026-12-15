@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequestText } from './scan-request'
+import { DeleteButton } from './ui'
 
 // Only an explicit link on a separate line is moved out of a pasted
 // assignment. Do not select among competing links, or follow any automatically.
@@ -45,9 +46,9 @@ export function OfficeScanLink({link,change,files,ready,clinic,request}) {
   return <section aria-label="Сканы по ссылке" className="w-full min-w-0 space-y-3 rounded-lg border bg-muted/25 p-3 text-sm [overflow-wrap:anywhere]">
     <div className="flex items-center justify-between gap-2">
       <Label htmlFor={id}>{expired?'Новая ссылка на сканы':'Ссылка на сканы'}</Label>
-      <Button type="button" size="sm" variant="ghost" onClick={()=>{change({url:''});show(false)}}>
-        {url||invalid?'Убрать ссылку':'Закрыть'}
-      </Button>
+      {url||invalid
+        ?<DeleteButton size="sm" onClick={()=>{change({url:''});show(false)}}>Убрать ссылку</DeleteButton>
+        :<Button type="button" size="sm" variant="ghost" onClick={()=>show(false)}>Закрыть</Button>}
     </div>
     <Input id={id} type="text" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
       placeholder="https://" value={value} aria-invalid={!!invalid} aria-describedby={id+'-info'}

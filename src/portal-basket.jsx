@@ -2,11 +2,11 @@ import { PresetField } from './dental-presets'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, quantityLabel, contentLabel, groupHint } from './work-kinds'
 import { useEffect, useRef, useState } from 'react'
-import { RefreshCw, Trash2 } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from './api'
-import { Field, Problem, fields, rub } from './ui'
+import { DeleteButton, Field, Problem, fields, rub } from './ui'
 import { toothWarning } from './journal-works'
 import { ToothGrid, FdiField, readFdi } from './fdi'
 import { ruleText } from './journal-amounts'
@@ -126,7 +126,7 @@ export function PortalLine({row,index,quote,update,remove}) {
           sources[line.source]+' · '+rub(line.base)+' / '+c.unit+(line.applied_bp?' · '+ruleText(line.applied_bp):'')):c.unit}</p></div>
       <div className="flex items-center gap-3">
         {line&&!line.unpriced&&<strong>{rub(line.amount)}</strong>}
-        {remove&&<Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}><Trash2/></Button>}
+        {remove&&<DeleteButton size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}/>}
       </div>
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -12,7 +12,7 @@ import { useConsumption, UsedLots } from './production-lots'
 import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
-import { CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer, Trash2 } from 'lucide-react'
+import { CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -25,7 +25,7 @@ import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
 import { TeamLoad } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
-import { HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
 
@@ -90,8 +90,8 @@ function ExtraSupplies({step,materials,order,update}) {
         <Field className="min-w-0 flex-[1_1_150px]" required inputMode="decimal" value={row.quantity}
           label={(order?'На наряд':'На конструкцию')+(current?', '+current.unit:'')}
           onChange={event=>edit(i,{quantity:event.target.value})} />
-        <Button type="button" variant="outline" size="icon" aria-label={'Убрать материал '+(i+1)}
-          onClick={()=>update(rows.filter((_,j)=>i!==j))}><Trash2 /></Button>
+        <DeleteButton size="icon" aria-label={'Убрать материал '+(i+1)}
+          onClick={()=>update(rows.filter((_,j)=>i!==j))}/>
         <MaterialRule materials={materials} line={row} onChange={replacement_ids=>edit(i,{replacement_ids})}/>
       </div>
     })}
@@ -136,7 +136,7 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
     }}>
       {steps.map((step,index)=><fieldset key={step.key} className="space-y-3 rounded-lg border p-4">
         <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Операция {index+1}</legend>
-          <Button type="button" size="icon" variant="ghost" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}><Trash2 /></Button></div>
+          <DeleteButton size="icon" aria-label="Убрать операцию" onClick={()=>{setSteps(rows=>rows.filter((_,i)=>i!==index));setSaved(false)}}/></div>
         <Label className="gap-2">
           <Checkbox checked={!!step.outsourced} onCheckedChange={v=>change(index,{outsourced:v===true,days:step.days||1,
             technician_id:'',assignee:'',work_code_id:'',material_id:'',quantity:'',extra_materials:[],replacement_ids:undefined,
@@ -593,7 +593,7 @@ function TaskWork({ task,pending,run,error,technician=false,scanned=false }) {
           onValueChange={v=>setCrew(rows=>rows.map((r,j)=>i===j?{...r,technician_id:v}:r))}/>
         <Field label="Доля, %" inputMode="decimal" value={person.percent} required className="w-24"
           onChange={e=>setCrew(rows=>rows.map((r,j)=>i===j?{...r,percent:e.target.value}:r))}/>
-        <Button type="button" size="sm" variant="outline" onClick={()=>setCrew(rows=>rows.filter((_,j)=>i!==j))}>Убрать</Button>
+        <DeleteButton size="sm" onClick={()=>setCrew(rows=>rows.filter((_,j)=>i!==j))}>Убрать</DeleteButton>
       </div>)}
       {contributors.length<Math.min(9,task.crew.length)&&<Button type="button" variant="outline" size="sm" onClick={()=>{
         const person=task.crew.find(p=>!contributors.some(r=>r.technician_id===p.id))

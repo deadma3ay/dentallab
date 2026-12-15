@@ -25,7 +25,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, Files, PackageCheck, Plus, SlidersHorizontal, Trash2, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, Eye, Files, PackageCheck, Plus, SlidersHorizontal, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -38,7 +38,7 @@ import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
 import { CatalogPicker, PlanHint, QuickWork } from './catalog'
 import { BasketTotal, PortalLine, portalFields, portalRow, usePortalBasket } from './portal-basket'
-import { Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
+import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
@@ -405,7 +405,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
       <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}
         {isLabStaff&&catalog&&<PlanHint steps={catalog.template_steps}/>}
       </strong>
-      <Button type="button" variant="outline" size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}><Trash2/></Button>
+      <DeleteButton size="icon" aria-label={'Удалить позицию '+(index+1)} onClick={remove}/>
     </div>
     <PriceReview row={row} update={update}/>
     <div className="order-line-fields">

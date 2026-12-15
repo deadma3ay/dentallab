@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, transferMesh, useQuery } from './api'
 import { date, Problem, Result, rub } from './ui'
-import { editor } from './journal-draft'
+import { DeleteDraft, editor } from './journal-draft'
 
 const FileContext=createContext(null)
 const link=id=>'#/orders/new?draft='+id
@@ -199,16 +199,7 @@ export function OfficeDraftBar({draft,release,csrf,back,progress}) {
       progress.error?'Проверьте загрузку сканов':'Сохраняем сканы…':draft.status()}</span>
     {draft.conflict&&draft.id?<Button type="button" variant="outline" onClick={()=>location.reload()}>Открыть сохранённую версию</Button>:
       draft.error?<Button type="button" variant="outline" onClick={draft.flush}>Повторить сохранение</Button>:null}
-    {draft.id&&<Dialog>
-      <DialogTrigger asChild><Button type="button" variant="ghost" size="sm" className="max-lg:min-h-11" disabled={!draft.ready()}>Удалить черновик</Button></DialogTrigger>
-      <DialogContent><DialogHeader>
-        <DialogTitle>Удалить черновик?</DialogTitle>
-        <DialogDescription>Введённые данные исчезнут. Существующие наряды и заявки курьерам останутся без изменений.</DialogDescription>
-      </DialogHeader>
-      <Problem>{error}</Problem>
-      <DialogFooter><Button type="button" variant="destructive" disabled={!draft.ready()} onClick={remove}>Удалить</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>}
+    {draft.id&&<DeleteDraft disabled={!draft.ready()} onDelete={remove} error={error}/>}
     <Problem>{draft.error}</Problem>
   </div>
 }

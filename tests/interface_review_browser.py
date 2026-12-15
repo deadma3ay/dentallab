@@ -49,41 +49,23 @@ MEASURE="""() => {
 }"""
 
 
-def check_help(p,key,folder,label):
-    examples={
-        "orders":("кто делает наряд","orders","Исполнители","перенос"),
-        "office":("что за кнопка запроса данных","orders","Отправить запрос","несуществующее"),
-        "journal":("как выдать часть наряда","journal","переданные изделия","оплата труда"),
-        "technician":("забыл включить таймер","production","Внести вручную","прайс"),
-        "purchasing":("не хватает материала","purchases","Как рассчитано","привезли меньше"),
-    }
-    if key not in examples:
-        return
-    phrase,path,step,unavailable=examples[key]
-    original=p.url
-    p.get_by_role("button",name="Помощь",exact=True).click()
-    panel=p.get_by_role("dialog",name="Где это теперь?")
-    field=panel.get_by_role("searchbox")
-    expect(field).to_be_focused()
-    field.press("Enter")
-    expect(panel).to_be_visible()
-    field.fill(unavailable)
-    expect(panel.get_by_role("link")).to_have_count(0)
-    panel.get_by_role("button",name="Все действия").click()
-    expect(field).to_be_focused()
-    field.fill(phrase)
-    first=panel.get_by_role("link").first
-    expect(first).to_have_attribute("href","#/"+path)
-    expect(first).to_contain_text(step)
-    field.press("ArrowDown")
-    expect(first).to_be_focused()
-    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
-    assert first.evaluate("el=>el.offsetHeight>=44")
-    if key=="technician":
-        p.screenshot(path=folder/f"{label}-help-320.png",animations="disabled")
-    p.keyboard.press("Escape")
-    expect(panel).to_be_hidden()
-    assert p.url==original
+def check_header(p,key):
+    expect(p.get_by_role("button",name="Помощь",exact=True)).to_have_count(0)
+    if key in ("orders","journal","technician","purchasing","office"):
+        workspace=p.locator('.topline [aria-label^="Рабочее место"]')
+        if workspace.count():
+            workspace.click()
+            menu=p.get_by_role("menu")
+            expect(menu).to_be_visible()
+            expect(menu.get_by_text("Где это теперь?",exact=True)).to_have_count(0)
+            expect(menu.get_by_role("menuitem").first).to_be_visible()
+            p.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+        if key=="journal":
+            q=p.get_by_role("searchbox",name="Найти наряд")
+            q.fill("заказчик")
+            expect(p.get_by_text("Перейти к действию",exact=True)).to_have_count(0)
+            q.clear()
 
 
 def check_receipt(p,f,folder,label):
@@ -228,13 +210,7 @@ def run(pw,peer,folder):
         for key,role,path in pages:
             if key in ("prices","pricelist"):
                 p=visit(role,"journal" if journal else "orders")
-                p.get_by_role("button",name="Помощь",exact=True).click()
-                panel=p.get_by_role("dialog",name="Где это теперь?")
-                field=panel.get_by_role("searchbox")
-                field.fill("прайс")
-                expect(panel.get_by_role("link").first).to_have_attribute("href","#/catalog")
-                field.press("Enter")
-                expect(panel).to_be_hidden()
+                p.locator('a[href="#/catalog"]:visible').first.click()
                 expect(p.get_by_role("heading",name="Прайс",exact=True)).to_be_visible()
             else:
                 p=visit(role,path)
@@ -263,7 +239,7 @@ def run(pw,peer,folder):
                 if (result["overflow"]>1 or result["clipped"] or result["smallActions"] or result["splitDates"]
                         or result["cutOffNav"] or result["shortLinks"] or result["smallTargets"] or result["under13"]):
                     issues.append((key,w,result["cutOffNav"],result["shortLinks"],result["smallTargets"],result["under13"]))
-            check_help(p,key,folder,label)
+            check_header(p,key)
             interactions(p,key)
             if key=="buyer":
                 check_receipt(p,f,folder,label)

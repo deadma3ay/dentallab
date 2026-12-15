@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { Problem } from './ui'
+import { DeleteButton, Problem } from './ui'
 import { extractRequisites } from './requisites'
 
 export function RequisitesImport({ onReview }) {
@@ -80,7 +80,7 @@ export function RequisitesImport({ onReview }) {
         onChange={event=>{choose(event.target.files[0]);event.target.value=''}} />
       <Button type="button" variant="outline" disabled={busy} onClick={()=>input.current?.click()}><Upload />Выбрать файл</Button>
       <p className="mt-2 text-muted-foreground">{file?file.name:'PNG, JPG, TXT или CSV до 5 МБ. Можно перетащить файл сюда.'}</p>
-      {file&&<Button type="button" variant="link" className="px-0" disabled={busy} onClick={()=>setFile(null)}>Убрать файл</Button>}
+      {file&&<DeleteButton disabled={busy} onClick={()=>setFile(null)}>Убрать файл</DeleteButton>}
     </div>
     <Problem>{error}</Problem>
     <Button type="button" disabled={busy||(!file&&!value.trim())} onClick={extract}>

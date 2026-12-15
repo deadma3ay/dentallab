@@ -1,6 +1,6 @@
 import { zonedFormatter } from './lab-time'
 import { useRef, useState } from 'react'
-import { Eye, Plus, Trash2 } from 'lucide-react'
+import { Eye, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -15,7 +15,7 @@ import { operationAmount } from './operation-billing'
 import { distributeAdjustment, ruleText, workTotal } from './journal-amounts'
 import { WorkOrderEditor } from './work-order'
 import { isClinicActivityPath } from './clinic-sections'
-import { Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
+import { DeleteButton, Choice, Field, Heading, Problem, Result, date, docLabels, rub } from './ui'
 
 const editTitles={invoice:'счёта',act:'акта',detail:'детализации'}
 const todayFormat=zonedFormatter('sv-SE',{})
@@ -146,8 +146,8 @@ function Editing({ current,csrf,units,back,reload,owner }) {
                   <Field label="Цена, ₽" value={row.price} onChange={event=>set('price',event)} required inputMode="decimal" readOnly={fixed} />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-sm"><span>Сумма {rub(workTotal(row))}{!!row.applied_bp&&' · '+ruleText(row.applied_bp)}</span>
-                  <Button type="button" size="icon-sm" variant="outline" aria-label={'Удалить позицию '+(index+1)}
-                    disabled={lines.length===1} onClick={()=>setLines(lines.filter(item=>item.key!==row.key))}><Trash2 /></Button>
+                  <DeleteButton size="icon-sm" aria-label={'Удалить позицию '+(index+1)}
+                    disabled={lines.length===1} onClick={()=>setLines(lines.filter(item=>item.key!==row.key))}/>
                 </div>
               </div>
             })}

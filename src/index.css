@@ -255,6 +255,27 @@
 [data-slot="sidebar-menu-button"] svg, [data-slot="button"] svg { width: 16px; height: 16px; }
 [data-slot="button"] { border-radius: 8px; }
 [data-slot="button"][data-size="lg"] { padding: 8px 16px; }
+button[data-action="delete"]:not([data-variant="destructive"]) {
+  color: var(--destructive);
+  background-color: #fff5f5;
+  border: 1px solid #f3ced0;
+  box-shadow: none;
+  white-space: normal;
+  max-width: 100%;
+}
+button[data-action="delete"]:not([data-variant="destructive"]):enabled:is(:hover,:focus-visible) {
+  background-color: #ffe8e8; border-color: #e9a6a9;
+}
+button[data-action="delete"]:focus-visible { outline: 2px solid var(--destructive); outline-offset: 2px; }
+button[data-action="delete"] svg { width: 16px; height: 16px; flex-shrink: 0; color: inherit; }
+button[data-action="delete"]:not([data-size^="icon"]) {
+  height: auto; min-height: max(36px, var(--record-link-height, 32px)); padding-block: 6px;
+}
+button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-height, 32px); padding-block: 5px; }
+@media (max-width: 1023px) {
+  button[data-action="delete"][data-size="sm"] { min-height: 44px; }
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"] { color: var(--destructive); }
 [data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"] { min-height: 36px; border-radius: 8px; }
 [data-slot="input-group-control"] { min-height: 0; }
 [data-slot="select-trigger"] { width: 100%; justify-content: space-between; }
@@ -416,11 +437,7 @@
   .topline { height: 48px; padding-inline: 6px; gap: 2px; }
   .topline :is(button,a) { min-width: 44px; min-height: 44px; }
   .topline [aria-haspopup="menu"] { margin-left: 0; }
-  .workspace-choices [data-slot="dropdown-menu-item"], .workspace-help [data-slot="button"],
-  .workspace-help [data-slot="input-group"] { min-height: 44px; }
-  .workspace-help [data-slot="dialog-close"] {
-    display: grid; place-items: center; top: 8px; right: 6px; width: 44px; height: 44px;
-  }
+  .workspace-choices [data-slot="dropdown-menu-item"] { min-height: 44px; }
   .workspace-content { padding: 20px 16px; }
   .toolbar { padding-inline: 12px; }
   .item-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -601,6 +618,7 @@
 }
 @media screen and (max-width: 767px), screen and (pointer: coarse) {
   :root { --record-link-height: 44px; }
+  button[data-action="delete"][data-size^="icon"] { width: 44px; height: 44px; }
   [data-slot="sidebar-content"] a[data-slot="sidebar-menu-button"] { min-height: 44px; }
   .filter-choices [data-slot="toggle-group-item"] { min-width: 44px; min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
   :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) :is(button,a)[data-size][data-variant]:not(:where(.fdi-grid *, .journal-compact *, .print-document *)),

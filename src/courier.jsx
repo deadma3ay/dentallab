@@ -7,7 +7,7 @@ import { api, useMutation, useQuery } from './api'
 import { enqueueMark, localPoints, observeMarks, pendingMarks, removeMark, sendPending, writeMark } from './courier-queue'
 import { CourierReviews } from './courier-reviews'
 import { clearOfflineCourierRoute, readOfflineCourierRoute, saveOfflineCourierRoute, refreshOfflineRoute } from './courier-offline'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { DeleteButton, Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 import { ShipmentChoices, ShipmentList } from './logistics-shipments'
 import { ReportIncident } from './shipment-incidents'
 import { routeEta, RoutingInputs } from './routing-inputs'
@@ -325,9 +325,9 @@ export function CourierWorkspace({ user,csrf,initialDay }) {
     <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
     {available&&<Button asChild variant="outline"><a href={routeSheet(result.data)}><Download />PDF маршрута</a></Button>}
     {available&&<Button variant="outline" disabled={savingOffline} onClick={saveOffline}>Сохранить для работы без сети</Button>}
-    {offlineEntry&&<Button variant="ghost" disabled={savingOffline} onClick={()=>{
+    {offlineEntry&&<DeleteButton disabled={savingOffline} onClick={()=>{
       clearOfflineCourierRoute();setOfflineEntry(null);setOfflineMessage('Сохранённый маршрут удалён.')
-    }}>Удалить сохранённый маршрут</Button>}
+    }}>Удалить сохранённый маршрут</DeleteButton>}
   </Heading>
     {offlineMessage&&<p role="status" className="mb-3 text-sm text-muted-foreground">{offlineMessage}</p>}
     <div className="mb-4 max-w-xs no-print"><Field label="Дата маршрута" type="date" value={day} onChange={event=>setDay(event.target.value)} /></div>

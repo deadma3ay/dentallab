@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMutation, useQuery } from './api'
-import { HistorySummary, Field, Choice, Heading, Problem, Result, date } from './ui'
+import { DeleteButton, HistorySummary, Field, Choice, Heading, Problem, Result, date } from './ui'
 import { readDentalProject } from './dental-project-file'
 
 const labels={AnatomicCrown:'Коронка',Coping:'Каркас',Veneer:'Винир',AnatomicInlay:'Вкладка',
@@ -172,7 +172,7 @@ function Inbox({clinic,csrf,onAttach,filled,orderGuid,onChange}) {
     {busy&&<p role="status">Читаем проект…</p>}
     <Problem>{error}</Problem>
     <div className="flex flex-wrap gap-2">
-      {file&&<Button type="button" variant="ghost" size="sm" onClick={()=>{input.current.value='';setFile(null)}}>Убрать файл</Button>}
+      {file&&<DeleteButton size="sm" onClick={()=>{input.current.value='';setFile(null)}}>Убрать файл</DeleteButton>}
       <Button type="button" variant="outline" size="sm" onClick={projects.refresh}><RefreshCw />Обновить сверку</Button>
     </div>
     <Result state={projects}>{({rows,technicians,more})=>{
@@ -199,12 +199,12 @@ export function DentalIntake({projectId,onRemove,...props}) {
   return <section aria-label="Импорт DentalCAD" className="min-w-0 space-y-2 rounded-xl border p-3">
     {projectId?<div className="flex flex-wrap items-center justify-between gap-3">
       <strong className="text-sm">Работы из DentalCAD</strong>
-      <Button type="button" variant="ghost" size="sm" onClick={()=>setRemove(!remove)}>Убрать проект</Button>
+      <DeleteButton size="sm" onClick={()=>setRemove(!remove)}>Убрать проект</DeleteButton>
     </div>:<Button type="button" variant="ghost" className="px-1" aria-expanded={open} onClick={()=>setOpen(!open)}>
       <FileBox/>Импорт DentalCAD</Button>}
     {projectId&&remove&&<div className="space-y-2 text-sm">
       <p>Работы и привязки образцов будут убраны из формы. Сам проект останется в списке.</p>
-      <Button type="button" variant="outline" onClick={()=>{setOpen(true);setRemove(false);onRemove()}}>Убрать с работами</Button>
+      <DeleteButton confirm onClick={()=>{setOpen(true);setRemove(false);onRemove()}}>Убрать с работами</DeleteButton>
     </div>}
     {projectId?<Selected key={projectId} id={projectId} clinic={props.clinic}/>:open&&<Inbox {...props}/>}
   </section>

@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { RequestText } from './scan-request'
 import { api, cadDownloadUrl, useQuery } from './api'
-import { Choice, Field, Heading, Problem, Result, date } from './ui'
+import { DeleteButton, Choice, Field, Heading, Problem, Result, date } from './ui'
 
 const inbox='#/messages/incoming'
 const path=id=>inbox+'?scan='+encodeURIComponent(id)
@@ -273,7 +273,7 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
         </>}
         {direct&&files.length>0?<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
           {files.map((f,i)=><p key={i}>{f.name}</p>)}
-          <Button type="button" size="sm" variant="outline" onClick={()=>setFiles([])}>Убрать файлы</Button>
+          <DeleteButton size="sm" onClick={()=>setFiles([])}>Убрать файлы</DeleteButton>
         </div>:(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
           className="min-w-0" onChange={e=>setFiles(Array.from(e.target.files))}/>}
         <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов STL, PLY или OBJ по 20 МБ, всего до 200 МБ. Используйте обезличенные имена.</p>
