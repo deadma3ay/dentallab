@@ -1,4 +1,4 @@
-"""Run against the isolated --standard-office API. All requests stay in the temporary cluster."""
+"""Run against the isolated --standard-office or --queue-time API. All requests stay in the temporary cluster."""
 import json
 import os
 import uuid
@@ -31,11 +31,48 @@ class Fixture:
 def run(pw, peer, folder):
     fixture, visit, _, errors, browser = session(pw, peer)
     try:
-        assert fixture["standard"]
         today=datetime.now(timezone(timedelta(hours=5))).date()
         dates={"from":str(today),"to":str(today)}
         owner=Fixture(peer,"email")
         technician=Fixture(peer,"technician")
+        if not fixture.get("standard"):
+            job=fixture["order"]
+            task,=technician.request("production-queue",order=job)
+            technician.request("production-finish",dict(id=task["id"],order_id=job))
+            owner.request("production-quality",dict(order_id=job,checked=True))
+            card=owner.request("journal",id=job)
+            handoff=dict(id=job,item_ids=[i["id"] for i in card["items"]],recipient="Представитель",handed_on=str(today))
+            owner.request("journal-handoff",handoff)
+            owner.request("journal-payment",dict(id=job,amount="1000",received_on=str(today),reference="Оплата наряда"))
+            initial=owner.request("analytics",**dates)
+            assert initial["totals"]["charged"]==450000 and initial["totals"]["linked"]==100000
+            details=dict(order=job,clinic=initial["rows"][0]["id"],received_on=str(today),amount="500",method="bank",
+                         reference="Платёж клиники",note="",auto=True,lines=[],expected_balance=350000)
+            plan=owner.request("receipt-plan",details)
+            owner.request("receipt-confirm",dict(details,version=plan["version"]))
+            data=owner.request("analytics",**dates)
+            assert data["totals"]["invoices"]==0 and data["cash"]==150000 and data["totals"]["profit"] is None
+            for line in (data["totals"],data["rows"][0],data["staff"][0],data["works"][0]):
+                assert (line["charged"],line["linked"],line["revenue"])==(450000,150000,0),line
+            assert data["staff"][0]["orders"]==data["works"][0]["charged_units"]==1
+            assert sum(day["charged"] for day in data["daily"])==450000
+            page=visit("email","analytics")
+            expect(page.get_by_text("Начислено за работы",exact=True).first).to_be_visible()
+            expect(page.locator(".analytics-top li")).to_have_count(1)
+            button(page,"Техники").click()
+            table=page.get_by_role("table",name="Техники")
+            expect(table).to_contain_text(technician.user["name"])
+            text="".join(table.inner_text().split())
+            assert "4500₽" in text and "1500₽" in text,text
+            for width in (1440,1024,390,320):
+                page.set_viewport_size(dict(width=width,height=950))
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+                if width in (1440,390):
+                    page.screenshot(path=folder/f"Dental-journal-analytics-{width}.png",full_page=True,animations="disabled")
+            assert not errors,errors
+            print("PASS analytics journal direct and allocated cash before invoices",flush=True)
+            return
+        assert fixture["standard"]
         technician.request("analytics",expect=403,**dates)
         Fixture(peer,"administrator").request("analytics",expect=403,**dates)
         owner.request("analytics",expect=422,**{"from":str(today),"to":str(today-timedelta(days=1))})
@@ -57,6 +94,8 @@ def run(pw, peer, folder):
         assert t["actual"]==525000 and t["profit"]==-24900 and t["loss"]==24900,t
         assert data["works"][0]["revenue"]==data["staff"][0]["revenue"]==t["revenue"] and not data["unassigned"]
         assert data["works"][0]["profit"]==-24900 and data["works"][0]["actual"]==525000
+        assert t["linked"]==data["works"][0]["linked"]==data["staff"][0]["linked"]==150050,t
+        assert t["active_orders"]==data["staff"][0]["orders"]==1
         assert data["staff"][0]["tasks"]==1 and data["staff"][0]["minutes"]==10,data["staff"]
         assert data["attention"][0]["id"]==job and len(data["daily"])==1
         assert owner.request("analytics",**dates)["totals"]["revenue"]==before["totals"]["revenue"]+500100

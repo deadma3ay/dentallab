@@ -51,8 +51,67 @@ function analyticsCash(PDO $db,array $scope): array {
     GROUP BY day,clinic_id",$params)->fetchAll();
 }
 
+// Use the very same attribution for charges, invoicing and receipts. The calling
+// query binds i to the individual order item, including its laboratory.
+const ANALYTICS_PEOPLE="(
+                SELECT jsonb_agg(jsonb_build_object('user',COALESCE(pc.technician_id,t.technician_id),
+                    'name',COALESCE(u.name,NULLIF(trim(t.assignee),'')),'external',t.outsourced,
+                    'weight',t.planned_minutes::bigint*COALESCE(pc.share_bp,10000)) ORDER BY t.id,pc.technician_id)
+                FROM production_tasks t
+                LEFT JOIN piecework_credits pc ON pc.lab_id=t.lab_id AND pc.order_id=t.order_id AND pc.task_id=t.id
+                LEFT JOIN users u ON u.lab_id=t.lab_id AND u.id=COALESCE(pc.technician_id,t.technician_id)
+                WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
+                    AND t.finished_at IS NOT NULL AND t.rework_of IS NULL
+            )";
+
+// A journal charge can exist without an invoice. Payment dates are independent
+// of charge dates. Only split a payment if the order is known unambiguously.
+function analyticsActivity(PDO $db,array $scope): PDOStatement {
+    $people=ANALYTICS_PEOPLE;
+    return query($db,"WITH scope AS (
+        SELECT ?::uuid AS lab,?::uuid AS clinic,?::date AS lo,?::date AS hi
+    ), direct AS (
+        SELECT o.lab_id,o.id AS order_id,sum(p.amount)::bigint AS amount
+        FROM scope s JOIN payments p ON p.lab_id=s.lab
+        LEFT JOIN documents d ON d.lab_id=p.lab_id AND d.id=p.document_id
+        JOIN orders o ON o.lab_id=p.lab_id AND o.id=COALESCE(p.order_id,d.order_id)
+        WHERE COALESCE(p.received_on,(p.created_at AT TIME ZONE dental_zone(p.lab_id))::date) BETWEEN s.lo AND s.hi
+          AND (s.clinic IS NULL OR o.clinic_id=s.clinic)
+          AND (p.order_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM period_invoice_orders b
+              WHERE b.lab_id=d.lab_id AND b.anchor_order_id=d.order_id AND b.order_id<>d.order_id AND b.retired_by IS NULL))
+        GROUP BY o.lab_id,o.id
+    ), events AS (
+        SELECT c.lab_id,c.order_id,c.item_id,c.amount AS charged,c.charged_on,0 AS credited,0 AS paid
+        FROM scope s JOIN dental_charge_events c ON c.lab_id=s.lab WHERE c.charged_on BETWEEN s.lo AND s.hi
+        UNION ALL
+        SELECT x.lab_id,x.order_id,x.item_id,0,NULL,x.amount,0
+        FROM scope s JOIN dental_open_allocations x ON x.lab_id=s.lab
+        JOIN clinic_advances a ON a.lab_id=x.lab_id AND a.clinic_id=x.clinic_id AND a.id=x.advance_id
+        WHERE a.origin_invoice IS NULL AND COALESCE(a.received_on,(a.created_at AT TIME ZONE dental_zone(a.lab_id))::date) BETWEEN s.lo AND s.hi
+          AND NOT EXISTS (SELECT 1 FROM clinic_opening_lines l WHERE l.lab_id=a.lab_id AND l.clinic_id=a.clinic_id AND l.advance_id=a.id)
+          AND NOT EXISTS (SELECT 1 FROM clinic_receipt_voids v WHERE v.lab_id=a.lab_id AND v.clinic_id=a.clinic_id AND v.advance_id=a.id)
+        UNION ALL
+        SELECT d.lab_id,d.order_id,i.id,0,NULL,0,d.amount FROM direct d
+        JOIN order_items i ON i.lab_id=d.lab_id AND i.order_id=d.order_id AND i.canceled_at IS NULL
+    ), flow AS (
+        SELECT lab_id,order_id,item_id,sum(charged)::bigint AS charged,max(charged_on) AS day,
+            sum(credited)::bigint AS credited,max(paid) AS paid
+        FROM events GROUP BY lab_id,order_id,item_id
+    )
+    SELECT o.number,o.clinic_id,max(f.paid) AS paid,
+        jsonb_agg(jsonb_build_object('name',i.name,'unit',i.unit,'units',i.quantity,'day',f.day,
+            'price',CASE WHEN o.handover_mode IS NULL THEN i.quantity*i.unit_price+i.price_adjustment ELSE COALESCE(c.amount,0) END,
+            'charged',f.charged,'credited',f.credited,'people',$people) ORDER BY i.id) AS items
+    FROM scope s JOIN flow f ON f.lab_id=s.lab JOIN orders o ON o.lab_id=f.lab_id AND o.id=f.order_id
+    JOIN order_items i ON i.lab_id=f.lab_id AND i.order_id=f.order_id AND i.id=f.item_id
+    LEFT JOIN order_charges c ON c.lab_id=f.lab_id AND c.order_id=f.order_id AND c.item_id=f.item_id
+    WHERE s.clinic IS NULL OR s.clinic=o.clinic_id GROUP BY o.id,o.number,o.clinic_id",
+        [$scope[0],$scope[3]??null,$scope[1],$scope[2]]);
+}
+
 function analyticsOrders(PDO $db,array $scope,string $filter): PDOStatement {
     $source=profitabilitySource($filter);
+    $people=ANALYTICS_PEOPLE;
     return query($db,"$source, costs AS (
         SELECT original_id,sum(material) AS material,sum(labor) AS labor,sum(equipment) AS equipment,
             sum(contractor) AS contractor,sum(other) AS other,count(*) FILTER (WHERE warranty) AS warranties,
@@ -64,16 +123,7 @@ function analyticsOrders(PDO $db,array $scope,string $filter): PDOStatement {
     )
     SELECT b.order_id,o.number,b.invoice_id,b.clinic_id,b.day,b.revenue,x.*,
         (SELECT jsonb_agg(jsonb_build_object('id',i.id,'name',i.name,'units',i.quantity,'unit',i.unit,
-            'price',i.quantity*i.unit_price+i.price_adjustment,'people',(
-                SELECT jsonb_agg(jsonb_build_object('user',COALESCE(pc.technician_id,t.technician_id),
-                    'name',COALESCE(u.name,NULLIF(trim(t.assignee),'')),'external',t.outsourced,
-                    'weight',t.planned_minutes::bigint*COALESCE(pc.share_bp,10000)) ORDER BY t.id,pc.technician_id)
-                FROM production_tasks t
-                LEFT JOIN piecework_credits pc ON pc.lab_id=t.lab_id AND pc.order_id=t.order_id AND pc.task_id=t.id
-                LEFT JOIN users u ON u.lab_id=t.lab_id AND u.id=COALESCE(pc.technician_id,t.technician_id)
-                WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id
-                    AND t.finished_at IS NOT NULL AND t.rework_of IS NULL
-            )) ORDER BY i.id) FROM order_items i WHERE i.lab_id=b.lab_id AND i.order_id=b.order_id
+            'price',i.quantity*i.unit_price+i.price_adjustment,'people',$people) ORDER BY i.id) FROM order_items i WHERE i.lab_id=b.lab_id AND i.order_id=b.order_id
                 AND i.canceled_at IS NULL) AS items
     FROM billed_orders b JOIN orders o ON o.lab_id=b.lab_id AND o.id=b.order_id
     JOIN costs x ON x.original_id=b.order_id ORDER BY b.day,b.order_id",$scope);
@@ -97,6 +147,32 @@ function analyticsTeam(PDO $db,array $scope,string $filter): array {
         GROUP BY 1,2",$scope)->fetchAll();
 }
 
+const ANALYTICS_SHARES=['charged'=>0,'linked'=>0,'revenue'=>0,'orders'=>[]];
+
+function analyticsAttribute(array &$works,array &$staff,array $item,int $number,array $amounts): int {
+    $key=$item['name']."\0".$item['unit'];
+    $works[$key]??=['name'=>$item['name'],'unit'=>$item['unit'],'units'=>0,'charged_units'=>0,
+        'actual'=>0,'incomplete'=>false]+ANALYTICS_SHARES;
+    $works[$key]['orders'][$number]=true;
+    $people=$item['people']??[];
+    $weights=array_column($people,'weight');
+    $assignedRevenue=0;
+    foreach ($amounts as $field=>$amount) {
+        $works[$key][$field]+=$amount;
+        if (!$amount) continue;
+        $sums=splitAnalyticsAmount($amount,$weights);
+        foreach ($people as $i=>$person) {
+            if ($person['external']||!$person['user']||!$person['name']||!$sums[$i]) continue;
+            $id=$person['user'];
+            $staff[$id]??=['name'=>$person['name']]+ANALYTICS_SHARES;
+            $staff[$id][$field]+=$sums[$i];
+            $staff[$id]['orders'][$number]=true;
+            if ($field==='revenue') $assignedRevenue+=$sums[$i];
+        }
+    }
+    return $assignedRevenue;
+}
+
 function analyticsSales(array $order,array &$works,array &$staff): int {
     $amount=(int)$order['revenue'];
     $items=json_decode($order['items']??'[]',true,16,JSON_THROW_ON_ERROR);
@@ -110,23 +186,10 @@ function analyticsSales(array $order,array &$works,array &$staff): int {
     $assigned=0;
     foreach ($items as $index=>$item) {
         $key=$item['name']."\0".$item['unit'];
-        $works[$key]??=['name'=>$item['name'],'unit'=>$item['unit'],'revenue'=>0,'units'=>0,'orders'=>[],
-            'actual'=>0,'incomplete'=>false];
-        $works[$key]['revenue']+=$shares[$index];
+        $assigned+=analyticsAttribute($works,$staff,$item,(int)$order['number'],['revenue'=>$shares[$index]]);
         $works[$key]['units']+=$item['units'];
-        $works[$key]['orders'][$order['number']]=true;
         $works[$key]['actual']+=$costs[$index];
         if ($order['incomplete']) $works[$key]['incomplete']=true;
-        $people=$item['people']??[];
-        $sums=splitAnalyticsAmount($shares[$index],array_column($people,'weight'));
-        foreach ($people as $i=>$person) {
-            if ($person['external']||!$person['user']||!$person['name']||!$sums[$i]) continue;
-            $key=$person['user'];
-            $staff[$key]??=['name'=>$person['name'],'revenue'=>0,'orders'=>[]];
-            $staff[$key]['revenue']+=$sums[$i];
-            $staff[$key]['orders'][$order['number']]=true;
-            $assigned+=$sums[$i];
-        }
     }
     return $amount-$assigned;
 }
@@ -157,11 +220,11 @@ function laboratoryAnalytics(PDO $db,array $user,array $params): array {
         +['cash'=>0,'from'=>$priorFrom,'to'=>$priorTo];
 
     $zero=array_fill_keys(ANALYTICS_COSTS,null)+['orders'=>0,'invoices'=>0,'revenue'=>0,'incomplete'=>0,'warranties'=>0,
-        'warranty_cost'=>0,'loss'=>0,'loss_count'=>0,'cash'=>0,'incoming'=>0,'refunds'=>0];
+        'warranty_cost'=>0,'loss'=>0,'loss_count'=>0,'cash'=>0,'charged'=>0,'linked'=>0,'active_orders'=>0,'incoming'=>0,'refunds'=>0];
     $totals=$zero;
     $clinics=$daily=$rows=$staff=$works=$invoices=$attention=[];
     $unassigned=0;
-    $point=['revenue'=>0,'cash'=>0,'orders'=>0];
+    $point=['charged'=>0,'revenue'=>0,'cash'=>0,'orders'=>0];
     foreach (query($db,"SELECT id,name FROM clinics WHERE lab_id=? ORDER BY name,id",[$lab]) as $clinic) {
         $clinics[]=$clinic;
         $rows[$clinic['id']]=$clinic+$zero;
@@ -186,7 +249,26 @@ function laboratoryAnalytics(PDO $db,array $user,array $params): array {
         $key=$member['staff_id'];
         unset($member['staff_id']);
         if ($member['missing_time']) $member['minutes']=null;
-        $staff[$key]=$member+['revenue'=>0,'orders'=>[]];
+        $staff[$key]=$member+ANALYTICS_SHARES;
+    }
+    $active=[];
+    foreach (analyticsActivity($db,$scope) as $order) {
+        $items=json_decode($order['items'],true,16,JSON_THROW_ON_ERROR);
+        $payments=splitAnalyticsAmount((int)$order['paid'],array_column($items,'price'));
+        foreach ($items as $index=>$item) {
+            $linked=$item['credited']+$payments[$index];
+            if (!$linked&&!$item['charged']) continue;
+            $active[$order['clinic_id']][$order['number']]=true;
+            $rows[$order['clinic_id']]['charged']+=$item['charged'];
+            $rows[$order['clinic_id']]['linked']+=$linked;
+            analyticsAttribute($works,$staff,$item,(int)$order['number'],['charged'=>$item['charged'],'linked'=>$linked]);
+            if ($item['charged']) {
+                $works[$item['name']."\0".$item['unit']]['charged_units']+=$item['units'];
+                $day=$item['day'];
+                $daily[$day]??=['day'=>$day]+$point;
+                $daily[$day]['charged']+=$item['charged'];
+            }
+        }
     }
     foreach (analyticsOrders($db,$scope,$filter) as $order) {
         $day=$order['day'];
@@ -198,6 +280,7 @@ function laboratoryAnalytics(PDO $db,array $user,array $params): array {
             $row['invoices']++;
             $invoices[$order['invoice_id']]=true;
         }
+        $active[$order['clinic_id']][$order['number']]=true;
         $row['orders']++;
         foreach (array_merge(ANALYTICS_COSTS,['revenue','warranties','warranty_cost','incomplete']) as $field) {
             if ($order[$field]!==null) $row[$field]=($row[$field]??0)+(int)$order[$field];
@@ -217,7 +300,7 @@ function laboratoryAnalytics(PDO $db,array $user,array $params): array {
         $unassigned+=analyticsSales($result,$works,$staff);
     }
     foreach ($works as &$work) {
-        if ($work['incomplete']) $work['actual']=null;
+        if ($work['incomplete']||!$work['units']) $work['actual']=null;
         $work['profit']=$work['actual']===null?null:$work['revenue']-$work['actual'];
         $work['margin']=$work['profit']!==null&&$work['revenue']?round(100*$work['profit']/$work['revenue'],2):null;
     }
@@ -227,7 +310,8 @@ function laboratoryAnalytics(PDO $db,array $user,array $params): array {
     }
     unset($employee);
     foreach ($rows as $id=>$row) {
-        if (!$row['orders']&&!$row['incoming']&&!$row['refunds']) {
+        $row['active_orders']=count($active[$id]??[]);
+        if (!$row['active_orders']&&!$row['incoming']&&!$row['refunds']) {
             unset($rows[$id]);
             continue;
         }

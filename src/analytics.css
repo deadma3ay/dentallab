@@ -84,12 +84,21 @@
 .analytics-help {padding:1rem 1.25rem}
 .analytics-help summary {cursor:pointer;font-size:.9rem;font-weight:500;display:flex;align-items:center;gap:.5rem}
 .analytics-help p {margin:.7rem 0;max-width:85ch}
+.analytics-top {display:grid;gap:.85rem;font-size:.875rem}
+.analytics-top li {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem 1rem;overflow-wrap:anywhere}
+.analytics-top b {white-space:nowrap;font-weight:600}
+.analytics-top li div {grid-column:1/-1;background:#edf1f7}
+.analytics-top li div,.analytics-top i {display:block;border-radius:4px;height:5px}
+.analytics-top i {background:var(--an-blue)}
+@container(min-width:981px) {
+  .analytics-metrics.analytics-five {grid-template-columns:repeat(5,minmax(0,1fr))}
+}
 @container(max-width:980px) {
   .analytics-plots {grid-template-columns:minmax(0,1fr)}
   .analytics-filter {grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.4fr) auto}
   .analytics-method-link {display:none}
   .analytics-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .analytics-metrics>div:nth-child(3) {border:0}
+  .analytics-metrics>div:nth-child(odd) {border:0}
   .analytics-facts {grid-template-columns:repeat(3,minmax(0,1fr))}
   .analytics-facts>div:nth-child(4) {border:0}
 }
