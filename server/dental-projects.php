@@ -33,12 +33,61 @@ function dentalProjectTeeth(mixed $raw): array {
     return array_values($rows);
 }
 
-function dentalProjectItems(PDO $db,string $lab): array {
-    return query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule,production_revision
+function dentalProjectItems(PDO $db,string $lab,bool $withStock=false): array {
+    $extra=$withStock?',production_template':'';
+    $items=query($db,"SELECT id,name,sku,unit,material,journal_kind,implant_required,implant_hidden,shade_rule,material_rule,production_revision$extra
         FROM catalog_items c WHERE lab_id=? AND active AND journal_kind IN ('ask','single','bridge')
         AND jsonb_array_length(production_template)>0 AND NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements(c.production_template) step WHERE step->>'billing_included'='false')
         ORDER BY name,id",[$lab])->fetchAll();
+    if (!$withStock) return $items;
+
+    // Mirror buildProductionPlan: primary and extra supplies per unit, preparation once per work code.
+    // Only the norms are visible here. Never expose the template, costs, stock levels or assignments.
+    $ids=$variants=[];
+    foreach ($items as &$item) {
+        $steps=json_decode($item['production_template'],true,12,JSON_THROW_ON_ERROR);
+        unset($item['production_template']);
+        $item['stock_plan']=[];
+        foreach ($steps as $step) {
+            $batch=($step['work_basis']??null)==='order'?$step['work_code_id']:null;
+            if ($batch!==null) {
+                // Compare preparation even when one version uses no materials at all.
+                // The variant index is local to this catalogue response.
+                $variants[$batch]??=[];
+                $variant=array_search($step,$variants[$batch]);
+                if ($variant===false) {
+                    $variant=count($variants[$batch]);
+                    $variants[$batch][]=$step;
+                }
+                $item['preparation']=['batch'=>$batch,'variant'=>$variant];
+            }
+            foreach ([$step,...($step['extra_materials']??[])] as $supply) {
+                if (empty($supply['material_id'])) continue;
+                $id=$supply['material_id'];
+                $ids[$id]=true;
+                $item['stock_plan'][]=['id'=>$id,'quantity'=>$supply['quantity'],'batch'=>$batch];
+            }
+        }
+    }
+    unset($item);
+    if (!$ids) return $items;
+    $stock=array_column(query($db,'SELECT id,sku,name,unit FROM materials WHERE lab_id=? AND id=ANY(?::uuid[])',
+        [$lab,'{'.implode(',',array_keys($ids)).'}'])->fetchAll(),null,'id');
+    foreach ($items as &$item) {
+        foreach ($item['stock_plan'] as &$supply) {
+            $material=$stock[$supply['id']]??null;
+            if (!$material) {
+                $item['stock_plan']=null;
+                break;
+            }
+            unset($supply['id'],$material['id']);
+            $supply+=$material;
+        }
+        unset($supply);
+    }
+    unset($item);
+    return $items;
 }
 
 // A previous confirmed single unit is a suggestion, never a production decision.
@@ -113,7 +162,7 @@ function dentalProjectList(PDO $db,array $user,array $params): array {
         ORDER BY p.created_at DESC,p.id LIMIT 13 OFFSET $offset",$args)->fetchAll();
     $more=count($rows)>12;
     if ($more) array_pop($rows);
-    $catalog=$tech&&$rows?dentalProjectItems($db,$lab):[];
+    $catalog=$tech&&$rows?dentalProjectItems($db,$lab,true):[];
     $hints=$catalog?dentalProjectHints($db,$lab,array_values(array_unique(array_column($rows,'clinic_id'))),$catalog):[];
     foreach ($rows as &$row) {
         foreach (['teeth','mapping','previous'] as $key) if ($row[$key]!==null)
@@ -174,13 +223,22 @@ function submitDentalProject(PDO $db,array $user,array $data): array {
 
 function dentalProjectMapping(PDO $db,string $lab,array $teeth,mixed $works): array {
     $expected=array_column(array_filter($teeth,fn($t)=>$t['active']),null,'tooth');
-    $items=array_column(dentalProjectItems($db,$lab),null,'id');
-    $mapped=[];
+    $items=array_column(dentalProjectItems($db,$lab,true),null,'id');
+    $mapped=$preparations=[];
     requireValue(is_array($works)&&array_is_list($works)&&$works&&count($works)<=20,'Проверьте состав работ.');
     foreach ($works as $work) {
         requireValue(is_array($work),'Проверьте строку работы.');
         $item=$items[id($work['catalog_id']??null)]??null;
         requireValue($item&&$item['production_revision']===($work['production_revision']??null),'Шаблон изменился или недоступен. Обновите список.',409);
+        $plan=$item['stock_plan'];
+        requireValue($plan!==null,'Материал не найден. Попросите владельца проверить шаблон работы.',409);
+        // Keep the historical item identity used by hints, draft handoff and acceptance unchanged.
+        if (isset($item['preparation'])) {
+            ['batch'=>$batch,'variant'=>$variant]=$item['preparation'];
+            $preparations[$batch]??=$variant;
+            requireValue($preparations[$batch]===$variant,'В работах разные правила общей подготовки. Попросите владельца сверить шаблоны.',409);
+        }
+        unset($item['stock_plan'],$item['preparation']);
         $numbers=$work['teeth']??null;
         requireValue(is_array($numbers)&&array_is_list($numbers)&&$numbers&&count($numbers)<=32,'Выберите зубы для работы.');
         $kind=count($numbers)>1?'bridge':'single';
@@ -199,7 +257,7 @@ function dentalProjectMapping(PDO $db,string $lab,array $teeth,mixed $works): ar
         $rules=workFieldRules($item,$kind);
         $needsImplant=$item['implant_required']||array_filter($group,fn($t)=>!in_array(strtolower($t['implant']),['','none'],true))!==[];
         requireValue(!$needsImplant||!$item['implant_hidden'],'Проект требует систему импланта. Выберите подходящий шаблон.');
-        $mapped[]=['teeth'=>$numbers,'kind'=>$kind,'item'=>$item,
+        $mapped[]=['teeth'=>$numbers,'kind'=>$kind,'item'=>$item,'stock_plan'=>$plan,
             'material'=>$rules['material']!=='hidden'&&count($material)===1?$material[0]:'',
             'shade'=>$rules['shade']!=='hidden'&&count($shade)===1?$shade[0]:'',
             'requires_implant'=>$needsImplant];

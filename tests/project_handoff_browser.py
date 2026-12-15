@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
                     errors.append("missing focus")
                 return route.fulfill(json=dict(rows=[] if user["role"]=="technician" and row["state"]!="pending" else [row],
                     more=False,technicians=[next_tech],catalog=[item]))
-            payloads={"journal-draft":dict(body=draft,revision="next"),"journal-suggestions":dict(doctors=[],works=[]),
+            payloads={"catalog":dict(rows=[item],total=1),"journal-draft":dict(body=draft,revision="next"),"journal-suggestions":dict(doctors=[],works=[]),
                 "journal-leads":[member],"clinics":[clinic],"clinic-branches":[],"clinic-doctors":[dict(id="doctor",name="Смирнова")],
                 "journal-reference":dict(reference="М-145",matches=[]),"journal-calendar":dict(enabled=False),
                 "journal-quote":dict(item=dict(name=item["name"],unit="шт.",price=450000,base_price=450000,source="catalog",clinic_bp=0,eligible=True))}

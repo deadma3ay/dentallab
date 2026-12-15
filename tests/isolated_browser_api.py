@@ -30,6 +30,10 @@ def exercise():
         if ordinary:
             toggle(f["lab"],False)
         send({"due":f["due"],"ordinary":ordinary})
+    elif sys.argv[2:]==["--project-stock"]:
+        from project_stock import fixture
+        users,context=fixture()
+        send({"id":context["id"]})
     elif sys.argv[2:]==["--task-scans"]:
         from task_scans import fixture
         users,f=fixture()

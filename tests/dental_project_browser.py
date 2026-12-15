@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
             if action=="dental-projects":
                 rows=[r for r in records if user["role"]!="technician" or r["state"]=="pending"]
                 return route.fulfill(json=dict(rows=rows,more=False,catalog=[item],technicians=[member]))
-            options_by_action={"notifications":dict(unread=0),"journal-draft":dict(body=dict(clinic=clinic["id"]),revision=1),
+            options_by_action={"notifications":dict(unread=0),"catalog":dict(rows=[item],total=1),"journal-draft":dict(body=dict(clinic=clinic["id"]),revision=1),
                 "journal-suggestions":dict(doctors=[],works=[]),"clinics":[clinic],"clinic-branches":[],
                 "clinic-doctors":[dict(id="doctor",name="Врач")],"journal-leads":[member],"production-queue":[],
                 "production-coordination":dict(count=0,rows=[]),"production-shifts":[], "journal-calendar":dict(enabled=False)}
@@ -129,7 +129,11 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
     expect(panel).to_contain_text("должен быть один")
     assert not records
     upload(archive("test/case.dentalProject"),"case.zip")
-    expect(panel).to_contain_text("AnatomicPontic")
+    expect(panel.get_by_text("Промежуточная часть моста",exact=False)).to_be_visible()
+    expect(panel.get_by_text("AnatomicPontic",exact=False)).not_to_be_visible()
+    panel.get_by_text("Номер проекта",exact=False).click()
+    expect(panel.get_by_text("AnatomicPontic",exact=False)).to_be_visible()
+    panel.get_by_text("Номер проекта",exact=False).click()
     assert "SECRET_" not in panel.inner_text()
     check(p,panel)
     panel.screenshot(path=folder/"Dental-project-mobile.png")
@@ -142,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="project-",ignore_cleanup_errors=True) a
     p.goto(ORIGIN+"/#/production")
     p.reload()
     review=p.get_by_role("region",name="Сверка DentalCAD")
-    review.locator("summary").click()
+    review.locator(":scope > details > summary").click()
     review.get_by_role("combobox",name="Конструкция · 12").click()
     p.get_by_role("option",name="В мост с 11").click()
     review.get_by_role("combobox",name="Мост · 11, 12").click()

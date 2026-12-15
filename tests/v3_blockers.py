@@ -94,6 +94,7 @@ CASES = {
     "cad-positional.test.php": "06 (controller and technician CAD scope)",
     "cad_scope.php": "03 06 (CAD review by item)",
     "dental_projects.py": "04 06 (DentalCAD proposal and mapping)",
+    "project_stock.py": "03 04 06 (DentalCAD stock preview, grouped preparation and actual reservation)",
     "project_handoff.py": "02 04 06 (project notifications, assignment and safe draft)",
     "journal_receivers.php": "07 (payments after partial handoff)",
     "partial_handoff.py": "03 07 (independent handoff and act)",
