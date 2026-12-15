@@ -186,6 +186,12 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action === 'order') {
         require_once __DIR__.'/samples.php';
         $order = visibleOrder($db,$user,$params['id'] ?? null);
+        if (($params['timeline']??'')==='1') {
+            // Same order visibility as the card, without its files, chats or amounts.
+            $history=query($db,'SELECT status,created_at FROM order_events
+                WHERE lab_id=? AND order_id=? ORDER BY id',[$lab,$order['id']])->fetchAll();
+            return ['status'=>$order['status'],'created_at'=>$order['created_at'],'history'=>$history];
+        }
         $page=[$order];
         attachOrderTeam($db,$user,$page);
         $order=$page[0];
@@ -595,7 +601,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     $sort = ($params['sort'] ?? '') === 'due' ? 'o.due_on,o.number DESC' : 'o.number DESC';
     $exact=preg_match('/^[0-9]{1,10}$/D',$search)?'(o.number='.(int)$search.') DESC,':'';
     $where = "FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id WHERE o.lab_id=? $filter";
-    $fields="o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.due_on,o.doctor,
+    $fields="o.id,o.number,o.title,o.status,o.source,o.total,o.priority,o.created_at,o.due_on,o.doctor,
             ".ORDER_SCAN_STATE." AS scan_state,
             o.production_paused_at,c.name AS clinic,$planField
             NOT o.warranty AND o.status IN ('new','waiting') AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
@@ -892,6 +898,15 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $balanceScope=$scope;
     $accountant=$user['role']==='accountant';
     $finance = $accountant||($params['finance'] ?? '')==='1';
+    if (isset($params['order'])) {
+        requireValue(!$finance,'Для наряда откройте список документов.');
+        $order=visibleOrder($db,$user,$params['order']);
+        // Include only this order and the period papers that actually cover
+        // it. Never pull the anchor order's private work-order form.
+        $filter.=" AND (d.order_id=? OR (d.order_id=? AND d.kind<>'work_order' AND d.snapshot->>'period' IS NOT NULL))";
+        $scope[]=$order['id'];
+        $scope[]=documentBillingAnchor($db,$user['lab_id'],$order['id']);
+    }
     if ($finance) {
         financeAccess($user);
         $filter .= " AND d.kind='invoice'";
@@ -1182,6 +1197,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='clinic-branch-active') return archiveClinicBranch($db,$user,$data);
     if (in_array($action,['clinic-doctor','clinic-doctor-active'],true)) return writeClinicDoctor($db,$user,$action,$data);
     if (in_array($action,['clinic-chat-send','clinic-chat-read'],true)) return writeClinicChat($db,$user,$action,$data);
+    if (in_array($action,['message-delete','order-note-delete','clinic-chat-delete'],true)) return deleteChatEntry($db,$user,$action,$data);
     if (in_array($action,['clinic-discount','clinic-catalog-price'],true)) return clinicPricing($db,$user,$action,$data);
     if ($action==='clinic-doctor-rate') return saveDoctorRate($db,$user,$data);
     if (in_array($action,['invite-technician','invite-courier'],true)) {

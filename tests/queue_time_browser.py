@@ -16,6 +16,20 @@ def run(pw,peer,folder):
             return panel
         owner=visit("email",path)
         print("UI",owner.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+        def verify_queue(page,technician):
+            queue=page.get_by_role("table",name="Производственные задания")
+            fields=["Наряд","Операция","Конструкция","Зубы","Оттенок","Кол-во","Материал","Срок"]
+            fields+=(["Что делать"] if technician else ["Исполнитель","Состояние"])
+            expect(queue.locator(":scope > thead > tr > th")).to_have_text(fields)
+            for width in (1440,390):
+                page.set_viewport_size(dict(width=width,height=850))
+                assert queue.evaluate("el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1"),width
+                assert queue.evaluate("el=>getComputedStyle(el).display")==("table" if width==1440 else "block")
+                if width==390:
+                    operation=queue.locator('td[data-label="Операция"]').first
+                    assert operation.evaluate("el=>getComputedStyle(el,'::before').content").strip('"')=="Операция"
+            page.set_viewport_size(dict(width=1366,height=850))
+        verify_queue(owner,False)
         journal=visit("email","journal")
         registry=journal.get_by_role("region",name="Журнал нарядов")
         button(registry,"Фильтры").click()
@@ -55,6 +69,7 @@ def run(pw,peer,folder):
         choose(owner,"Состояние","Без исполнителя")
         expect(owner.get_by_text("Нет подходящих открытых заданий")).to_be_visible()
         technician=visit("technician",path)
+        verify_queue(technician,True)
         empty=visit("other",path)
         expect(empty.get_by_text("Нет подходящих открытых заданий")).to_be_visible()
         expect(button(empty,edit)).to_have_count(0)

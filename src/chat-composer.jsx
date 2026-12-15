@@ -1,10 +1,49 @@
 import { useId, useRef, useState } from 'react'
-import { Send } from 'lucide-react'
+import { Send, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { resizedPhoto } from './photo'
-import { Field, Problem } from './ui'
+import { useMutation } from './api'
+import { Actions, DeleteButton, Field, Problem } from './ui'
+
+export function ChatDelete({ row, csrf, orderId, clinic, internal=false, onDeleted }) {
+  const [open,setOpen]=useState(false)
+  const mutation=useMutation(csrf)
+  const label=internal?'Удалить заметку':'Удалить сообщение'
+  const photos=row.photos?.length??0
+  function remove() {
+    const action=clinic?'clinic-chat-delete':internal?'order-note-delete':'message-delete'
+    const parent=clinic?{clinic}:{id:orderId}
+    mutation.send(action,{...parent,message_id:row.id},()=>{
+      setOpen(false)
+      onDeleted(row.id)
+    })
+  }
+  return <>
+    <Actions label={internal?'Действия заметки':'Действия сообщения'}
+      items={[{text:label,icon:Trash2,danger:true,onSelect:()=>{mutation.setError('');setOpen(true)}}]}/>
+    <Dialog open={open} onOpenChange={value=>{if(!mutation.pending)setOpen(value)}}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{label}?</DialogTitle>
+          <DialogDescription>{internal?'Заметка исчезнет у всех сотрудников лаборатории.':
+            photos?'Сообщение и фото исчезнут у всех участников чата.':'Сообщение исчезнет у всех участников чата.'} Восстановить {internal?'её':'его'} нельзя.</DialogDescription>
+        </DialogHeader>
+        <div className="min-w-0 rounded-lg bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]">
+          {row.body&&<p className="line-clamp-3 whitespace-pre-wrap">{row.body}</p>}
+          {photos>0&&<p className="text-muted-foreground">Фото · {photos}</p>}
+        </div>
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>setOpen(false)}>Отмена</Button>
+          <DeleteButton confirm disabled={mutation.pending} onClick={remove}>{label}</DeleteButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>
+}
 
 export function ChatComposer({ send,pending,error,recipient,allowOrderLink=false,includeSubject=false,className }) {
   const bodyId=useId()

@@ -73,15 +73,19 @@ export function InvoiceTotals({ totals,works,clinic,filtered=false }) {
   </CardContent></Card>
 }
 
-export function Documents({ user, params, finance=false,clinic,reception=false }) {
+export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order }) {
+  // A nested register has its own search. It must not replace the order tab,
+  // the source list's filters, or the return address stored in the URL.
+  const [localParams,setLocalParams]=useState(()=>new URLSearchParams())
+  const params=order?localParams:routeParams
   const section=clinic?clinicPath(clinic):finance||reception?'#/finance':'#/documents'
-  const here=section+(params.size?'?'+params:'')
+  const here=order?location.hash:section+(params.size?'?'+params:'')
   const initialQuery=params.get('q')??''
   const applied=getFilters(params)
   const [query,setQuery]=useState(initialQuery)
   const [filtersOpen,setFiltersOpen]=useState(false)
   const page=Math.max(1,Number(params.get('page'))||1)
-  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page,clinic})
+  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page,clinic,order})
   const filtersActive=Boolean(initialQuery || Object.entries(applied).some(([field,value])=>value!==defaultFilters[field]))
   function change(updates,replace=false) {
     const next=new URLSearchParams(params)
@@ -89,6 +93,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
       if (value===''||value==='all'||(field==='page'&&value===1)||(field==='period'&&value==='custom')) next.delete(field)
       else next.set(field,value)
     }
+    if (order) {setLocalParams(next);return}
     const hash=section+(next.size?'?'+next:'')
     if (replace) { window.history.replaceState(null,'',hash); window.dispatchEvent(new HashChangeEvent('hashchange')) }
     else window.location.hash=hash
@@ -101,7 +106,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    {!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Долг за работы, счета и авансы всех клиник':'Счета, акты, детализация и заказ-наряды'}>
+    {!order&&!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Долг за работы, счета и авансы всех клиник':'Счета, акты, детализация и заказ-наряды'}>
       {(reception||finance&&managesClinics(user.role))&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
@@ -115,7 +120,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
     </Heading>}
     {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} works={result.data.work_totals}
       clinic={clinic} filtered={filtersActive}/>}
-    <section className="panel" aria-label="Реестр документов">
+    <section className="panel doc-register" aria-label="Реестр документов">
       <Tabs value={activeTab} onValueChange={kind=>change({kind,page:1})} className="gap-0">
         <div className="registry-toolbar">
           <TabsList className="line-tabs" aria-label="Тип документа">
@@ -125,7 +130,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
             <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
               <SheetTrigger asChild><Button type="button" variant="outline"><SlidersHorizontal />Фильтры</Button></SheetTrigger>
-              {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic}
+              {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </Sheet>
           </div>
@@ -137,7 +142,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
               <Button variant="ghost" size="sm" onClick={()=>{setQuery('');change({...defaultFilters,q:'',page:1})}}>Сбросить фильтры</Button>
             </div>}
             <div className="border-t">
-              {data.rows.length?<DocumentTable rows={data.rows} finance={finance} user={user} returnTo={here} />
+              {data.rows.length?<DocumentTable rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} />
                 :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
                   message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
             </div>
@@ -155,7 +160,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
   </>
 }
 
-function DocumentFilters({ applied,finance,query,clinic,onApply,showPayments }) {
+function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPayments }) {
   const [draft,setDraft]=useState(applied)
   const [forCount,setForCount]=useState(applied)
   const valid=!draft.from || !draft.to || draft.from<=draft.to
@@ -164,7 +169,7 @@ function DocumentFilters({ applied,finance,query,clinic,onApply,showPayments }) 
     const timer=setTimeout(()=>setForCount(draft),220)
     return ()=>clearTimeout(timer)
   },[draft,valid])
-  const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1,clinic})
+  const count=useQuery('documents',{...forCount,q:query,finance:finance?'1':'0',page:1,clinic,order})
   const update=value=>setDraft(current=>({...current,...value}))
   return <SheetContent side="right" className="doc-filters w-full sm:max-w-sm">
     <SheetHeader><SheetTitle>Фильтры</SheetTitle><SheetDescription>Журнал документов</SheetDescription></SheetHeader>
@@ -187,11 +192,11 @@ function DocumentFilters({ applied,finance,query,clinic,onApply,showPayments }) 
   </SheetContent>
 }
 
-function DocumentTable({ rows,finance,returnTo,user }) {
+function DocumentTable({ rows,balances,returnTo,user }) {
   const [selected,setSelected]=useState(null)
   return <><Table aria-label="Выпущенные документы" className="doc-table min-w-[740px]">
     <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead>
-      <TableHead className="text-right">Сумма</TableHead>{finance&&<TableHead className="text-right">Остаток</TableHead>}<TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+      <TableHead className="text-right">Сумма</TableHead>{balances&&<TableHead className="text-right">Остаток</TableHead>}<TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(doc=>{
       const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
       const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
@@ -210,11 +215,13 @@ function DocumentTable({ rows,finance,returnTo,user }) {
             </div>
           </div>
         </TableCell>
-        <TableCell className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
-        <TableCell className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
-        <TableCell className="fin-value text-right">{doc.kind==='work_order'?'—':rub(finance?doc.effective_total:doc.total)}</TableCell>
-        {finance&&<TableCell className="fin-value text-right">{rub(doc.effective_total-doc.paid)}</TableCell>}
-        <TableCell><div className="flex justify-end gap-1">
+        <TableCell data-label="Контрагент" className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
+        <TableCell data-label="Дата создания" className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
+        <TableCell data-label="Сумма" className="fin-value text-right">{doc.kind==='work_order'?'—':rub(balances&&doc.kind==='invoice'?doc.effective_total:doc.total)}</TableCell>
+        {balances&&<TableCell data-label="Остаток" className="fin-value text-right">
+          {doc.kind==='invoice'&&doc.paid!=null&&!doc.cancelled_at?rub(doc.effective_total-doc.paid):'—'}
+        </TableCell>}
+        <TableCell className="document-actions"><div className="flex justify-end gap-1">
           <Actions label={'Действия: '+title} items={[
             {text:'Предпросмотр',icon:Eye,onSelect:()=>setSelected(doc.id)},
             {text:'Скачать PDF',icon:Download,href:'/api.php?action=pdf&id='+doc.id},

@@ -146,7 +146,7 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
   </>
 }
 
-export function HandoffPapers({orderId,csrf,from,wrapForm,prepared,workOrder}) {
+export function HandoffPapers({orderId,csrf,from,wrapForm,prepared,workOrder,register}) {
   const result=useQuery('order-documents',{id:orderId,with_handoffs:'1'})
   return <Result state={result}>{data=>{
     const issued=new Set(data.documents.map(d=>d.kind))
@@ -154,7 +154,7 @@ export function HandoffPapers({orderId,csrf,from,wrapForm,prepared,workOrder}) {
     const receipts=data.handoffs
     const linked=data.documents.filter(d=>d.kind!=='act'||!receipts.some(h=>h.act_id===d.id))
     const list=inputs=><div className="min-w-0 space-y-4">
-      {linked.length>0&&<div className="flex flex-wrap gap-2">{linked.map(doc=>
+      {!register&&linked.length>0&&<div className="flex flex-wrap gap-2">{linked.map(doc=>
         <Button key={doc.id} asChild variant="outline" size="sm"><a href={'#/documents/'+doc.id+'?from='+encodeURIComponent(from)}>
           <FileText/>{docLabels[doc.kind]} № {doc.number}</a></Button>)}</div>}
       {inputs}
@@ -164,10 +164,11 @@ export function HandoffPapers({orderId,csrf,from,wrapForm,prepared,workOrder}) {
         !data.can_bill&&receipts.length>0&&<p className="text-sm text-muted-foreground">Счёт на весь наряд появится, когда выдадите остальные изделия.</p>}
       {!issued.has('work_order')&&workOrder}
     </div>
-    return <IssueDocuments {...{orderId,csrf,from,prepared,receipts,available}} initialKind={available[0]}
+    return <>{data.documents.length>0&&register}
+      <IssueDocuments {...{orderId,csrf,from,prepared,receipts,available}} initialKind={available[0]}
       preferAct={!wrapForm}
       wrapForm={inputs=>wrapForm?wrapForm(list(inputs)):list(inputs)}
-      separateAct={receipts.length!==1||!!receipts[0].act_id}/>
+      separateAct={receipts.length!==1||!!receipts[0].act_id}/></>
   }}</Result>
 }
 

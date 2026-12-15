@@ -314,59 +314,69 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       }
       const byId=new Map(tasks.map(t=>[t.id,t]))
       const showFilters=!technician||!lookup||state!=='all'||tasks.length>3
+      const stateLabel=technician?'Что делать':'Состояние'
+      const columns=['Наряд','Операция','Конструкция','Зубы','Оттенок','Кол-во','Материал','Срок',...(!technician?['Исполнитель']:[]),stateLabel]
       return <section className="panel">
-        {showFilters&&<div className="flex flex-wrap gap-3 p-4">
-          {!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
+        {(showFilters||visible.length>0)&&<div className={'flex flex-wrap items-end gap-3 '+(showFilters?'p-4':'px-4 py-2')}>
+          {showFilters&&!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
             onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan'].includes(state)) setState('all')}}
             options={[['all','Все'],...options.map(name=>[name,name])]} />}
-          <Choice name="state-filter" label="Состояние" value={state}
+          {showFilters&&<Choice name="state-filter" label="Состояние" value={state}
             onValueChange={next=>{setState(next);if (['free','scan'].includes(next)) setAssignee('all')}} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
             ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
-          ]} />
+          ]} />}
+          <span data-production-columns="" className="empty:hidden"/>
         </div>}
         {visible.length?<Table className={technician?'tech-queue':'tech-queue owner-queue'} aria-label="Производственные задания">
-          <TableHeader><TableRow><TableHead>Задание</TableHead><TableHead>Наряд</TableHead><TableHead>Срок</TableHead>
-            {!technician&&<TableHead>Исполнитель</TableHead>}<TableHead>{technician?'Что делать':'Состояние'}</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow>{columns.map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
             const expanded=technician&&task.started_at&&Boolean(task.material_id||task.extra_materials?.length)
             const preparation=technician&&task.prior_open&&byId.get(task.batch_task_id)
             const blocked=taskBlocker(task,preparation)
             const StateIcon=blocked?Clock3:task.started_at?Timer:CircleCheck
             const lead=task.lead_name&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Главный техник · {task.lead_name}</small>
+            const whole=task.work_basis==='order'
+            const material=task.item_material||task.material
+            const shortMaterial=task.material&&task.material!==material&&!task.extra_materials?.length&&shortages(task).length>0
             return <Fragment key={task.id}><TableRow>
-            <TableCell>{task.name}
+            <TableCell data-label="Наряд">{technician?<><span>№ {task.number}</span>
+              <small className="block text-muted-foreground">{task.item_tag||task.case_code}</small>
+              <TaskScanAction task={task} run={run} pending={mutation.pending}/></>:
+              <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
+            <TableCell data-label="Операция"><span className="font-semibold">{task.name}</span>
               {technician&&!task.started_at&&<small className="block text-primary">
                 {task.technician_id?'Назначено мне':'Свободно · по бирке'}
               </small>}
-              <small className="block text-muted-foreground">
-              {task.work_basis==='order'?'На весь наряд':[task.item_name,task.item_teeth,task.item_shade,task.item_quantity&&task.item_quantity+' '+task.item_unit].filter(Boolean).join(' · ')}</small>
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
-              {task.item_material&&<small className="block max-w-64 whitespace-normal">{task.item_material}</small>}
-              {task.implant_system&&<small className="block max-w-64 whitespace-normal">Система импланта · {task.implant_system}</small>}
-              {task.work_basis!=='order'&&task.no_input_reason&&<small className="block max-w-64 whitespace-normal break-words">Без исходника · {task.no_input_reason}</small>}
-              {task.work_content&&<small className="block max-w-64 whitespace-normal break-words">{task.work_content}</small>}
-              {task.technical_note&&<small className="block max-w-64 whitespace-pre-wrap break-words">{task.technical_note}</small>}
+              {task.work_content&&task.work_content!==task.name&&<small className="block">{task.work_content}</small>}
               {technician?lead:<TaskDigitalSource task={task} />}</TableCell>
-            <TableCell>{technician?<><span>№ {task.number}</span>
-              <small className="block max-w-52 whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{task.item_tag||task.case_code}</small>
-              <TaskScanAction task={task} run={run} pending={mutation.pending}/></>:
-              <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
-            <TableCell className="task-deadline">{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
+            <TableCell data-label="Конструкция">{whole?'На весь наряд':task.item_name||'—'}
+              {task.implant_system&&<small className="block">Система импланта · {task.implant_system}</small>}
+              {!whole&&task.no_input_reason&&<small className="block">Без исходника · {task.no_input_reason}</small>}
+              {task.technical_note&&<small className="block whitespace-pre-wrap">{task.technical_note}</small>}
+            </TableCell>
+            <TableCell data-label="Зубы" data-empty={whole||!task.item_teeth}>{whole?'—':task.item_teeth||'—'}</TableCell>
+            <TableCell data-label="Оттенок" data-empty={whole||!task.item_shade}>{whole?'—':task.item_shade||'—'}</TableCell>
+            <TableCell data-label="Кол-во" data-empty={whole||!task.item_quantity}>
+              {whole||!task.item_quantity?'—':<>{task.item_quantity} {task.item_unit}</>}
+            </TableCell>
+            <TableCell data-label="Материал" data-empty={!material}>{material||'—'}
+              {shortMaterial&&<small className="block text-amber-900">Не хватает · {task.material}</small>}
+            </TableCell>
+            <TableCell data-label="Срок" className="task-deadline">{task.agreed_due_on?'Этап до '+date(task.agreed_due_on):task.finish_by?date(task.finish_by,true):date(task.due_on)}
               {task.agreed_due_on&&<small className="block">Сдача {date(task.due_on)}</small>}
               {task.finish_by&&<small className="block">К примерке {task.agreed_due_on?date(task.finish_by,true):'· сдача '+date(task.due_on)}</small>}
               {task.priority==='urgent'&&<small className="mt-1 flex items-center gap-1 text-amber-900"><Flag size={14} aria-hidden/>Срочный</small>}</TableCell>
-            {!technician&&<TableCell>{executor(task)||(task.outsourced?'Внешний этап':task.work_dispatch==='scan'?'По бирке':'Не назначен')}
+            {!technician&&<TableCell data-label="Исполнитель">{executor(task)||(task.outsourced?'Внешний этап':task.work_dispatch==='scan'?'По бирке':'Не назначен')}
               {task.contract&&<small className="block">№ {task.contract.reference} · до {date(task.contract.due_on)}</small>}
               {task.contract&&<ContractDeadline task={task}/>}
               {lead}
               {!task.outsourced&&<TechnicianDecision task={task} csrf={csrf} refresh={reload}/>}
-            </TableCell>}<TableCell className="whitespace-normal">
+            </TableCell>}<TableCell data-label={stateLabel} className="whitespace-normal">
               <span className={'flex items-start gap-1.5 font-medium '+(blocked?'text-amber-900':task.started_at?'text-primary':'text-emerald-800')}>
                 <StateIcon aria-hidden size={16} className="mt-0.5 shrink-0"/>{taskState(task,preparation)}
               </span>
-              {task.material&&!task.extra_materials?.length&&shortages(task).length>0&&
-                <small className="block text-muted-foreground">{task.material}</small>}
               {technician&&task.contract&&<><small className="block">{executor(task)} · № {task.contract.reference} · до {date(task.contract.due_on)}</small>
                 <ContractDeadline task={task}/></>}
               {task.help&&<TaskHelp task={task} technician={technician} csrf={csrf} refresh={reload}/>}
@@ -386,7 +396,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {technician&&!task.help&&<TaskHelp task={task} technician csrf={csrf} refresh={reload}/>}
               </>}</TableCell>
             </TableRow>
-            {expanded&&<TableRow><TableCell colSpan={4}>
+            {expanded&&<TableRow><TableCell colSpan={columns.length}>
               <div className="space-y-3 whitespace-normal font-normal">
                 <TaskWork technician scanned={!!lookup} task={task} error={mutation.error} pending={mutation.pending} run={run} />
                 <div className="flex flex-wrap gap-3">

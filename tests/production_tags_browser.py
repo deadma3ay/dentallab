@@ -106,7 +106,8 @@ def run(pw,peer,folder):
         assert len(finishes)==1 and "minutes" not in finishes[0]
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text(f["items"][1])
-        expect(rows.first).to_contain_text("12 · A2")
+        expect(rows.first.locator('td[data-label="Зубы"]')).to_have_text("12")
+        expect(rows.first.locator('td[data-label="Оттенок"]')).to_have_text("A2")
         expect(rows.first).to_contain_text("По плану 10 мин")
         expect(button(rows.first,"Взять")).to_be_enabled()
         check(p,table,folder,"next","task")

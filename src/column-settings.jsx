@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { mergeOrder, moveColumn, useColumnDrag, useTableOrder } from './column-order'
+import { fitColumns, measureColumns, numericColumn } from './column-fit'
 
 export const ColumnScope=createContext('')
 export const ColumnView=createContext(null)
@@ -13,7 +14,7 @@ const clean=s=>s.trim().replace(/\s+/g,' ')
 function readSettings(key) {
   try {
     const value=JSON.parse(localStorage.getItem(key))
-    return {hidden:Array.isArray(value?.hidden)?value.hidden:[],widths:value?.widths??{},
+    return {hidden:Array.isArray(value?.hidden)?value.hidden:[],widths:value?.widths??{},fit:value?.fit===true,
       order:Array.isArray(value?.order)?value.order.filter(k=>typeof k==='string'):[]}
   } catch {return {hidden:[],widths:{},order:[]}}
 }
@@ -31,23 +32,33 @@ function headings(table) {
   })
 }
 
-// Observe only the heading and table dimensions. Rows, prices and patient data
-// do not enter the preference store. Reconcile responsive columns by name.
+// Reconcile responsive columns by name. Do not retain row data in preferences.
 export function ColumnTools({table,revision,scopeName,id,setOrder}) {
   const scope=useContext(ColumnScope)
   const [layout,setLayout]=useState(null)
   useLayoutEffect(()=>{
     if (!scope||!table) return
+    let measured=false,previousWidth,previousCards
     const resize=()=>{
+      const available=table.parentElement.clientWidth
+      const cards=!table.tHead||getComputedStyle(table.tHead).display==='none'||getComputedStyle(table).display!=='table'
+      if (measured&&previousWidth===available&&previousCards===cards) return
+      measured=true
+      previousWidth=available
+      previousCards=cards
       const columns=headings(table)
       if (!columns.length) {setLayout(null);return}
       const key='dental:columns:1:'+scope+':'+(scopeName||table.getAttribute('aria-label')||columns.map(c=>c.key).join('|'))
-      const cards=getComputedStyle(table.tHead).display==='none'||getComputedStyle(table).display!=='table'
+      if (!cards) measureColumns(table,columns)
       const slot=table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
         table.classList.contains('office-orders')?table.closest('.panel')?.querySelector('[data-order-columns]'):
-        table.classList.contains('stock-register')?table.closest('[data-slot="tabs"]')?.querySelector('[data-stock-columns]'):null
-      setLayout(prev=>prev?.key===key&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
-        columns.every((c,i)=>c.cell===prev.columns[i].cell&&c.key===prev.columns[i].key)?prev:{columns,key,cards,slot})
+        table.classList.contains('stock-register')?table.closest('[data-slot="tabs"]')?.querySelector('[data-stock-columns]'):
+        table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
+        table.classList.contains('tech-queue')?table.closest('.panel')?.querySelector('[data-production-columns]'):
+        table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
+      setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
+        columns.every((c,i)=>['cell','key','heading','content','controls'].every(k=>c[k]===prev.columns[i][k]))?
+        prev:{columns,key,cards,slot,available})
     }
     resize()
     const watch=new ResizeObserver(resize)
@@ -62,7 +73,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
 const noDrag=[]
 
 function Settings({table,layout,id,setOrder}) {
-  const {columns:source,cards,key,slot}=layout
+  const {columns:source,cards,key,slot,available}=layout
   const [settings,setSettings]=useState(()=>readSettings(key))
   const order=useMemo(()=>mergeOrder(settings.order,source.map(c=>c.key)),[settings.order,source])
   const columns=useMemo(()=>{
@@ -94,27 +105,32 @@ function Settings({table,layout,id,setOrder}) {
   const last=visible.at(-1)
   const useHeader=!cards&&!slot
   const rules=[]
-  for (const c of columns) {
-    if (!visibleKeys.has(c.key))
-      rules.push(selector+' > :is(thead,tbody,tfoot) > tr > :nth-child('+(columns.indexOf(c)+1)+'):not([colspan]){display:none!important}')
+  for (const [i,c] of columns.entries()) {
+    const cells=selector+' > :is(thead,tbody,tfoot) > tr > :nth-child('+(i+1)+'):not([colspan])'
+    if (!visibleKeys.has(c.key)) {rules.push(cells+'{display:none!important}');continue}
+    if (cards) continue
+    const right=c.cell.classList.contains('text-right')||numericColumn(c.label)||c.label==='Действия'
+    if (right) rules.push(cells+'{text-align:right;font-variant-numeric:tabular-nums}')
+    if (i!==0&&c===visible[0]) rules.push(cells+'{padding-left:20px}')
+    if (c===last&&i!==columns.length-1) rules.push(cells+'{padding-right:20px}')
+    if (c===last&&useHeader) {
+      rules.push(head(c)+'{padding-right:46px!important;white-space:normal;overflow-wrap:anywhere}')
+      if (right&&c.heading>0) rules.push(cells+'{padding-right:46px}')
+    }
   }
-  if (useHeader) rules.push(head(last)+'{padding-right:46px!important;white-space:normal;overflow-wrap:anywhere}')
-  if (!cards&&columns[0]!==visible[0]) rules.push(selector+' > :is(thead,tbody) > tr > :nth-child('+(columns.indexOf(visible[0])+1)+'):not([colspan]){padding-left:20px}')
-
-  if (!cards&&custom.length) {
-    const fixed=custom.reduce((sum,c)=>sum+width(c),0)
-    const free=visible.length-custom.length
-    const size=free?'100%':fixed+'px'
-    rules.push(selector+'{table-layout:fixed!important;width:'+size+'!important;min-width:'+(fixed+free*96)+'px!important}')
-    rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important;overflow-wrap:anywhere;max-width:none!important}')
-    for (const c of visible) rules.push(head(c)+'{width:'+(width(c)?width(c)+'px':'auto')+'!important}')
+  if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
+    const {size,widths}=fitColumns(visible,available,width,useHeader)
+    rules.push(selector+'{table-layout:fixed!important;width:'+size+'px!important;min-width:0!important}')
+    rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
+    if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
+    for (const c of visible) rules.push(head(c)+'{width:'+widths.get(c)+'px!important}')
   }
   const save=useCallback((next,persist=true)=>{
     latest.current=next
     setSettings(next)
     if (!persist) return
     try {
-      if (!next.order.length&&!next.hidden.length&&!Object.keys(next.widths).length) localStorage.removeItem(key)
+      if (!next.fit&&!next.order.length&&!next.hidden.length&&!Object.keys(next.widths).length) localStorage.removeItem(key)
       else localStorage.setItem(key,JSON.stringify(next))
       setLost(false)
     } catch {setLost(true)}
@@ -169,7 +185,10 @@ function Settings({table,layout,id,setOrder}) {
         {!cards&&<span className="text-xs text-muted-foreground">Ширина, px</span>}
       </div>
       <div className="max-h-[min(48dvh,26rem)] overflow-y-auto px-4 py-1">
-        {!cards&&visible.length>1&&<p className="border-b py-2.5 text-xs text-muted-foreground">Чтобы поменять столбцы местами, перетащите заголовок в таблице.</p>}
+        {!cards&&<div className="border-b py-2.5">
+          <Button type="button" size="sm" variant="outline" onClick={()=>save({...settings,widths:{},fit:true})}>Автоподбор ширины</Button>
+          {visible.length>1&&<p className="mt-2 text-xs text-muted-foreground">Чтобы поменять столбцы местами, перетащите заголовок в таблице.</p>}
+        </div>}
         {view&&<div className="flex flex-wrap gap-2 border-b py-2" role="group" aria-label="Плотность строк">
           {['normal','compact'].map(density=><Button key={density} size="sm" type="button"
             variant={view.density===density?'secondary':'outline'} aria-pressed={view.density===density}

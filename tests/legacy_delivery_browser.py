@@ -25,6 +25,12 @@ def run(pw, peer, folder):
     try:
         p=visit("administrator","orders?status=attention")
         print("UI", p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+        stage=p.locator(".office-orders .office-status")
+        expect(stage.get_by_text("Готов",exact=True)).to_be_visible()
+        stage.locator("[data-order-progress]").click()
+        expect(p.get_by_role("dialog").get_by_text("К доставке",exact=True)).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(p.get_by_role("dialog")).to_have_count(0)
         order_step(p,"Оформить доставку",order_id=f["id"],select=True,
                    href=f'#/orders/{f["id"]}?from=%23%2Forders%3Fstatus%3Dattention&tab=logistics')
         expect(p.get_by_role("tab",name="Логистика",exact=True)).to_have_attribute("aria-selected","true")

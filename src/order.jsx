@@ -8,12 +8,12 @@ import { pointLabel } from './delivery-point'
 import { ruleText, workTotal } from './journal-amounts'
 import { IntakeDecision } from './auto-intake'
 import { Ask, OrderQuestions } from './clarifications'
-import { OrderTeam, itemExecution } from './order-team'
+import { itemExecution } from './order-team'
+import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './order-overview'
 import { useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, ClipboardList, FileText, Pause, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -27,6 +27,7 @@ import { Reserve, quantity } from './stock'
 import { PlanHint } from './catalog'
 import { AppendWorks } from './portal-basket'
 import { HandoffPapers, IssueDocuments } from './document-preview'
+import { Documents } from './document-register'
 import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
 import { ProductionTimer } from './production-timer'
@@ -36,7 +37,7 @@ import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
 import { OrderChat } from './order-chat'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, docLabels, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
 
 const transitionLabels = {
   waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
@@ -67,24 +68,6 @@ function MissingPlan({order,owner,open}) {
       </p>
     </div>
     {owner&&!order.production_paused_at&&<Button size="sm" variant="outline" onClick={open}>Составить план</Button>}
-  </section>
-}
-
-function ScanAction({order,owner,office,open}) {
-  const state=order.scan_state
-  if (!state||state==='verified'&&order.status!=='waiting') return null
-  if (state==='missing'&&office&&order.status==='new') return null
-  const action={
-    missing:['Скан ещё не загружен',owner&&order.planned_production?'Если файл уже проверен вне Dental, укажите его номер в разделе «Работы».':'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
-    review:['Скан на проверке',owner?'Проверьте новую версию и примите решение.':'Скан проверяет владелец лаборатории.',owner?'Проверить скан':'Открыть файлы'],
-    replace:['Нужна замена скана','В разделе «Файлы» есть причина отказа и форма загрузки исправленного скана.','Заменить скан'],
-    verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
-  }[state]
-  if (!action) return null
-  return <section aria-label="Скан наряда" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
-    <div className="min-w-0 flex-1 basis-64"><h2 className="font-semibold">{action[0]}</h2>
-      <p className="mt-1 text-muted-foreground">{action[1]}</p></div>
-    <Button size="sm" variant="outline" onClick={open}>{action[2]}</Button>
   </section>
 }
 
@@ -172,9 +155,8 @@ export function Order({ id, params, user, csrf }) {
   }
 
   return <Result state={result}>{order => <>
-    <Heading title={'Заказ № ' + order.number} description={order.title + ' · ' + order.clinic} back={back}>
-      <Status value={order.status} />
-      {order.production_paused_at&&<Badge variant="outline">Производство на паузе</Badge>}
+    <Heading title={'Заказ № ' + order.number} description={<CardDescription order={order}/>} back={back}
+      besideTitle={<CardStatus order={order} office={canManage}/>}>
       {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>save('production-resume',{})}><Play />Возобновить</Button>:
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
@@ -188,6 +170,7 @@ export function Order({ id, params, user, csrf }) {
               inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
         })),...orderRemovalItems(order,setRemoval)]} />}
     </Heading>
+    <CardTimeline order={order}/>
     <div className="mb-3"><Problem>{update.error}</Problem>
       {canManage&&recorded?.id===id&&<RecordedPayment payment={recorded} clear={()=>setRecorded(null)}/>}
       <IntakeDecision order={order}/>
@@ -204,12 +187,8 @@ export function Order({ id, params, user, csrf }) {
         {order.scan_state==='missing'&&tab!=='files'&&<Button size="sm" variant="outline" onClick={()=>setTab('files')}>Загрузить скан</Button>}
         <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
       </div>}
-      {tab==='main'&&!(canManage&&order.status==='waiting'&&order.scan_state==='missing')&&
-        <ScanAction order={order} owner={isOwner} office={canManage} open={()=>setTab('files')}/>}
-      {canManage&&!!order.team?.length&&<section aria-label="Исполнители" className="mb-4 space-y-2 rounded-xl border bg-card p-4">
-        <h2 className="font-semibold">Исполнители</h2>
-        <OrderTeam order={order} detail/>
-      </section>}
+      <OrderOverview order={order} owner={isOwner} office={canManage} main={tab==='main'} open={()=>setTab('files')}
+        csrf={csrf} refresh={result.refresh}/>
       {(order.intake||order.inquiry)&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
     <Tabs value={tab} onValueChange={setTab} className="panel gap-0">
@@ -235,15 +214,18 @@ export function Order({ id, params, user, csrf }) {
         {order.handover_mode&&order.planned_production&&<div className="mx-5 mt-4">
           <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
         </div>}
-        <dl className="grid gap-4 px-5 py-5 text-sm sm:grid-cols-3">
-          {[['Клиника',order.clinic],...(order.branch?[['Филиал',order.branch.name+' · '+order.branch.address]]:[]),
+        <dl className="order-facts text-sm" aria-label="Данные наряда">
+          {[
+            ['Врач',order.doctor||'—'],
+            ...(order.branch?[['Филиал',[order.branch.name,order.branch.address].filter(Boolean).join(' · ')]]:[]),
+            ['Срок',date(order.due_on)],
+            [order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code||'—'],
+            ['От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],
+            ['Приоритет',order.priority==='urgent'?<span className="text-amber-800">Срочный</span>:'Обычный'],
             ...(order.result_point?[['Точка выдачи',pointLabel(order.result_point)]]:[]),
-            ['Срок',date(order.due_on)],['Врач',order.doctor || '—'],
-            [order.handover_mode||/^DL-[A-F0-9]{12}$/.test(order.case_code)?'Код наряда':'Номер работы в клинике',order.case_code || '—'],
             ...(order.clinic_reference?[['Номер работы в клинике',<>{order.clinic_reference}
               {canManage&&order.reference_duplicate_of&&<a className="table-link block" href={'#/orders/'+order.reference_duplicate_of}>Предыдущий наряд с этим номером</a>}</>]]:[]),
-            ['От клиники',order.source==='digital'?'Скан или файл':order.source==='physical'?'Слепок или модель':sourceName(order.source)],['Приоритет',order.priority==='urgent'?'Срочный':'Обычный']].map(([label,value]) =>
-            <div key={label}><dt className="mb-1 text-xs text-muted-foreground">{label}</dt><dd className="font-medium [overflow-wrap:anywhere]">{value}</dd></div>)}
+          ].map(([label,value],i)=><div key={label+i}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
           <h2 className="font-[650]">Позиции</h2>
@@ -268,24 +250,24 @@ export function Order({ id, params, user, csrf }) {
         {canManage&&!order.handover_mode&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
           При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
         </p>}
-        <Table aria-label="Позиции заказа" className="min-w-[590px]">
+        <Table aria-label="Позиции заказа" className="order-lines min-w-[590px]">
           <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
           <TableBody>{order.items.map(item => <TableRow key={item.id}>
-            <TableCell className="font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
+            <TableCell className="order-item-name font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
               {!order.handover_mode&&item.construction&&<div className="text-xs text-muted-foreground">
                 {{single:'Отдельное изделие',bridge:'Мост',model:'Модель без зубов'}[item.construction]}</div>}
               {canManage&&['new','waiting'].includes(order.status)&&!item.canceled_at&&<PlanHint steps={item.template_steps}/>}
               {item.no_input_reason&&<div className="whitespace-normal break-words text-xs text-muted-foreground">Без исходника · {item.no_input_reason}</div>}
               {item.work_content&&<div className="whitespace-normal break-words">{item.work_content}</div>}
               {item.implant_system&&<div className="text-xs text-muted-foreground">Система импланта · {item.implant_system}</div>}</TableCell>
-            <TableCell>{item.teeth || '—'}</TableCell><TableCell>{item.material || '—'}</TableCell>
-            <TableCell>{item.shade || '—'}</TableCell><TableCell>{item.quantity} {item.unit}</TableCell>
-            {order.planned_production&&<TableCell className="max-w-60 whitespace-pre-line [overflow-wrap:anywhere]">{item.fitting_id?'Назначена примерка':
+            <TableCell data-label="Зубы FDI">{item.teeth || '—'}</TableCell><TableCell data-label="Материал">{item.material || '—'}</TableCell>
+            <TableCell data-label="Оттенок">{item.shade || '—'}</TableCell><TableCell data-label="Количество">{item.quantity} {item.unit}</TableCell>
+            {order.planned_production&&<TableCell data-label="Состояние" className="max-w-60 whitespace-pre-line [overflow-wrap:anywhere]">{item.fitting_id?'Назначена примерка':
               item.production_state==='delivered'&&order.handover_mode==='self'?'Выдана':
               order.team&&['queued','active','blocked'].includes(item.production_state)?
                 itemExecution(order,item,positionState[item.production_state]):positionState[item.production_state]}</TableCell>}
-            <TableCell className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
+            <TableCell data-label="Сумма" className="text-right">{item.canceled_at?'Не начислено':item.no_charge?'Без оплаты':order.unpriced&&!Number(item.unit_price)?'Нужна оценка':rub(workTotal(item))}
               {!!item.price_adjustment?<small className="block text-muted-foreground">{item.applied_bp?ruleText(item.applied_bp):
                 item.price_adjustment<0?'Скидка':'Надбавка'} · {rub(Math.abs(item.price_adjustment))}</small>:
                 !item.no_charge&&priceLabels[item.price_source||item.pricing_source]&&<small className="block text-muted-foreground">{priceLabels[item.price_source||item.pricing_source]}</small>}
@@ -344,7 +326,7 @@ export function Order({ id, params, user, csrf }) {
       </TabsContent>
       <TabsContent value="docs" className="p-5">
         {order.warranty&&<p className="mb-4 text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>}
-        <OrderDocuments order={order} canIssueDocuments={canManage} csrf={csrf} />
+        <OrderDocuments key={order.id} user={user} order={order} canIssueDocuments={canManage} csrf={csrf} />
       </TabsContent>
       {canViewWarranty&&Boolean(order.warranty_item_ids?.length)&&<TabsContent value="warranty">
         <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
@@ -542,21 +524,22 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
   </Dialog>
 }
 
-function OrderDocuments({ order, canIssueDocuments, csrf }) {
+function OrderDocuments({ order, user, canIssueDocuments, csrf }) {
   const from=location.hash
+  const register=<div className="mb-4"><Documents user={user} order={order.id}/></div>
   const canIssueWorkOrder=activeWork.includes(order.status)||canIssue.includes(order.status)
   if (canIssueDocuments&&order.handover_mode&&!order.warranty) {
-    return <HandoffPapers key={order.id} orderId={order.id} csrf={csrf} from={from}
+    return <HandoffPapers key={order.id} orderId={order.id} csrf={csrf} from={from} register={register}
       workOrder={canIssueWorkOrder&&<IssueWorkOrder orderId={order.id} csrf={csrf} from={from}/>}/>
   }
-  return <OrderDocumentList {...{order,canIssueDocuments,csrf,from,canIssueWorkOrder}}/>
+  return <OrderDocumentList {...{order,canIssueDocuments,csrf,from,canIssueWorkOrder,register}}/>
 }
 
-function OrderDocumentList({order,canIssueDocuments,csrf,from,canIssueWorkOrder}) {
+function OrderDocumentList({order,canIssueDocuments,csrf,from,canIssueWorkOrder,register}) {
   const result = useQuery('order-documents',{id:order.id})
   return <>
     <Result state={result}>{docs => docs.length
-      ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id+'?from='+encodeURIComponent(from)}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
+      ? register
       : <Empty icon={FileText} title="Документы ещё не выпущены" />}</Result>
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&

@@ -1,3 +1,4 @@
+import { OrderProgress } from './order-progress'
 import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sampleLabels } from './assignment-filter'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { canPrint, SinglePrint } from './work-order'
@@ -211,6 +212,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       {separateDoctor&&<TableHead>Врач</TableHead>}
       {showTeam&&<TableHead>Исполнитель</TableHead>}
       <TableHead>Статус</TableHead>
+      <TableHead className="w-24">Создан</TableHead>
       <TableHead className="w-24" aria-sort={sort === 'due' ? 'ascending' : undefined}>
         {onSort ? <Button variant="ghost" size="sm" className="-ml-2 text-xs" onClick={onSort}>Срок<ArrowDownUp /></Button> : 'Срок'}
       </TableHead>
@@ -240,7 +242,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
             {row.unpriced?'Согласовать цену':'Добавить план работ'}</small></span>:
           <RegisterTeam order={row} search={search} filtered={filter?.worker||filter?.assignment}/>}
       </TableCell>}
-      <TableCell className="office-status"><Status value={row.status} />
+      <TableCell className="office-status"><OrderProgress row={row} office={showTeam}/>
         {row.work?.handed>0&&row.work.handed<=row.work.others&&
           <span className="mt-1 block text-sm">Сдано {row.work.handed} из {row.work.others+1}</span>}
         {step?.hint&&(step.statusHref?
@@ -251,6 +253,9 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
           className="mt-1 block text-xs font-medium text-primary hover:underline">Скан на проверке</a>}
         {!showTeam&&row.scan_state==='replace'&&<small className="block text-muted-foreground">Нужна замена скана</small>}
         {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
+      </TableCell>
+      <TableCell className="office-created text-xs text-muted-foreground">
+        <time dateTime={row.created_at} className="whitespace-nowrap" title={date(row.created_at,true)}>{date(row.created_at)}</time>
       </TableCell>
       <TableCell className="office-due text-xs text-muted-foreground"><span className="whitespace-nowrap">{date(row.due_on)}</span>
         {row.today_reason&&<span className="mt-1 block whitespace-normal text-foreground">{todayLabels[row.today_reason]}</span>}

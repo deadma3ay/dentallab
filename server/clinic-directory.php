@@ -57,6 +57,8 @@ function clinicDirectory(PDO $db,array $user,array $data): array {
             'partial',a.partial_handoff,'recorded_at',a.recorded_at)
          FROM clinic_intake_rules a WHERE a.lab_id=c.lab_id AND a.clinic_id=c.id
          ORDER BY a.revision DESC LIMIT 1) AS intake_rule";
+    // Count each order once, after de-duplicating search matches and paging.
+    // Active follows the office register. This is the order value, not receipts.
     $sql="WITH hits AS ($hits), best AS (
             SELECT DISTINCT ON(id) * FROM hits ORDER BY id,archived,priority,label
         ), ranked AS (
@@ -66,11 +68,23 @@ function clinicDirectory(PDO $db,array $user,array $data): array {
             FROM best b JOIN clinics c ON c.id=b.id AND c.lab_id=?
         ), bounds AS (
             SELECT count(*) AS total,least(?::int,greatest(1,ceil(count(*)::numeric/$size)::int)) AS page FROM ranked
+        ), visible AS MATERIALIZED (
+            SELECT r.* FROM bounds b JOIN ranked r ON r.pos>(b.page-1)*$size AND r.pos<=b.page*$size
+        ), activity AS (
+            SELECT v.id,
+                count(o.id) FILTER (WHERE o.status NOT IN ('delivered','closed')) AS active_orders,
+                count(o.id) FILTER (WHERE o.status IN ('delivered','closed')) AS completed_orders,
+                coalesce(sum(o.total),0) AS order_amount
+            FROM visible v LEFT JOIN orders o ON o.lab_id=? AND o.clinic_id=v.id AND o.status<>'canceled'
+            GROUP BY v.id
+        ), directory AS (
+            SELECT v.*,a.active_orders,a.completed_orders,a.order_amount
+            FROM visible v JOIN activity a ON a.id=v.id
         )
         SELECT b.total,b.page,coalesce(json_agg(r ORDER BY r.pos) FILTER(WHERE r.id IS NOT NULL),'[]') AS rows
-        FROM bounds b LEFT JOIN ranked r ON r.pos>(b.page-1)*$size AND r.pos<=b.page*$size
+        FROM bounds b LEFT JOIN directory r ON true
         GROUP BY b.total,b.page";
-    $res=query($db,$sql,[...$params,$lab,$page])->fetch();
+    $res=query($db,$sql,[...$params,$lab,$page,$lab])->fetch();
     return ['rows'=>json_decode($res['rows'],true,8,JSON_THROW_ON_ERROR),'count'=>(int)$res['total'],
         'page'=>(int)$res['page'],'size'=>$size];
 }

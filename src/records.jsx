@@ -45,7 +45,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
   function saved() { openDialog(null);result.refresh() }
   function clearSearch() { setTerm('');onSearch({q:'',page:1}) }
   return <>
-    <Heading title="Клиники" description="Контрагенты лаборатории, адреса и контакты"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
+    <Heading title="Клиники" description="Контакты и заказы клиник за всё время"><Button size="lg" onClick={()=>edit({})}><Plus />Добавить клинику</Button></Heading>
     {!dialog && <Problem>{mutation.error}</Problem>}
     <section className="panel clinic-directory" aria-label="Реестр клиник">
       <div className="flex flex-wrap items-center gap-3 p-4 sm:px-5">
@@ -56,12 +56,20 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
         <span className="text-sm text-muted-foreground" role="status">{pending||result.loading?'Поиск…':
           result.data&&(search.q?'Найдено · ':'Всего · ')+result.data.count}</span>
         {term&&<Button size="sm" variant="link" onClick={clearSearch}>Сбросить</Button>}
+        <span data-clinic-columns="" className="ml-auto empty:hidden"/>
       </div>
       <Result state={pending?{loading:true}:result}>{data=>data.rows.length ? <>
         <Table aria-label="Клиники" className="table-fixed">
-        <TableHeader><TableRow><TableHead className="w-[36%]">Клиника</TableHead><TableHead>Юридический адрес</TableHead><TableHead>Контакты</TableHead><TableHead className="w-24 text-right">Действия</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow>
+          <TableHead className="clinic-name w-[28%]">Клиника</TableHead>
+          <TableHead className="clinic-contacts">Контакты</TableHead>
+          <TableHead className="clinic-active clinic-metric w-[12%] text-right whitespace-normal">В работе</TableHead>
+          <TableHead className="clinic-completed clinic-metric w-[12%] text-right whitespace-normal">Выполнено</TableHead>
+          <TableHead className="clinic-amount clinic-metric w-[18%] text-right whitespace-normal" title="За всё время, кроме отменённых заказов">Сумма заказов</TableHead>
+          <TableHead className="clinic-actions w-20 text-right">Действия</TableHead>
+        </TableRow></TableHeader>
         <TableBody>{data.rows.map(clinic=><TableRow key={clinic.id}>
-          <TableCell><a className="table-link font-semibold" href={clinicPath(clinic.id)}>{clinic.name}</a>
+          <TableCell className="clinic-name"><a className="table-link font-semibold" href={clinicPath(clinic.id)}>{clinic.name}</a>
             {clinic.legal_name&&clinic.legal_name!==clinic.name&&<div className="mt-1 text-xs text-muted-foreground">{clinic.legal_name}</div>}
             {clinic.inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {clinic.inn}</div>}
             {clinic.category&&<a className="mt-1 block text-sm text-primary hover:underline"
@@ -70,9 +78,11 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
             </a>}
             {journal&&clinic.accrual_revision>0&&<div className={clinic.accrual_basis==='review'?'text-xs font-medium text-amber-800':'text-xs text-muted-foreground'}>{accrualLabels[clinic.accrual_basis]}</div>}
             {owner&&journal&&<IntakeStatus clinic={clinic}/>}</TableCell>
-          <TableCell data-label="Юридический адрес">{clinic.address || '—'}</TableCell>
-          <TableCell data-label="Контакты">{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
-          <TableCell className="text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
+          <TableCell className="clinic-contacts" data-label="Контакты">{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
+          <TableCell className="clinic-active clinic-metric text-right tabular-nums" data-label="В работе">{clinic.active_orders}</TableCell>
+          <TableCell className="clinic-completed clinic-metric text-right tabular-nums" data-label="Выполнено">{clinic.completed_orders}</TableCell>
+          <TableCell className="clinic-amount clinic-metric fin-value text-right" data-label="Сумма заказов">{rub(clinic.order_amount)}</TableCell>
+          <TableCell className="clinic-actions text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},
             {text:'Филиалы',icon:Building2,href:clinicPath(clinic.id,'branches')},
             {text:'Врачи',icon:Stethoscope,href:clinicPath(clinic.id,'doctors')},

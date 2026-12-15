@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, MessageSquare, RefreshCw } from 'luci
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useMutation, useQuery } from './api'
-import { ChatComposer, ChatPhotos } from './chat-composer'
+import { ChatComposer, ChatDelete, ChatPhotos } from './chat-composer'
 import { Empty, Heading, Result, SearchBox, date, managesClinics } from './ui'
 
 export const clinicChatPath = clinic => '#/messages/clinic?clinic='+clinic
@@ -94,9 +94,15 @@ export function ClinicChat({ clinic,user,csrf,returnTo,refreshCount }) {
       </div>
       {data.rows.length?<ul className="flex flex-col gap-3 px-4 py-4">
         {data.rows.slice().reverse().map(row=><li key={row.id}
-          className={'max-w-3xl rounded-lg border px-3 py-2 '+(row.author_id===user.id?'self-end bg-secondary':'self-start bg-background')}>
-          <div className="flex flex-wrap items-baseline gap-2"><strong className="text-sm">{row.author}</strong>
-            <time className="text-xs text-muted-foreground" dateTime={row.created_at}>{date(row.created_at,true)}</time></div>
+          className={'w-fit max-w-full rounded-lg border px-3 py-2 [overflow-wrap:anywhere] lg:max-w-3xl '+(row.author_id===user.id?'self-end bg-secondary':'self-start bg-background')}>
+          <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">{row.author}</strong>
+            <time className="text-xs text-muted-foreground" dateTime={row.created_at}>{date(row.created_at,true)}</time>
+            {row.author_id===user.id&&<ChatDelete row={row} clinic={clinic} csrf={csrf} onDeleted={()=>{
+              if (cursor&&data.rows.length===1&&!data.older) setHistory(history.slice(0,-1))
+              result.refresh()
+              refreshCount?.()
+            }}/>}
+          </div>
           {row.body&&<p className="whitespace-pre-wrap break-words text-sm">{row.body}</p>}
           <ChatPhotos ids={row.photos} />
           {row.order_id&&<a className="table-link text-sm" href={'#/orders/'+row.order_id+'?from='+encodeURIComponent(returnTo)}>

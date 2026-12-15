@@ -11,7 +11,8 @@ def run(pw,peer,folder):
     stages=[]
 
     def job(tooth):
-        return table.locator("tbody tr").filter(has_text="· "+tooth+" ·")
+        tooth_cell=page.locator('td[data-label="Зубы"]').filter(has_text=re.compile("^"+re.escape(tooth)+"$"))
+        return table.locator("tbody tr").filter(has=tooth_cell)
 
     def snapshot(name,part=None):
         page.evaluate("()=>document.fonts.ready")

@@ -37,13 +37,16 @@ export function journalReturn(path) {
   return /^#\/journal(?:\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?$/.test(path||'')?path:null
 }
 
-export function Heading({ title, description, back, children }) {
+export function Heading({ title, description, back, children, besideTitle }) {
   return <>
     {back && <Button asChild variant="ghost" size="sm" className="page-back no-print mb-2 -ml-2.5 text-muted-foreground">
       <a href={back}><ArrowLeft aria-hidden="true"/>Назад</a>
     </Button>}
     <div className="page-heading no-print">
-      <div className="min-w-0 max-w-full [overflow-wrap:anywhere]"><h1>{title}</h1>{description && <p>{description}</p>}</div>
+      <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+        {besideTitle?<div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h1>{title}</h1>{besideTitle}</div>:<h1>{title}</h1>}
+        {description && <p>{description}</p>}
+      </div>
       {children && <div className="flex max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
   </>

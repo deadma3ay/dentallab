@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { api, useMutation } from './api'
-import { ChatComposer, ChatPhotos } from './chat-composer'
+import { ChatComposer, ChatDelete, ChatPhotos } from './chat-composer'
 import { Empty, Problem, date, managesClinics } from './ui'
 
 function NoteForm({ send,pending,error }) {
@@ -39,6 +39,11 @@ function OrderThread({ order,user,csrf,internal=false,active }) {
   const action=internal?'order-notes':'order-chat'
   const id=order.id
   function refresh(){setRevision(v=>v+1)}
+  function deleted(messageId) {
+    setFeed(old=>({...old,rows:old.rows?.filter(row=>row.id!==messageId)}))
+    if (history.length&&feed.rows.length===1&&!feed.older) setHistory(history.slice(0,-1))
+    refresh()
+  }
 
   useEffect(()=>{
     if (!active) return
@@ -70,9 +75,10 @@ function OrderThread({ order,user,csrf,internal=false,active }) {
     {Boolean(feed.rows?.length)&&<ul className="flex min-w-0 flex-col gap-3" aria-label={internal?'Заметки лаборатории':'Диалог с клиникой'}>
       {feed.rows.slice().reverse().map(row=><li key={row.id}
         className={'w-fit max-w-full rounded-lg border px-3 py-2 [overflow-wrap:anywhere] '+(row.author_id===user.id?'self-end bg-secondary':'self-start bg-background')}>
-        <div className="mb-1 flex flex-wrap items-baseline gap-2">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
           <strong className="text-sm">{row.author}</strong>
           <time className="text-xs text-muted-foreground" dateTime={row.created_at}>{date(row.created_at,true)}</time>
+          {row.author_id===user.id&&<ChatDelete row={row} orderId={id} csrf={csrf} internal={internal} onDeleted={deleted}/>}
         </div>
         {row.body&&<p className="whitespace-pre-wrap text-sm">{row.body}</p>}
         {!internal&&<ChatPhotos ids={row.photos} />}

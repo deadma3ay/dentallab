@@ -14,7 +14,7 @@ def run(pw,peer,folder):
         original=["Материал","Артикул","На складе",*rest]
         reordered=["На складе","Материал",*rest]
         def size(): return name.bounding_box()["width"]
-        def geometry(expected):
+        def geometry(expected,material_width=None):
             # CSS may move cells without changing the order of the DOM nodes.
             head,body=table.evaluate("""table=>{
                 const cells=row=>Array.from(row.cells,cell=>{
@@ -30,8 +30,8 @@ def run(pw,peer,folder):
                 assert [c["label"] for c in row]==expected,row
                 for cell,heading in zip(row,head):
                     assert all(abs(cell[k]-heading[k])<1 for k in ("x","width")),(cell,heading)
-            if expected==reordered:
-                assert abs(size()-325)<1,size()
+            if material_width is not None:
+                assert abs(size()-material_width)<1,size()
         def menu():
             button(p,"Столбцы").click()
             panel=p.get_by_role("dialog",name="Столбцы таблицы")
@@ -63,11 +63,11 @@ def run(pw,peer,folder):
         p.mouse.move(target["x"]+target["width"]*0.7,target["y"]+target["height"]/2,steps=16)
         p.mouse.up()
         expect(sku).to_be_hidden()
-        geometry(reordered)
+        geometry(reordered,325)
         p.reload()
         expect(name).to_be_visible()
         expect(sku).to_be_hidden()
-        geometry(reordered)
+        geometry(reordered,325)
         button(p,"Столбцы").click()
         panel=p.get_by_role("dialog",name="Столбцы таблицы")
         expect(panel.get_by_label("Ширина · Материал",exact=True)).to_have_value("325")
@@ -77,7 +77,30 @@ def run(pw,peer,folder):
         geometry(original)
         p.emulate_media(media="screen")
         expect(sku).to_be_hidden()
-        geometry(reordered)
+        geometry(reordered,325)
+        panel=menu()
+        # A second fixed width forces horizontal scroll before fitting all columns.
+        stock_width=panel.get_by_label("Ширина · На складе",exact=True)
+        stock_width.fill("920")
+        stock_width.press("Enter")
+        expect(width).to_have_value("325")
+        assert table.evaluate("t=>t.parentElement.scrollWidth>t.parentElement.clientWidth+1")
+        button(panel,"Автоподбор ширины").click()
+        for reload_page in (False,True):
+            if reload_page:
+                p.reload()
+                expect(name).to_be_visible()
+                panel=menu()
+            expect(panel.get_by_role("checkbox",name="Артикул",exact=True)).not_to_be_checked()
+            for label in reordered:
+                field=panel.get_by_label("Ширина · "+label,exact=True)
+                expect(field).to_be_enabled()
+                expect(field).to_have_value("")
+            button(panel,"Готово").click()
+            expect(sku).to_be_hidden()
+            geometry(reordered)
+            assert table.evaluate("t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth+1")
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         for w in (390,320,1280):
             p.set_viewport_size(dict(width=w,height=850))
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),w
@@ -90,7 +113,7 @@ def run(pw,peer,folder):
         geometry(original)
         assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('dental:columns:'))")
         assert not errors,errors
-        print("PASS table preferences: hide, typed width, resize, reorder headers and rows, reload, print, mobile, reset",flush=True)
+        print("PASS table preferences: hide, typed width, resize, reorder, print, auto-fit, reload, mobile, reset",flush=True)
     except Exception:
         print("UI error",errors,p.locator("body").inner_text()[-700:],flush=True)
         p.screenshot(path=folder/"Dental-columns-error.png",animations="disabled")

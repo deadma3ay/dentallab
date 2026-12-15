@@ -15,8 +15,9 @@ import { ClinicSections } from './clinic-sections'
 import { ruleText } from './journal-amounts'
 import { labDay } from './lab-time'
 import { PresetField } from './dental-presets'
+import { PriceToolbar, defaultPrices } from './price-filters'
 import { ProductionTemplate } from './production'
-import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Problem, Result, fields, rub } from './ui'
+import { DeleteButton, Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
 
 export function PlanHint({steps}) {
   if (steps==null) return null
@@ -26,7 +27,7 @@ export function PlanHint({steps}) {
   </span>
 }
 
-function useCatalogSearch(active,clinic,doctor,plan='all') {
+function useCatalogSearch(active,clinic,doctor,filters) {
   const [query,setQuery] = useState('')
   const [page,setPage] = useState(1)
   const [committed,setCommitted] = useState('')
@@ -34,10 +35,14 @@ function useCatalogSearch(active,clinic,doctor,plan='all') {
     const timer=setTimeout(()=>{setCommitted(query.trim());setPage(1)},200)
     return ()=>clearTimeout(timer)
   },[query])
-  const params={active:active?'1':'0',q:committed,page,clinic,...(plan!=='all'?{plan}:{}),...(active?{portal:'1'}:clinic?{clinic_context:1}:{}),...(doctor?{doctor_id:doctor}:{})}
+  const params={active:active?'1':'0',q:committed,page,clinic,...(filters?{register:'1',...filters}:{}),...(active?{portal:'1'}:clinic?{clinic_context:1}:{}),...(doctor?{doctor_id:doctor}:{})}
   const state=useQuery('catalog',params)
   const pending=query.trim()!==committed||state.loading||(!state.error&&state.dataKey!==JSON.stringify(params))
-  return {query,setQuery,page,setPage,state,pending}
+  const count=state.data?.count
+  useEffect(()=>{
+    if (filters&&!pending&&count!=null&&page>1&&count<=(page-1)*30) setPage(Math.max(1,Math.ceil(count/30)))
+  },[filters,pending,page,count])
+  return {query,setQuery,page,setPage,state,pending,params}
 }
 
 export function QuickWork({clinic,doctor,onAdd,label='Работа из прайса'}) {
@@ -97,33 +102,36 @@ function PriceTable({clinic,clinicName,office,owner,csrf}) {
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
   const individual=owner&&!!clinic
-  const [plan,setPlan]=useState('all')
-  const search=useCatalogSearch(!owner,clinic,null,plan)
+  const [filters,setFilters]=useState(defaultPrices)
+  const search=useCatalogSearch(!owner,clinic,null,filters)
   const mutation=useMutation(csrf)
   return <>
     <Problem>{mutation.error}</Problem>
     {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}
     {individual&&editing&&<RateEditor id={clinic} partyName={clinicName} item={editing} csrf={csrf}
       close={changed=>{setEditing(null);if(changed)setSaved('Цена для «'+clinicName+'» сохранена');search.state.refresh()}}/>}
-    <section className="panel" aria-label="Каталог позиций">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b px-5 py-4">
-        <CatalogSearch search={search} className="max-w-[420px]" />
-        <FilterGroup label="Шаблон производства" value={plan}
-          values={[[ 'all','Все' ],['auto','С шаблоном'],['manual','Без шаблона']]}
-          onChange={value=>{setPlan(value);search.setPage(1)}}/>
-      </div>
-      <Result state={search.state}>{data=><>
-        {data.rows.length?<Table aria-label="Позиции каталога" className="price-list min-w-[530px]">
-          <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
-            <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead>{(office||owner)&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
+    <section className="panel price-panel" aria-label="Каталог позиций">
+      <PriceToolbar owner={owner} search={search} filters={filters}
+        apply={next=>{setFilters(next);search.setPage(1)}}/>
+      <Result state={search.state}>{data=><div className="border-t">
+        {data.rows.length?<Table aria-label="Позиции каталога" className="price-list">
+          <TableHeader><TableRow><TableHead>Работа</TableHead><TableHead>Артикул</TableHead>
+            <TableHead>Материал</TableHead><TableHead>Ед.</TableHead><TableHead>План</TableHead>
+            <TableHead className="text-right">Цена</TableHead>{(office||owner)&&<TableHead className="text-right"><span className="sr-only">Действия</span></TableHead>}</TableRow></TableHeader>
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
             <TableCell className="price-name">{individual?
               <button type="button" className="table-link cursor-pointer text-left" disabled={search.pending}
                 onClick={()=>{setSaved('');setEditing(item)}}>{item.name}</button>:owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
-              {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}
-              <PlanHint steps={item.template_steps}/></TableCell>
-            <TableCell data-label="Артикул">{item.sku}</TableCell><TableCell data-label="Ед.">{item.unit}</TableCell><TableCell data-label="Цена" className="fin-value text-right">{rub(item.price)}
+            </TableCell>
+            <TableCell data-label="Артикул" className="text-muted-foreground">{item.sku||'—'}</TableCell>
+            <TableCell data-label="Материал">{item.material||'—'}</TableCell>
+            <TableCell data-label="Ед.">{item.unit}</TableCell>
+            <TableCell data-label="План" className="text-sm" title={item.template_steps?
+              'При приёмке Dental создаст задания. Операций в плане — '+item.template_steps:'Задания добавляются вручную после приёмки'}>
+              {item.template_steps?'Автоматически':'Вручную'}
+            </TableCell>
+            <TableCell data-label="Цена" className="fin-value text-right">{rub(item.price)}
               {clinic&&<span className="block text-xs font-normal text-muted-foreground">
                 {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted||item.pricing_source==='discount'||item.list_price!=null&&item.list_price!==item.price?'Тариф клиники':'Базовый прайс'}
               </span>}</TableCell>
@@ -136,9 +144,9 @@ function PriceTable({clinic,clinicName,office,owner,csrf}) {
                 onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)}]),
             ]} />}</TableCell>}
           </TableRow>)}</TableBody>
-        </Table>:<Empty icon={Package} title={search.query||plan!=='all'?'Ничего не найдено':'Каталог пуст'} />}
+        </Table>:<Empty icon={Package} title={search.query||data.total>0?'Ничего не найдено':'Каталог пуст'} />}
         <CatalogPages search={search} count={data.count} />
-      </>}</Result>
+      </div>}</Result>
     </section>
   </>
 }

@@ -25,6 +25,47 @@ function orderThread(PDO $db,array $user,array $params,bool $internal): array {
     return ['rows'=>$internal?$page:decodeChatPhotos($page),'older'=>count($rows)>50?$page[49]['id']:null];
 }
 
+// Called inside writeWorkspace's transaction, with the lab lock held just as for send/read.
+function deleteChatEntry(PDO $db,array $user,string $action,array $data): array {
+    $internal=$action==='order-note-delete';
+    $general=$action==='clinic-chat-delete';
+    if ($internal||$user['role']!=='clinic') manageClinic($user);
+    if ($general) {
+        [$lab,$parent]=clinicScope($db,$user,$data['clinic']??null);
+    } else {
+        $lab=$user['lab_id'];
+        $parent=visibleOrder($db,$user,$data['id']??null)['id'];
+    }
+    $message=clinicChatMessageId($data['message_id']??null);
+    $scope=[$lab,$parent,$message];
+    $table=match($action) {
+        'order-note-delete'=>'order_lab_notes',
+        'message-delete'=>'messages',
+        'clinic-chat-delete'=>'clinic_messages',
+    };
+    $column=$general?'clinic_id':'order_id';
+    $owned="FROM $table WHERE lab_id=? AND $column=? AND id=? AND author_id=?";
+    $args=[...$scope,$user['id']];
+    requireValue((bool)query($db,"SELECT 1 $owned FOR UPDATE",$args)->fetchColumn(),
+        $internal?'Заметка не найдена.':'Сообщение не найдено.',404);
+
+    if ($general) {
+        // A read cursor references a real row. Preserve all earlier reads, never advance it.
+        $previous=query($db,'SELECT max(id) FROM clinic_messages WHERE lab_id=? AND clinic_id=? AND id<?',$scope)->fetchColumn();
+        $cursor='WHERE lab_id=? AND clinic_id=? AND last_read_id=?';
+        if ($previous===null) query($db,"DELETE FROM clinic_chat_reads $cursor",$scope);
+        else query($db,"UPDATE clinic_chat_reads SET last_read_id=? $cursor",[$previous,...$scope]);
+    }
+    if (!$internal) {
+        $field=chatPhotoField($general);
+        query($db,"DELETE FROM chat_photos WHERE lab_id=? AND $field=?",[$lab,$message]);
+        $key=($general?'clinic-message:':'message:').$message;
+        query($db,'DELETE FROM notifications WHERE lab_id=? AND reference_id=? AND event_key=?',[$lab,$parent,$key]);
+    }
+    query($db,"DELETE $owned",$args);
+    return ['ok'=>true];
+}
+
 function clinicChatThreads(PDO $db,array $user,array $params): array {
     $search=text($params,'q','Поиск клиники',100);
     $scope=[$user['lab_id'],$search];

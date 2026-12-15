@@ -22,8 +22,11 @@ def run(pw,peer,folder):
         create="documents/new?order="+f["order"]
         p=visit("administrator","orders?status=attention")
         print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
-        missing=p.get_by_role("link",name="Оформить акт",exact=True)
-        missing.click()
+        actions=button(p,"Действия заказа № "+str(f["number"]))
+        missing=p.get_by_role("menuitem",name="Оформить акт",exact=True)
+        actions.click()
+        # The second product is ready, so handoff is the priority. Papers are still available.
+        p.get_by_role("menuitem",name="Документы заказа",exact=True).click()
         expect(p.get_by_role("tab",name="Документы",exact=True)).to_have_attribute("aria-selected","true")
         acts=p.get_by_role("region",name="Акты сдачи")
         draft=p.get_by_role("complementary",name="Предпросмотр")
@@ -66,6 +69,7 @@ def run(pw,peer,folder):
         verify(p.locator(".print-document"),"А","11")
         assert state()==dict(balance=900000,issued=2,documents=["act"])
         p.goto(p.url.split("#")[0]+"#/orders?status=attention")
+        actions.click()
         missing.click()
         expect(acts.get_by_role("link",name="Акт № 1")).to_be_visible()
         expect(preview).to_have_count(1)
@@ -87,6 +91,12 @@ def run(pw,peer,folder):
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         p.get_by_role("link",name="Назад",exact=True).click()
         expect(p.get_by_role("tab",name="Нужно действие")).to_have_attribute("aria-selected","true")
+        expect(p.get_by_text("Сейчас от вас ничего не требуется",exact=True)).to_be_visible()
+        expect(actions).to_have_count(0)
+        # A closed menu would hide the action even if the order still offered it.
+        p.get_by_role("tab",name="Все",exact=True).click()
+        actions.click()
+        expect(p.get_by_role("menuitem",name="Документы заказа",exact=True)).to_be_visible()
         expect(missing).to_have_count(0)
         assert not errors,errors
         print("PASS two distinct acts from two screens, 4500 each, 9000 unchanged, issued links only",flush=True)

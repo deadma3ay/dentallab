@@ -34,6 +34,18 @@ def exercise():
         from stock_search_browser import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--delete-chat"]:
+        from delete_chat_browser import fixture
+        users,context=fixture(setup())
+        send(context)
+    elif sys.argv[2:]==["--card-stages"]:
+        from card_stages_browser import fixture
+        users,context=fixture(setup())
+        send(context)
+    elif sys.argv[2:]==["--price-register"]:
+        from price_register_browser import fixture
+        users,context=fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--project-stock"]:
         from project_stock import fixture
         users,context=fixture()

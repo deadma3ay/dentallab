@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/portal-pricing.php';
 require_once __DIR__.'/tooth-pairs.php';
 
-function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false): string {
+function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false,bool $register=false): string {
     $internal=$owner?',i.no_input_reason,i.price AS list_price,p.price AS clinic_price,i.tariff_revision,i.tooth_revision,c.pricing_revision,
         COALESCE((SELECT max(v.revision) FROM clinic_price_history v WHERE v.lab_id=i.lab_id
             AND v.clinic_id=c.id AND v.catalog_item_id=i.id),0) AS contract_revision':'';
@@ -12,14 +12,60 @@ function catalogPriceQuery(bool $owner,bool $portal=false,bool $showPlan=false):
         jsonb_path_exists(i.production_template,'$[*] ? (@.billing_included == false)') AS extra_billing";
     if ($portal) $internal.=',c.catalog_markup-c.catalog_discount AS clinic_bp,
         d.price AS doctor_price,d.revision AS doctor_revision';
+    // The office list quotes active items via portalRates. Round the discount
+    // itself before applying range filters, even outside the journal.
+    $discountRule='EXISTS (SELECT 1 FROM labs l WHERE l.id=i.lab_id AND l.journal_enabled)';
+    if ($register) $discountRule="(i.active OR $discountRule)";
     return "SELECT i.id,i.name,i.sku,i.unit,i.material,i.active,i.journal_kind,i.implant_required,i.implant_hidden,i.shade_rule,i.material_rule,
-        COALESCE(p.price,CASE WHEN c.catalog_discount>0 AND EXISTS (SELECT 1 FROM labs l WHERE l.id=i.lab_id AND l.journal_enabled)
+        COALESCE(p.price,CASE WHEN c.catalog_discount>0 AND $discountRule
             THEN i.price-(i.price*c.catalog_discount+5000)/10000
             ELSE (i.price*(10000-COALESCE(c.catalog_discount,0)+COALESCE(c.catalog_markup,0))+5000)/10000 END) AS price,
         CASE WHEN p.price IS NOT NULL THEN 'contract'
             WHEN c.catalog_discount>0 THEN 'discount' ELSE 'catalog' END AS pricing_source $internal
         FROM catalog_items i LEFT JOIN clinics c ON c.lab_id=i.lab_id AND c.id=?
         LEFT JOIN clinic_catalog_prices p ON p.lab_id=i.lab_id AND p.clinic_id=c.id AND p.catalog_item_id=i.id";
+}
+
+function priceRegister(PDO $db,array $user,array $params,string $sql,array $args,int $offset): array {
+    manageClinic($user);
+    $owner=$user['role']==='owner';
+    $availability=$params['availability']??'all';
+    requireValue(in_array($availability,['all','active','archive'],true),'Выберите раздел прайса.');
+    requireValue($owner||$availability!=='archive','Архив доступен владельцу.',403);
+    if (!$owner||$availability==='active') $sql.=' AND i.active';
+    if ($availability==='archive') $sql.=' AND NOT i.active';
+    $shape=$params['shape']??'all';
+    if ($shape!=='all') {
+        requireValue(in_array($shape,['single','bridge','model','kit','repair','ask'],true),'Выберите вид конструкции.');
+        $sql.=' AND i.journal_kind=?';
+        $args[]=$shape;
+    }
+    foreach (['unit'=>16,'material'=>80] as $field=>$limit) {
+        $value=text($params,$field,'Значение фильтра',$limit);
+        if ($value!=='') {
+            $sql.=" AND btrim(i.$field)=?";
+            $args[]=$value;
+        }
+    }
+    $min=($params['min_price']??'')!==''?money($params['min_price']):null;
+    $max=($params['max_price']??'')!==''?money($params['max_price']):null;
+    requireValue($min===null||$max===null||$min<=$max,'Цена «от» не должна превышать цену «до».');
+    $list="FROM ($sql) AS entries WHERE true";
+    if ($min!==null) { $list.=' AND price>=?'; $args[]=$min; }
+    if ($max!==null) { $list.=' AND price<=?'; $args[]=$max; }
+    $count=(int)query($db,"SELECT count(*) $list",$args)->fetchColumn();
+    if (($params['preview']??'')==='1') return ['count'=>$count];
+    $scope='FROM catalog_items WHERE lab_id=?'.($owner?'':' AND active');
+    $options=query($db,"SELECT count(*) AS total,
+        json_agg(DISTINCT btrim(unit) ORDER BY btrim(unit)) FILTER (WHERE btrim(unit)<>'') AS units,
+        json_agg(DISTINCT btrim(material) ORDER BY btrim(material)) FILTER (WHERE btrim(material)<>'') AS materials
+        $scope",[$user['lab_id']])->fetch();
+    return [
+        'rows'=>query($db,"SELECT * $list ORDER BY active DESC,name,id LIMIT 30 OFFSET $offset",$args)->fetchAll(),
+        'count'=>$count,'total'=>(int)$options['total'],
+        'units'=>json_decode($options['units']??'[]',true,4,JSON_THROW_ON_ERROR),
+        'materials'=>json_decode($options['materials']??'[]',true,4,JSON_THROW_ON_ERROR),
+    ];
 }
 
 function catalogRead(PDO $db, array $user, array $params): array {
@@ -46,7 +92,12 @@ function catalogRead(PDO $db, array $user, array $params): array {
         requireValue($canQuote,'Расчёт недоступен.',403);
         return portalPreview($db,$user,$clinic['id'],$doctor,$params);
     }
-    $priced=catalogPriceQuery($user['role']==='owner',false,canManageClinic($user));
+    $register=($params['register']??'')==='1';
+    if ($register) {
+        manageClinic($user);
+        requireValue(!$doctor,'Персональный тариф проверяется в наряде.');
+    }
+    $priced=catalogPriceQuery($user['role']==='owner',false,canManageClinic($user),$register);
     if (isset($params['id'])) {
         owner($user);
         $row = query($db,'SELECT id,production_template,production_revision,quality_checks FROM catalog_items WHERE lab_id=? AND id=?',
@@ -86,12 +137,19 @@ function catalogRead(PDO $db, array $user, array $params): array {
     }
     $term = text($params,'q','Поиск',100);
     if ($term !== '') {
-        $where .= " AND strpos(dental_fold(i.name || ' ' || i.sku),dental_fold(?))>0";
+        $search=$register?"concat_ws(' ',i.name,i.sku,i.material)":"i.name || ' ' || i.sku";
+        $where .= " AND strpos(dental_fold($search),dental_fold(?))>0";
         $args[] = $term;
     }
     $page = min(100000,max(1,(int)($params['page'] ?? 1)));
     $offset = ($page-1)*30;
-    $rows=query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll();
+    if ($register) {
+        $result=priceRegister($db,$user,$params,"$priced $where",[$clinic['id']??null,...$args],$offset);
+        if (!isset($result['rows'])) return $result;
+        $rows=$result['rows'];
+    } else {
+        $rows=query($db,"$priced $where ORDER BY i.active DESC,i.name,i.id LIMIT 30 OFFSET $offset",[$clinic['id']??null,...$args])->fetchAll();
+    }
     if ($canQuote&&$rows&&($doctor||canManageClinic($user)||isset($params['portal'])||isset($params['reprice']))) {
         $active=array_column(array_filter($rows,fn($r)=>$r['active']),'id');
         $rates=portalRates($db,$user['lab_id'],$clinic['id'],$doctor,$active);
@@ -105,6 +163,7 @@ function catalogRead(PDO $db, array $user, array $params): array {
         }
         unset($row);
     }
+    if ($register) return ['rows'=>$rows]+$result;
     return [
         'rows'=>$rows,
         'count'=>(int)query($db,"SELECT count(*) FROM catalog_items i $where",$args)->fetchColumn(),
