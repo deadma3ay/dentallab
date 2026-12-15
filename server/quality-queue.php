@@ -2,9 +2,8 @@
 declare(strict_types=1);
 
 // The same scope protects the list, item details, source downloads and both decisions.
-const PENDING_INSPECTION = <<<'SQL'
-    FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
-    WHERE o.lab_id=? AND o.planned_production AND o.status IN ('production','quality')
+const INSPECTABLE_ITEM = <<<'SQL'
+    o.planned_production AND o.status IN ('production','quality')
       AND o.production_paused_at IS NULL AND i.quality_checked_at IS NULL AND i.canceled_at IS NULL
       AND EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.item_id=i.id)
       AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=o.lab_id AND t.order_id=o.id AND t.item_id=i.id AND t.finished_at IS NULL)
@@ -14,6 +13,8 @@ const PENDING_INSPECTION = <<<'SQL'
       AND (o.source<>'digital' OR i.input_kind IN ('physical','none') OR dental_item_source_ready(o.lab_id,o.id,i.id,o.digital_source_ref))
       AND (i.input_kind IS NULL OR i.input_kind NOT IN ('physical','both') OR dental_samples_ready(o.lab_id,o.id,i.id))
 SQL;
+const PENDING_INSPECTION = ' FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+    WHERE o.lab_id=? AND '.INSPECTABLE_ITEM;
 
 function inspectionId(mixed $value): string {
     requireValue((is_string($value)||is_int($value))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$value)===1,

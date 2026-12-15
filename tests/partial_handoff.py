@@ -172,6 +172,10 @@ def stock_wait_fixture(f):
         assert attention(admin)==attention(owner)==expected, ("Handoff hidden",mode)
         ready=admin.request("journal",id=order)
         assert ready["available_teeth"]=="11" and ready["available_total"]==450000 and ready["total"]==900000
+        for who in (owner,admin):
+            ordinary={r["id"]:r for r in who.request("orders",status="attention")["rows"]}
+            assert order in ordinary and ordinary[order]["office_action"]==expected, ("Ordinary handoff missing",mode)
+            assert ordinary[order]["office_ready"]==dict(teeth="11",amount=450000,count=1,partial=True)
         assert attention(admin,wait="stock")==expected and not attention(admin,wait="mine")
         assert not attention(owner,wait="mine")
         assert not owner.request("journal",id=order)["balance"]
@@ -185,6 +189,7 @@ def independent_steps(f):
     order=create("self",True)
     owner.request("production-pause",dict(id=order,reason="Проверка комплекта"))
     assert not admin.request("journal",filter="attention",wait="stock")["count"]
+    assert order not in [r["id"] for r in admin.request("orders",status="attention")["rows"]]
     owner.request("production-resume",dict(id=order))
     card=admin.request("journal",id=order)
     assert card["command"]=="handoff" and card["available_count"]==1 and "balance" not in card
@@ -201,6 +206,7 @@ def independent_steps(f):
     assert owner.request("journal",id=order)["balance"]==450000
     delivery=create("delivery",True)
     whole=create("self",False)
+    assert whole not in [r["id"] for r in admin.request("orders",status="attention")["rows"]]
     page=admin.request("journal",filter="attention",wait="stock")
     assert [r["id"] for r in page["rows"]]==[delivery] and page["count"]==1
     assert len(admin.request("order",id=delivery)["delivery_positions"])==1

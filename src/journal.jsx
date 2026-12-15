@@ -58,6 +58,8 @@ export function Journal({id,params,user,csrf}) {
 
 function Registry({id,route,user,csrf,storage}) {
   const owner=user.role==='owner'
+  const from=route.get('from')
+  const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:'#/'
   const selection=useAssembly()
   const [paper,print]=useState(null)
   const [removal,setRemoval]=useState(null)
@@ -212,7 +214,7 @@ function Registry({id,route,user,csrf,storage}) {
       </>}</Result>
     </section>
     {paper&&!id&&<SinglePrint request={paper} close={()=>print(null)}/>}
-    {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash='#/'}}>
+    {id&&<Sheet open onOpenChange={open=>{if(!open)window.location.hash=back}}>
       <SheetContent key={id} onCloseAutoFocus={event=>event.preventDefault()} className="w-full gap-0 overflow-y-auto sm:max-w-[610px]">
         <CardBody key={id} id={id} target={route.get('focus')} cursor={cursor} csrf={csrf} owner={owner} onUpdate={reg.refresh} />
       </SheetContent>

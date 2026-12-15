@@ -34,6 +34,62 @@ def fixture(f):
     return users,dict(order=order,task=task["id"],help=report["help_id"],question=question,intake=intake,later=later)
 
 
+def ready_fixture(f):
+    """Ordinary orders can ship checked positions before the rest is ready."""
+    from smoke import ORIGIN
+    assert ORIGIN=="https://dental.invalid"
+    toggle(f["lab"],False)
+    users={k:sign_in(f[k],f["password"]) for k in ("email","administrator","technician")}
+    owner,admin,tech=users.values()
+    clinic=Client()
+    clinic.register("Клиника",owner.request("invite",dict(id=f["clinic"]))["token"],f["password"])
+    users["clinic"]=clinic
+    material=owner.request("material",dict(name="Цирконий",sku="ZR-HT",unit="г"))["id"]
+    second=owner.request("catalog-item",dict(name="Коронка",sku="WAIT",unit="шт.",price="4700"))["id"]
+    owner.request("production-template",dict(id=second,steps=[dict(name="Обработка",technician_id=tech.session()["id"],
+        minutes=12,material_id=material,quantity="2")]))
+    today=datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().isoformat()
+    order=create(owner,f,"Две коронки",today,[dict(catalog_id=second,teeth="22",shade="A2",quantity="1")])
+    owner.request("status",dict(id=order,status="accepted"))
+    owner.request("production-source",dict(order_id=order,reference="SCAN-STD-21"))
+    first=next(t for t in tech.request("production-queue",order=order) if t["item_teeth"]=="21")
+    tech.request("production-finish",dict(id=first["id"],order_id=order,minutes=10))
+    return users,dict(order=order)
+
+
+def independent_review():
+    users,ctx=ready_fixture(setup())
+    owner,admin,clinic=users["email"],users["administrator"],users["clinic"]
+    oid=ctx["order"]
+    def row(who,status="attention"):
+        r,=who.request("orders",status=status)["rows"]
+        return r
+    first,second=owner.request("order",id=oid)["items"]
+    assert first["production_state"]=="finished" and second["production_state"]=="blocked"
+    for mode in ("active","today","all","work","attention"):
+        r=row(owner,mode)
+        assert r["office_action"]=="check", ("Independent review missing",r["office_action"])
+        assert r["office_check"]==dict(id=str(first["id"]),teeth="21")
+    assert not admin.request("orders",status="attention")["count"]
+    assert "office_check" not in row(admin,"active")
+    owner.request("production-pause",dict(id=oid,reason="Стоп приёмки"))
+    assert not owner.request("orders",status="attention")["count"]
+    owner.request("production-resume",dict(id=oid))
+    check=dict(order_id=oid,item_id=str(first["id"]),checked=True)
+    admin.request("production-quality",check,expect=403)
+    owner.request("production-quality",dict(check,item_id=str(second["id"])),expect=409)
+    owner.request("production-quality",check)
+    owner.request("production-quality",check,expect=409)
+    for who in (owner,admin):
+        r=row(who)
+        assert r["office_action"]=="delivery" and "office_check" not in r
+        assert r["office_ready"]==dict(teeth="21",amount=450000,count=1,partial=True) and r["total"]==920000
+    assert not {"office_ready","office_check","office_action"}&row(clinic,"all").keys()
+    assert len(admin.request("order",id=oid)["delivery_positions"])==1
+    assert "settlement" not in row(admin)
+    print("PASS ordinary review of tooth 21 and delivery for 4500 while tooth 22 waits, pause and roles")
+
+
 def exercise():
     f=setup()
     users,ctx=fixture(f)
@@ -101,3 +157,4 @@ def exercise():
 
 if __name__=="__main__":
     exercise()
+    independent_review()

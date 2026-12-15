@@ -2,6 +2,7 @@ import { AssignmentFilter, assignmentSummary, clearedFilters, scanLabels, sample
 import { useIsMobile } from '@/hooks/use-mobile'
 import { PrintButton, SinglePrint } from './work-order'
 import { OrderTeam } from './order-team'
+import { InspectItem } from './quality-review'
 import { OrderLookup, OrderWork, PreviousOrder, useOrderReturn } from './order-lookup'
 import { ScanTag } from './labels'
 import { TeamLoadButton, WorkerSuggestions } from './team-load'
@@ -91,7 +92,7 @@ function SampleStep({row,from,filter}) {
 
 const todayLabels={due:'Срок сегодня',visit:'Визит сегодня',handed:'Выдан сегодня',fitting:'Примерка сегодня',task:'Срок задания сегодня'}
 
-function OfficeAction({row,from,owner,filter}) {
+function OfficeAction({row,from,owner,filter,csrf,refresh}) {
   const action=row.office_action
   const card=route(row.id,from)
   const style="mt-1 block py-1 text-sm font-semibold text-primary hover:underline"
@@ -115,6 +116,12 @@ function OfficeAction({row,from,owner,filter}) {
     if (row.scan_state&&row.scan_state!=='verified') return scan
     return <SampleStep row={row} from={from} filter={sampleFilter}/>
   }
+  if (action==='check'&&row.office_check&&owner&&csrf) {
+    const teeth=row.office_check.teeth
+    return <InspectItem key={row.office_check.id} row={row} csrf={csrf} refresh={refresh}>
+      <button type="button" className={style+' text-left'}>Проверить {teeth?(/^[1-4][1-8]$/.test(teeth)?'зуб ':'')+teeth:'изделие'}</button>
+    </InspectItem>
+  }
   const intake=row.missing_fields?'Уточнить данные':row.answer_received?'Проверить ответ':row.needs_plan?'Нужен план':'Проверить заявку'
   const actions={
     help:['Ответить технику','#/production?order='+row.id+'&from='+encodeURIComponent(from)],
@@ -125,6 +132,7 @@ function OfficeAction({row,from,owner,filter}) {
     reserve:['Рассмотреть запрос материала','#/production?order='+row.id+'&from='+encodeURIComponent(from)],
     stock:['Проверить материалы',card+'&tab=stock'],
     quality:['Проверить работу',card+'&tab=work'],
+    check:['Проверить изделие',card+'&tab=work'],
     scan:['Проверить скан',card+'&tab=files'],
     source:[row.scan_state==='replace'?'Заменить скан':'Добавить скан',card+'&tab=files'],
     receive:['Принять у курьера',card+'&sample=receive'],
@@ -133,12 +141,19 @@ function OfficeAction({row,from,owner,filter}) {
     replace:['Заменить слепок',card+'&sample=replace'],
     incident:['Проверить передачу',card+'&tab=logistics'],
     reschedule:['Уточнить забор',card+'&tab=logistics'],
-    delivery:['Оформить доставку',card+'&tab=logistics'],
+    delivery:['Оформить доставку',row.office_ready?.partial?
+      '#/logistics/new?'+new URLSearchParams({kind:'delivery',order:row.id,from}):card+'&tab=logistics'],
+    handoff:['Сдать','#/journal/'+row.id+'?focus=action&from='+encodeURIComponent(from)],
     act:['Оформить акт',card+'&tab=docs'],
     close:['Завершить наряд',card]
   }
   const [label,href]=actions[action]||['Открыть наряд',card]
-  return <a className={style} href={href}>{label}</a>
+  const ready=row.office_ready
+  return <>
+    {ready?.partial&&<span className="mt-1 block text-sm">{action==='handoff'?'К выдаче':'К доставке'} · {ready.teeth?
+      (/^[1-4][1-8]$/.test(ready.teeth)?'зуб ':'')+ready.teeth:'позиций '+ready.count}</span>}
+    <a className={style} href={href}>{label}</a>
+  </>
 }
 
 function OrderAmount({row,from}) {
@@ -154,7 +169,7 @@ function OrderAmount({row,from}) {
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval,csrf,refresh }) {
   const [paper,print]=useState(null)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
   return <><Table aria-label="Заказы" className={showTeam?'office-orders':'min-w-[670px]'}>
@@ -182,7 +197,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       </TableCell>}
       <TableCell className={showTeam?'max-w-48 whitespace-normal':''}><Status value={row.status} />
         {row.reply_requested&&<a href={route(row.id,from)} className="mt-1 block text-xs font-medium text-primary hover:underline">Ответить лаборатории</a>}
-        {showTeam?<OfficeAction row={row} from={from} owner={owner} filter={filter}/>:
+        {showTeam?<OfficeAction row={row} from={from} owner={owner} filter={filter} csrf={csrf} refresh={refresh}/>:
         row.scan_state&&row.scan_state!=='verified'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
           className="mt-1 block text-xs font-medium text-primary hover:underline">
           {row.scan_state==='replace'?'Заменить скан':row.scan_state==='review'?'Скан на проверке':'Загрузить скан'}</a>}
@@ -191,7 +206,10 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       <TableCell className="text-xs text-muted-foreground">{date(row.due_on)}
         {row.today_reason&&<span className="mt-1 block whitespace-normal text-foreground">{todayLabels[row.today_reason]}</span>}
       </TableCell>
-      <TableCell className="fin-value text-right"><OrderAmount row={row} from={from}/></TableCell>
+      <TableCell className="fin-value text-right"><OrderAmount row={row} from={from}/>
+        {row.office_ready?.partial&&row.total>0&&<span className="mt-1 block text-xs font-normal text-muted-foreground">
+          Готово на {rub(row.office_ready.amount)}</span>}
+      </TableCell>
       <TableCell><div className="flex items-center justify-end gap-1">
         <OrderPaymentButton row={row} onPay={onPay}/>
         {office&&<PrintButton row={row} print={print} office/>}
@@ -338,7 +356,7 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
-          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined}
+          <OrdersTable office={office} owner={owner} remember={remember} onPay={owner?setPayment:undefined} csrf={csrf} refresh={result.refresh}
             onRemoval={office?setRemoval:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here}
             sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">

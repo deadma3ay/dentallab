@@ -253,6 +253,10 @@ def exercise():
         soon=create(f,owner,["21"],due=(date.fromisoformat(f["due"])-timedelta(days=1)).isoformat())
         users={"email":owner,"administrator":sign_in(f["administrator"],f["password"])}
         send(dict(current=f["order"],nearest=soon["id"]))
+    elif sys.argv[2:]==["--office-inspect"]:
+        from office_attention import ready_fixture
+        users,context=ready_fixture(setup())
+        send({"inspect":context["order"]})
     elif sys.argv[2:]==["--office-attention"]:
         from office_attention import fixture
         users,context=fixture(setup())

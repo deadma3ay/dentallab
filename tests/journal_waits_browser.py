@@ -6,6 +6,18 @@ from isolated_browser_client import button, check, expect, launch, read_peer, se
 
 def independent_handoff(p,folder):
     print("UI",p.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+    origin=p.url.split("#")[0]
+    legacy=origin+"#/orders?status=attention&q=11"
+    p.goto(legacy)
+    office=p.get_by_role("region",name="Реестр заказов")
+    expect(office.get_by_text("К выдаче · зуб 11",exact=True)).to_be_visible()
+    expect(office).to_contain_text(re.compile(r"Готово на\s*4\s*500,00"))
+    office.get_by_role("link",name="Сдать",exact=True).click()
+    expect(p.get_by_role("dialog").locator('[data-part="action"]')).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(p).to_have_url(legacy)
+    expect(office.locator("[data-order-link]")).to_be_focused()
+    p.goto(origin+"#/journal")
     p.get_by_role("tab",name="Нужно действие",exact=True).click()
     link=p.get_by_role("link",name="Сдать",exact=True)
     for width in (390,1024,1366):
@@ -39,6 +51,10 @@ def independent_handoff(p,folder):
     expect(act).to_contain_text(re.compile(r"4\s*500,00"))
     expect(act).not_to_contain_text("Коронка · 12")
     expect(button(act,"Предпросмотр акта")).to_be_visible()
+    p.goto(legacy)
+    expect(office.get_by_role("link",name="Оформить акт",exact=True)).to_be_visible()
+    expect(office.get_by_role("link",name="Сдать",exact=True)).to_have_count(0)
+    print("PASS standard register opens existing pickup, restores search and excludes handed tooth")
     print("PASS independent handoff and act for one crown while the other waits for stock")
 
 

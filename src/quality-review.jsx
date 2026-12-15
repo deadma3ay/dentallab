@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { useMutation } from './api'
+import { useMutation, useQuery } from './api'
 import { Choice, Field, Problem, date, fields } from './ui'
 
 const checks=item=>item.review_source?.checks??[]
@@ -111,16 +111,39 @@ function ReviewSources({source,current}) {
   </div>
 }
 
-function InspectItem({item,order,csrf,refresh}) {
+// Read the card when the register action opens. Never substitute a different
+// tooth if someone has already checked, paused or reassigned this one.
+function CurrentInspection({row,form,close,refresh}) {
+  const {loading,error,data:order}=useQuery('order',{id:row.id})
+  const item=order?.items.find(i=>String(i.id)===row.office_check.id)
+  if (item?.review_steps?.length&&item.production_state==='finished'&&!item.cad_blocked&&!item.fitting_id&&
+      !order.production_paused_at&&['production','quality'].includes(order.status)) {
+    return <InspectionForm item={item} order={order} form={form} close={close} refresh={refresh}/>
+  }
+  return <DialogContent>
+    <DialogHeader><DialogTitle>Контроль качества</DialogTitle>
+      <DialogDescription>{loading?'Загружаем наряд…':error||'Изделие больше не ожидает проверки. Обновите список нарядов.'}</DialogDescription>
+    </DialogHeader>
+    {!loading&&<DialogFooter><Button type="button" onClick={()=>{close();refresh()}}>Обновить список</Button></DialogFooter>}
+  </DialogContent>
+}
+
+export function InspectItem({item,order,csrf,refresh,row,children}) {
   const [open,setOpen]=useState(false)
+  const form=useMutation(csrf)
+  const props={form,refresh,close:()=>setOpen(false)}
+  return <Dialog open={open} onOpenChange={v=>{if(!form.pending){setOpen(v);form.setError('')}}}>
+    <DialogTrigger asChild>{children||<Button type="button" size="sm" aria-label={'Контроль · '+name(item)}>
+      {item.review_repeat?'Повторный контроль':'Проверить изделие'}</Button>}</DialogTrigger>
+    {open&&(row?<CurrentInspection {...props} row={row}/>:<InspectionForm {...props} item={item} order={order}/>)}
+  </Dialog>
+}
+
+function InspectionForm({item,order,form,close,refresh}) {
   const [checked,confirm]=useState(false)
   const [answers,setAnswers]=useState({})
   const ready=completeReview([item],answers)
-  const form=useMutation(csrf)
-  return <Dialog open={open} onOpenChange={v=>{if(!form.pending){setOpen(v);confirm(false);setAnswers({});form.setError('')}}}>
-    <DialogTrigger asChild><Button type="button" size="sm" aria-label={'Контроль · '+name(item)}>
-      {item.review_repeat?'Повторный контроль':'Проверить изделие'}</Button></DialogTrigger>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+  return <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>Контроль качества</DialogTitle>
         <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription>
       </DialogHeader>
@@ -129,12 +152,11 @@ function InspectItem({item,order,csrf,refresh}) {
       <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked} onCheckedChange={v=>confirm(v===true)} />
         Сверил изделие с нарядом и исходниками. Качество подтверждаю.</Label>
       <Problem>{form.error}</Problem>
-      <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={()=>setOpen(false)}>Отмена</Button>
+      <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={close}>Отмена</Button>
         <Button type="button" disabled={form.pending||!checked||!ready} onClick={()=>form.send('production-quality',
-          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers)},()=>{setOpen(false);refresh()})}>
+          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers)},()=>{close();refresh()})}>
           Подтвердить качество</Button></DialogFooter>
     </DialogContent>
-  </Dialog>
 }
 
 function ReturnStep({item,order,csrf,refresh}) {

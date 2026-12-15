@@ -573,6 +573,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     }
     $office=canManageClinic($user);
     $planField=$office?OFFICE_ACTION_FIELDS.",($missingPlan) AS needs_plan,o.handover_mode,o.warranty,".OFFICE_SAMPLE_STATES." AS sample_states,":'';
+    if ($office) $planField.=officePieceFields($user['role']==='owner');
     if ($user['role']==='owner') $planField.=ORDER_OWNER_HELP.' AS help_needed,';
     if ($clinic) $planField="EXISTS(SELECT 1 FROM order_clarifications q WHERE q.lab_id=o.lab_id AND q.order_id=o.id
         AND q.recipient_id=? AND q.state='waiting') AS reply_requested,";
@@ -619,6 +620,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             if (!isset($row['sample_states'])) unset($row['sample_states']);
             elseif (is_string($row['sample_states'])) $row['sample_states']=json_decode($row['sample_states'],true,4,JSON_THROW_ON_ERROR);
             unset($row['handover_mode'],$row['warranty']);
+            if ($row['office_action']!=='check') unset($row['office_check']);
+            if (!isset($row['office_ready'])||!in_array($row['office_action'],['delivery','handoff'],true))
+                unset($row['office_ready']);
         }
         unset($row);
     }

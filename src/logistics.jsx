@@ -110,6 +110,8 @@ export function Logistics({ user, params, csrf, inline=false }) {
 
 export function NewLogistics({ user, csrf, params }) {
   const order = params.get('order')
+  const from=params.get('from')
+  const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:order?'#/orders/'+order:'#/logistics'
   const requestedKind=params.get('kind')
   const initialKind=!user.clinic_id&&order&&['delivery','return'].includes(requestedKind)?requestedKind:'pickup'
   const sourceOrder = useQuery(order?'order':'session',order?{id:order}:{})
@@ -126,7 +128,7 @@ export function NewLogistics({ user, csrf, params }) {
   }
   const title = user.clinic_id?'Вызов курьера':'Новая логистическая заявка'
   return <>
-    <Heading title={title} description="Адрес, контакт и временное окно визита" back={order?'#/orders/'+order:'#/logistics'} />
+    <Heading title={title} description="Адрес, контакт и временное окно визита" back={back} />
     <Result state={sourceOrder}>{source=>{
       const alreadyLinked=kind==='pickup'&&source.office_samples?.samples.length>0
       const target=kind==='delivery'&&source.result_point

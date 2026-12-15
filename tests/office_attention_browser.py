@@ -1,5 +1,52 @@
 """Ordinary register and private reply on the disposable --office-attention lab."""
-from isolated_browser_client import button, check, expect, launch, session
+import re
+from isolated_browser_client import button, check, check_dialog_actions, expect, launch, session
+
+
+def independent_review(visit,folder):
+    path="orders?status=attention&q=21"
+    owner=visit("email",path)
+    print("UI",owner.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
+    admin=visit("administrator","orders")
+    expect(admin.get_by_text("Проверить зуб 21",exact=True)).to_have_count(0)
+    stale=visit("email",path)
+    check_tooth="Проверить зуб 21"
+    expect(button(stale,check_tooth)).to_be_visible()
+    button(owner,check_tooth).click()
+    d=owner.get_by_role("dialog")
+    confirm=button(d,"Подтвердить качество")
+    expect(confirm).to_be_disabled()
+    expect(d).to_contain_text("Коронка ZrO₂ · 21")
+    expect(d).not_to_contain_text("Коронка · 22")
+    for width in (390,1366):
+        owner.set_viewport_size(dict(width=width,height=820))
+        check_dialog_actions(d)
+        d.screenshot(path=folder/f"Dental-office-inspect-{width}.png",animations="disabled")
+    d.get_by_role("checkbox",name=re.compile("Сверил изделие")).click()
+    confirm.click()
+    expect(d).to_have_count(0)
+    expect(owner.get_by_role("link",name="Оформить доставку",exact=True)).to_be_visible()
+    button(stale,check_tooth).click()
+    expect(stale.get_by_text("Изделие больше не ожидает проверки.",exact=False)).to_be_visible()
+    expect(button(stale,"Подтвердить качество")).to_have_count(0)
+    button(stale,"Обновить список").click()
+    expect(button(stale,check_tooth)).to_have_count(0)
+    admin.goto(admin.url.split("#")[0]+"#/"+path)
+    register=admin.get_by_role("region",name="Реестр заказов")
+    expect(register.get_by_text("К доставке · зуб 21",exact=True)).to_be_visible()
+    expect(register).to_contain_text(re.compile(r"9\s*200,00.*Готово на\s*4\s*500,00",re.S))
+    expect(register).not_to_contain_text("Долг")
+    check(admin,register,folder,"ready","office-inspect")
+    admin.get_by_role("link",name="Оформить доставку",exact=True).click()
+    pieces=admin.get_by_role("group",name="Позиции к доставке")
+    expect(pieces.get_by_role("checkbox")).to_be_checked()
+    expect(pieces).to_contain_text("Коронка ZrO₂ · 21")
+    expect(pieces).not_to_contain_text("Коронка · 22")
+    expect(admin.get_by_label("Адрес",exact=True)).to_have_value("Тестовая, 1")
+    admin.get_by_role("link",name="Назад",exact=True).click()
+    expect(admin).to_have_url(re.compile(r"#/orders\?status=attention&q=21$"))
+    expect(register.locator("[data-order-link]")).to_be_focused()
+    print("PASS ordinary inline QC, stale shortcut, independent delivery and return to filtered row")
 
 
 def run(pw,peer,folder):
@@ -11,6 +58,10 @@ def run(pw,peer,folder):
     def registry(page):
         return page.get_by_role("region",name="Реестр заказов")
     try:
+        if "inspect" in f:
+            independent_review(visit,folder)
+            assert not errors,errors
+            return
         admin=visit("administrator","orders")
         print("UI",admin.locator('script[src*="assets/index-"]').get_attribute("src"),flush=True)
         expect(tab(admin,"В работе")).to_have_attribute("aria-selected","true")

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/order-supplies.php';
+require_once __DIR__.'/quality-queue.php';
 
 // Shared by the two order registers. Self-service scanning tasks are
 // intentionally unassigned until a technician scans the package.
@@ -25,6 +26,36 @@ const MISSING_HANDOFF_ACT = "EXISTS (SELECT 1 FROM order_handoffs h
             AND a.handoff_id=h.id AND a.kind='act'))";
 const OFFICE_ACTION_FIELDS = 'o.lab_id,(o.delivery_draft IS NOT NULL OR '.CAN_DRAFT_LEGACY_DELIVERY.') AS draft_ready';
 
+// Inspect the first finished piece, even if a different one is short of material.
+// The same eligibility predicate protects the controller queue. No source or
+// financial details from the other positions should travel with the shortcut.
+function officePieceFields(bool $owner): string {
+    $inspection=$owner?"CASE WHEN o.planned_production AND o.status IN ('production','quality')
+        AND (o.handover_mode IS NULL OR o.allow_partial_handoff OR o.status='quality')
+        THEN (SELECT jsonb_build_object('id',i.id::text,'teeth',i.teeth)
+            FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND ".INSPECTABLE_ITEM."
+            ORDER BY i.id LIMIT 1) END AS office_check,":"";
+    // Older orders can dispatch checked items by courier. Self pickup belongs
+    // only to a recorded agreement in a lab with the handoff register enabled.
+    return $inspection."CASE WHEN o.planned_production AND o.production_paused_at IS NULL
+        AND o.status IN ('production','quality','ready','transferred')
+        AND ((o.delivery_draft IS NOT NULL AND o.handover_mode IS DISTINCT FROM 'self')
+            OR (o.handover_mode='self' AND o.status<>'transferred' AND (SELECT journal_enabled FROM labs WHERE id=o.lab_id)))
+        THEN (SELECT jsonb_build_object('teeth',string_agg(NULLIF(i.teeth,''),', ' ORDER BY i.id),
+                'count',count(*),'amount',sum(i.quantity*i.unit_price+i.price_adjustment),
+                'partial',count(*)<(SELECT count(*) FROM order_items p WHERE p.lab_id=o.lab_id AND p.order_id=o.id))
+            FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id AND i.canceled_at IS NULL
+                AND i.quality_checked_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM order_handoff_items h WHERE h.lab_id=i.lab_id AND h.order_id=i.order_id AND h.item_id=i.id)
+                AND NOT EXISTS (SELECT 1 FROM delivery_items d WHERE d.lab_id=i.lab_id AND d.order_id=i.order_id
+                    AND d.item_id=i.id AND d.released_at IS NULL)
+                AND NOT (o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both')
+                    AND dental_cad_blocked(i.lab_id,i.order_id,i.id))
+            HAVING count(*)>0 AND (o.handover_mode IS NULL OR o.allow_partial_handoff OR
+                (o.status='ready' AND count(*)=(SELECT count(*) FROM order_items p WHERE p.lab_id=o.lab_id AND p.order_id=o.id))))
+        END AS office_ready,";
+}
+
 // Only return the next operation, never the private question or its author.
 // Check the recipient of a material request even for an owner.
 function officeNextAction(bool $owner): string {
@@ -33,6 +64,7 @@ function officeNextAction(bool $owner): string {
                 WHEN EXISTS (SELECT 1 FROM dental_reserve_inbox r
                     WHERE r.lab_id=o.lab_id AND r.order_id=o.id AND r.reviewer_id=inp.viewer) THEN 'reserve'
                 WHEN o.needs_plan THEN 'plan'
+                WHEN o.office_check IS NOT NULL THEN 'check'
                 WHEN o.scan_state IN ('missing','replace') THEN 'source'
                 WHEN o.status='quality' THEN 'quality'
                 WHEN ".ORDER_SHORT_MATERIAL." THEN 'stock'
@@ -57,6 +89,7 @@ function officeNextAction(bool $owner): string {
         WHEN jsonb_exists(o.sample_states,'link') THEN 'link'
         WHEN jsonb_exists(o.sample_states,'reschedule') THEN 'reschedule'
         WHEN jsonb_exists(o.sample_states,'replace') THEN 'replace'
+        WHEN o.handover_mode='self' AND o.office_ready IS NOT NULL THEN 'handoff'
         WHEN o.draft_ready THEN 'delivery'
         $production
     END,CASE WHEN o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status<>'canceled'
