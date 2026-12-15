@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, Choice, Field, Problem, Result, date, fields, rub } from './ui'
 
 const labels={place:'Передать подрядчику',receive:'Принять работу',cancel:'Отменить передачу'}
 
@@ -94,7 +94,7 @@ export function ContractWork({task,active,csrf,refresh}) {
       {job&&<Button size="sm" variant="outline" onClick={()=>open('cancel')}>{labels.cancel}</Button>}
     </div>}
     {!!task.contract_history?.length&&<details>
-      <summary className="cursor-pointer">Отменённые передачи · {task.contract_history.length}</summary>
+      <HistorySummary count={task.contract_history.length}>Отменённые передачи</HistorySummary>
       {task.contract_history.map(j=><p key={j.id} className="mt-2 text-muted-foreground">{j.supplier_name} · № {j.reference} · {j.model_ref} · {j.canceled_by} · {date(j.canceled_at,true)} · {j.reason}</p>)}
     </details>}
     {action&&<ContractDialog action={action} close={()=>open(null)} task={task} csrf={csrf} refresh={refresh}/>}

@@ -207,7 +207,7 @@ function PartyFields({title,party,change,missing=[]}) {
       {!expanded&&<p className="text-sm">{party.legal_name || party.name}</p>}
       <div hidden={!expanded}>
         <div className="form-grid items-end">{partyMain.map(field)}</div>
-        <Button type="button" variant="ghost" size="sm" className="my-2" aria-expanded={extra} onClick={()=>setExtra(!extra)}>Дополнительные реквизиты</Button>
+        <Button type="button" variant="ghost" className="disclosure my-2" aria-expanded={extra} onClick={()=>setExtra(!extra)}>Дополнительные реквизиты</Button>
         {extra&&<div className="form-grid items-end">{partyMore.map(field)}</div>}
       </div>
     </CardContent>

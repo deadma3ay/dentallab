@@ -210,12 +210,12 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       </div>}
       <div className="entry-pair contents">
       <DeliveryChoice state={delivery} clinic={clinic} origin={branches.data?.find(b=>b.id===site)} rows={branches.data||[]} />
-      <Field label="Срок" type="date" value={due} onChange={e=>setDue(e.target.value)} />
+      <Field label="Срок" type="date" quickDays value={due} onChange={e=>setDue(e.target.value)} />
       </div>
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
       <div className="col-span-full space-y-3">
-        <Button type="button" size="sm" variant="outline" aria-expanded={more} aria-controls="journal-extra"
+        <Button type="button" className="disclosure" variant="ghost" aria-expanded={more} aria-controls="journal-extra"
           onClick={()=>setMore(!more)}>Дополнительно</Button>
         <div id="journal-extra" hidden={!more}>
           <div className="space-y-3">

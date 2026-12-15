@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, useMutation, useQuery } from './api'
-import { Choice, Field, Problem, Result, date, rub } from './ui'
+import { HistorySummary, Choice, Field, Problem, Result, date, rub } from './ui'
 
 const qty=(value,unit)=>(value/1000).toLocaleString('ru-RU')+' '+unit
 const textStyle='text-sm leading-5 text-muted-foreground'
@@ -26,7 +26,7 @@ export function StockOpening({batch,csrf}) {
             !data.batch.reverted_at?<UploadStock data={data} csrf={csrf} onChange={state.refresh} />:
             <p className={textStyle}>Нет активной ведомости для этого пакета.</p>}
           {!!data.history.length&&<details className="text-sm">
-            <summary className="cursor-pointer font-medium">История ведомостей · {data.history.length}</summary>
+            <HistorySummary count={data.history.length}>История ведомостей</HistorySummary>
             {data.history.map(h=><div key={h.revision} className="mt-3 space-y-1 border-t pt-3">
               <p>№ {h.revision} · {h.author} · {date(h.created_at,true)}</p>
               {h.applied_at&&<p>Провёл {h.approved_by} · {date(h.applied_at,true)}</p>}

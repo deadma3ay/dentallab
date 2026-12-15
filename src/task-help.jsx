@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useMutation } from './api'
-import { date, Problem } from './ui'
+import { HistorySummary, date, Problem } from './ui'
 
 function Conversation({entry,technician}) {
   return <div className="space-y-1">
@@ -66,7 +66,7 @@ export function TaskHelp({task,technician=false,csrf,refresh,history=false}) {
     </Button>}
     {!dialog&&mutation.error&&<Problem>{mutation.error}</Problem>}
     {!!past?.length&&<details>
-      <summary className="cursor-pointer text-primary">Прошлые вопросы · {past.length}</summary>
+      <HistorySummary count={past.length}>Прошлые вопросы</HistorySummary>
       {past.map(item=><div key={item.id} className="mt-2 border-t pt-2"><Conversation entry={item}/></div>)}
     </details>}
     <Dialog open={!!dialog} onOpenChange={v=>{if (!v&&!mutation.pending) {setDialog(null);mutation.setError('')}}}>

@@ -139,7 +139,7 @@ function Calendar({value,monthOnly,timed,min,max,onPick}) {
   </>
 }
 
-export function CalendarField({id,type,value,defaultValue,name,onChange,min,max,disabled,readOnly,...props}) {
+export function CalendarField({id,type,value,defaultValue,name,onChange,min,max,disabled,readOnly,quickDays=false,...props}) {
   const month=type==='month'
   const timed=type==='datetime-local'
   const pattern=month?'мм.гггг':timed?'дд.мм.гггг чч:мм':'дд.мм.гггг'
@@ -203,6 +203,15 @@ export function CalendarField({id,type,value,defaultValue,name,onChange,min,max,
       </div>
     </PopoverAnchor>
     {touched&&error&&<p id={errorId} className="text-xs text-destructive">{error}</p>}
+    {quickDays&&type==='date'&&!readOnly&&<div className="flex flex-wrap gap-1" role="group" aria-label="Быстрый выбор срока">
+      {['Сегодня','Завтра'].map((title,offset)=>{
+        const day=shift(labDay(),offset)
+        return <Button key={title} type="button" size="sm" variant={parsed===day?'secondary':'ghost'}
+          className="min-w-0 flex-1 px-2 text-primary" aria-label={'Срок на '+title.toLowerCase()}
+          disabled={disabled||!inside(day,min,max)} aria-pressed={parsed===day}
+          onClick={()=>{const next=shift(labDay(),offset);if (inside(next,min,max)) pick(next)}}>{title}</Button>
+      })}
+    </div>}
     <PopoverContent ref={popup} align="start" sideOffset={5} collisionPadding={8} aria-label="Календарь"
       onEscapeKeyDown={()=>input.current?.focus({preventScroll:true})}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}

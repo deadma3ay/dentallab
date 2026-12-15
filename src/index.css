@@ -258,12 +258,40 @@
 [data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"] { min-height: 36px; border-radius: 8px; }
 [data-slot="input-group-control"] { min-height: 0; }
 [data-slot="select-trigger"] { width: 100%; justify-content: space-between; }
-[data-slot="dropdown-menu-content"], [data-slot="select-content"] { border-radius: 8px; }
-[data-slot="dropdown-menu-item"], [data-slot="select-item"] { min-height: 32px; border-radius: 6px; }
-[data-slot="dropdown-menu-item"] { padding: 6px 8px; }
-[data-slot="dropdown-menu-item"] svg { width: 16px; height: 16px; }
-[data-slot="select-item"] { padding: 6px 32px 6px 8px; }
-[data-slot="select-item"][data-highlighted], [data-slot="dropdown-menu-item"][data-highlighted] { background: var(--accent); color: var(--accent-foreground); }
+/* Fields and action menus share a surface. A typed suggestion stays in the form. */
+:is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], .choice-list) {
+  max-width: calc(100vw - 16px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 4px 8px #17243b08, 0 10px 24px #17243b12;
+  scrollbar-width: thin;
+}
+.choice-list.in-form { box-shadow: none; }
+:is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="select-item"], .choice-list button) {
+  min-height: max(36px, var(--record-link-height, 32px));
+  line-height: 20px;
+  font-size: 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-slot="dropdown-menu-item"]:not([data-inset]) { padding: 8px 10px; gap: 10px; }
+[data-slot="dropdown-menu-item"] svg { width: 16px; height: 16px; flex-shrink: 0; }
+[data-slot="select-item"] { padding: 8px 32px 8px 10px; }
+:is([data-slot="select-item"][data-state="checked"], .choice-list:not(.shade-list) [aria-selected="true"]) {
+  font-weight: 600; color: var(--primary); background: var(--muted);
+}
+:is([data-slot="select-item"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"])[data-highlighted],
+.choice-list button:is([data-active], :hover):not(.shade-list [aria-selected="true"]) {
+  background: var(--accent); color: var(--accent-foreground);
+}
+[data-slot="dropdown-menu-item"][data-variant="destructive"][data-highlighted] { background: #fff1f2; color: var(--destructive); }
+[data-slot="select-trigger"][data-state="open"] > svg, [role="combobox"][aria-expanded="true"] ~ button .lucide-chevron-down {
+  transform: rotate(180deg); color: var(--primary);
+}
 [data-slot="dropdown-menu-content"][data-state="open"],[data-slot="select-content"][data-state="open"] { animation: menu-open 110ms ease-out; }
 @keyframes menu-open { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: translateY(0); } }
 [data-slot="tabs-list"].line-tabs { display: flex; width: 100%; justify-content: flex-start; gap: 12px; height: 64px; padding: 0 20px; border-bottom: 1px solid var(--border); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: transparent; }
@@ -491,9 +519,70 @@
     min-height: var(--record-link-height, 32px);
     cursor: pointer;
   }
-  :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) details > summary:not(:where(.journal-compact *, .print-document *)) {
-    min-height: var(--record-link-height, 32px);
-    align-content: center;
+  /* Keep the native details keyboard behaviour. Only the trigger changes. */
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::marker { content: ""; }
+  :is(details > summary, button.disclosure) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    min-height: max(40px, var(--record-link-height, 32px));
+    height: auto;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--background);
+    color: var(--secondary-foreground);
+    font-size: 14px;
+    font-weight: 550;
+    line-height: 20px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    list-style: none;
+  }
+  :is(details > summary, button.disclosure)::after {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-inline-start: auto;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+  }
+  .history-count {
+    flex: none;
+    min-width: 22px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #e6ecf5;
+    color: var(--secondary-foreground);
+    font-size: 13px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  :is(details[open] > summary, button.disclosure[aria-expanded="true"]) {
+    background: var(--accent); color: var(--accent-foreground); border-color: var(--input);
+  }
+  details[open] > summary { margin-bottom: 8px; }
+  details[open] > summary .history-count { background: var(--card); color: inherit; }
+  :is(details[open] > summary, button.disclosure[aria-expanded="true"])::after { transform: rotate(180deg); }
+  @media (hover: hover) {
+    :is(details > summary, button.disclosure):hover { background: var(--accent); border-color: var(--input); color: var(--accent-foreground); }
+  }
+  details > summary.text-destructive { color: var(--destructive); }
+  :is(details > summary, button.disclosure):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(details > summary, button.disclosure)::after, [data-slot="select-trigger"] > svg, [role="combobox"] ~ button .lucide-chevron-down {
+      transition: transform 150ms ease-out;
+    }
+  }
+  @media (forced-colors: active) {
+    :is(details > summary, button.disclosure)::after { background: ButtonText; forced-color-adjust: none; }
   }
   .office-orders td > a:not([data-slot="button"]),
   .office-orders td > button:not([data-slot]),

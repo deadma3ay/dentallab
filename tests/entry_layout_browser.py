@@ -1,6 +1,7 @@
 """Physical visibility and hit testing on a laptop. Use --incoming-scans."""
 from fdi_entry_browser import check_rows
 from isolated_browser_client import button, choose, expect, launch, session, add
+from datetime import datetime, timedelta, timezone
 
 
 def run(pw,peer,folder):
@@ -15,10 +16,26 @@ def run(pw,peer,folder):
         search.press("Enter")
         expect(p.get_by_role("combobox",name="Клиника")).to_be_focused()
         choose(p,"Филиал","Центральный")
+        due=p.get_by_label("Срок",exact=True)
+        for offset,name in enumerate(("Срок на сегодня","Срок на завтра")):
+            button(p,name).click()
+            local=datetime.now(timezone(timedelta(hours=5))).date()
+            expect(due).to_have_value((local+timedelta(days=offset)).strftime("%d.%m.%Y"))
+            expect(button(p,name)).to_have_attribute("aria-pressed","true")
         p.get_by_label("Срок",exact=True).fill("2031-02-11")
         add(p,"Коронка ZrO₂","Выбрать")
-        p.get_by_label("Материал",exact=True).click()
+        material=p.get_by_label("Материал",exact=True)
+        material.click()
+        expect(material).to_have_attribute("aria-expanded","true")
+        material.fill("диокс")
+        expect(p.get_by_role("option",name="Диоксид циркония",exact=True)).to_be_visible()
         p.get_by_role("option",name="Диоксид циркония",exact=True).click()
+        material.click()
+        selected=p.get_by_role("option",name="Диоксид циркония",exact=True)
+        expect(selected).to_have_attribute("aria-selected","true")
+        expect(selected.locator("svg")).to_be_visible()
+        material.press("Escape")
+        expect(material).to_have_value("Диоксид циркония")
         button(p,"Выбрать оттенок").click()
         p.get_by_role("option",name="A2",exact=True).click()
         grid=p.get_by_role("group",name="Зубная формула",exact=True)

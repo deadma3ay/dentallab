@@ -307,26 +307,27 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
             if (open) close()
             else show()
           }}>
-          <ChevronDown className={cn('size-4',open&&'rotate-180')}/>
+          <ChevronDown className="size-4"/>
         </button>
       </div>
     </PopoverAnchor>
     {(inlineOpen || suggestions.length>0)&&<div ref={inlineList} id={inlineOpen?listId:undefined}
       role={inlineOpen?'listbox':undefined} aria-label={inlineOpen?'Варианты · '+label:undefined}
-      className={cn("relative min-w-0 space-y-1 rounded-lg border bg-popover p-1",
-        inlineOpen&&"max-h-40 overflow-y-auto overscroll-contain shadow-sm")}>
+      className={cn("choice-list in-form relative min-w-0 space-y-1 p-1",
+        inlineOpen&&"max-h-40 overflow-y-auto overscroll-contain")}>
       {alternative&&<p className="px-2 py-1 text-xs text-muted-foreground">Возможно, вы искали</p>}
       {!results.length&&<p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
         {pending?'Ищу…':emptyMessage||'Нет совпадений. Можно оставить свой вариант.'}
       </p>}
       {suggestions.map(([key,title],i)=><button key={key} type="button" aria-label={title}
         id={inlineOpen?optionId(i):undefined} role={inlineOpen?'option':undefined}
-        aria-selected={inlineOpen?current===key:undefined} tabIndex={inlineOpen?-1:0}
+        aria-selected={inlineOpen?current===key:undefined} data-active={inlineOpen&&i===index?'':undefined} tabIndex={inlineOpen?-1:0}
         onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
-        className={cn("flex min-h-9 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11",
-          (i===index||!inlineOpen)&&'bg-accent')}>
+        className={cn("flex w-full items-center gap-2 px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring",
+          !inlineOpen&&'text-primary')}>
         {!inlineOpen&&<CornerDownRight className="size-4 shrink-0" aria-hidden="true"/>}
         <span className="min-w-0 [overflow-wrap:anywhere]">{matchedTitle(title,terms,fold)}</span>
+        {inlineOpen&&current===key&&<Check className="ml-auto size-4 shrink-0" aria-hidden="true"/>}
         {inlineOpen&&completeOnTab&&!swatches&&<kbd aria-hidden="true" className="ml-auto hidden shrink-0 rounded border bg-card px-1 text-xs text-muted-foreground lg:block">Tab</kbd>}
       </button>)}
       {note&&<p className="p-2 text-xs text-muted-foreground">{note}</p>}
@@ -342,14 +343,15 @@ export function Combobox({ id, label, options, value, defaultValue='', name, dis
         if (replaceSelection&&replaceOnType.current&&document.activeElement===input.current) input.current.select()
       }} onCloseAutoFocus={e=>e.preventDefault()}
       onInteractOutside={e=>{if(anchor.current?.contains(e.target))e.preventDefault()}}
-      className="relative max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg p-1">
+      className={cn("choice-list relative max-h-[min(18rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] overflow-y-auto overscroll-contain p-1",swatches&&"shade-list")}>
       {alternative&&<p className="px-2.5 py-1.5 text-xs text-muted-foreground">Возможно, вы искали</p>}
       <div className={cn('@container',swatches&&'grid grid-cols-4 gap-1')}>
         {results.map(([key,title],i)=><button type="button" role="option" aria-label={title} aria-selected={current===key} key={key}
           id={optionId(i)} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>pick(key)}
-          className={cn('flex min-h-9 w-full items-center gap-1 rounded-md py-2 text-left text-sm leading-5 hover:bg-accent hover:text-accent-foreground max-lg:min-h-11',
-            swatches?'justify-center px-1':'justify-between px-2.5',i===index&&'bg-accent text-accent-foreground',
-            key===current&&(swatches?'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground':'font-semibold text-primary'))}>
+          data-active={i===index?'':undefined}
+          className={cn('flex w-full items-center gap-1 py-2 text-left',
+            swatches?'justify-center px-1':'justify-between px-2.5',
+            key===current&&swatches&&'bg-primary font-semibold text-primary-foreground')}>
           <span className="min-w-0 [overflow-wrap:anywhere]">{matchedTitle(title,terms,fold)}</span>
           {completeOnTab&&!swatches&&<kbd aria-hidden="true" className="hidden shrink-0 rounded border bg-card px-1 text-xs text-muted-foreground lg:@min-[212px]:block">Tab</kbd>}
           {!swatches&&current===key&&<Check className="size-4 shrink-0"/>}

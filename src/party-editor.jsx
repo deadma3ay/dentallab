@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DialogClose, DialogFooter } from '@/components/ui/dialog'
@@ -107,8 +106,8 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
           <Field label="Электронная почта" name="email" type="email" maxLength={254} defaultValue={entry.email} />
         </div>
         {!lab&&<Field label="Контактное лицо" name="contact" maxLength={200} defaultValue={entry.contact} />}
-        <Button type="button" variant="ghost" className="w-fit" aria-expanded={extra} aria-controls={detailsId} onClick={()=>setExtra(!extra)}>
-          <ChevronDown />Дополнительные реквизиты
+        <Button type="button" variant="ghost" className="disclosure" aria-expanded={extra} aria-controls={detailsId} onClick={()=>setExtra(!extra)}>
+          Дополнительные реквизиты
         </Button>
         <fieldset id={detailsId} hidden={!extra} className={extra?'space-y-5':undefined}>
           <div className="form-grid">

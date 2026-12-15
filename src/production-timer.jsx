@@ -3,7 +3,7 @@ import { PencilLine, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation } from './api'
-import { date, Field, Problem } from './ui'
+import { HistorySummary, date, Field, Problem } from './ui'
 
 function useElapsed(seconds,paused) {
   const [elapsed,setElapsed]=useState(Number(seconds))
@@ -94,7 +94,7 @@ export function EstimateControl({task,csrf,refresh,onConflict}) {
       </DialogContent>
     </Dialog>}
     {history?.length>0&&<details className="text-sm">
-      <summary className="cursor-pointer font-medium">Оценки времени · {history.length}</summary>
+      <HistorySummary count={history.length}>Оценки времени</HistorySummary>
       <ul className="divide-y">{history.map(entry=><li className="py-2" key={entry.revision}><EstimateDetails entry={entry}/></li>)}</ul>
     </details>}
   </div>

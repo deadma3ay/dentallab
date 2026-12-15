@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
@@ -179,7 +179,7 @@ export function Material({ id, csrf,role='owner' }) {
     </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
     {!!row.lot_reviews?.length&&<details className="panel mb-4 p-4 text-sm">
-      <summary className="cursor-pointer font-medium">История карантина</summary>
+      <HistorySummary>История карантина</HistorySummary>
       <ul className="divide-y">{row.lot_reviews.map((event,i)=><li key={i} className="py-2">
         <p>{event.quarantined?'Карантин':'Карантин снят'} · {event.label} {lotTag(event.lot_id)} · {event.reason}</p>
         <p className="text-muted-foreground">{event.author} · {date(event.created_at,true)}</p>

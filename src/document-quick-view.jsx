@@ -1,6 +1,6 @@
 import { workTotal, ruleText } from './journal-amounts'
 import { useState } from 'react'
-import { ChevronDown, Download, FileText, Pencil } from 'lucide-react'
+import { Download, FileText, Pencil } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -75,7 +75,7 @@ export function DocumentQuickView({ id, user, returnTo, onSelect }) {
           </div>
         </section>}
         <section className="border-t pt-2">
-          <Button type="button" variant="ghost" aria-expanded={lines} onClick={()=>setLines(!lines)}><ChevronDown />Позиции документа</Button>
+          <Button type="button" variant="ghost" className="disclosure" aria-expanded={lines} onClick={()=>setLines(!lines)}>Позиции документа</Button>
           {lines&&<Table aria-label="Позиции документа">
             <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Количество</TableHead><TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
             <TableBody>{snapshot.items.map((item,index)=><TableRow key={index}><TableCell>{item.name}

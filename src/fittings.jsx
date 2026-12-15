@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Problem, Result, date, fields } from './ui'
+import { HistorySummary, Choice, Field, Problem, Result, date, fields } from './ui'
 
 const modes={delivery:'Курьер',self:'Самовывоз',digital:'По файлам'}
 const states={planned:'Запланирована',packed:'Упаковано',doctor:'У врача на примерке',returning:'Ждём возврат',completed:'Завершена',canceled:'Отменена'}
@@ -156,7 +156,7 @@ function Appointment({f,ctx}) {
       {f.pickup&&<Button size="sm" variant="outline" asChild><a href={'#/logistics/'+f.pickup}><Truck />Обратный забор</a></Button>}
       {f.mode==='digital'&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+ctx.orderId+'?tab=files'}>Файлы</a></Button>}
     </div>
-    <details><summary className="cursor-pointer text-muted-foreground">История примерки</summary>
+    <details><HistorySummary>История примерки</HistorySummary>
       <ul className="mt-2 space-y-2">{f.events.map((ev,i)=><li className="break-words" key={i}>
         {events[ev.action]}{['planned','moved'].includes(ev.action)&&' · '+windowLabel(ev)}{ev.note&&' · '+ev.note}
         <p className={hint}>{date(ev.created_at,true)} · {ev.author}</p>
@@ -178,7 +178,7 @@ export function Fittings({orderId,csrf,onUpdate}) {
         {data.options.length>0&&<FitDialog ctx={ctx} action="new"/>}
       </div>
       {data.history.filter(f=>!past.includes(f)).map(f=><Appointment key={f.id} f={f} ctx={ctx}/>)}
-      {past.length>0&&<details><summary className="cursor-pointer text-sm text-muted-foreground">Завершённые и отменённые · {past.length}</summary>
+      {past.length>0&&<details><HistorySummary count={past.length}>Завершённые и отменённые</HistorySummary>
         <div className="mt-3 space-y-3">{past.map(f=><Appointment key={f.id} f={f} ctx={ctx}/>)}</div>
       </details>}
     </section>

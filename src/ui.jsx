@@ -1,6 +1,6 @@
 import { zonedFormatter } from './lab-time'
 import { useId } from 'react'
-import { ArrowLeft, CircleAlert, Ellipsis, Search } from 'lucide-react'
+import { ArrowLeft, CircleAlert, Ellipsis, History, Search } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -45,6 +45,14 @@ export function Heading({ title, description, back, children }) {
     </div>
     {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
   </div>
+}
+
+export function HistorySummary({ children, count }) {
+  return <summary>
+    <History aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    <span className="min-w-0">{children}</span>
+    {count!=null&&<><span className="sr-only"> · </span><span className="history-count">{count}</span></>}
+  </summary>
 }
 
 export function Field({ label, className, ...props }) {

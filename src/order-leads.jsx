@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, Pencil, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Choice, Field, Problem, Result, date } from './ui'
+import { HistorySummary, Choice, Field, Problem, Result, date } from './ui'
 import { useMutation, useQuery } from './api'
 import { LeadSuggestions } from './dispatch'
 import { ReserveReviewList } from './reserve-review'
@@ -49,7 +49,7 @@ export function LeadAssignment({order,csrf,refresh}) {
       </div>
     </form>}
     {order.lead_history.length>0&&<details>
-      <summary className="cursor-pointer text-muted-foreground">История назначений · {order.lead_history.length}</summary>
+      <HistorySummary count={order.lead_history.length}>История назначений</HistorySummary>
       <ol className="mt-2 divide-y">{order.lead_history.map(h=><li key={h.revision} className="break-words py-2">
         <strong>{h.lead_name||'Назначение снято'}</strong>
         <p className="text-muted-foreground">{date(h.changed_at,true)} · {h.author}</p>

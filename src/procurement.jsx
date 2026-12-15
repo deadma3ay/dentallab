@@ -12,7 +12,7 @@ import { useMutation, useQuery } from './api'
 import { PartyEditor } from './party-editor'
 import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Лист готов',sent:'Отправлен',invoiced:'Счёт получен',paid:'Оплачен',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
@@ -375,7 +375,7 @@ function ReceiptForm({batch,mutation,role,refresh}) {
 function PurchaseMailHistory({batch}) {
   if (!batch.mail_history?.length) return null
   return <details className="panel p-4 text-sm">
-    <summary className="cursor-pointer font-medium text-primary">История отправки · {batch.mail_history.length}</summary>
+    <HistorySummary count={batch.mail_history.length}>История отправки</HistorySummary>
     <ol className="mt-2 max-h-80 divide-y overflow-y-auto">{batch.mail_history.map((event,i)=>
       <li className="space-y-1 py-2" key={i}>
         <p className="font-medium">{mailEvents[event.kind]}</p>
@@ -545,7 +545,7 @@ export function PurchaseBatch({ id,csrf,role='owner' }) {
             <Button disabled={mutation.pending} variant="outline">Сохранить срок</Button>
           </form>}
           {!receiving&&batch.expected_on&&<p className="text-xs text-muted-foreground">Чтобы снять подтверждение, очистите дату, укажите причину и сохраните срок.</p>}
-          {batch.arrival_history?.length>0&&<details className="text-sm"><summary className="cursor-pointer">История сроков</summary>
+          {batch.arrival_history?.length>0&&<details className="text-sm"><HistorySummary>История сроков</HistorySummary>
             <ul className="mt-2 space-y-2">{batch.arrival_history.map(row=><li key={row.revision}>
               {row.expected_on?date(row.expected_on):'Подтверждение снято'} · {row.note}
               <span className="block text-xs text-muted-foreground">{row.author} · {date(row.created_at,true)}</span>

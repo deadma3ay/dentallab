@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, FileBox, Link2, Package, RefreshCw } from 'lucide-react'
+import { FileBox, Link2, Package, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMutation, useQuery } from './api'
-import { Field, Choice, Heading, Problem, Result, date } from './ui'
+import { HistorySummary, Field, Choice, Heading, Problem, Result, date } from './ui'
 import { readDentalProject } from './dental-project-file'
 
 const labels={AnatomicCrown:'Коронка',Coping:'Каркас',Veneer:'Винир',AnatomicInlay:'Вкладка',
@@ -50,11 +50,10 @@ function StockPlan({teeth,works}) {
   }
   const rows=[...totals.values()]
   if (!rows.length) return <p className="text-muted-foreground">В этих работах не указаны нормы расхода. Материалы не будут зарезервированы.</p>
-  return <details className="group/plan rounded-lg border bg-background px-3 text-sm [overflow-wrap:anywhere]">
-    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 font-medium text-primary">
+  return <details className="text-sm [overflow-wrap:anywhere]">
+    <summary>
       <Package className="size-4 shrink-0" aria-hidden="true"/>
       {rows.length===1?'Со склада · '+rows[0].name+' · '+amount(rows[0].total,rows[0].unit):'Материалы со склада · '+rows.length}
-      <ChevronDown className="ml-auto size-4 shrink-0 group-open/plan:rotate-180" aria-hidden="true"/>
     </summary>
     {rows.map(r=><div key={r.sku} className="space-y-1 border-t py-3">
       <div className="flex flex-wrap justify-between gap-x-3 font-semibold"><span>{r.name}</span><span>{amount(r.total,r.unit)}</span></div>
@@ -370,7 +369,7 @@ function LoadProject({row,csrf}) {
 function Transfers({changes}) {
   if (!changes?.length) return null
   return <details className="space-y-2 text-sm">
-    <summary className="cursor-pointer font-medium">История передач · {changes.length}</summary>
+    <HistorySummary count={changes.length}>История передач</HistorySummary>
     {changes.map(h=><div key={h.revision} className="border-t pt-2 [overflow-wrap:anywhere]">
       <p>{h.previous} → {h.technician}</p>
       <p>{h.reason}</p>

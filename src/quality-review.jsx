@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Choice, Field, Problem, date, fields } from './ui'
+import { HistorySummary, Choice, Field, Problem, date, fields } from './ui'
 
 const checks=item=>item.review_source?.checks??[]
 const marked=(item,answers={})=>answers[item.review_version]??[]
@@ -77,7 +77,7 @@ export function ReviewDetails({item,order,csrf,refresh}) {
       {item.needs_check||item.production_state==='finished'?'Нужен повторный контроль':'На доработке'}</p>}
     {events[0]?.repeat_task&&<p className="break-words">{events[0].stage} · {events[0].reason}</p>}
     {canCheck&&<ReviewSources source={source} />}
-    {events.length>0&&<details><summary className="cursor-pointer text-muted-foreground">История контроля · {events.length}</summary>
+    {events.length>0&&<details><HistorySummary count={events.length}>История контроля</HistorySummary>
       <ul className="divide-y">{events.map(event=><li className="break-words py-2" key={event.id}>
         <p>{event.repeat_task?'Возврат · '+event.stage+' · '+event.reason:'Контроль пройден'}</p>
         <p className="text-muted-foreground">{date(event.created_at,true)} · {event.author}</p>

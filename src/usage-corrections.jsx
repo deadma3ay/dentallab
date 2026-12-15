@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
-import { Field, Problem, Result, date, rub } from './ui'
+import { HistorySummary, Field, Problem, Result, date, rub } from './ui'
 import { lotTag } from './labels'
 import { useConsumption } from './production-lots'
 
@@ -17,7 +17,7 @@ export function UsageHistory({task,history}) {
   const events=history.filter(e=>e.task_id===task.id)
   if (!events.length) return null
   return <details className="rounded-lg border p-3 text-sm">
-    <summary className="cursor-pointer font-medium">Исправления расхода · {events.length}</summary>
+    <HistorySummary count={events.length}>Исправления расхода</HistorySummary>
     <ul className="divide-y">{events.map(row=><li className="space-y-1 break-words py-2" key={row.revision}>
       <p className="font-medium">№ {row.revision} · {row.material} · {row.reason}</p>
       <p>Было · {listing(row.before_usage,row.unit)}</p>

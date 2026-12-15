@@ -25,7 +25,7 @@ import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
 import { TeamLoad } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
 
@@ -716,7 +716,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
           {task.timer_seconds!=null&&' · По таймеру '+Math.floor(task.timer_seconds/60)+' мин. '+task.timer_seconds%60+' сек.'}
         </p>}
         {task.pauses?.length>0&&<details className="text-sm" open={!!task.task_paused_at}>
-          <summary className="cursor-pointer font-medium">Паузы задания · {task.pauses.length}</summary>
+          <HistorySummary count={task.pauses.length}>Паузы задания</HistorySummary>
           <ul className="divide-y">{task.pauses.map(p=><li className="break-words py-2" key={p.id}>
             <p>{p.reason}</p>
             <p className="text-muted-foreground">{date(p.paused_at,true)} · {p.author}</p>
@@ -748,7 +748,7 @@ export function OrderProduction({ order, csrf, refresh, onCorrectTime }) {
       </article>
     })}
     {order.reserve_request_history?.length>0&&<details className="rounded-lg border p-4">
-      <summary className="cursor-pointer font-medium">История запросов материала</summary>
+      <HistorySummary>История запросов материала</HistorySummary>
       <ul className="mt-2 divide-y text-sm">{order.reserve_request_history.map(request=><li key={request.id} className="space-y-1 py-2">
         <p>{request.item_name} · {request.operation} · {request.material} · {qty(request.quantity)} {request.unit} · {reserveStates[request.status]}</p>
         <p className="text-muted-foreground">{request.requester} · {date(request.requested_at,true)} · {request.reason}</p>

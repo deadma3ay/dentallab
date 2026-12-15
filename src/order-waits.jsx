@@ -6,7 +6,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation } from './api'
-import { Choice, Field, Problem, date, staffRoleLabels } from './ui'
+import { HistorySummary, Choice, Field, Problem, date, staffRoleLabels } from './ui'
 
 const reasons={
   question:'Ждём ответ врача',
@@ -145,7 +145,7 @@ export function WaitHistory({order,owner}) {
           {actions[w.kind]}</a>}
     </div>)}
     <details className="rounded-lg border bg-card px-3 py-2">
-      <summary className="cursor-pointer font-medium">История ожидания · {order.waits.length}</summary>
+      <HistorySummary count={order.waits.length}>История ожидания</HistorySummary>
       <ul className="mt-2 divide-y">{waits.map(w=><li key={w.id} className="space-y-1 break-words py-2">
         <p>{w.kind==='stock'&&!owner?reasons.stock:(w.kind==='stock'?'При открытии · ':'')+w.detail} · {date(w.opened_at,true)}</p>
         <p className="text-muted-foreground">Правило № {w.revision} · {w.lead} · {w.minutes} мин · {w.backup}</p>

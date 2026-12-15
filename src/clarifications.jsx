@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useMutation, useQuery } from './api'
 import { PresetField } from './dental-presets'
 import { FdiField, ToothGrid, readFdi } from './fdi'
-import { Choice, Field, Problem, date, fields } from './ui'
+import { HistorySummary, Choice, Field, Problem, date, fields } from './ui'
 
 const labels={teeth:'Зубы FDI',shade:'Оттенок',material:'Материал',implant_system:'Система импланта'}
 const states={waiting:'Ждём ответ врача',answered:'Ответ получен',withdrawn:'Запрос отозван',recorded:'Записано со слов врача'}
@@ -220,7 +220,7 @@ export function OrderQuestions({ order,csrf,refresh,office,ask }) {
     </section>}
     {!office&&current?.state==='answered'&&<p className="text-sm" role="status">Ответ отправлен в лабораторию</p>}
     {current&&<details className="text-sm">
-      <summary className="cursor-pointer py-2 font-medium text-primary">История уточнений · {history.length}</summary>
+      <HistorySummary count={history.length}>История уточнений</HistorySummary>
       <div className="divide-y">{history.map(q=><div className="py-3" key={q.id}><Question data={q}/></div>)}</div>
     </details>}
   </div>

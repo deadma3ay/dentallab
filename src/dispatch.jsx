@@ -3,7 +3,7 @@ import { CalendarClock, RefreshCw, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
-import { Field, Problem, Result, date } from './ui'
+import { HistorySummary, Field, Problem, Result, date } from './ui'
 
 const time=value=>value?value.slice(8,10)+'.'+value.slice(5,7)+' в '+value.slice(11,16):'срок уточняется'
 const muted='text-sm text-muted-foreground'
@@ -69,7 +69,7 @@ function Decision({task,mutation,done}) {
       <p>Проверьте сроки до назначения. Обещанные даты сохранятся.</p>
     </div>}
     {history.length>0&&<details className="text-sm">
-      <summary className="cursor-pointer font-medium text-primary">История назначений · {history.length}</summary>
+      <HistorySummary count={history.length}>История назначений</HistorySummary>
       <ol className="mt-2 divide-y">{history.map(h=><li key={h.revision} className="py-2 [overflow-wrap:anywhere]">
         <p>{h.technician_name} · {h.method==='rule'?'Автоматически':h.author}</p>
         <p className={muted}>{date(h.changed_at,true)}{h.reason&&' · '+h.reason}</p>
