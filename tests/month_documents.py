@@ -199,12 +199,20 @@ def five_orders(f):
     assert int(owner.request("clinic-advances",clinic=clinic)["available"])==0
     after=owner.request("journal-month-documents",**request)
     assert len(after["sets"])==1 and not after["papers"] and all(r["state"]=="issued" for r in after["rows"])
+    assert after["pending_details"]==5
     print("PASS U06: five delivered orders, one invoice, five acts, one set. 45000 - 11000.25 = 33999.75.")
     owner.request("document-revise",dict(id=inv["id"],revision=1,conditions="Вторая редакция"))
     edition=owner.request("journal-month-documents",**request)["sets"][0]["updated_zip"]
+    details=dict(clinic=clinic,period=day[:7],details_only="1")
+    pending=owner.request("journal-month-documents",**details)
+    assert len(pending["papers"])==5 and sum(r["total"] for r in pending["papers"])==4500000
     owner.request("invoice-correction",dict(id=inv["id"],order_id=ids[0],amount="100",direction="increase",
         reason="Дополнительная работа",correction_count=0))
     changed=owner.request("journal-month-documents",**request)["sets"][0]
+    owner.request("journal-month-issue",dict(details,preview_hash=pending["preview_hash"]),expect=409)
+    assert not owner.request("journal-month-documents",**details)["papers"]
+    blocked=owner.request("journal-month-documents",**request)
+    assert not blocked["pending_details"] and all(row["detail_blocked"] for row in blocked["rows"])
     assert not changed.get("updated_zip") and changed["files"][0]["state"]=="corrected"
     owner.request("journal-month-zip",id=result["id"],edition=edition,expect=409)
     print("PASS an additional financial correction invalidates a reviewed ZIP even if PDF revisions are unchanged")

@@ -118,6 +118,7 @@ CASES = {
     "receipt_purpose_flow.py": "07 (bank purpose, concurrent sessions and export)",
     "group_billing.php": "07 (one receipt across a period invoice)",
     "month_selection.py": "07 (excluded orders, monthly breakdowns and doctor visibility)",
+    "month_supplement.py": "07 (missing breakdowns after invoice issue)",
     "month_documents.py": "07 (automatic monthly selection, issue and archive)",
     "finance_reversal.php": "FN02",
     "finance_shift.py": "FN01 FN02 (role-scoped allocation, transfer and reversal)",

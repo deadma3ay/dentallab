@@ -71,7 +71,8 @@ function DocumentList({batch,refresh,returnTo,focus}) {
     }
   },[focus])
   const valid=batch.files.every(file=>file.current)
-  const label=file=>file.state==='cancelled'?' · отменён':file.state==='corrected'?' · есть корректировка':
+  const sources=new Map(batch.files.filter(f=>f.source_invoice_id).map(f=>[f.source_invoice_id,f]))
+  const label=file=>file.source_invoice_id&&['cancelled','corrected'].includes(file.state)?'':file.state==='cancelled'?' · отменён':file.state==='corrected'?' · есть корректировка':
     file.state==='revised'?' · редакция '+file.latest_revision:!file.current?' · проверить':''
   return <div ref={group} tabIndex={-1} className="space-y-3 rounded-lg outline-offset-4" role="group" aria-label="Выпущенный комплект">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -81,8 +82,14 @@ function DocumentList({batch,refresh,returnTo,focus}) {
     {!valid&&(batch.updated_zip?
       <p className="text-sm text-muted-foreground">В архив войдут последние редакции этих документов. Повторно выпускать их не нужно.</p>:
       <p className="text-sm text-amber-800">{batch.files.some(file=>file.state==='cancelled')?
-        'В комплекте есть отменённый счёт. Проверьте его в списке ниже.':
+        (sources.size?'Счёт к этим детализациям отменён. Проверьте его в списке ниже.':'В комплекте есть отменённый счёт. Проверьте его в списке ниже.'):
         'Сумму счёта изменили. Откройте счёт и проверьте корректировку перед отправкой.'}</p>)}
+    {!!sources.size&&<div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+      Детализации к счетам
+      {[...sources.values()].map(file=><a key={file.source_invoice_id} className="table-link"
+        href={documentLink(file.source_invoice_id,returnTo+'&batch='+batch.id)}>№ {file.source_invoice_number}
+        {file.state==='cancelled'?' · отменён':file.state==='corrected'?' · есть корректировка':''}</a>)}
+    </div>}
     <div className="flex flex-wrap gap-2">
       {batch.files.map(file=><a key={file.id} className="rounded-md border px-3 py-1.5 text-sm text-primary hover:underline"
         href={documentLink(file.id,returnTo+'&batch='+batch.id)}>{docLabels[file.kind]} № {file.number}{label(file)}</a>)}
@@ -95,18 +102,19 @@ function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect,re
     className="h-auto whitespace-normal p-0 text-left leading-5" disabled={!inspect}
     onClick={()=>inspect(kind,id)}>{content}</Button>
   const skipping=new Set(excluded)
-  const eligible=row=>row.state==='included'||(withActs&&row.handoffs.some(h=>!h.act_id))
+  const eligible=row=>draft.details_only||row.state==='included'||(withActs&&row.handoffs.some(h=>!h.act_id))
   const available=draft.rows.filter(eligible)
   const count=available.filter(row=>!skipping.has(row.id)).length
   return <section className="panel month-orders min-w-0" aria-label="Наряды за месяц">
     <div className="space-y-1 border-b px-4 py-3">
       <h2 className="font-semibold">Наряды · {draft.rows.length}</h2>
       {!!available.length&&<p className="text-sm text-muted-foreground" aria-live="polite">
-        В комплекте {count} из {available.length}. Снимите отметку, чтобы отложить все новые документы наряда.
+        В комплекте {count} из {available.length}. Снимите отметку, чтобы отложить {draft.details_only?'детализацию.':'все новые документы наряда.'}
       </p>}
     </div>
     <Table>
-      <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Счёт</TableHead><TableHead>Акты выдачи</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Счёт</TableHead>
+        <TableHead>{draft.details_only?'Детализация':'Акты выдачи'}</TableHead></TableRow></TableHeader>
       <TableBody>{draft.rows.map(row=>{
         const skip=skipping.has(row.id)
         return <TableRow key={row.id} className={skip?'bg-muted/40':''}>
@@ -134,10 +142,13 @@ function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect,re
             </div>}
             {row.detail_id?<a className="table-link block text-xs" href={documentLink(row.detail_id,returnTo)}>Детализация № {row.detail_number}</a>:
               withDetails&&!skip&&row.state==='included'&&<div>{jump('Детализация наряда № '+row.number,'Детализация','detail',row.id)}</div>}
+            {row.detail_blocked&&<div className="text-xs text-amber-800">В счёте есть корректировка. Сверьте сумму перед детализацией.</div>}
           </TableCell>
+          {draft.details_only?<TableCell data-label="Детализация">{skip?'Отложена':
+            jump('Детализация наряда № '+row.number,'Посмотреть','detail',row.id)}</TableCell>:
           <TableCell data-label="Акты выдачи">{!row.handoffs.length?'Нет выдач':row.handoffs.map(h=>
             <div key={h.id}>{h.act_id?<a className="table-link" href={documentLink(h.act_id,returnTo)}>Акт № {h.act_number}</a>:
-              (withActs&&!skip?jump('Акт по наряду № '+row.number+' от '+date(h.day),'Акт','act',h.id):'Пропущен')} <span className="text-xs text-muted-foreground">{date(h.day)}</span></div>)}</TableCell>
+              (withActs&&!skip?jump('Акт по наряду № '+row.number+' от '+date(h.day),'Акт','act',h.id):'Пропущен')} <span className="text-xs text-muted-foreground">{date(h.day)}</span></div>)}</TableCell>}
         </TableRow>
       })}</TableBody>
     </Table>
@@ -171,18 +182,23 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
   const [withActs,setActs]=useState(true)
   const [due,setDue]=useState('')
   const [withDetails,setDetails]=useState(false)
-  const [excluded,setExcluded]=useState([])
+  const [supplement,setSupplement]=useState(false)
+  const regularExclusions=useState([])
+  const detailExclusions=useState([])
+  const [excluded,setExcluded]=supplement?detailExclusions:regularExclusions
   const [previous,keep]=useState(null)
   const [selection,selectPaper]=useState(null)
   const panel=useRef(null)
-  const params={clinic,period,doctor,use_credit:credit?'1':'0',with_acts:withActs?'1':'0',
-    ...(withDetails&&{with_details:'1'}),...(excluded.length&&{exclude:excluded})}
+  const params={clinic,period,doctor,...(supplement?{details_only:'1'}:{
+    use_credit:credit?'1':'0',with_acts:withActs?'1':'0',...(withDetails&&{with_details:'1'})}),
+    ...(excluded.length&&{exclude:excluded})}
   const preview=useQuery('journal-month-documents',params,0,excluded.length?csrf:null)
   const current=preview.dataKey===JSON.stringify(params)
   // Keep the list in place while recalculating. Only the matching server
   // response can enable issue, never the previous totals or selection.
   const updating=!current&&!preview.error
-  const display=updating&&previous?{data:previous}:preview
+  const display=updating&&previous&&!!previous.details_only===supplement?{data:previous}:
+    preview.data&&!!preview.data.details_only!==supplement?{loading:true}:preview
   function show(index) {
     selectPaper({index,version:preview.data.preview_hash})
     if (panel.current) panel.current.scrollTop=0
@@ -236,6 +252,11 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
     }
   }
   return <div className="space-y-4">
+    {supplement?<div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-64"><h2 className="font-semibold">Детализации к выпущенным счетам</h2>
+        <p className="mt-1 text-sm text-muted-foreground">По одному документу на наряд. Счета, акты и оплаты останутся прежними.</p></div>
+      <Button variant="outline" disabled={busy} onClick={()=>revise(setSupplement,false)}>К счетам и актам</Button>
+    </div>:
     <div className="flex flex-wrap gap-x-6 gap-y-3">
       <Label className="leading-normal"><Checkbox checked={withActs} disabled={busy}
         onCheckedChange={v=>revise(setActs,v===true)}/>Включить недостающие акты</Label>
@@ -244,19 +265,24 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
       {owner&&doctor==='all'?<Label className="leading-normal"><Checkbox checked={credit} disabled={busy}
         onCheckedChange={v=>revise(setCredit,v===true)}/>Зачесть свободный аванс клиники</Label>:
         <p className="text-sm text-muted-foreground">Без зачёта общего аванса клиники</p>}
-    </div>
+    </div>}
     {excluded.length>0&&<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       <span>Отложено нарядов · {excluded.length}</span>
       <Button variant="link" className="h-auto p-0" disabled={busy} onClick={()=>revise(setExcluded,[])}>Вернуть все</Button>
     </div>}
     <Result state={display}>{draft=><>
+      {!supplement&&draft.pending_details>0&&<div className="panel flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+        <span className="min-w-0 flex-1 basis-60">К уже выставленным счетам можно выпустить недостающие детализации.</span>
+        <Button variant="outline" disabled={busy||!current} onClick={()=>revise(setSupplement,true)}>
+          Подготовить детализации · {draft.pending_details}</Button>
+      </div>}
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 space-y-4">
           {draft.papers.length?<section className="panel space-y-4 p-4 sm:p-5" aria-label="Состав комплекта">
             <h2 className="flex flex-wrap gap-x-4 gap-y-1 font-semibold" aria-live="polite">
               {updating?'Пересчитываем комплект…':<>
-                <span>Счета · {draft.invoices}</span><span>Акты · {draft.acts}</span>
-                {withDetails&&<span>Детализации · {draft.details}</span>}
+                {!supplement&&<><span>Счета · {draft.invoices}</span><span>Акты · {draft.acts}</span></>}
+                {(supplement||withDetails)&&<span>Детализации · {draft.details}</span>}
               </>}
             </h2>
             <InvoiceBank check={draft.bank_check} seller={draft.papers[0].snapshot.seller} csrf={csrf} refresh={refresh}/>
@@ -269,10 +295,11 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
             <Problem>{mutation.error}</Problem>
             <div className="flex flex-wrap gap-2">
               <Button disabled={!current||busy||!!draft.bank_check} onClick={()=>issue(draft)}>
-                <Files/><span aria-live="polite">{progress??'Выпустить комплект'}</span></Button>
+                <Files/><span aria-live="polite">{progress??(supplement?'Выпустить детализации':'Выпустить комплект')}</span></Button>
               <Button variant="outline" disabled={busy||updating} onClick={refresh}>Обновить подборку</Button>
             </div>
-          </section>:<div className="panel p-5 text-sm" role="status">{updating?'Пересчитываем комплект…':excluded.length?'В подборке нет документов. Верните наряд, чтобы продолжить.':'За этот месяц нет новых документов к выпуску.'}</div>}
+          </section>:<div className="panel p-5 text-sm" role="status">{updating?'Пересчитываем комплект…':excluded.length?'В подборке нет документов. Верните наряд, чтобы продолжить.':
+            supplement?'Нет недостающих детализаций.':draft.pending_details?'Новых счетов и актов к выпуску нет.':'За этот месяц нет новых документов к выпуску.'}</div>}
           {!!draft.rows.length&&<OrderReview {...{draft,withActs,withDetails,excluded,toggle,busy,returnTo}} inspect={current?inspect:null}/>}
         </div>
         {current&&!!draft.papers.length&&<Papers key={draft.preview_hash} {...{draft,show,panel,due}}

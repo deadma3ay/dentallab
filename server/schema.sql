@@ -3014,6 +3014,16 @@ CREATE TABLE IF NOT EXISTS monthly_document_files (
     FOREIGN KEY (lab_id,document_id,revision) REFERENCES document_pdf_files(lab_id,document_id,revision),
     UNIQUE (lab_id,document_id)
 );
+-- A later breakdown can depend on an invoice from a different set. The link
+-- belongs to the lab's archive, never to the doctor's printable snapshot.
+ALTER TABLE monthly_document_files ADD COLUMN IF NOT EXISTS source_invoice_id uuid;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='monthly_document_files'::regclass
+        AND conname='monthly_files_invoice_fk') THEN
+        ALTER TABLE monthly_document_files ADD CONSTRAINT monthly_files_invoice_fk
+            FOREIGN KEY (lab_id,source_invoice_id) REFERENCES documents(lab_id,id);
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS pilot_observations (
     lab_id uuid NOT NULL REFERENCES labs(id),
     id uuid NOT NULL DEFAULT gen_random_uuid(),
