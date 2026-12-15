@@ -28,7 +28,7 @@ function headings(table) {
       (index===cells.length-1?'Действия':'Столбец '+(index+1))
     const count=(names.get(label)??0)+1
     names.set(label,count)
-    return {cell,index,label:count===1?label:label+' ('+count+')',key:label+'#'+count}
+    return {cell,index,required:cell.hasAttribute('data-required'),label:count===1?label:label+' ('+count+')',key:label+'#'+count}
   })
 }
 
@@ -56,10 +56,10 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.classList.contains('stock-register')?table.closest('.panel')?.querySelector('[data-stock-columns]'):
         table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
         table.classList.contains('preview-lines')?table.closest('.quick-positions')?.querySelector('[data-document-columns]'):
-        table.classList.contains('tech-queue')?table.closest('.panel')?.querySelector('[data-production-columns]'):
+        table.matches('.tech-queue,.team-workload')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
       setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
-        columns.every((c,i)=>['cell','key','heading','content','controls'].every(k=>c[k]===prev.columns[i][k]))?
+        columns.every((c,i)=>['cell','key','heading','content','controls','required'].every(k=>c[k]===prev.columns[i][k]))?
         prev:{columns,key,cards,slot,available})
     }
     resize()
@@ -96,11 +96,11 @@ function Settings({table,layout,id,setOrder}) {
   const drag=useRef(null)
   const latest=useRef(settings)
   const visible=useMemo(()=>{
-    const shown=columns.filter(c=>!settings.hidden.includes(c.key))
+    const shown=columns.filter(c=>c.required||!settings.hidden.includes(c.key))
     return shown.length?shown:[columns[0]]
   },[columns,settings.hidden])
   const visibleKeys=new Set(visible.map(c=>c.key))
-  const width=c=>Number.isFinite(settings.widths[c.key])?clamp(settings.widths[c.key]):null
+  const width=c=>Number.isFinite(settings.widths[c.key])?Math.max(c.required?128:64,clamp(settings.widths[c.key])):null
   const custom=visible.filter(width)
   const selector='[data-column-grid="'+id+'"]'
   const head=c=>selector+' > thead > tr > th:nth-child('+(columns.indexOf(c)+1)+')'
@@ -160,7 +160,7 @@ function Settings({table,layout,id,setOrder}) {
       if (visible.length===1) return
       hidden.add(c.key)
     } else {
-      for (const item of visible) hidden.delete(item.key)
+      for (const item of visible) if (!item.required) hidden.delete(item.key)
       hidden.delete(c.key)
     }
     save({...settings,hidden:[...hidden]})
@@ -206,7 +206,7 @@ function Settings({table,layout,id,setOrder}) {
         </div>}
         {choices.map(c=><div key={c.key} className="flex min-h-11 items-center gap-3">
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2 text-sm [overflow-wrap:anywhere]">
-            <Checkbox checked={visibleKeys.has(c.key)} disabled={visibleKeys.has(c.key)&&visible.length===1} onCheckedChange={()=>toggle(c)}/>
+            <Checkbox checked={visibleKeys.has(c.key)} disabled={c.required||visibleKeys.has(c.key)&&visible.length===1} onCheckedChange={()=>toggle(c)}/>
             {c.label}
           </label>
           {!cards&&<WidthInput label={c.label} value={width(c)} active={visibleKeys.has(c.key)} change={n=>resize(c,n)}/>}

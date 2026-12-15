@@ -229,19 +229,21 @@ export function Order({ id, params, user, csrf }) {
 
   return <Result state={result}>{order => <>
     <Heading title={'Заказ № ' + order.number} description={<CardDescription order={order}/>} back={back}
-      besideTitle={<CardStatus order={order} office={canManage}/>}>
+      besideTitle={<div className="order-status-actions inline-flex min-w-0 max-w-full items-center gap-2">
+        <CardStatus order={order} office={canManage}/>
+        {(order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
+          items={[...order.next.filter(value=>value!=='canceled').map(value => ({
+            text: transitionLabels[value], icon: ArrowRight,
+            onSelect: () => value==='waiting' ? setShowWait(true) : value==='accepted'&&order.intake?.requires_handover?
+              window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version,
+                inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
+          })),...orderRemovalItems(order,setRemoval)]} />}
+      </div>}>
       {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>save('production-resume',{})}><Play />Возобновить</Button>:
         <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
       {order.original_order&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
-      {(order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
-        items={[...order.next.filter(value=>value!=='canceled').map(value => ({
-          text: transitionLabels[value], icon: ArrowRight,
-          onSelect: () => value==='waiting' ? setShowWait(true) : value==='accepted'&&order.intake?.requires_handover?
-            window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version,
-              inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
-        })),...orderRemovalItems(order,setRemoval)]} />}
     </Heading>
     <CardTimeline order={order}/>
     <div className="mb-3"><Problem>{update.error}</Problem>

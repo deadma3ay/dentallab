@@ -130,7 +130,13 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
                 WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
         return [
-            'alerts'=>$receiving?[]:purchaseAlerts($db,$lab,$user['role']==='owner'),
+            // The register needs only outstanding standalone deliveries carried over from the old workflow.
+            ...(($params['view']??'')==='register'
+                ? ['incoming'=>$user['role']==='purchaser'?[]:query($db,"SELECT p.id,p.quantity,p.received,p.supplier,p.legacy_reference,m.name AS material,m.sku,m.unit
+                    FROM purchase_orders p JOIN materials m ON m.lab_id=p.lab_id AND m.id=p.material_id
+                    WHERE p.lab_id=? AND p.batch_id IS NULL AND p.status='ordered'
+                    ORDER BY p.created_at,p.id LIMIT 100",[$lab])->fetchAll()]
+                : ['alerts'=>$receiving?[]:purchaseAlerts($db,$lab,$user['role']==='owner')]),
             'replies'=>$receiving?null:purchaseReplyPage($db,$lab,$params),
             'open_returns'=>$receiving?null:openPurchaseReturns($db,$lab,$params),
             'batches'=>$batches,

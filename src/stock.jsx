@@ -1,7 +1,7 @@
 import { FilterPopover } from './ui'
 import { useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
-import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, ClipboardList, PackageCheck, Pencil, Plus, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
+import { Ban, Boxes, Building2, CircleCheck, ClipboardCheck, PackageCheck, Pencil, Plus, ShoppingBasket, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +17,7 @@ import { asMaterialLine, ProductionMaterialForm } from './material-options'
 import { deficit, outstanding, supplies } from './task-status'
 import { supplyTiming } from './order-team'
 import { StockPurchase, useStockCart } from './stock-purchase'
-import { StockCount } from './stock-count'
+import { StockCountFields, StockCountInfo, StockCountTools, countedRow, useStockCount } from './stock-count'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
@@ -29,7 +29,6 @@ const movementDestinations={opening:'На склад',receipt:'На склад',
   usage_return:'В исходную партию',reversal_in:'На склад',reversal_out:'Со склада'}
 const auditNames={count:'Инвентаризация',waste:'Списать брак',supplier_return:'Возврат поставщику',reverse:'Исправить обратным движением'}
 const auditHistoryNames={...auditNames,waste:'Списание брака',reverse:'Обратное движение'}
-const purchaseStates={draft:'Черновик',ordered:'Подтверждена',received:'Получена',canceled:'Отменена'}
 const available = row => Math.max(0,Number(row.stock)-row.reserved-Number(row.blocked_quantity||0))
 const lotName = lot => lot.opening_balance?'Остаток до учёта партий':lot.label||'Партия № '+lot.id
 
@@ -88,7 +87,8 @@ function stockSelection(rows,params) {
   return {query,units,state,lots,lotLabel,unit,applied,searched,visible}
 }
 
-function StockLine({row,params,showBlocked,cart}) {
+function StockLine({row:source,params,showBlocked,cart,count}) {
+  const row=countedRow(source,count)
   const free=available(row)
   const low=free<row.minimum
   const empty=free===0
@@ -97,9 +97,10 @@ function StockLine({row,params,showBlocked,cart}) {
   const status=empty?(row.stock>0?'Нет свободных':'Нет в наличии'):low?'Дефицит':'В наличии'
   const description='Доступно '+quantity(free)+' '+row.unit+(target?' из '+quantity(target)+' '+row.unit+' по плану':' · Целевой остаток не задан')
   return <TableRow className={low||empty?'stock-low':''}>
-    <TableCell><a className="table-link" href={supplyRoute('#/stock/'+row.id,params)}>{row.name}</a></TableCell>
+    <TableCell>{count?<span className="font-semibold">{row.name}</span>:
+      <a className="table-link" href={supplyRoute('#/stock/'+row.id,params)}>{row.name}</a>}</TableCell>
     <TableCell data-label="Артикул" className="text-muted-foreground">{row.sku}</TableCell>
-    <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell>
+    <TableCell data-label="На складе">{count?<StockCountFields row={row} count={count} quantity={quantity}/>:quantity(row.stock)+' '+row.unit}</TableCell>
     <TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
     {showBlocked&&<TableCell data-label="Заблокировано"><BlockedStock row={row}/></TableCell>}
     <TableCell data-label="Доступно" className="font-semibold">{quantity(free)} {row.unit}</TableCell>
@@ -120,15 +121,26 @@ function StockLine({row,params,showBlocked,cart}) {
   </TableRow>
 }
 
-function StockRegister({rows,params,cart,tools}) {
+function StockRegister({rows,params:route,cart,tools,count,begin}) {
+  const params=count.params||route
+  const editing=!!count.params
+  const basket=editing?null:cart
   const [open,setOpen]=useState(false)
   const {query,units,state,lots,lotLabel,unit,applied,searched,visible}=stockSelection(rows,params)
   const showBlocked=visible.some(row=>row.blocked_quantity>0)
   const active=query||state!=='all'||lots!=='all'||unit!=='all'
-  const change=updates=>changeSupplySearch('#/stock',params,updates)
+  function change(updates) {
+    if (!editing) return changeSupplySearch('#/stock',params,updates)
+    count.setParams(new URLSearchParams(supplyRoute('',params,updates)))
+  }
+  const reset=()=>change({...clearStock,q:''})
   return <>
     <div className="registry-toolbar stock-toolbar stock-tools gap-x-3">
-      <div className="flex flex-wrap gap-2">{tools}</div>
+      <div className="flex flex-wrap gap-2">
+        {!editing&&tools}
+        {basket&&<StockPurchase cart={basket}/>}
+        {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
+      </div>
       <div className="registry-tools">
         <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
           onChange={e=>change({q:e.target.value})}/>
@@ -139,26 +151,27 @@ function StockRegister({rows,params,cart,tools}) {
         <span data-stock-columns="" className="empty:hidden"/>
       </div>
     </div>
-    {cart&&<StockPurchase cart={cart}/>}
+    {basket&&!basket.open&&basket.error&&<div className="px-4 pb-3"><Problem>{basket.error}</Problem></div>}
+    {editing&&<StockCountInfo count={count} visible={visible} reset={reset}/>}
     <div>
       {active&&<div className="registry-results">
         <span role="status">Найдено {visible.length} из {rows.length}</span>
         {state!=='all'&&<Badge variant="secondary">{stockStates.find(([id])=>id===state)[1]}</Badge>}
         {lots!=='all'&&<Badge variant="secondary">{lotLabel}</Badge>}
         {unit!=='all'&&<Badge variant="secondary">{unit}</Badge>}
-        <Button size="sm" variant="ghost" onClick={()=>change({...clearStock,q:''})}>Сбросить фильтры</Button>
+        <Button size="sm" variant="ghost" onClick={reset}>Сбросить фильтры</Button>
       </div>}
       <div className="border-t">
         {!visible.length?<Empty icon={SearchX} title="Материалы не найдены" message="Измените запрос или сбросьте фильтры."/>:
         <Table className="supply-lines stock-register" aria-label="Материалы на складе">
           <TableHeader><TableRow>
-            <TableHead>Материал</TableHead><TableHead>Артикул</TableHead>
-            <TableHead>На складе</TableHead><TableHead>В резерве</TableHead>
+            <TableHead data-required={editing||undefined}>Материал</TableHead><TableHead>Артикул</TableHead>
+            <TableHead data-required={editing||undefined}>На складе</TableHead><TableHead>В резерве</TableHead>
             {showBlocked&&<TableHead>Заблокировано</TableHead>}
             <TableHead>Доступно</TableHead><TableHead>Минимум</TableHead>
-            <TableHead>Статус</TableHead><TableHead>Запас</TableHead>{cart&&<TableHead><span className="sr-only">Действия</span></TableHead>}
+            <TableHead>Статус</TableHead><TableHead>Запас</TableHead>{basket&&<TableHead><span className="sr-only">Действия</span></TableHead>}
           </TableRow></TableHeader>
-          <TableBody>{visible.map(row=><StockLine key={row.id} row={row} params={params} showBlocked={showBlocked} cart={cart}/>)}</TableBody>
+          <TableBody>{visible.map(row=><StockLine key={row.id} row={row} params={params} showBlocked={showBlocked} cart={basket} count={editing?count:null}/>)}</TableBody>
         </Table>}
       </div>
     </div>
@@ -169,23 +182,22 @@ export function Stock({ csrf,role='owner',params,workspace }) {
   const result=useQuery('stock')
   const [saved,setSaved]=useState(0)
   const cart=useStockCart(workspace,csrf,params)
+  const count=useStockCount(csrf,n=>{setSaved(n);result.refresh()})
   const tools=<>
     {role!=='storekeeper'&&<Button variant="outline" asChild><a href={supplyRoute('#/suppliers',new URLSearchParams(),{stock:params.toString()})}><Building2/>Поставщики</a></Button>}
-    <Button variant="outline" asChild><a href={supplyRoute('#/purchases',new URLSearchParams(),{stock:params.toString()})}><ShoppingCart/>Закупки</a></Button>
-    {role!=='purchaser'&&!!result.data?.length&&<StockCount csrf={csrf} quantity={quantity}
-      selected={()=>stockSelection(result.data,params).visible.map(row=>row.id)}
-      onSaved={count=>{setSaved(count);result.refresh()}}/>}
+    <Button variant="outline" asChild><a href={supplyRoute('#/purchases',new URLSearchParams(),{stock:params.toString()})}><ShoppingBasket/>Закупки</a></Button>
   </>
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
-      {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
+      {role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf} />}
     </Heading>
     {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
       <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
       <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
     </div>}
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} tools={tools} cart={role==='storekeeper'?null:cart}/>:
+      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} tools={tools} cart={role==='storekeeper'?null:cart}
+        count={count} begin={role==='purchaser'?null:()=>setSaved(0)}/>:
         <><div className="flex flex-wrap gap-2 p-4">{tools}</div><Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
     </section>
   </>
@@ -584,55 +596,55 @@ export function Reserve({order,csrf,refresh}) {
 }
 
 export function Purchases({ csrf,role='owner',params }) {
-  const result=useQuery('purchases')
-  const mutation=useMutation(csrf)
-  const [selected,select]=useState(null)
-  const [parts,setParts]=useState(()=>[blankLot()])
-  const line=selected?.status==='ordered'?receiptLine(parts,selected.quantity-selected.received):null
   const receiving=role==='storekeeper'
   return <>
     <Heading back={supplyRoute('#/stock',new URLSearchParams(params?.get('stock')||''))} title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Запросы поставщикам, счета и приёмка'} />
-    <ProcurementOverview role={role} csrf={csrf} params={params}/>
-    <details className="panel" open={receiving||undefined}><summary>{receiving?'Отдельные поставки':'Черновики по минимальному остатку'} · {result.data?.length??0}</summary>
-    <section aria-label="Закупочные заявки">
-      <Result state={result}>{rows=>rows.length?<Table className="supply-lines stock-purchases">
-        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead>Статус</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
+    <ProcurementOverview role={role} csrf={csrf} params={params}
+      renderReceipts={(rows,refresh)=><StandaloneReceipts rows={rows} refresh={refresh} csrf={csrf}/>}/>
+  </>
+}
+
+// Preserve receipt access for confirmed deliveries created before the cart.
+function StandaloneReceipts({rows,refresh,csrf}) {
+  const mutation=useMutation(csrf)
+  const [selected,select]=useState(null)
+  const [parts,setParts]=useState(()=>[blankLot()])
+  const line=selected?receiptLine(parts,selected.quantity-selected.received):null
+  return <>
+    <section className="panel" aria-label="Отдельные поставки">
+      <h2 className="px-5 py-3 font-[650]">Отдельные поставки</h2>
+      <Table className="supply-lines stock-purchases">
+        <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className="font-medium">{row.material}</TableCell>
           <TableCell data-label="Артикул">{row.sku}</TableCell>
           <TableCell data-label="Потребность">{quantity(row.quantity)} {row.unit}
-            {row.status==='draft'&&row.pack_quantity&&<small className="block text-muted-foreground">{row.quantity/row.pack_quantity} уп. по {quantity(row.pack_quantity)} {row.unit}</small>}
           </TableCell><TableCell data-label="Получено">{quantity(row.received)} {row.unit}</TableCell>
           <TableCell data-label="Поставщик">{row.supplier || row.preferred_supplier || '—'}
             {row.legacy_reference&&<small className="block text-muted-foreground">До переноса · № {row.legacy_reference}</small>}
-          </TableCell><TableCell data-label="Статус"><Badge variant="outline">{purchaseStates[row.status]}</Badge></TableCell>
+          </TableCell>
           <TableCell className="text-right">
-            {row.status==='draft'&&<Actions label={'Действия · '+row.material} disabled={!!row.supplier_id&&mutation.pending}
-              items={[row.supplier_id?{text:'Сформировать лист',icon:ClipboardList,
-                onSelect:()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}
-                :{text:'Назначить поставщика',icon:Building2,href:'#/stock/'+row.material_id+'?tab=suppliers'}]}/>}
-            {role!=='purchaser'&&row.status==='ordered'&&<Actions label={'Действия · '+row.material}
-              items={[{text:'Принять поставку',icon:PackageCheck,onSelect:()=>{mutation.setError('');setParts([blankLot()]);select(row)}}]}/>}
+            <Actions label={'Действия · '+row.material}
+              items={[{text:'Принять поставку',icon:PackageCheck,onSelect:()=>{mutation.setError('');setParts([blankLot()]);select(row)}}]}/>
           </TableCell>
         </TableRow>)}</TableBody>
-      </Table>:<Empty icon={ShoppingCart} title={receiving?'Подтверждённых поставок пока нет':'Закупок пока нет'} />}</Result>
-    </section></details>
-    {selected===null&&<Problem>{mutation.error}</Problem>}
+      </Table>
+    </section>
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>
       {selected&&<DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader><DialogTitle>{selected.status==='draft'?'Подтвердить закупку':'Приёмка поставки'}</DialogTitle>
+        <DialogHeader><DialogTitle>Приёмка поставки</DialogTitle>
           <DialogDescription>{selected.material} · Осталось {quantity(selected.quantity-selected.received)} {selected.unit}</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
           if (line?.error) return
-          const {supplier,waybill_number,waybill_date}=fields(event.currentTarget)
-          const data=line?{waybill_number,waybill_date,quantity:line.quantity,expected:line.expected,...line.details}:{supplier}
-          mutation.send(line?'purchase-receive':'purchase-order',{id:selected.id,...data},()=>{select(null);result.refresh()})
+          const {waybill_number,waybill_date}=fields(event.currentTarget)
+          mutation.send('purchase-receive',{id:selected.id,waybill_number,waybill_date,quantity:line.quantity,expected:line.expected,...line.details},
+            ()=>{select(null);refresh()})
         }}>
-          {selected.status==='draft'?<Field label="Поставщик" name="supplier" required maxLength={160} />
-            :<><WaybillFields /><ReceiptLots line={line} unit={selected.unit} onChange={values=>{setParts(values);mutation.setError('')}} /></>}
+          <WaybillFields />
+          <ReceiptLots line={line} unit={selected.unit} onChange={values=>{setParts(values);mutation.setError('')}} />
           <Problem>{mutation.error}</Problem>
-          <DialogFooter><Button type="submit" disabled={mutation.pending||!!line?.error}>{selected.status==='draft'?'Подтвердить':'Зарегистрировать приход'}</Button></DialogFooter>
+          <DialogFooter><Button type="submit" disabled={mutation.pending||!!line?.error}>Зарегистрировать приход</Button></DialogFooter>
         </form>
       </DialogContent>}
     </Dialog>

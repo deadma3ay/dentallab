@@ -136,11 +136,9 @@ def interactions(p,key):
         expect(finish).to_have_count(0)
         expect(manual).to_have_attribute("aria-expanded","false")
     elif key=="purchasing":
-        info=p.get_by_text("В расчёт вошли",exact=False).first
-        expect(info).to_be_hidden()
-        p.get_by_text("Как рассчитано",exact=True).first.press("Enter")
-        expect(info).to_be_visible()
-        expect(p.get_by_text("Придёт позже срока",exact=False).first).to_be_visible()
+        expect(p.get_by_role("region",name="Закупочные листы")).to_be_visible()
+        expect(p.get_by_text("Как рассчитано",exact=True)).to_have_count(0)
+        expect(p.get_by_text("Черновики по минимальному",exact=False)).to_have_count(0)
     elif key=="detail":
         trigger=p.get_by_role("combobox",name="Раздел наряда")
         trigger.click()

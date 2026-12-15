@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="supply-",ignore_cleanup_errors=True) as
     panel=p.locator('[aria-label="Запрос счёта"]')
     expect(panel).to_contain_text("Результат отправки неизвестен")
     expect(panel).to_contain_text("Учебная, 1")
-    for title in ("Повторить отправку","Отметить отправку","Скопировать письмо","Вернуть в черновики"):
+    for title in ("Повторить отправку","Отметить отправку","Скопировать письмо","Отменить закупку"):
         assert not panel.get_by_role("button",name=title).count()
     capture(panel,"unknown")
     panel.get_by_role("combobox").click()
@@ -130,10 +130,10 @@ with tempfile.TemporaryDirectory(prefix="supply-",ignore_cleanup_errors=True) as
     panel.get_by_role("button",name="Обновить статус").click()
     expect(panel).to_contain_text("Потребность")
     assert not panel.get_by_role("button",name="Повторить отправку").count()
-    panel.get_by_role("button",name="Вернуть в черновики").click()
+    panel.get_by_role("button",name="Отменить закупку").click()
     modal=p.get_by_role("dialog")
     capture(modal,"return")
-    modal.get_by_role("button",name="Отменить и пересчитать").click()
+    modal.get_by_role("button",name="Отменить закупку").click()
     expect(p.get_by_text("Отменён",exact=True)).to_be_visible()
     assert sent[-1][1]["return_to_drafts"] and sent[-1][1]["mail_state"]=="failed"
     print("PASS unknown dispatch cannot retry, confirmed retry, new attempt, held purchase and recalculation",flush=True)

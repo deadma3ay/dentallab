@@ -99,7 +99,8 @@ def inspect(box, account, cursor):
             continue
         if cursor.get("test") and sender == account["address"].lower():
             expected = "<dental-test-{}@{}>".format(cursor["test"], sender.rsplit("@", 1)[1])
-            if str(header.get("Message-ID", "")).lower() == expected:
+            # A folded Message-ID can retain whitespace after the header colon.
+            if str(header.get("Message-ID", "")).strip().lower() == expected:
                 result["received"] = True
         refs = {ref.lower() for ref in reader["REPLY"].findall(str(header.get("In-Reply-To", "")))}
         if len(refs) != 1 or cursor["requested"].get(next(iter(refs))) != sender:

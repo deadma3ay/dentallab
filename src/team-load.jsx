@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ArrowRight, CalendarClock, Clock3, Users } from 'lucide-react'
+import { ArrowRight, RefreshCw } from 'lucide-react'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useQuery } from './api'
 import { clearedFilters, workerLabel } from './assignment-filter'
@@ -7,7 +8,7 @@ import { foldName as fold, workerMatch } from './worker-search'
 import { Empty, Result, SearchBox, date } from './ui'
 
 const pools={free:'Без исполнителя',scan:'По бирке'}
-const states=[['started','В работе'],['paused','На паузе'],['assigned','Назначено']]
+const counts=[['orders','Нарядов'],['tasks','Заданий'],['assigned','Назначено'],['started','В работе'],['paused','На паузе']]
 const nameOf=row=>pools[row.pool]||row.name
 const minutes=n=>[n>=60&&Math.floor(n/60)+' ч',n%60>0&&n%60+' мин'].filter(Boolean).join(' ')
 
@@ -51,58 +52,65 @@ export function workloadNames(rows=[]) {
 }
 
 function LoadRow({row,title,select,active}) {
-  const counts=states.filter(([key])=>row[key]>0).map(([key,label])=>label+' · '+row[key])
-  return <li className={'min-w-0 rounded-xl border bg-card px-4 py-3 [overflow-wrap:anywhere] '+(active?'border-primary ring-1 ring-primary':'')}>
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      {row.tasks>0?<button type="button" className="min-w-0 rounded-sm text-left font-semibold text-primary hover:underline focus-visible:outline-ring"
+  function openTasks() {
+    if (select) return select(row)
+    const params=new URLSearchParams({sort:'due'})
+    if (row.worker) params.set('worker',row.worker)
+    if (row.pool) params.set('assignment',row.pool)
+    window.location.hash='#/orders?'+params
+  }
+  return <TableRow>
+    <TableCell data-label="Техник">
+      {row.tasks>0?<button type="button" data-row-link="" className="table-link text-left font-semibold hover:underline"
         aria-label={(select?'Показать задания · ':'Открыть наряды · ')+title} aria-pressed={select?active:undefined}
-        onClick={()=>{
-          if (select) return select(row)
-          const params=new URLSearchParams({sort:'due'})
-          if (row.worker) params.set('worker',row.worker)
-          if (row.pool) params.set('assignment',row.pool)
-          window.location.hash='#/orders?'+params
-        }}>{title}</button>:<span className="font-semibold">{title}</span>}
-      {row.remaining>0&&<span className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-medium" title="Осталось по плану, включая ожидание">
-        <Clock3 className="size-4 text-muted-foreground" aria-hidden="true"/><span className="sr-only">Осталось по плану </span>{minutes(row.remaining)}</span>}
-    </div>
-    {!row.tasks?<p className="mt-1 text-muted-foreground">Нет открытых заданий</p>:<>
-      <p className="mt-1">Нарядов {row.orders} · Заданий {row.tasks}</p>
-      {!row.pool&&!row.technician&&<p className="text-muted-foreground">Вне списка техников</p>}
-      {!row.pool&&counts.length>0&&<p className="mt-1 flex flex-wrap gap-x-3 text-muted-foreground">{counts.map(text=><span key={text}>{text}</span>)}</p>}
-      {row.current_step&&<div className="mt-1">Сейчас · <JobLink id={row.current_id}>{row.current_step}</JobLink>
-        {row.started>1&&' и ещё '+(row.started-1)}</div>}
-      {row.due&&<div className={'mt-1 flex flex-wrap items-center gap-x-1.5 '+(row.overdue?'font-medium text-destructive':'text-muted-foreground')}>
-        <CalendarClock className="size-4" aria-hidden="true"/>{row.overdue?'Срок прошёл':'Ближайший срок'} · {date(row.due)}
-        <JobLink id={row.nearest_id}>№ {row.nearest}</JobLink></div>}
-      {row.unknown>0&&<p className="mt-1 text-muted-foreground">Заданий без оценки остатка · {row.unknown}</p>}
-    </>}
-  </li>
+        onClick={openTasks}>{title}</button>:<span className="font-semibold">{title}</span>}
+      {!row.tasks?<small className="block text-muted-foreground">Нет открытых заданий</small>:
+        !row.pool&&!row.technician&&<small className="block text-muted-foreground">Вне списка техников</small>}
+    </TableCell>
+    {counts.map(([key,label])=><TableCell key={key} data-label={label}>
+      {row.pool&&key!=='orders'&&key!=='tasks'?'—':row[key]||0}
+    </TableCell>)}
+    <TableCell data-label="Осталось по плану">
+      {row.remaining>0?<span className="whitespace-nowrap font-medium">{minutes(row.remaining)}</span>:!row.unknown&&'—'}
+      {row.unknown>0&&<small className="block text-muted-foreground">Без оценки · {row.unknown}</small>}
+    </TableCell>
+    <TableCell data-label="Сейчас">{row.current_step?<><JobLink id={row.current_id}>{row.current_step}</JobLink>
+      {row.started>1&&' и ещё '+(row.started-1)}</>:'—'}</TableCell>
+    <TableCell data-label="Ближайший срок">{row.due?<div className="flex flex-wrap items-center gap-x-2">
+      <span className={row.overdue?'font-medium text-destructive':''}>{row.overdue&&<span className="sr-only">Срок прошёл · </span>}{date(row.due)}</span>
+      <JobLink id={row.nearest_id}>№ {row.nearest}</JobLink></div>:'—'}</TableCell>
+  </TableRow>
 }
 
 export function TeamLoad({data,selected,select}) {
   const [query,search]=useState('')
-  return <section aria-label="Загрузка техников" className="mb-4 min-w-0">
+  return <section aria-label="Загрузка техников" className="panel min-w-0">
+    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+      <div className="flex min-w-0 flex-1 sm:max-w-xs"><SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/></div>
+      <div className="ml-auto flex items-center gap-2">
+        <span data-production-columns="" className="empty:hidden"/>
+        <Button type="button" variant="outline" size="icon" className="max-lg:size-11" title="Обновить загрузку" aria-label="Обновить загрузку" onClick={()=>data.refresh()}><RefreshCw/></Button>
+      </div>
+    </div>
     <Result state={data}>{rows=>{
-      if (!rows.length) return null
+      if (!rows.length) return <Empty title="Пока нет техников и открытых заданий"/>
       const names=workloadNames(rows)
       const match=workerMatch(query)
       const matches=query.trim()?rows.filter(row=>match(nameOf(row))):rows
-      return <>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 font-semibold"><Users className="size-4" aria-hidden="true"/>Загрузка техников</h2>
-          {(!select||rows.length>4||query)&&<div className="flex w-full sm:max-w-xs"><SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/></div>}
-        </div>
-        {matches.length?<ul className="grid max-h-80 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3 overflow-y-auto p-px text-sm">
-          {matches.map(row=><LoadRow key={row.worker||row.pool} row={row} title={names.get(row.worker)||nameOf(row)}
-            active={selected===(row.worker||row.pool)} select={select}/>)}
-        </ul>:<p className="py-2 text-sm" role="status">Исполнитель не найден</p>}
-      </>
+      return matches.length?<Table className="supply-lines team-workload" aria-label="Загрузка техников">
+        <TableHeader><TableRow>
+          <TableHead>Техник</TableHead>
+          {counts.map(([key,label])=><TableHead key={key} className="text-right">{label}</TableHead>)}
+          <TableHead>Осталось по плану</TableHead><TableHead>Сейчас</TableHead><TableHead>Ближайший срок</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{matches.map(row=><LoadRow key={row.worker||row.pool} row={row} title={names.get(row.worker)||nameOf(row)}
+          active={selected===(row.worker||row.pool)} select={select}/>)}</TableBody>
+      </Table>:<p className="p-5 text-sm" role="status">Исполнитель не найден</p>
     }}</Result>
   </section>
 }
 
 export function TeamOverview() {
   const data=useQuery('orders',{workload:'1'},30000)
-  return data.data?.length===0?<Empty title="Пока нет техников и открытых заданий"/>:<TeamLoad data={data}/>
+  return <TeamLoad data={data}/>
 }

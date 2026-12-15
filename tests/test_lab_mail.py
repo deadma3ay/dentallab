@@ -51,6 +51,10 @@ class MailTest(unittest.TestCase):
         box.uid.assert_not_called()
         raw=("From: lab@example.test\r\nMessage-ID: <dental-test-"+uid+"@example.test>\r\n\r\n").encode()
         self.assertTrue(lab_mail.inspect(inbox(raw),account,cursor)["received"])
+        folded = raw.replace(b"Message-ID: ", b"Message-ID:\r\n ").replace(b">\r\n", b"> \r\n")
+        self.assertTrue(lab_mail.inspect(inbox(folded),account,cursor)["received"])
+        for invalid in [folded.replace(b"lab@", b"other@"), folded.replace(b"test-1", b"test-2")]:
+            self.assertFalse(lab_mail.inspect(inbox(invalid),account,cursor)["received"])
         for sender,ref in [('wrong@example.test',uid),('supplier@example.test','wrong')]:
             box=inbox(f"From: {sender}\r\nIn-Reply-To: <{ref}@example.test>\r\n\r\n".encode())
             self.assertEqual(lab_mail.inspect(box,account,cursor)["uid"],41)

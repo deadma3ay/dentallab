@@ -41,6 +41,7 @@ def history(p,folder,mode,search,f):
     expect(button(p,"Исполнители")).to_have_count(0)
     p.goto(p.url.split("#")[0]+"#/production")
     sheet=p.get_by_role("region",name="Загрузка техников")
+    if mode=="orders": button(p,"Загрузка техников").click()
     expect(sheet.get_by_text("Фёдоров Пётр",exact=True)).to_be_visible()
     if mode=="journal":
         sheet.get_by_role("searchbox",name="Найти исполнителя").fill("Петр фед")
@@ -87,6 +88,7 @@ def run(pw,peer,folder):
                 expect(button(p,"Исполнители")).to_have_count(0)
                 p.goto(p.url.split("#")[0]+"#/production")
                 sheet=p.get_by_role("region",name="Загрузка техников")
+                if mode=="orders": button(p,"Загрузка техников").click()
                 dest=sheet.locator('a[href*="'+f[key]+'"]')
                 expect(dest).to_have_count(1)
                 expect(dest).to_contain_text("№ "+str(number))

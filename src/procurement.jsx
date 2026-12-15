@@ -1,7 +1,7 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
-import { Bell, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, CircleCheck, ClipboardCopy, ClipboardList, Clock3, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
+import { Ban, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, ClipboardCopy, ClipboardList, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -197,38 +197,12 @@ function ReviewReply({row,csrf,refresh,focus}) {
   </li>
 }
 
-function WaitingOrders({ item }) {
-  const [expanded,setExpanded]=useState(false)
-  const rows=item.waiting_orders
-  if (!rows?.length) return null
-  const amount=value=>qty(value)+' '+item.unit
-  return <section className="mt-4 border-t pt-3" aria-label={'Очередь на материал · '+item.name}>
-    <h3 className="font-semibold">Очередь на материал · {rows.length}</h3>
-    <ol className="divide-y">
-      {(expanded?rows:rows.slice(0,3)).map(row=><li key={row.number} className="space-y-1 py-3 last:pb-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {row.id?<a className="table-link font-medium" href={'#/orders/'+row.id+'?tab=stock'}>Наряд № {row.number}</a>:
-            <span className="font-medium">Наряд № {row.number}</span>}
-          {row.urgent&&<Badge variant="outline">Срочный</Badge>}
-          <span className="text-muted-foreground">Нужно {amount(row.missing)}</span>
-        </div>
-        <p className="text-muted-foreground">Ближайший срок · {date(row.need_by)}</p>
-        {row.late>0&&<p className="flex items-center gap-1.5 text-amber-900"><TriangleAlert aria-hidden size={16}/>Придёт позже срока · {amount(row.late)}</p>}
-        {row.unconfirmed>0&&<p className="flex items-center gap-1.5 text-amber-900"><Clock3 aria-hidden size={16}/>Нет даты поставки · {amount(row.unconfirmed)}</p>}
-        {!row.late&&!row.unconfirmed&&<p className="flex items-center gap-1.5 text-emerald-800"><CircleCheck aria-hidden size={16}/>Ожидается в срок</p>}
-      </li>)}
-    </ol>
-    {rows.length>3&&<Button variant="outline" type="button" className="mt-3" aria-expanded={expanded}
-      onClick={()=>setExpanded(v=>!v)}>{expanded?'Свернуть':'Показать все · '+rows.length}</Button>}
-  </section>
-}
-
-export function ProcurementOverview({ role='owner',csrf,params }) {
+export function ProcurementOverview({ role='owner',csrf,params,renderReceipts }) {
   const [page,setPage]=useState(1)
   const [returnsPage,setReturnsPage]=useState(1)
   const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
   const focus=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(review||'')?review:''
-  const overview=useQuery('purchase-workspace',{reply_page:page,review:focus,return_page:returnsPage})
+  const overview=useQuery('purchase-workspace',{view:'register',reply_page:page,review:focus,return_page:returnsPage})
   const receiving=role==='storekeeper'
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
     {!receiving&&data.open_returns?.count>0&&<section className="panel" aria-label="Возвраты на сверке">
@@ -289,35 +263,7 @@ export function ProcurementOverview({ role='owner',csrf,params }) {
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
     </section>
-    {data.alerts.length>0&&<details>
-      <summary><Bell size={16}/>Что нужно докупить или уточнить · {data.alerts.length}</summary>
-      <div className="panel px-4"><ul className="divide-y border-t text-sm">
-        {data.alerts.map(item=><li className="supply-alert grid min-w-0 items-start gap-3 py-5 last:pb-0 [overflow-wrap:anywhere] lg:grid-cols-2 lg:gap-10" key={item.id}>
-          <div className="space-y-2">
-          <div className="flex flex-wrap justify-between gap-2">
-            <a className="table-link" href={'#/stock/'+item.id}>{item.name}</a>
-            <span className="text-muted-foreground">К {date(item.need_by)}</span>
-          </div>
-          <p className="font-medium">{item.shortage>0?'Не хватает '+qty(item.shortage)+' '+item.unit:'Материала хватит с учётом поставок'}</p>
-          {item.additional>0&&<p className="font-medium">К новому заказу {qty(item.additional)} {item.unit}</p>}
-          {item.review>0&&<p className="text-amber-900">Уточните поставку {qty(item.review)} {item.unit}. Повторный заказ на это количество не создан.</p>}
-          {item.requests.map((line,i)=><div className="text-muted-foreground" key={line.id||i}>
-            {line.id?<a className="table-link" href={'#/purchases/'+line.id}>Лист № {line.number}</a>:'Закупка '+(line.reference||'')}
-            {' · '}{qty(line.remaining)} {item.unit} · {!line.expected_on?'срок не подтверждён':
-              'поставка '+date(line.expected_on)+(line.expected_on<item.today?' (дата прошла)':line.expected_on>item.need_by?' (позже срока)':'')}
-          </div>)}
-          <details className="space-y-2 text-muted-foreground">
-            <summary className="cursor-pointer py-1 font-medium text-primary">Как рассчитано</summary>
-            <p>Для работ {qty(item.demand)} {item.unit} · минимум {qty(item.minimum)} {item.unit} · свободно {qty(item.available)} {item.unit}</p>
-            {item.ahead>0&&<p>В расчёт вошли {qty(item.ahead)} {item.unit} для нарядов с более поздним сроком. По очереди они получат материал раньше.</p>}
-            <p>Подтверждено в срок {qty(item.confirmed)} {item.unit}</p>
-            {item.required>0&&item.pack_quantity&&<p>С учётом фасовки {item.required/item.pack_quantity} уп. по {qty(item.pack_quantity)} {item.unit}</p>}
-          </details>
-          </div>
-          <WaitingOrders item={item}/>
-        </li>)}
-      </ul></div>
-    </details>}
+    {!!data.incoming?.length&&renderReceipts(data.incoming,overview.refresh)}
   </div>}</Result>
 }
 
@@ -413,18 +359,18 @@ function CancelPrepared({batch,csrf,refresh}) {
   const [open,show]=useState(false)
   const cancel=useMutation(csrf)
   return <Dialog open={open} onOpenChange={show}>
-    <DialogTrigger asChild><Button type="button" variant="outline">Вернуть в черновики</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="outline"><Ban/>Отменить закупку</Button></DialogTrigger>
     <DialogContent>
-      <DialogHeader><DialogTitle>Пересчитать закупку № {batch.number}?</DialogTitle>
-        <DialogDescription>Лист будет отменён. Если письмо стоит в очереди, оно будет снято. В черновиках останутся только необходимые объёмы с учётом приходов и открытых поставок.</DialogDescription>
+      <DialogHeader><DialogTitle>Отменить закупку № {batch.number}?</DialogTitle>
+        <DialogDescription>Письмо из очереди не уйдёт поставщику. Если материалы всё ещё нужны, добавьте их в новую закупку со склада.</DialogDescription>
       </DialogHeader>
-      <p className="text-sm">Разрешения на автоматическую отправку сохранятся. При действующем разрешении система сможет подготовить новый запрос.</p>
+      {batch.automatic&&<p className="text-sm">Автоотправка у поставщика останется включённой.</p>}
       <Problem>{cancel.error}</Problem>
       <DialogFooter>
-        <DialogClose asChild><Button variant="outline" type="button">Оставить лист</Button></DialogClose>
-        <Button type="button" disabled={cancel.pending} onClick={()=>cancel.send('purchase-cancel',
+        <DialogClose asChild><Button variant="outline" type="button">Оставить закупку</Button></DialogClose>
+        <Button type="button" variant="destructive" disabled={cancel.pending} onClick={()=>cancel.send('purchase-cancel',
           {id:batch.id,return_to_drafts:true,mail_attempt:batch.mail_attempt,mail_state:batch.mail_state},
-          ()=>{show(false);refresh()})}>Отменить и пересчитать</Button>
+          ()=>{show(false);refresh()})}><Ban/>Отменить закупку</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

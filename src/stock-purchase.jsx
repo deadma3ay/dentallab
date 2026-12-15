@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Pencil, ShoppingCart, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { api, useMutation } from './api'
 import { supplyRoute } from './supply-search'
 import { Actions, Choice, Field, Problem, fields, rub } from './ui'
@@ -45,7 +45,6 @@ export function useStockCart(workspace,csrf,params) {
     const next={name:row.name,unit:row.unit,sku:row.sku,supplier,line}
     save(lines.some(x=>x.line.material_id===row.id)
       ?lines.map(x=>x.line.material_id===row.id?next:x):[...lines,next])
-    setOpen(true)
     setEditor(null)
   }
   async function add(row) {
@@ -66,7 +65,9 @@ export function useStockCart(workspace,csrf,params) {
     finally { setLoading(false) }
   }
   function submit() {
+    if (busy||!lines.length) return
     action.send('purchase-prepare',{items:lines.map(x=>x.line)},result=>{
+      setOpen(false)
       save([])
       window.location.hash=supplyRoute('#/purchases/'+result.id,new URLSearchParams(),{stock:params.toString()})
     })
@@ -82,44 +83,53 @@ export function StockPurchase({cart}) {
     if (!groups.has(key)) groups.set(key,[])
     groups.get(key).push(item)
   }
-  return <>
-    {editor&&<Dialog open onOpenChange={show=>{if (!show) setEditor(null)}}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{editor.saved?'Изменить позицию':'Добавить в закупку'}</DialogTitle>
-          <DialogDescription className="break-words">{editor.row.name} · {editor.row.sku}</DialogDescription>
-        </DialogHeader>
-        <PurchaseForm {...editor} put={cart.put} lines={lines}/>
-      </DialogContent>
-    </Dialog>}
-    {lines.length>0&&<div className="border-t bg-blue-50/60 px-4 py-3" role="region" aria-label="Корзина закупки">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button type="button" variant="outline" aria-expanded={open} onClick={()=>setOpen(!open)}>
-          <ShoppingCart/>Корзина · {lines.length}
-        </Button>
-        <span className="mr-auto text-sm" role="status">Запросов счёта — {groups.size}</span>
-        <Button disabled={busy} onClick={cart.submit}><ShoppingCart/>Создать закупку</Button>
-      </div>
-      {(open||error)&&<div className="mt-3 grid max-h-[45dvh] gap-3 overflow-y-auto">
-        {Array.from(groups,([key,rows])=><section className="min-w-0 rounded-lg border bg-white px-3 py-2" key={key}>
-          <h3 className="py-1 font-semibold [overflow-wrap:anywhere]">{rows[0].supplier}</h3>
-          {rows.map(({name,sku,unit,line})=><div key={line.material_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t py-2 text-sm">
-            <span className="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere]">{name}</span>
-            <span>{line.quantity} {unit}</span>
-            <span className="text-muted-foreground">{line.unit_price?line.unit_price+' ₽ / '+unit:'Цена по счёту'}</span>
-            <Actions disabled={busy} label={'В корзине · '+name} items={[
-              {text:'Изменить',icon:Pencil,onSelect:()=>cart.add({id:line.material_id,name,sku,unit})},
-              {text:'Убрать из корзины',icon:Trash2,danger:true,onSelect:()=>cart.save(lines.filter(x=>x.line.material_id!==line.material_id))},
-            ]}/>
+  function toggle(show) {
+    if (!show&&editor) return setEditor(null)
+    if (!busy) setOpen(show)
+  }
+  return <Dialog open={open||!!editor} onOpenChange={toggle}>
+    <DialogTrigger asChild>
+      <Button type="button" variant="outline" disabled={busy}>
+        <ShoppingCart/>Корзина{lines.length>0&&<span className="font-semibold" aria-live="polite">· {lines.length}</span>}
+      </Button>
+    </DialogTrigger>
+    {editor?<DialogContent key="editor" className="max-h-[92dvh] overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>{editor.saved?'Изменить позицию':'Добавить в закупку'}</DialogTitle>
+        <DialogDescription className="break-words">{editor.row.name} · {editor.row.sku}</DialogDescription>
+      </DialogHeader>
+      <PurchaseForm {...editor} put={cart.put} lines={lines}/>
+    </DialogContent>:<DialogContent key="basket" className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2"><ShoppingCart className="size-5" aria-hidden="true"/>Корзина закупки</DialogTitle>
+        <DialogDescription>{lines.length
+          ?'Позиций — '+lines.length+' · Запросов счёта — '+groups.size
+          :'Корзина пуста. В строке материала откройте «…» и выберите «Добавить в закупку».'}</DialogDescription>
+      </DialogHeader>
+      {lines.length>0&&<div className="grid min-w-0 gap-4 overflow-y-auto max-h-[48dvh]">
+        {Array.from(groups,([key,rows])=><section className="min-w-0" key={key}>
+          <h3 className="mb-1 font-semibold [overflow-wrap:anywhere]">{rows[0].supplier}</h3>
+          {rows.map(({name,sku,unit,line})=><div key={line.material_id} className="grid grid-cols-[minmax(0,1fr)_auto_8rem_auto] items-center gap-x-4 gap-y-1 border-t py-2 text-sm max-sm:grid-cols-[minmax(0,1fr)_auto]">
+            <span className="min-w-0 [overflow-wrap:anywhere] max-sm:col-span-2">{name}</span>
+            <span className="whitespace-nowrap text-right max-sm:text-left">{line.quantity} {unit}</span>
+            <span className="text-right text-muted-foreground [overflow-wrap:anywhere] max-sm:col-start-1 max-sm:text-left">{line.unit_price?line.unit_price+' ₽ / '+unit:'Цена по счёту'}</span>
+            <div className="max-sm:col-start-2 max-sm:row-start-2 max-sm:row-span-2">
+              <Actions disabled={busy} label={'В корзине · '+name} items={[
+                {text:'Изменить',icon:Pencil,onSelect:()=>cart.add({id:line.material_id,name,sku,unit})},
+                {text:'Убрать из корзины',icon:Trash2,danger:true,onSelect:()=>cart.save(lines.filter(x=>x.line.material_id!==line.material_id))},
+              ]}/>
+            </div>
           </div>)}
         </section>)}
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm text-muted-foreground">Письма можно отправить после создания закупки.</span>
-        </div>
       </div>}
-    </div>}
-    <Problem>{error}</Problem>
-  </>
+      <Problem>{error}</Problem>
+      {lines.length>0&&<p className="text-sm text-muted-foreground">Письма можно отправить после создания закупки.</p>}
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>{lines.length?'Продолжить выбор':'К материалам'}</Button></DialogClose>
+        {lines.length>0&&<Button type="button" disabled={busy} onClick={cart.submit}><ShoppingCart/>Создать закупку</Button>}
+      </DialogFooter>
+    </DialogContent>}
+  </Dialog>
 }
 
 function PurchaseForm({row,data,initial,saved,put,lines}) {

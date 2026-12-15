@@ -12,7 +12,7 @@ import { useConsumption, UsedLots } from './production-lots'
 import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
-import { BookOpen, CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
+import { BookOpen, ListChecks, Users, CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -236,6 +236,13 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
   const showLoad=!technician&&!orderId
+  const [view,changeView]=useState(()=>window.history.state?.productionView==='load'?'load':'tasks')
+  function setView(next) {
+    // Restore the table when returning from a linked order, without adding a history entry.
+    window.history.replaceState({...window.history.state,productionView:next},'')
+    changeView(next)
+  }
+  const workload=showLoad&&view==='load'
   const load=useQuery(showLoad?'orders':null,{workload:'1'},30000)
   const names=workloadNames(showLoad?load.data:[])
   const [assignee,setAssignee]=useState('all')
@@ -261,6 +268,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     bump(v=>v+1)
   }
   function focusWorker(row) {
+    setView('tasks')
     setAssignee(row.worker?'worker:'+row.worker:'all')
     setState(row.pool||'all')
   }
@@ -283,10 +291,17 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     },reportAction(action)?undefined:reload)
   }
   return <><Heading back={back} title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
+    {showLoad&&<div role="group" aria-label="Вид производства" className="inline-flex max-w-full items-stretch rounded-lg bg-secondary p-1">
+      {[['tasks','Задания',ListChecks],['load','Загрузка техников',Users]].map(([key,title,Icon])=>
+        <button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}
+          className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-white aria-pressed:text-primary aria-pressed:shadow-sm max-lg:min-h-11 max-sm:px-2">
+          <Icon className="size-4 shrink-0 max-sm:hidden" aria-hidden="true"/>{title}
+        </button>)}
+    </div>}
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&back!=='#/production'&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
   </Heading>
-    {showLoad&&<TeamLoad data={load} selected={worker||state} select={focusWorker}/>}
+    {workload?<TeamLoad data={load} selected={worker||state} select={focusWorker}/>:<>
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
     {technician&&<ShiftInbox key={refreshVersion} orderId={orderId} csrf={csrf} reload={reload}/>}
@@ -431,6 +446,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       </section>
     }}</Result>
     {!technician&&!orderId&&<UnplannedOrders result={unplanned} csrf={csrf} onPlanned={reload} />}
+    </>}
   </>
 }
 

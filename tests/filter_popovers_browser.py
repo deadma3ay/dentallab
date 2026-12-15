@@ -38,13 +38,21 @@ def run(pw, peer, folder):
             print("PASS filter popover", path, flush=True)
         expect(button(page,"Исполнители")).to_have_count(0)
         page.goto(page.url.split("#")[0]+"#/production")
+        expect(page.get_by_role("table", name="Производственные задания")).to_be_visible()
+        switch=button(page,"Загрузка техников")
+        url=page.url
+        switch.click()
+        expect(switch).to_have_attribute("aria-pressed","true")
+        assert page.url==url
         load=page.get_by_role("region", name="Загрузка техников")
         queue=page.get_by_role("table", name="Производственные задания")
         tech=button(load,"Показать задания · Техник смены")
         expect(tech).to_be_visible()
-        expect(load).to_contain_text("Сейчас · № ")
+        expect(load.locator('[data-label="Сейчас"] a').first).to_be_visible()
+        expect(load.get_by_role("table")).to_be_visible()
+        expect(load.locator("thead th")).to_have_text(["Техник","Нарядов","Заданий","Назначено","В работе","На паузе","Осталось по плану","Сейчас","Ближайший срок"])
         expect(load).to_contain_text("Нет открытых заданий")
-        expect(queue).to_be_visible()
+        expect(queue).to_have_count(0)
         for width in (1440,1024,768,390,320):
             page.set_viewport_size(dict(width=width,height=850))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
@@ -53,14 +61,22 @@ def run(pw, peer, folder):
                 page.screenshot(path=folder/f"Dental-crew-{width}.png",animations="disabled")
         url=page.url
         with page.expect_response(lambda r: "production-queue" in r.url and "worker=" in r.url) as received:
-            tech.click()
+            tech.locator("xpath=ancestor::tr").locator('[data-label="Заданий"]').click()
         assert received.value.ok
-        expect(tech).to_have_attribute("aria-pressed","true")
+        expect(load).to_have_count(0)
+        expect(button(page,"Задания")).to_have_attribute("aria-pressed","true")
         expect(queue).to_contain_text("Техник смены")
         expect(page.get_by_role("dialog")).to_have_count(0)
         assert page.url==url
         choose(page,"Исполнитель","Все")
+        switch.click()
         expect(tech).to_have_attribute("aria-pressed","false")
+        search=load.get_by_role("searchbox")
+        search.fill("несуществующий")
+        expect(load).to_contain_text("Исполнитель не найден")
+        search.fill("смены")
+        expect(tech).to_be_visible()
+        button(page,"Задания").click()
         expect(queue).to_be_visible()
         assert not errors, errors
         print("PASS inline workload and production filter",flush=True)

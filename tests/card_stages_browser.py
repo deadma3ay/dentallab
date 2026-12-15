@@ -95,6 +95,10 @@ def run(pw,peer,folder):
             expect(change).to_be_visible()
             expect(reference).to_be_visible()
             current(2,"Принят")
+            dots=button(page,"Действия с нарядом").bounding_box()
+            progress=waiting.bounding_box()
+            assert abs(dots["y"]-progress["y"])<1 and abs(dots["height"]-progress["height"])<1,(width,progress,dots)
+            assert 4<=dots["x"]-progress["x"]-progress["width"]<=12,(width,progress,dots)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             page.screenshot(path=folder/f"Dental-stages-{width}.png",full_page=True,animations="disabled")
             first=button(scan,"Загрузить скан").bounding_box()
