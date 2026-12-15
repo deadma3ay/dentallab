@@ -162,7 +162,7 @@ function Access({ session, route, refresh }) {
 
 const officeGroups=[
   ['orders','Заказы',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
-  ['lab','Лаборатория',[['production','Производство',Wrench,true],['stock','Склад',Boxes,true],['logistics','Логистика',Truck]]],
+  ['lab','Лаборатория',[['production','Производство',Wrench],['stock','Склад',Boxes,true],['logistics','Логистика',Truck]]],
   ['finance','Финансы',[['catalog','Прайс',Tags],['finance','Расчёты',Wallet]]],
 ]
 const parents={journal:'',orders:'',dashboard:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',documents:'finance'}
@@ -335,8 +335,8 @@ function Workspace({ session, route, refresh }) {
     if (id==='new') page=<NewOrder key={[params.get('pickup'),params.get('clinic'),params.get('draft')].join(':')} user={user} csrf={csrf} params={params} />
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
       else page=<Orders params={params} office={clinical} owner={owner} csrf={csrf} position={clinical?orderPosition:null} />
-  } else if (section==='production' && owner) {
-    page=<ProductionQueue piecework={user.piecework} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
+  } else if (section==='production' && clinical) {
+    page=<ProductionQueue overviewOnly={!owner} piecework={user.piecework} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {

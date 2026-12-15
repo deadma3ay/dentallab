@@ -86,7 +86,7 @@ function RouteComparison({ rows }) {
             const plan=row[kind]
             return <div key={kind} className="space-y-2 text-xs">
               <span className="block font-medium">{kind==='proposed'?'Предложение':'Сейчас'+(plan?' · № '+plan.revision:'')}</span>
-              {plan?<dl className="space-y-2 tabular-nums">
+              {plan?<dl className="space-y-2 proportional-nums">
                 <div><dt className="text-muted-foreground">Остановки</dt><dd>{plan.stops}</dd></div>
                 <div><dt className="text-muted-foreground">В пути</dt><dd>{travelTime(plan.travel_seconds)}</dd></div>
                 <div><dt className="text-muted-foreground">Нарушения окон</dt><dd>{windowCount(plan)}</dd></div>
@@ -111,9 +111,9 @@ function RouteComparison({ rows }) {
         const plan=row[kind]
         return <TableRow key={row.courier_id+kind}>
           <TableCell>{row.courier}</TableCell><TableCell>{label}</TableCell>
-          <TableCell className="text-right tabular-nums">{plan?.stops??'—'}</TableCell>
-          <TableCell className="text-right tabular-nums">{travelTime(plan?.travel_seconds)}</TableCell>
-          <TableCell className="text-right tabular-nums">{plan?windowCount(plan):'—'}</TableCell>
+          <TableCell className="text-right proportional-nums">{plan?.stops??'—'}</TableCell>
+          <TableCell className="text-right proportional-nums">{travelTime(plan?.travel_seconds)}</TableCell>
+          <TableCell className="text-right proportional-nums">{plan?windowCount(plan):'—'}</TableCell>
         </TableRow>
       }))}</TableBody>
     </Table></div>
@@ -208,10 +208,10 @@ function RouteCalculation({ day,courier,csrf,inputs,onPublished,showDay,refreshI
           <LoadSummary profile={route.load}/>
           <ol className="list-decimal space-y-1 pl-6 text-sm">
             {route.stops.map(stop=><li key={stop.visit_ids[0]}>
-              <span className="mr-2 tabular-nums">Прибытие {routeEta(stop.arrival_seconds)}</span>
+              <span className="mr-2 proportional-nums">Прибытие {routeEta(stop.arrival_seconds)}</span>
               <CalculationVisit stop={stop} />
               <StopLoad row={route.load?.stops.find(row=>row.id===stop.visit_ids[0])} capacity={route.load?.capacity}/>
-              {stop.service_start_seconds!=null&&<p className="text-muted-foreground tabular-nums">
+              {stop.service_start_seconds!=null&&<p className="text-muted-foreground proportional-nums">
                 Обслуживание {routeEta(stop.service_start_seconds)}–{routeEta(stop.service_start_seconds+
                   60*stop.visits.reduce((sum,v)=>sum+v.service_minutes,0))}
               </p>}
@@ -329,7 +329,7 @@ function DispatchQueue({ data,staff,onRefresh }) {
         {filtered.map(row=><li key={row.id}>
           <a className="grid gap-1 px-3 py-3 text-sm hover:bg-muted/50 sm:grid-cols-[7rem_1fr_1fr] sm:items-center"
             href={'#/logistics/'+row.id}>
-            <span className="tabular-nums">{row.window.map(t=>t.slice(0,5)).join('–')}
+            <span className="proportional-nums">{row.window.map(t=>t.slice(0,5)).join('–')}
               <span className="ml-2 text-xs text-muted-foreground sm:ml-0 sm:block">{row.code}</span></span>
             <span className="min-w-0 break-words"><span className="table-link font-medium">{visitKinds[row.kind]} · {row.name}</span>
               {row.urgent&&<span className="ml-2 text-amber-900">Срочно</span>}
@@ -372,7 +372,7 @@ export function RoutingInputs({ day,courier,csrf,onPublished,showDay,dispatcher=
           <h3 className="text-sm font-semibold">Совмещения для расчёта</h3>
           <ul className="space-y-1 text-sm">
             {combined.map(stop=><li key={stop.id}>
-              <span className="mr-2 tabular-nums">{stop.window.map(time=>time.slice(0,5)).join('–')}</span>
+              <span className="mr-2 proportional-nums">{stop.window.map(time=>time.slice(0,5)).join('–')}</span>
               <CalculationVisit stop={{address:byId.get(stop.visit_ids[0]).address,visits:stop.visit_ids.map(id=>byId.get(id))}} />
             </li>)}
           </ul>

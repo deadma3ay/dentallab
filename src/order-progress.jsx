@@ -11,11 +11,11 @@ export const statusIcons={
   production:Wrench, quality:FileSearch, ready:CircleCheck, transferred:Truck,
   delivered:CircleCheck, closed:CircleCheck, canceled:Ban,
 }
-const green='border-emerald-500/65 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+const green='border-[#9ccdbc] bg-[#eaf7f2] text-[#185c4a] hover:bg-[#dbf2ea]'
 const colors={
-  active:'border-primary/45 bg-accent text-primary hover:bg-primary/15',
-  wait:'border-amber-600/60 bg-amber-100 text-amber-900 hover:bg-amber-200',
-  cancel:'border-red-500/60 bg-red-50 text-red-800 hover:bg-red-100',
+  active:'border-[#adbfeb] bg-[#eff3fd] text-[#254a9a] hover:bg-[#e1e9fc]',
+  wait:'border-[#dec095] bg-[#fff4e2] text-[#81531d] hover:bg-[#faebd3]',
+  cancel:'border-[#e8b3b8] bg-[#fff1f2] text-[#923944] hover:bg-[#f9dfe1]',
   ready:green, done:green,
 }
 
@@ -38,7 +38,7 @@ function Timeline({row,office}) {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
               <span className={now?'font-semibold':''}>{statusLabels[status]}</span>
-              {caption&&<span className="text-xs tabular-nums">{caption}</span>}
+              {caption&&<span className="text-xs proportional-nums">{caption}</span>}
             </div>
             {now&&current&&current.text!==statusLabels[status]&&<p className="mt-0.5 text-foreground">
               <span>{current.text}</span>{alsoMissingScan&&<> · <span>Ждём скан</span></>}

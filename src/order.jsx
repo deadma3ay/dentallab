@@ -62,7 +62,7 @@ function ReferenceNumber({value,label}) {
   const Icon=notice==='Скопировано'?Check:Copy
   return <span className="order-reference">
     <span ref={number}>{value}</span>
-    <Button type="button" variant="ghost" size="icon-sm" aria-label={'Скопировать '+label.toLowerCase()} title="Скопировать"
+    <Button type="button" variant="ghost" size="icon-xs" aria-label={'Скопировать '+label.toLowerCase()} title="Скопировать"
       onClick={copy} className="text-accent-foreground">
       <Icon aria-hidden="true" className={'size-4 '+(notice==='Скопировано'?'text-emerald-700':'')}/>
     </Button>
@@ -90,7 +90,7 @@ function OrderFacts({order,canManage}) {
       </div>
       <div>
         <dt><CalendarDays aria-hidden="true"/>Срок сдачи:</dt>
-        <dd className="text-primary tabular-nums">{date(order.due_on)}</dd>
+        <dd className="text-primary proportional-nums">{date(order.due_on)}</dd>
       </div>
       <div>
         <dt><Flag aria-hidden="true"/>Приоритет:</dt>

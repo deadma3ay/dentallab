@@ -64,8 +64,25 @@ def grouped(page,f,folder):
     dialog=page.get_by_role("dialog",name=name,exact=True)
     expect(dialog.get_by_role("link",name="Скачать PDF",exact=True)).to_have_attribute("href",pdf)
     expect(dialog.get_by_text("Не оплачен",exact=True)).to_be_visible()
-    for key in ("a","b"):
-        expect(dialog.locator('a[href="#/orders/'+f[key]+'"]')).to_be_visible()
+    expect(dialog.locator('a[href="#/orders/'+f["a"]+'"]')).to_be_visible()
+    expect(dialog.locator('a[href="#/orders/'+f["b"]+'"]')).to_have_count(0)
+    expect(dialog.locator(".doc-kind-icon[data-kind=act]")).to_be_visible()
+    expect(dialog.locator(".doc-kind-icon[data-kind=detail]")).to_be_visible()
+    positions=dialog.get_by_role("table",name="Позиции документа")
+    expect(positions).to_be_visible()
+    for width in (1440,390,320,1440):
+        page.set_viewport_size(dict(width=width,height=950))
+        page.evaluate("()=>document.fonts.ready")
+        buttons=dialog.locator('[data-slot=dialog-footer] > :is(button,a)')
+        sizes=buttons.evaluate_all("bs=>bs.map(b=>[b.offsetWidth,b.offsetHeight])")
+        assert len(sizes)==3 and len({h for w,h in sizes})==1 and sizes[-1][0]==sizes[-1][1],(width,sizes)
+        assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),width
+        page.wait_for_function("""()=>{const t=document.querySelector('table.preview-lines')
+            return t.parentElement.scrollWidth<=t.parentElement.clientWidth+1}""",timeout=3500)
+        if width==320:
+            assert positions.locator("tbody td").nth(2).evaluate("e=>getComputedStyle(e,'::before').content") in ("none","normal")
+        print("PASS document buttons",width,sizes,flush=True)
+        if width==390: page.screenshot(path=folder/"Dental-positions-mobile.png",animations="disabled")
     expect(dialog.locator('a[href="#/orders/'+f["single"]+'"]')).to_have_count(0)
     expect(dialog.locator('a[href*="'+f["doc"]+'"]')).to_have_count(0)
     page.screenshot(path=folder/"Dental-order-documents-preview.png",animations="disabled")

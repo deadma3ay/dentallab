@@ -79,8 +79,8 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
             {journal&&clinic.accrual_revision>0&&<div className={clinic.accrual_basis==='review'?'text-xs font-medium text-amber-800':'text-xs text-muted-foreground'}>{accrualLabels[clinic.accrual_basis]}</div>}
             {owner&&journal&&<IntakeStatus clinic={clinic}/>}</TableCell>
           <TableCell className="clinic-contacts" data-label="Контакты">{[clinic.contact,clinic.phone,clinic.email].filter(Boolean).join(' · ') || '—'}</TableCell>
-          <TableCell className="clinic-active clinic-metric text-right tabular-nums" data-label="В работе">{clinic.active_orders}</TableCell>
-          <TableCell className="clinic-completed clinic-metric text-right tabular-nums" data-label="Выполнено">{clinic.completed_orders}</TableCell>
+          <TableCell className="clinic-active clinic-metric text-right proportional-nums" data-label="В работе">{clinic.active_orders}</TableCell>
+          <TableCell className="clinic-completed clinic-metric text-right proportional-nums" data-label="Выполнено">{clinic.completed_orders}</TableCell>
           <TableCell className="clinic-amount clinic-metric fin-value text-right" data-label="Сумма заказов">{rub(clinic.order_amount)}</TableCell>
           <TableCell className="clinic-actions text-right"><Actions label={'Действия: ' + clinic.name} disabled={mutation.pending} items={[
             {text:'Редактировать',icon:Pencil,onSelect:()=>edit(clinic)},

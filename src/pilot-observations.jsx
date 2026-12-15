@@ -92,7 +92,7 @@ function Observation({scope,next,csrf,close,refresh}) {
         </div>
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">{watch?times[watch.mode]:'Секундомер'}</h3>
-            <strong className="tabular-nums text-lg">{time(running(watch?.mode||'active_ms',now))}</strong></div>
+            <strong className="proportional-nums text-lg">{time(running(watch?.mode||'active_ms',now))}</strong></div>
           <div className="flex flex-wrap gap-2">
             {watch?.mode!=='active_ms'&&<Button type="button" size="sm" onClick={()=>switchMode('active_ms')}><Play/>{watch||values.active_ms?'Продолжить':'Начать отсчёт'}</Button>}
             {watch&&<>
@@ -145,8 +145,8 @@ function Comparison({report,scenario}) {
     <Table><TableHeader><TableRow><TableHead>Завершённых пар · {dental.count}</TableHead>
       {Object.values(systems).map(label=><TableHead key={label} className="text-right">{label}</TableHead>)}</TableRow></TableHeader>
       <TableBody>{metrics.map(([label,render])=><TableRow key={label}><TableCell>{label}</TableCell>
-        <TableCell className="text-right tabular-nums">{render(baseline)}</TableCell>
-        <TableCell className="text-right tabular-nums">{render(dental)}</TableCell></TableRow>)}</TableBody>
+        <TableCell className="text-right proportional-nums">{render(baseline)}</TableCell>
+        <TableCell className="text-right proportional-nums">{render(dental)}</TableCell></TableRow>)}</TableBody>
     </Table>
   </div>
 }

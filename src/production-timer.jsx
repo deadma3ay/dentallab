@@ -25,7 +25,7 @@ export function ProductionTimer({ task, seconds, paused:orderPaused }) {
   const paused=task?(task.order_paused||task.task_paused_at):orderPaused
   const elapsed=useElapsed(task?task.elapsed_seconds:seconds,paused)
   const left=task?remaining(task,elapsed):0
-  return <div className="flex flex-wrap items-center gap-2 text-sm tabular-nums" aria-label="Учтённое время операции">
+  return <div className="flex flex-wrap items-center gap-2 text-sm proportional-nums" aria-label="Учтённое время операции">
     <Timer size={16} />{clock(elapsed)}{paused&&<span className="text-muted-foreground">На паузе</span>}
     {task?.planned_minutes>0&&<span className={left<=0?'text-amber-900':'text-muted-foreground'}>
       {left>0?(task.time_estimate?'По оценке ещё ':'Осталось ')+Math.ceil(left/60)+' мин':

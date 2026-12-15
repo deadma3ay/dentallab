@@ -36,7 +36,34 @@ def run(pw, peer, folder):
             expect(popup).to_be_hidden()
             expect(page.get_by_text("Техник смены · Выполняется")).to_be_visible()
             print("PASS filter popover", path, flush=True)
+        expect(button(page,"Исполнители")).to_have_count(0)
+        page.goto(page.url.split("#")[0]+"#/production")
+        load=page.get_by_role("region", name="Загрузка техников")
+        queue=page.get_by_role("table", name="Производственные задания")
+        tech=button(load,"Показать задания · Техник смены")
+        expect(tech).to_be_visible()
+        expect(load).to_contain_text("Сейчас · № ")
+        expect(load).to_contain_text("Нет открытых заданий")
+        expect(queue).to_be_visible()
+        for width in (1440,1024,768,390,320):
+            page.set_viewport_size(dict(width=width,height=850))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            assert load.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            if width in (1440,390):
+                page.screenshot(path=folder/f"Dental-crew-{width}.png",animations="disabled")
+        url=page.url
+        with page.expect_response(lambda r: "production-queue" in r.url and "worker=" in r.url) as received:
+            tech.click()
+        assert received.value.ok
+        expect(tech).to_have_attribute("aria-pressed","true")
+        expect(queue).to_contain_text("Техник смены")
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        assert page.url==url
+        choose(page,"Исполнитель","Все")
+        expect(tech).to_have_attribute("aria-pressed","false")
+        expect(queue).to_be_visible()
         assert not errors, errors
+        print("PASS inline workload and production filter",flush=True)
     finally:
         browser.close()
 

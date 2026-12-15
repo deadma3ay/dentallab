@@ -242,7 +242,7 @@ function productionProgress(array $tasks): array {
 }
 
 function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag='',bool $needsEstimate=false,
-    bool $progressOnly=false): array {
+    bool $progressOnly=false,string $worker=''): array {
     if ($progressOnly) {
         requireValue($order!==null&&!$queueOnly&&$tag===''&&canManageClinic($user),'Карточка недоступна.',403);
     } else requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
@@ -299,6 +299,13 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             AND (tagged.id=t.item_id OR (w.basis='order' AND EXISTS(SELECT 1 FROM production_tasks child
                 WHERE child.lab_id=t.lab_id AND child.order_id=t.order_id
                   AND child.batch_task_id=t.id AND child.item_id=tagged.id))) AND $itemFilter)";
+    }
+    if ($worker!=='') {
+        requireValue($queueOnly&&$user['role']==='owner'&&preg_match('/^[a-f0-9]{32}$/D',$worker)===1,'Проверьте исполнителя.');
+        // Apply the same identity as the workload before the queue limit, even for namesakes.
+        $where.=" AND NOT t.outsourced AND (CASE WHEN t.technician_id IS NOT NULL THEN md5('user:'||t.technician_id::text)
+            WHEN t.assignee<>'' THEN md5('manual:'||t.assignee) END)=?";
+        $scope[]=$worker;
     }
     $elapsed=ACTIVE_TASK_SECONDS;
     $pauseJoin=TASK_PAUSE_JOIN;

@@ -181,7 +181,7 @@ export function CalendarField({id,type,value,defaultValue,name,onChange,min,max,
       <div className="relative min-w-0" ref={anchor}>
         {name&&<input type="hidden" name={name} disabled={disabled} value={error?'':parsed}/>}
         <Input {...props} ref={input} id={id} type="text" inputMode="numeric" autoComplete="off" disabled={disabled}
-          readOnly={readOnly} placeholder={pattern} value={text} className="pr-10 tabular-nums"
+          readOnly={readOnly} placeholder={pattern} value={text} className="pr-10 proportional-nums"
           aria-haspopup="dialog" aria-expanded={open} aria-invalid={touched&&!!error} aria-describedby={touched&&error?errorId:undefined}
           onClick={()=>{if(!readOnly)setOpen(true)}} onBlur={()=>setTouched(true)}
           onChange={e=>edit(e.target.value)}

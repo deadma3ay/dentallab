@@ -399,7 +399,7 @@ function BlankAllocation({material,lot,close}) {
                 <p className="text-muted-foreground">{date(entry.created_at,true)}
                   {entry.basis&&(entry.basis==='measured'?' · Измерено':' · По отчёту')}</p>
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums sm:flex-col sm:items-end">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 proportional-nums sm:flex-col sm:items-end">
                 <p className="font-semibold">{amount(entry)}</p><p>{cost(entry)}</p>
               </div>
             </li>)}</ul>

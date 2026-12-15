@@ -90,7 +90,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='production-shifts') return incomingShifts($db,$user,$params);
     if ($action==='production-queue') {
         $tasks=productionTasks($db,$user,empty($params['order'])?null:id($params['order']),true,
-            text($params,'tag','Код бирки',87),($params['needs_estimate']??'')==='1');
+            text($params,'tag','Код бирки',87),($params['needs_estimate']??'')==='1',
+            worker:text($params,'worker','Исполнитель',32));
         if ($user['role']==='technician') {
             foreach($tasks as &$task) unset($task['billing_rate'],$task['billing_included'],
                 $task['labor_cost_hour'],$task['equipment_cost_hour'],$task['material_cost_unit']);

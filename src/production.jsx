@@ -23,7 +23,7 @@ import { TaskHelp } from './task-help'
 import { operationUnitOptions } from './operation-billing'
 import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
-import { TeamLoad } from './team-load'
+import { TeamLoad, TeamOverview, workloadNames } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
 import { Actions, DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
@@ -208,7 +208,8 @@ export function ProductionTemplate({ item, csrf, orderId, onSaved }) {
   </section>
 }
 
-export function ProductionQueue({ technician=false, coordination=false, piecework=false, csrf, orderId,project,from }) {
+export function ProductionQueue({ overviewOnly=false, technician=false, coordination=false, piecework=false, csrf, orderId,project,from }) {
+  if (overviewOnly) return <><Heading title="Производство"/><TeamOverview/></>
   if (technician&&project) return <ProjectQueue key={project} focus={project} csrf={csrf}/>
   const back=orderId&&(/^#\/(?:orders|dashboard)(?:\?|$)/.test(from||'')?from:'#/production')
   return <TaskQueue piecework={piecework} technician={technician} coordination={coordination} csrf={csrf} orderId={orderId} back={back}/>
@@ -234,7 +235,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   const [refreshVersion,bump]=useState(0)
   const mutation=useMutation(csrf)
   const [notice,setNotice]=useState(null)
-  const [assignee,setAssignee]=useState('')
+  const showLoad=!technician&&!orderId
+  const load=useQuery(showLoad?'orders':null,{workload:'1'},30000)
+  const names=workloadNames(showLoad?load.data:[])
+  const [assignee,setAssignee]=useState('all')
+  const worker=assignee.startsWith('worker:')?assignee.slice(7):''
   const [tag,setTag]=useState('')
   const tagInput=useRef(null)
   const [legacy,setLegacy]=useState(false)
@@ -247,12 +252,17 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     return ()=>clearTimeout(timer)
   },[code,valid,legacy])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
-  const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
+  const params={...(worker?{worker}:{}),...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
   const result=useQuery('production-queue',params,20000)
   const unplanned=useQuery(!technician&&!orderId?'production-unplanned':null)
   function reload() {
     result.refresh()
+    if (showLoad) load.refresh()
     bump(v=>v+1)
+  }
+  function focusWorker(row) {
+    setAssignee(row.worker?'worker:'+row.worker:'all')
+    setState(row.pool||'all')
   }
   const changeTag=value=>{setTag(value);setState('all');setNotice(null);mutation.setError('')}
   function changeTagType(checked) {
@@ -276,6 +286,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&back!=='#/production'&&<Button variant="outline" asChild><a href="#/production">Все заказы</a></Button>}
   </Heading>
+    {showLoad&&<TeamLoad data={load} selected={worker||state} select={focusWorker}/>}
     {technician&&coordination&&!orderId&&<ProjectQueue csrf={csrf}/>}
     {coordination&&<Coordination key={orderId||'all'} orderId={orderId} version={refreshVersion} csrf={csrf}/>}
     {technician&&<ShiftInbox key={refreshVersion} orderId={orderId} csrf={csrf} reload={reload}/>}
@@ -300,9 +311,14 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
       const executor=task=>task.outsourced?task.contract?.supplier_name:task.assignee
-      const options=[...new Set(tasks.map(executor).filter(Boolean))].sort()
+      const options=[...names].map(([id,name])=>['worker:'+id,name])
+      if (worker&&!names.has(worker)) options.push([assignee,'Выбранный исполнитель'])
+      for (const name of new Set(tasks.filter(t=>!names.size||t.outsourced).map(executor).filter(Boolean))) {
+        options.push(['name:'+name,name])
+      }
+      options.sort((a,b)=>a[1].localeCompare(b[1],'ru'))
       const visible=tasks.filter(task=>lookup===code&&
-        (assignee==='all'||!assignee||executor(task)===assignee)&&
+        (assignee==='all'||worker||'name:'+executor(task)===assignee)&&
         ((['free','scan'].includes(state)&&!task.outsourced&&!task.assignee&&state===(task.work_dispatch==='scan'?'scan':'free'))||
         state==='all'||state==='estimate'||(state==='external'&&task.outsourced)||state===(taskBlocker(task)?'waiting':task.started_at?'active':'ready')))
       // Keep active timers in reach after reload, and sort matches by readiness.
@@ -319,10 +335,10 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       return <section className="panel">
         <div className={'flex flex-wrap items-end gap-3 '+(showFilters?'p-4':'px-4 py-2')}>
           {showFilters&&!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
-            onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan'].includes(state)) setState('all')}}
-            options={[['all','Все'],...options.map(name=>[name,name])]} />}
+            onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan','external'].includes(state)) setState('all')}}
+            options={[['all','Все'],...options]} />}
           {showFilters&&<Choice name="state-filter" label="Состояние" value={state}
-            onValueChange={next=>{setState(next);if (['free','scan'].includes(next)) setAssignee('all')}} options={[
+            onValueChange={next=>{setState(next);if (['free','scan','external'].includes(next)) setAssignee('all')}} options={[
             ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
             ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
           ]} />}
@@ -414,7 +430,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
           <Empty title="Нет подходящих открытых заданий" />}
       </section>
     }}</Result>
-    {!technician&&!orderId&&<UnplannedOrders result={unplanned} csrf={csrf} onPlanned={result.refresh} />}
+    {!technician&&!orderId&&<UnplannedOrders result={unplanned} csrf={csrf} onPlanned={reload} />}
   </>
 }
 
@@ -629,14 +645,7 @@ export function Technicians({ csrf }) {
     <Problem>{mutation.error}</Problem>
     {invite&&<section className="panel mb-4 p-4"><Field label="Одноразовая ссылка на 24 часа" readOnly value={invite}
       onFocus={event=>event.target.select()} /></section>}
-    <section className="panel pt-4">
-      <TeamLoad select={({worker,assignment})=>{
-        const params=new URLSearchParams({sort:'due'})
-        if (worker) params.set('worker',worker)
-        if (assignment) params.set('assignment',assignment)
-        window.location.hash='#/orders?'+params
-      }}/>
-    </section>
+    <TeamOverview/>
   </>
 }
 

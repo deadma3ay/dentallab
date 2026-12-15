@@ -21,7 +21,7 @@ function StationTime({station}) {
     const id=setInterval(()=>setTotal(station.seconds+Math.floor((performance.now()-at)/1000)),1000)
     return ()=>clearInterval(id)
   },[station.seconds,station.held,station.version])
-  return <span className="tabular-nums" aria-label="Занятость оборудования">{seconds(total)}</span>
+  return <span className="proportional-nums" aria-label="Занятость оборудования">{seconds(total)}</span>
 }
 
 function StationHistory({task,station}) {

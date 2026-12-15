@@ -129,7 +129,7 @@ function Balances({snapshot}) {
         <TableBody>{snapshot.groups.map(g=><TableRow key={g.sku}>
           <TableCell>{g.name}<small className="block text-muted-foreground">{g.sku}</small></TableCell>
           {[g.qty,g.blocked,g.reserved,g.free,g.expected].map((v,i)=>
-            <TableCell key={i} className="text-right tabular-nums">{qty(v,g.unit)}</TableCell>)}
+            <TableCell key={i} className="text-right proportional-nums">{qty(v,g.unit)}</TableCell>)}
         </TableRow>)}</TableBody>
       </Table>
     </div>}

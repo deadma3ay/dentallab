@@ -1,3 +1,4 @@
+import { OrderSummary } from './order-summary'
 import { FilterPopover } from './ui'
 import { ColumnView } from './column-settings'
 import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
@@ -25,7 +26,7 @@ import { IssueWorkOrder, SinglePrint, canPrint } from './work-order'
 import { CompactTeam, OrderTeam, executionSummary, itemExecution } from './order-team'
 import { guided, TechnicianDecision } from './dispatch'
 import { AssignmentFilter, assignmentSummary, clearedFilters } from './assignment-filter'
-import { TeamLoadButton, WorkerSuggestions } from './team-load'
+import { WorkerSuggestions } from './team-load'
 import { IssueDocuments } from './document-preview'
 import { priceSources } from './journal-form'
 import { DraftRegister, JournalDraft } from './journal-draft'
@@ -140,10 +141,10 @@ function Registry({id,route,user,csrf,storage}) {
   },[current])
   return <>
     <Heading title="Наряды">
-      <TeamLoadButton orderLink={link} onSelect={selectWorker}/>
       {owner&&<Button variant="outline" asChild><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       <Button asChild className="new-order-action"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
     </Heading>
+    {owner&&!showingDrafts&&<OrderSummary/>}
     {!!current?.incoming&&<div className="mb-3">
       <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>
     </div>}

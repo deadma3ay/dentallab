@@ -28,6 +28,13 @@ def run(pw,peer,folder):
         page=visit("email","orders")
         status=page.locator("table.office-orders [data-order-progress]").first
         expect(status).to_have_text("Принят")
+        background="e=>getComputedStyle(e).backgroundColor"
+        assert button(page,"Фильтры").evaluate(background)=="rgb(248, 249, 251)"
+        assert page.locator('[aria-controls="group-orders"]').evaluate(background)=="rgba(0, 0, 0, 0)"
+        widgets=page.get_by_role("region",name="Сводка по нарядам").get_by_role("link")
+        expect(widgets).to_have_count(4)
+        assert widgets.evaluate_all("a=>a.map(x=>x.hash)") == ["#/orders?status="+key for key in ("active","overdue","work","ready")]
+        page.screenshot(path=folder/"Dental-summary-cards.png",animations="disabled")
         palette="e=>{const s=getComputedStyle(e);return [s.color,s.borderColor,s.borderRadius]}"
         colors=status.evaluate(palette)
         page.goto(page.url.split("#")[0]+"#/orders/"+f["order"])
@@ -57,6 +64,7 @@ def run(pw,peer,folder):
         title=page.locator("h1").first.bounding_box()
         assert abs(back.bounding_box()["x"]-title["x"])<1 and back.bounding_box()["y"]<title["y"]
         expect(team).to_contain_text("Техник смены")
+        expect(team.get_by_text("Задание",exact=True)).to_have_count(0)
         expect(button(scan,"Загрузить скан")).to_be_visible()
         expect(reference).to_be_visible()
         expect(change).to_be_visible()
@@ -68,7 +76,7 @@ def run(pw,peer,folder):
         expect(waiting.locator("svg:visible")).to_have_count(2)
         assert waiting.evaluate(palette)==colors and colors[2]=="6px",colors
         for control in (button(page,"Пауза"),button(page,"Действия с нарядом")):
-            assert control.evaluate("""b=>!['rgb(248, 249, 251)','rgb(255, 255, 255)','rgba(0, 0, 0, 0)'].includes(getComputedStyle(b).backgroundColor)""")
+            assert control.evaluate(background)=="rgb(255, 255, 255)"
         expect(items.nth(0)).to_have_attribute("data-state","past")
         expect(items.nth(1)).to_have_attribute("data-state","skipped")
         expect(items.nth(2)).to_have_attribute("data-state","active")
@@ -89,6 +97,11 @@ def run(pw,peer,folder):
             current(2,"Принят")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             page.screenshot(path=folder/f"Dental-stages-{width}.png",full_page=True,animations="disabled")
+            first=button(scan,"Загрузить скан").bounding_box()
+            second=reference.bounding_box()
+            assert first["x"]==second["x"] and first["y"]+first["height"]<second["y"]
+            if width>=1024:
+                assert icon.bounding_box()["x"]<scan.locator("h2").bounding_box()["x"]<first["x"]
             if width>=1440:
                 x=positions.locator('td[data-label="Сумма"]').first.evaluate("e=>e.getBoundingClientRect().right-parseFloat(getComputedStyle(e).paddingRight)")
                 edge=page.locator('.order-totals dd').first.evaluate("e=>e.getBoundingClientRect().right")
@@ -116,7 +129,10 @@ def run(pw,peer,folder):
                 assert block.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),(width,block)
 
         page.evaluate("()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{window.copied=v}}})")
-        facts.locator(".order-reference button").click()
+        copy=facts.locator(".order-reference button")
+        assert copy.bounding_box()["height"]==facts.locator(".order-priority").bounding_box()["height"]
+        assert facts.locator("dd.text-primary").evaluate("e=>getComputedStyle(e).fontVariantNumeric")=="proportional-nums"
+        copy.click()
         expect(facts.get_by_role("status")).to_have_text("Скопировано")
         assert page.evaluate("window.copied")==facts.locator(".order-reference > span").first.inner_text()
         change.click()

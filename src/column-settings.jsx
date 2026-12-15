@@ -55,6 +55,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.classList.contains('supplier-register')?table.closest('.supplier-panel')?.querySelector('[data-supplier-columns]'):
         table.classList.contains('stock-register')?table.closest('.panel')?.querySelector('[data-stock-columns]'):
         table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
+        table.classList.contains('preview-lines')?table.closest('.quick-positions')?.querySelector('[data-document-columns]'):
         table.classList.contains('tech-queue')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
       setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
@@ -248,7 +249,7 @@ function Settings({table,layout,id,setOrder}) {
 function WidthInput({label,value,active,change}) {
   const [draft,setDraft]=useState(null)
   return <input type="number" min={64} max={960} inputMode="numeric" placeholder="Авто" disabled={!active}
-    aria-label={'Ширина · '+label} className="h-9 w-[5.5rem] rounded-lg border bg-background px-2 text-sm tabular-nums disabled:opacity-40"
+    aria-label={'Ширина · '+label} className="h-9 w-[5.5rem] rounded-lg border bg-background px-2 text-sm proportional-nums disabled:opacity-40"
     value={draft??value??''} onChange={event=>setDraft(event.target.value)} onBlur={()=>{
       if(draft!==null) change(draft===''?null:Number(draft))
       setDraft(null)

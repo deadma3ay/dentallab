@@ -109,10 +109,10 @@ function CountForm({scope,draft,setDraft,quantity,action,cancel,saved}) {
             <span className="block font-medium">{row.name}</span>
             <span className="text-xs text-muted-foreground">{detail}</span>
           </span>
-          <span className="tabular-nums sm:text-right"><span className="sm:hidden">По учёту </span>{quantity(row.remaining)} {row.unit}</span>
+          <span className="proportional-nums sm:text-right"><span className="sm:hidden">По учёту </span>{quantity(row.remaining)} {row.unit}</span>
           <Input inputMode="decimal" enterKeyHint="next" autoComplete="off" disabled={action.pending}
             aria-label={'По факту · '+row.name+' · '+detail+' · '+row.unit} placeholder="По факту"
-            className="bg-white tabular-nums" value={entry?.value??''} aria-invalid={invalid.has(key)}
+            className="bg-white proportional-nums" value={entry?.value??''} aria-invalid={invalid.has(key)}
             onChange={event=>edit(row,event.target.value)}/>
           {invalid.has(key)&&<span className="col-span-full text-sm text-destructive">
             {stale?'Остаток изменился. Проверьте и введите количество заново.':'Введите 0 или число до 9 999 999,999. После запятой до трёх цифр.'}

@@ -177,7 +177,7 @@ export function RouteMapCanvas({markers,selected,onSelect}) {
         className={'absolute size-11 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 transition-none hover:bg-transparent '+(active?'z-10':'')}
         style={{left:stop.x,top:stop.y}} aria-label={name} title={name} aria-pressed={active}
         aria-current={stop.current?'step':undefined} onClick={()=>onSelect(stop.number)}>
-        <span className={'grid size-9 place-items-center rounded-full border-2 font-bold tabular-nums shadow-md '+style+
+        <span className={'grid size-9 place-items-center rounded-full border-2 font-bold proportional-nums shadow-md '+style+
           (active?' ring-[3px] ring-foreground ring-offset-2 ring-offset-white':'')}>{stop.number}</span>
       </Button>
     })}

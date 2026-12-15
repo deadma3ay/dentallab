@@ -89,7 +89,8 @@ function QuickChange({order,csrf,refresh,task}) {
   }
   return <Dialog open={open} onOpenChange={v=>{if(!mutation.pending){mutation.setError('');setOpen(v)}}}>
     <DialogTrigger asChild>
-      <Button variant="link" size="sm" type="button" className="h-auto px-0 py-1 has-[>svg]:px-0"><Icon/>{text}</Button>
+      <Button variant={task?'link':'outline'} size={task?'sm':'default'} type="button"
+        className={task?'h-auto px-0 py-1 has-[>svg]:px-0':undefined}><Icon/>{text}</Button>
     </DialogTrigger>
     {open&&<DialogContent className="sm:max-w-md">
       <DialogHeader>
@@ -121,9 +122,11 @@ function ScanCard({order,owner,open,csrf,refresh}) {
   const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
   return <section aria-label="Скан наряда" className="order-scan grid min-w-0 content-center rounded-xl border bg-card p-5">
     <ScanLine aria-hidden="true" className="order-scan-icon self-center text-primary" strokeWidth={1.35}/>
-    <h2 className="text-xl font-semibold">{action[0]}</h2>
-    <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
-    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+    <div>
+      <h2 className="text-xl font-semibold">{action[0]}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
+    </div>
+    <div className="order-scan-actions grid gap-2">
       <Button type="button" onClick={open}><Icon/>{action[2]}</Button>
       {canConfirm&&<QuickChange {...{order,csrf,refresh}}/>}
     </div>
@@ -139,7 +142,7 @@ function TeamCard({order,owner,csrf,refresh}) {
   const initials=solo?.assignee?.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('')
   const progress=simple&&order.team_progress?.[solo.task_id]
   const reason=progress&&taskBlocker({...progress,assignee:solo.assignee,started_at:solo.state==='started'})
-  return <section aria-label="Исполнители" className="min-w-0 rounded-xl border bg-card px-5 py-4 [overflow-wrap:anywhere]">
+  return <section aria-label="Исполнители" className="flex min-w-0 flex-col justify-center rounded-xl border bg-card px-5 py-4 [overflow-wrap:anywhere]">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold">{simple?'Исполнитель':'Исполнители'}</h2>
       {canAssign&&<QuickChange {...{order,csrf,refresh,task}}/>}
@@ -155,9 +158,6 @@ function TeamCard({order,owner,csrf,refresh}) {
             <>Зубной техник<span className="sr-only"> · {reason}</span></>:reason||({started:'В работе',done:'Выполнено',assigned:'Назначено',paused:'На паузе'})[solo.state]}</p>
         </div>
       </div>
-      <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t pt-2.5 text-sm">
-        <span className="text-muted-foreground">Задание</span><span className="font-medium">{solo.step}</span>
-      </p>
     </div>:<OrderTeam order={order} detail/>}
   </section>
 }

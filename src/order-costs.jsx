@@ -49,7 +49,7 @@ export function OrderCosts({ order, csrf, refresh }) {
         ['Учтённые расходы',cost(actual_total)],['Прибыль',cost(profit)],
         ['Рентабельность',margin==null?'—':percent.format(margin/100)]].map(([label,value])=>
         <div className="rounded-lg border p-3" key={label}>
-          <dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
+          <dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-1 text-lg font-semibold proportional-nums">{value}</dd>
         </div>)}
     </dl>
     <div className="rounded-lg border">

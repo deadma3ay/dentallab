@@ -1,3 +1,4 @@
+import { OrderSummary } from './order-summary'
 import { FilterPopover } from './ui'
 import { Paperclip } from 'lucide-react'
 import { OrderProgress } from './order-progress'
@@ -8,7 +9,7 @@ import { RegisterTeam } from './order-team'
 import { InspectItem } from './quality-review'
 import { OrderDoctor, OrderLookup, OrderWork, PreviousOrder, useOrderReturn, useRegisterWidth } from './order-lookup'
 import { ScanTag } from './labels'
-import { TeamLoadButton, WorkerSuggestions } from './team-load'
+import { WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
 import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
@@ -28,7 +29,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer, Wrench } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -46,14 +47,7 @@ const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURI
 const newOrder = '#/orders/new'
 
 export function Dashboard({office=false,owner=false,journal=false}) {
-  const counts = useQuery('dashboard')
   const orders = useQuery('orders')
-  const cards = [
-    { key: 'active', label: 'Активные заказы', icon: ClipboardList, filter: 'active' },
-    { key: 'overdue', label: 'Просрочено', icon: CalendarClock, filter: 'overdue' },
-    { key: 'production', label: 'В работе', icon: Wrench, filter: 'work' },
-    { key: 'ready', label: 'Готовы к передаче', icon: PackageCheck, filter: 'ready' },
-  ]
   return <>
     <Heading title={office?'Сводка':'Главная'} description="Заказы и сроки вашей лаборатории" back={office?'#/':undefined}>
       {office?<>{owner&&<><Button asChild variant="outline"><a href="#/finance/profitability">Выручка и затраты</a></Button>
@@ -61,14 +55,7 @@ export function Dashboard({office=false,owner=false,journal=false}) {
         <Button asChild><a href={journal?'#/journal/new?fresh=1':newOrder}><Plus/>Новый наряд</a></Button></>:
         <Button asChild size="lg"><a href={newOrder}><Plus />Создать заказ</a></Button>}
     </Heading>
-    <Result state={counts}>{data => <div className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {cards.map(({ key, label, icon: Icon, filter }) => <Card key={key} className="gap-1 py-0 shadow-none">
-        <a className="block rounded-xl p-4 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" href={'#/orders?status=' + filter}>
-          <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground"><Icon size={16} />{label}</div>
-          <span className="text-2xl font-[680] tabular-nums">{data[key]}</span>
-        </a>
-      </Card>)}
-    </div>}</Result>
+    {!office&&<OrderSummary/>}
     <section className="panel" aria-labelledby="latest-orders">
       <div className="flex items-center justify-between gap-3 px-5 py-3">
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
@@ -350,10 +337,10 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
     {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null}>
-      {office&&<TeamLoadButton orderLink={id=>route(id,here)} onSelect={selectWorker}/>}
       {office&&<Button asChild variant="outline"><a href="#/dashboard"><ChartNoAxesColumn/>Сводка</a></Button>}
       {!production&&<Button asChild size="lg" className="new-order-action"><a href={newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a></Button>}
     </Heading>}
+    {office&&!clinic&&!showingDrafts&&<OrderSummary/>}
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
     <OfficeDraftList enabled={drafts} csrf={csrf} active={showingDrafts}>{(draftTab,draftRows)=>

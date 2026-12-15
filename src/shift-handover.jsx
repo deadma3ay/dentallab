@@ -20,7 +20,7 @@ function Interval({start,end,seconds}) {
   // Both boundaries come from the server. An order pause and a task
   // pause can overlap. Their durations cannot be added independently.
   const wait=end?Math.max(0,Math.floor((Date.parse(end)-Date.parse(start))/1000)-active):0
-  return <div className="text-sm tabular-nums">
+  return <div className="text-sm proportional-nums">
     <p className={muted}>С {instant(start)}{end&&' до '+instant(end)}</p>
     <p>Активное время {span(active)}{end&&' · ожидание '+span(wait)}</p>
   </div>

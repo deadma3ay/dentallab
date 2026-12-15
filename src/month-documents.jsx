@@ -289,7 +289,7 @@ function MonthReview({clinic,period,doctor,owner,csrf,mutation,onIssue,progress,
             {draft.invoices>0&&<>
               <dl aria-busy={updating} className={updating?"space-y-2 text-sm opacity-50":"space-y-2 text-sm"}>{[['Сумма счетов',draft.total],['Уже оплачено',draft.paid],['Зачёт аванса',draft.advance],
                 ['К оплате',draft.balance]].map(([label,amount])=><div key={label} className="flex flex-wrap justify-between gap-2 last:border-t last:pt-3 last:text-base last:font-semibold">
-                  <dt>{label}</dt><dd className="tabular-nums">{rub(amount)}</dd></div>)}</dl>
+                  <dt>{label}</dt><dd className="proportional-nums">{rub(amount)}</dd></div>)}</dl>
               <Field label="Оплатить до" type="date" disabled={busy} value={due} onChange={event=>setDue(event.target.value)} />
             </>}
             <Problem>{mutation.error}</Problem>

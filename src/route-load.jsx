@@ -29,7 +29,7 @@ export function LoadSummary({ profile, showIssue=false }) {
   if (!profile) return null
   return <section aria-label="Загрузка курьера" className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
     <h3 className="font-semibold">Загрузка курьера</h3>
-    <dl className="grid gap-3 tabular-nums sm:grid-cols-3">
+    <dl className="grid gap-3 proportional-nums sm:grid-cols-3">
       {[['На выезде',profile.start],['Максимум',profile.peak],['На возврате',profile.finish]].map(([label,n])=>
         <div key={label} className="flex items-center justify-between gap-2 sm:block">
           <dt className="text-muted-foreground">{label}</dt>
@@ -45,7 +45,7 @@ export function LoadSummary({ profile, showIssue=false }) {
 
 export function StopLoad({ row,capacity }) {
   if (!row||(!row.in&&!row.out)) return null
-  return <p className={'text-sm tabular-nums '+(capacity&&row.after>capacity?'font-semibold text-destructive':'text-muted-foreground')}>
+  return <p className={'text-sm proportional-nums '+(capacity&&row.after>capacity?'font-semibold text-destructive':'text-muted-foreground')}>
     {!!row.out&&'Передать '+row.out+' · '}{!!row.in&&'Забрать '+row.in+' · '}
     После остановки {row.after}{capacity?' из '+capacity:''}
   </p>

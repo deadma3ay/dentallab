@@ -1,6 +1,6 @@
 import { FilterPopover } from './ui'
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, FileCheck, FileText, ListTree, Pencil, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Eye, FileText, Pencil, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery } from './api'
+import { DocumentKind } from './document-kind'
 import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, managesClinics, rub } from './ui'
@@ -18,7 +19,6 @@ const payments=[['all','Все статусы'],['unpaid','Не оплачен']
 const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
 const defaultFilters={kind:'all',period:'all',payment:'all',from:'',to:''}
 const payNames=Object.fromEntries(payments)
-const docIcons={invoice:FileText,act:FileCheck,detail:ListTree,work_order:ListTree}
 
 function getFilters(params) {
   return Object.fromEntries(Object.entries(defaultFilters).map(([field,initial])=>[field,params.get(field)??initial]))
@@ -40,7 +40,7 @@ function WorkBalances({ works,clinic }) {
       ].map(([label,amount],index)=><div key={label} className={'flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 sm:block '+
         (index===3?'border-t pt-3 sm:border-t-0 sm:pt-0 lg:border-l lg:pl-5':'')}>
         <dt className="text-sm text-muted-foreground">{label}</dt>
-        <dd className={'break-words font-[650] tabular-nums '+(index===0?'text-xl':'text-lg')}>{rub(amount)}</dd>
+        <dd className={'break-words font-[650] proportional-nums '+(index===0?'text-xl':'text-lg')}>{rub(amount)}</dd>
       </div>)}
     </dl>
     <p className="text-sm text-muted-foreground">
@@ -141,7 +141,7 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
               <Button variant="ghost" size="sm" onClick={()=>{setQuery('');change({...defaultFilters,q:'',page:1})}}>Сбросить фильтры</Button>
             </div>}
             <div className="border-t">
-              {data.rows.length?<DocumentTable rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} />
+              {data.rows.length?<DocumentTable currentOrder={order} rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} />
                 :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
                   message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
             </div>
@@ -190,7 +190,7 @@ function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPaymen
   </>
 }
 
-function DocumentTable({ rows,balances,returnTo,user }) {
+function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
   const [selected,setSelected]=useState(null)
   return <><Table aria-label="Выпущенные документы" className="doc-table min-w-[740px]">
     <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead>
@@ -198,12 +198,11 @@ function DocumentTable({ rows,balances,returnTo,user }) {
     <TableBody>{rows.map(doc=>{
       const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
       const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
-      const Icon=docIcons[doc.kind]
       const tone=doc.cancelled_at?'bg-muted text-muted-foreground':['paid','overpaid'].includes(doc.payment_state)?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
       return <TableRow key={doc.id}>
         <TableCell className="whitespace-normal">
           <div className="flex items-center gap-3">
-            <span className="doc-kind-icon" data-kind={doc.kind}><Icon size={16} /></span>
+            <DocumentKind kind={doc.kind}/>
             <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
               <div className="mt-1 text-xs text-muted-foreground">
                 {doc.kind==='invoice'&&doc.payment_state?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
@@ -231,7 +230,7 @@ function DocumentTable({ rows,balances,returnTo,user }) {
     })}</TableBody>
   </Table>
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)setSelected(null)}}>
-      {selected&&<DocumentQuickView key={selected} id={selected} user={user} returnTo={returnTo} onSelect={setSelected} />}
+      {selected&&<DocumentQuickView currentOrder={currentOrder} key={selected} id={selected} user={user} returnTo={returnTo} onSelect={setSelected} />}
     </Dialog>
   </>
 }

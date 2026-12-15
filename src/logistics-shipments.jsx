@@ -21,7 +21,7 @@ export function ShipmentFields() {
       <div className="flex items-center gap-2">
         <Button type="button" className="size-11" size="icon" variant="outline" aria-label="Убрать одно отправление"
           disabled={size<=1} onClick={()=>setCount(String(size-1))}><Minus /></Button>
-        <Input id={id} className="h-11 w-16 text-center tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+        <Input id={id} className="h-11 w-16 text-center proportional-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
           name="shipment_count" type="number" inputMode="numeric" min={1} max={20} required aria-describedby={id+'-hint'}
           value={count} onChange={event=>setCount(event.target.value)} />
         <Button type="button" className="size-11" size="icon" variant="outline" aria-label="Добавить одно отправление"

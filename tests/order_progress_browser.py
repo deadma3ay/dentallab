@@ -93,7 +93,8 @@ def run(pw,peer,folder):
             expect(dialog).to_have_count(0)
 
         expect(table.locator("thead th").filter(has_text=re.compile("^Создан$"))).to_be_visible()
-        for action in (button(p,"Исполнители"),link("Сводка"),link("Новый наряд")):
+        expect(button(p,"Исполнители")).to_have_count(0)
+        for action in (link("Сводка"),link("Новый наряд")):
             one_icon(action)
         check_row(1440)
         badge.focus()
