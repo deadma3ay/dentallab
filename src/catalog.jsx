@@ -72,32 +72,39 @@ function CatalogPages({ search, count }) {
 function ClinicPrices({clinic,setClinic}) {
   const clinics=useQuery('clinics')
   return <Result state={clinics}>{rows=><Choice label="Цены для" className="w-full max-w-sm min-w-0 grid-cols-1"
-    value={clinic} onValueChange={setClinic} options={[['base','Базовый прайс'],...rows.map(c=>[c.id,c.name])]} />}</Result>
+    value={clinic} onValueChange={id=>setClinic(id,rows.find(row=>row.id===id)?.name)} options={[['base','Базовый прайс'],...rows.map(c=>[c.id,c.name])]} />}</Result>
 }
 
 export function Catalog({csrf,office=false,owner=true,journal=false}) {
   const [clinic,setClinic]=useState('base')
+  const [clinicName,setClinicName]=useState('')
   const target=clinic==='base'?undefined:clinic
   return <>
     <Heading title={office?'Прайс':'Каталог'} description={office?'Цены за единицу для новых нарядов':'Конструкции и цены для новых заказов'}>
       {office&&<Button variant="outline" asChild><a href={journal?'#/journal/new?fresh=1':'#/orders/new'}><Plus/>Новый наряд</a></Button>}
-      {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />Добавить позицию</a></Button>}
+      {owner&&<Button asChild size="lg"><a href="#/catalog/new"><Plus />{target?'Добавить в общий прайс':'Добавить позицию'}</a></Button>}
     </Heading>
     {office&&<div className="mb-4 flex flex-wrap items-end gap-3">
-      <ClinicPrices clinic={clinic} setClinic={setClinic}/>
+      <ClinicPrices clinic={clinic} setClinic={(id,name)=>{setClinic(id);setClinicName(name)}}/>
       {owner&&target&&<Button variant="outline" asChild><a href={'#/clinics/'+target+'?mode=pricing'}>Настроить тарифы</a></Button>}
     </div>}
-    <PriceTable key={clinic} clinic={target} office={office&&journal} owner={owner} csrf={csrf}/>
+    <PriceTable key={clinic} clinic={target} clinicName={clinicName} office={office&&journal} owner={owner} csrf={csrf}/>
     {office&&journal&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
   </>
 }
 
-function PriceTable({clinic,office,owner,csrf}) {
+function PriceTable({clinic,clinicName,office,owner,csrf}) {
+  const [editing,setEditing]=useState(null)
+  const [saved,setSaved]=useState('')
+  const individual=owner&&!!clinic
   const [plan,setPlan]=useState('all')
-  const search=useCatalogSearch(!owner||!!clinic,clinic,null,plan)
+  const search=useCatalogSearch(!owner,clinic,null,plan)
   const mutation=useMutation(csrf)
   return <>
     <Problem>{mutation.error}</Problem>
+    {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}
+    {individual&&editing&&<RateEditor id={clinic} partyName={clinicName} item={editing} csrf={csrf}
+      close={changed=>{setEditing(null);if(changed)setSaved('Цена для «'+clinicName+'» сохранена');search.state.refresh()}}/>}
     <section className="panel" aria-label="Каталог позиций">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b px-5 py-4">
         <CatalogSearch search={search} className="max-w-[420px]" />
@@ -110,22 +117,23 @@ function PriceTable({clinic,office,owner,csrf}) {
           <TableHeader><TableRow><TableHead>Наименование</TableHead><TableHead>Артикул</TableHead>
             <TableHead>Ед.</TableHead><TableHead className="text-right">Цена</TableHead>{(office||owner)&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
           <TableBody>{data.rows.map(item=><TableRow key={item.id}>
-            <TableCell className="price-name">{owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
+            <TableCell className="price-name">{individual?
+              <button type="button" className="table-link cursor-pointer text-left" disabled={search.pending}
+                onClick={()=>{setSaved('');setEditing(item)}}>{item.name}</button>:owner?<a className="table-link" href={'#/catalog/'+item.id}>{item.name}</a>:item.name}
               {!item.active&&<Badge variant="outline" className="ml-2">Архив</Badge>}
               {item.material&&<div className="mt-1 text-xs text-muted-foreground">{item.material}</div>}
               <PlanHint steps={item.template_steps}/></TableCell>
             <TableCell data-label="Артикул">{item.sku}</TableCell><TableCell data-label="Ед.">{item.unit}</TableCell><TableCell data-label="Цена" className="fin-value text-right">{rub(item.price)}
               {clinic&&<span className="block text-xs font-normal text-muted-foreground">
-                {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted?'Тариф клиники':'Базовый прайс'}
+                {item.pricing_source==='contract'?'Договор клиники':item.clinic_adjusted||item.pricing_source==='discount'||item.list_price!=null&&item.list_price!==item.price?'Тариф клиники':'Базовый прайс'}
               </span>}</TableCell>
             {(office||owner)&&<TableCell className="price-actions text-right">
-              {office&&item.active&&<Button size="sm" variant="link" asChild>
-                <a href={'#/journal/new?work='+item.id+(clinic?'&clinic='+clinic:'')}>В наряд</a>
-              </Button>}
-              {owner&&<Actions label={'Действия '+item.sku} disabled={mutation.pending} items={[
-              {text:'Редактировать',href:'#/catalog/'+item.id,icon:Pencil},
-              {text:item.active?'В архив':'Восстановить',icon:item.active?Archive:ArchiveRestore,
-                onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)},
+              {(owner||office&&item.active)&&<Actions label={'Действия '+item.sku} disabled={mutation.pending||search.pending} items={[
+              ...(office&&item.active?[{text:'В наряд',icon:Plus,href:'#/journal/new?work='+item.id+(clinic?'&clinic='+clinic:'')}]:[]),
+              ...(individual?[{text:'Изменить цену клиники',icon:Pencil,onSelect:()=>setEditing(item)}]:[]),
+              ...(owner?[{text:individual?'Изменить базовый прайс':'Редактировать',href:'#/catalog/'+item.id,icon:Pencil}]:[]),
+              ...(!owner||individual?[]:[{text:item.active?'В архив':'Восстановить',icon:item.active?Archive:ArchiveRestore,
+                onSelect:()=>mutation.send('catalog-active',{id:item.id,active:!item.active,tariff_revision:item.tariff_revision},search.state.refresh,search.state.refresh)}]),
             ]} />}</TableCell>}
           </TableRow>)}</TableBody>
         </Table>:<Empty icon={Package} title={search.query||plan!=='all'?'Ничего не найдено':'Каталог пуст'} />}
@@ -148,7 +156,9 @@ export function CatalogEditor({ id, csrf, request, order }) {
       <ProductionTemplate key={id} item={item} csrf={csrf} onSaved={()=>{window.location.hash=back}}/>
     </div>}
     <Card className="max-w-3xl shadow-none">
-      <CardHeader><CardTitle>Данные позиции</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Данные позиции</CardTitle>
+        <p className="text-sm text-muted-foreground">Общий прайс. Цена применяется к новым нарядам всех клиник без индивидуального тарифа.</p>
+      </CardHeader>
       <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash=back||'/catalog'}} /></CardContent>
     </Card>
     {id&&item.tooth_pairs&&<ToothPairs key={id+'-pairs'} item={item} csrf={csrf}/>}
@@ -415,24 +425,6 @@ export function ClinicPricing({ id,csrf }) {
   const mutation=useMutation(csrf)
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
-  const [comparison,setComparison]=useState(null)
-  function savePrice(input) {
-    if (comparison) return
-    if (doctor) {
-      mutation.send('clinic-doctor-rate',{clinic:id,doctor_id:doctor,catalog_id:editing.id,
-        revision:editing.doctor_rate?.revision??0,...input},refresh)
-      return
-    }
-    const {tariff_revision,contract_revision,pricing_revision}=editing
-    mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,tariff_revision,contract_revision,pricing_revision,...input},
-      refresh,async error=>{
-        if (error.status!==409) return
-        try {
-          const current=await api('catalog',{clinic:id,id:editing.id,clinic_context:1})
-          setComparison(current)
-        } catch (failure) { mutation.setError(failure.message) }
-      })
-  }
   function refresh() {
     setEditing(null)
     setSaved('Прайс сохранён')
@@ -462,19 +454,54 @@ export function ClinicPricing({ id,csrf }) {
               item.doctor_rate?'Вне срока тарифа врача':item.clinic_price!==null?'Прайс клиники':'Общий прайс'}</small>}
           </TableCell>
           <TableCell><Button type="button" size="sm" variant="outline" disabled={search.pending||!!doctor&&!item.active}
-            onClick={()=>{setSaved('');setComparison(null);mutation.setError('');setEditing(item)}}>{doctor?'Цена врача':'Изменить'}</Button></TableCell>
+            onClick={()=>{setSaved('');mutation.setError('');setEditing(item)}}>{doctor?'Цена врача':'Изменить'}</Button></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Package} title="Позиции не найдены" />}</Result>
       <CatalogPages search={search} count={search.state.data?.count??0} />
     </section>
-    <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open&&!mutation.pending){setEditing(null);mutation.setError('');search.state.refresh()}}}>
+    {editing&&<RateEditor id={id} partyName={party.name} item={editing} doctor={doctor}
+      doctorName={doctors.data?.find(d=>d.id===doctor)?.name} csrf={csrf}
+      close={changed=>{if(changed)refresh();else {setEditing(null);search.state.refresh()}}}/>}
+  </>}</Result>
+}
+
+function RateEditor({id,partyName,item,doctor,doctorName,csrf,close}) {
+  const [editing,setEditing]=useState(item)
+  const mutation=useMutation(csrf)
+  const refresh=()=>close(true)
+  const [comparison,setComparison]=useState(null)
+  function savePrice(input) {
+    if (comparison) return
+    if (doctor) {
+      mutation.send('clinic-doctor-rate',{clinic:id,doctor_id:doctor,catalog_id:editing.id,
+        revision:editing.doctor_rate?.revision??0,...input},refresh)
+      return
+    }
+    const {tariff_revision,contract_revision,pricing_revision}=editing
+    mutation.send('clinic-catalog-price',{clinic:id,item:editing.id,tariff_revision,contract_revision,pricing_revision,...input},
+      refresh,async error=>{
+        if (error.status!==409) return
+        try {
+          const current=await api('catalog',{clinic:id,id:editing.id,clinic_context:1})
+          setComparison(current)
+        } catch (failure) { mutation.setError(failure.message) }
+      })
+  }
+  return <Dialog open onOpenChange={open=>{if(!open&&!mutation.pending)close(false)}}>
       {editing&&<DialogContent>
         <DialogHeader><DialogTitle>{doctor?'Цена врача':'Индивидуальная цена'}</DialogTitle><DialogDescription>
-          {doctor&&doctors.data?.find(d=>d.id===doctor)?.name+' · '}{editing.name}</DialogDescription></DialogHeader>
+          {partyName} · {doctor&&doctorName+' · '}{editing.name}</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={event=>{
           event.preventDefault()
           savePrice(fields(event.currentTarget))
         }}>
+          <div className="space-y-1 rounded-lg border p-3 text-sm">
+            <p>Общий прайс · {rub(editing.list_price)}</p>
+            <p>Клиника · {editing.clinic_price==null?'По условиям общего прайса':rub(editing.clinic_price)}</p>
+            {doctor&&<p>Врач · {editing.doctor_rate?rub(editing.doctor_rate.price):'Без отдельного тарифа'}</p>}
+            <p className="font-semibold">Сейчас за единицу · {rub(editing.price)}</p>
+            <p className="text-muted-foreground">Изменится только цена {doctor?'врача':'этой клиники'} для новых нарядов.</p>
+          </div>
           <Field label="Цена за единицу, ₽" name="price" required inputMode="decimal" defaultValue={((editing.doctor_rate?.price??editing.price)/100).toFixed(2)} />
           {doctor&&<>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -498,5 +525,4 @@ export function ClinicPricing({ id,csrf }) {
         </form>
       </DialogContent>}
     </Dialog>
-  </>}</Result>
 }

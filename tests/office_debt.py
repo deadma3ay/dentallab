@@ -108,7 +108,7 @@ def exercise():
         items=[dict(original_index=0,name="Коронка",price="9000",unit="шт.",quantity=1)]))
     owner.request(pay,old,expect=409)
     check({single:520000,a:300000})
-    owner.request("payment",dict(id=c["doc"],amount="5500",reference="П008",overpayment_confirmed=True))
+    owner.request("payment",dict(id=c["doc"],amount="5500",reference="П008",overpayment_confirmed=True,expected_balance=520000,invoice_revision=2,confirmed_excess=30000))
     check({a:300000})
     assert owner.request("order",id=single)["settlement"]["balance"]==-30000
     owner.request("payment-refund",dict(id=c["doc"],amount="300",reference="В001",reason="Переплата"))

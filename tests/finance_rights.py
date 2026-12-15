@@ -95,7 +95,7 @@ def exercise():
     assert book.request("invoice-correction",correction,key=key)==applied
     book.request("invoice-correction",correction,expect=409)
     assert book.request("document",id=combined)["effective_total"]==1790000 and pdf_bytes(book,combined)==original
-    book.request("payment",dict(id=doc,amount="10000",reference="Платёж 1",overpayment_confirmed=True))
+    book.request("payment",dict(id=doc,amount="10000",reference="Платёж 1",overpayment_confirmed=True,expected_balance=900000,invoice_revision=1,confirmed_excess=100000))
     transfer=book.request("payment-transfer",dict(id=doc,target_id=combined,reason="Перенос",amount="500"))
     reverse=dict(id=doc,transfer=transfer["id"],reason="Повтор")
     refund=dict(id=doc,amount="50",reference="Возврат 1",reason="Переплата")

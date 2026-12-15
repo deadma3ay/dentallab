@@ -242,7 +242,7 @@ export function Document({ id, user, csrf, params }) {
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
         {!doc.archived&&doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
         {doc.can_cancel&&<CancelInvoice invoice={doc} csrf={csrf} refresh={result.refresh} />}
-        {canManagePayments&&<InvoicePayment id={id} balance={balance} csrf={csrf} refresh={result.refresh} />}
+        {canManagePayments&&<InvoicePayment id={id} balance={balance} revision={Number(doc.revision)} csrf={csrf} refresh={result.refresh} />}
       </Heading>
       {doc.cancelled_at&&<CancelledInvoice doc={doc} owner={user.role==='owner'} />}
       <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
@@ -278,7 +278,7 @@ export function Document({ id, user, csrf, params }) {
           {doc.pay_due_on&&<p className="mb-2 text-sm text-muted-foreground">Оплатить до {date(doc.pay_due_on)}</p>}
           {doc.payments.length>0&&<ul className="divide-y text-sm">{doc.payments.map(p=><li className="flex flex-wrap justify-between gap-3 py-2" key={p.reference}>
             <span className="min-w-0 [overflow-wrap:anywhere]">{p.reference} · {p.received_on?date(p.received_on):date(p.created_at)}
-              {p.order_number&&<span className="block text-muted-foreground">Наряд № {p.order_number}{p.office_method&&' · '+paymentMethods[p.office_method]}</span>}
+              {(p.order_number||p.office_method)&&<span className="block text-muted-foreground">{[p.order_number&&'Наряд № '+p.order_number,p.office_method&&paymentMethods[p.office_method]].filter(Boolean).join(' · ')}</span>}
               {p.office_note&&<span className="block text-muted-foreground">{p.office_note}</span>}
             </span><strong>{rub(p.amount)}</strong></li>)}</ul>}
           {doc.payment_refunds?.length>0&&<ul className="divide-y border-t text-sm">

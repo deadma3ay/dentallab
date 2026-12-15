@@ -177,8 +177,10 @@ def interactions(p,key):
     elif key in ("prices","pricelist"):
         expect(p.get_by_role("heading",name="Прайс",exact=True)).to_be_visible()
         expect(p.locator('a[href^="#/catalog/"]')).to_have_count(0)
-        pick=p.get_by_role("link",name="В наряд",exact=True)
+        expect(p.get_by_role("link",name="В наряд",exact=True)).to_have_count(0)
+        pick=p.get_by_role("menuitem",name="В наряд",exact=True)
         if key=="prices":
+            p.locator(".price-actions button").first.click()
             expect(pick.first).to_be_visible()
             pick.first.click()
             expect(p.get_by_role("heading",name="Новый наряд",exact=True).first).to_be_visible()

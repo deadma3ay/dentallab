@@ -88,7 +88,7 @@ export function Loading() {
 export function Result({ state, children }) {
   if (state.loading) return <Loading />
   if (state.expired) return <Problem>Сессия истекла. <a className="underline" href="/">Войти снова</a></Problem>
-  if (state.error) return <div className="space-y-3"><Problem>{state.error}</Problem><Button variant="outline" onClick={state.refresh}>Повторить</Button></div>
+  if (state.error) return <div className="space-y-3"><Problem>{state.error}</Problem><Button type="button" variant="outline" onClick={state.refresh}>Повторить</Button></div>
   return children(state.data)
 }
 

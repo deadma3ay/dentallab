@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dental.invalid"
 CASES = {
+    "invoice_audit.py": "UX-39/40 (invoice payment day, method, exact approval and retries)",
     "subscription-state.test.php": "T19 (one extension per confirmed payment event)",
     "subscription_gate.py": "T20 (expiry while a delivery is in transit)",
     "order_removal.py": "Delete mistaken orders and cancel with a reason",

@@ -50,9 +50,10 @@ def choose(page,label,value):
 
 
 def add(page,title,apply):
-    button(page,"Каталог").click()
+    journal=apply=="Выбрать"
+    button(page,"Добавить из прайса" if journal else "Каталог").click()
     page.get_by_role("checkbox",name="Выбрать "+title,exact=True).click()
-    button(page,apply+" · 1").click()
+    button(page,("Добавить" if journal else apply)+" · 1").click()
 
 
 def check(page,block,folder,stem,prefix="tooth"):

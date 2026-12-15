@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-function clinicAdvanceScope(string $filter=''): string {
+function clinicAdvanceScope(string $filter='',bool $oneClinic=true): string {
+    $clinic=$oneClinic?' AND a.clinic_id=?':'';
     return "FROM clinic_advances a
         LEFT JOIN clinic_receipt_voids v ON v.lab_id=a.lab_id AND v.clinic_id=a.clinic_id AND v.advance_id=a.id
         LEFT JOIN LATERAL (
@@ -16,7 +17,7 @@ function clinicAdvanceScope(string $filter=''): string {
             WHERE x.lab_id=a.lab_id AND x.clinic_id=a.clinic_id AND x.advance_id=a.id AND x.reversed_at IS NULL
             ) applied
         ) moves ON true
-        WHERE a.lab_id=? AND a.clinic_id=? $filter";
+        WHERE a.lab_id=?$clinic $filter";
 }
 
 function clinicAdvances(PDO $db,array $user,array $params): array {

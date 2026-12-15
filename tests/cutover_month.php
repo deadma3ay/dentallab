@@ -99,7 +99,7 @@ try {
     verifyCutover($balance()===550000&&(int)$paper()['applied_paid']===300000,'Invoice recharged the order');
     echo "Г2 OK 9000 received once, 6000 against 0017 and 3000 against two crowns, 6000 due on invoice, net debt 5500\n";
 
-    addPayment($db,$u,['id'=>$invoice,'amount'=>'6500','reference'=>'QA-33','overpayment_confirmed'=>true]);
+    addPayment($db,$u,['id'=>$invoice,'amount'=>'6500','reference'=>'QA-33','overpayment_confirmed'=>true,'expected_balance'=>600000,'invoice_revision'=>1,'confirmed_excess'=>50000]);
     verifyCutover($balance()===-100000,'Expected 500 advance plus 500 overpayment');
     registerInvoiceRefund($db,$u,['id'=>$invoice,'amount'=>'200','reference'=>'QA-34','reason'=>'Учебный возврат']);
     $cancel=invoiceCancellationPreview($db,$u,['id'=>$invoice]);

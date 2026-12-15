@@ -1,11 +1,12 @@
 import { PresetField } from './dental-presets'
 import { explicitQuantity, contentLabel, quantityLabel, quantity, groupHint } from './work-kinds'
 import { workParameters, fieldNames } from './work-fields'
-import { useId } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Pencil, Plus } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { CatalogPicker, QuickWork } from './catalog'
 import { DeleteButton, Choice, Field, Problem } from './ui'
 import { inputLabels } from './samples'
@@ -39,6 +40,33 @@ export { quantity }
 const labels=w=>w.kind==='single'?w.teeth.map(t=>'Зуб '+t):[w.kind==='model'?'Модель':types[w.kind]]
 const withoutInput=w=>w.input==='none'||(w.input==='custom'&&labels(w).some(u=>w.custom[u]==='none'))
 
+// A draft imported from the clinic may carry data even before a price is assigned.
+function emptySlot(work,pickup) {
+  return !hasWork(work)&&!work.one_time?.length&&!work.no_input_reason&&!work.work_content&&
+    work.quantity==='1'&&!work.requires_implant&&!Object.keys(work.custom).length&&
+    work.input===(pickup?'physical':'digital')
+}
+
+function addFromPriceList(works,slot,items,pickup) {
+  const [first,...rest]=items.map(item=>catalogWork(item,pickup))
+  const rows=slot?works.map(row=>row===slot?first:row):[...works,first]
+  return {rows:[...rows,...rest],current:first.key}
+}
+
+function resetFields(work,next) {
+  return [
+    (work.teeth.length||work.fdi_entry)&&!next.teeth.length&&'зубы '+(work.fdi_entry||work.teeth.join(', ')),
+    work.shade&&!next.shade&&'оттенок '+work.shade,
+    work.material&&!next.material&&'материал',
+    work.implant_system&&!next.implant_system&&'система импланта',
+    work.quantity!==next.quantity&&'количество',
+    work.work_content&&!next.work_content&&'описание работы',
+    work.note&&!next.note&&'комментарий для техника',
+    (work.input!==next.input||work.no_input_reason!==next.no_input_reason)&&'исходные данные',
+    work.one_time?.length&&!next.one_time?.length&&'разовая цена',
+  ].filter(Boolean)
+}
+
 export function toothWarning(value,id,other,allowed) {
   if (!id||!other||id===other) return 'Зуб '+value+' выбран дважды. Проверьте состав работ.'
   return allowed?.includes(other)?'':'Зуб '+value+' выбран дважды. Для этой пары нет разрешения в каталоге.'
@@ -61,7 +89,7 @@ export function checkWorks(works,rates) {
       invalidFdi=true
       warn(error)
     }
-    if (!w.item) warn('Выберите работу в каталоге или уберите строку.')
+    if (!w.item) warn('Выберите работу из прайса или уберите строку.')
     if (explicitQuantity(w.kind)) {
       if (!/^[1-9]\d{0,2}$/.test(w.quantity)||quantity(w)>100) warn('Укажите целое количество по тарифу от 1 до 100.')
     } else if (w.kind!=='model') {
@@ -108,6 +136,8 @@ export function checkWorks(works,rates) {
 
 export function WorkFields({works,update,current,select,checked,rates,owner,clinic,doctor,csrf,pickup,recent,locked=false}) {
   const noteId=useId()
+  const [replacement,setReplacement]=useState(null)
+  const activeTitle=useRef(null)
   const w=works.find(work=>work.key===current)||works[0]
   const {kind,teeth,shade,input,custom,note,item}=w
   const {item:template,rules,retired}=workParameters(w,rates)
@@ -133,14 +163,36 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     update(next)
     if (w.key===key) select(next[0].key)
   }
-  function choose(items) {
-    const selected=items.map(item=>catalogWork(item,!!pickup))
-    const [first,...rest]=selected
-    const replace=!item||first.item.id===item.id
-    const next=replace?{...w,item:first.item,kind:fixed||first.item.journal_kind==='ask'?w.kind:first.kind}:first
-    if (next.kind!==w.kind) {next.teeth=[];next.fdi_entry=undefined;next.custom={};next.quantity='1';next.work_content='';next.shade='';if (next.input==='custom') next.input='digital'}
-    update([...works.map(work=>work===w?next:work),...rest])
+  const slot=emptySlot(w,pickup)?w:works.find(row=>emptySlot(row,pickup))
+  const capacity=Math.min(20-checked.units.length,20-works.length+(slot?1:0))
+  function add(items) {
+    if (items.length>capacity) return false
+    const next=addFromPriceList(works,slot,items,!!pickup)
+    update(next.rows)
+    select(next.current)
+  }
+  function apply(next) {
+    update(works.map(row=>row===w?next:row))
     select(next.key)
+    setReplacement(null)
+  }
+  // Quick search can fill a row proposed by the clinic. Keep its fields unless
+  // changing the construction makes them incompatible.
+  function assign(next) {
+    if (next.kind!==w.kind) next={...next,teeth:[],fdi_entry:undefined,custom:{},quantity:'1',work_content:'',shade:'',
+      one_time:undefined,input:next.input==='custom'?'digital':next.input}
+    const lost=resetFields(w,next)
+    if (lost.length) setReplacement({key:w.key,next,lost,construction:true})
+    else apply(next)
+  }
+  function choose([row]) {
+    const next=catalogWork(row,!!pickup)
+    assign({...w,item:next.item,kind:next.item.journal_kind==='ask'?w.kind:next.kind})
+  }
+  function replace([row]) {
+    const next=catalogWork(row,!!pickup)
+    if (w.requires_implant) next.requires_implant=true
+    setReplacement({key:w.key,next,lost:resetFields(w,next)})
   }
   const units=labels(w)
   const reason=!locked&&rates?.[item?.id]?.no_input_reason
@@ -152,6 +204,11 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     patch(changes)
   }
   return <>
+    {!locked&&<div className="entry-work-title flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+      <strong>{works.length>1||item?'Работы':'Выберите работу'}</strong>
+      <CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>capacity}
+        disabled={capacity<=0} triggerLabel="Добавить из прайса" addLabel="Добавить" onAdd={add}/>
+    </div>}
     {works.length>1&&<div className="divide-y rounded-lg border" aria-label="Состав наряда">
       {works.map((work,index)=><div key={work.key} className={'flex flex-wrap items-center gap-2 p-3 text-sm '+(w===work?'bg-muted':'')}>
         <button type="button" className="min-w-0 flex-1 cursor-pointer break-words text-left" aria-current={work===w?'true':undefined}
@@ -167,10 +224,31 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
         {!locked&&<DeleteButton size="icon" aria-label={'Убрать работу '+(index+1)} onClick={()=>remove(work.key)}/>}
       </div>)}
     </div>}
-    <div className="entry-work-title flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-      <strong>{item?[item.name,item.sku].filter(Boolean).join(' · '):'Выберите работу'}</strong>
-      {!locked&&<CatalogPicker clinic={clinic} doctor={doctor} owner={owner} csrf={csrf} remaining={()=>21-works.length} addLabel="Выбрать" onAdd={choose} />}
-    </div>
+    {item&&<div ref={activeTitle} className="entry-work-title flex flex-wrap items-center justify-between gap-3">
+      <strong>{[item.name,item.sku].filter(Boolean).join(' · ')}</strong>
+      {!locked&&<CatalogPicker clinic={clinic} doctor={doctor} remaining={()=>1} triggerLabel="Заменить работу"
+        addLabel="Выбрать" onAdd={replace} blockedReason={row=>row.id===item.id?'Текущая работа':''}/>}
+    </div>}
+    {!locked&&<Dialog open={replacement?.key===w.key} onOpenChange={open=>{if(!open)setReplacement(null)}}>
+      {replacement&&<DialogContent className="max-h-[90svh] overflow-y-auto [overflow-wrap:anywhere]"
+        onCloseAutoFocus={e=>{
+          const trigger=activeTitle.current?.querySelector('button')
+          if (trigger) {e.preventDefault();trigger.focus()}
+        }}>
+        <DialogHeader>
+          <DialogTitle>{replacement.construction?'Изменить конструкцию?':'Заменить работу?'}</DialogTitle>
+          <DialogDescription>
+            {replacement.construction?types[kind]+' → '+types[replacement.next.kind]:
+              'Вместо «'+item?.name+'» будет «'+replacement.next.item.name+'». Стоимость пересчитается.'}
+            {!!replacement.lost.length&&' Будут сброшены следующие данные — '+replacement.lost.join(', ')+'.'}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={()=>setReplacement(null)}>Вернуться</Button>
+          <Button type="button" onClick={()=>apply(replacement.next)}>{replacement.construction?'Изменить':'Заменить'}</Button>
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>}
     {!item&&!locked&&<QuickWork key={JSON.stringify([w.key,clinic,doctor])} clinic={clinic} doctor={doctor} onAdd={choose}/>}
     {!item&&recent?.length>0&&<div className="flex flex-wrap items-center gap-2">
       <span className="text-sm text-muted-foreground">Недавние работы</span>
@@ -180,7 +258,7 @@ export function WorkFields({works,update,current,select,checked,rates,owner,clin
     {(locked||hasWork(w))&&<>
     <div className="grid gap-4 sm:grid-cols-2">
       {fixed||locked?<div className="text-sm"><p className="mb-1 font-medium">Конструкция</p>{types[kind]}{locked&&' · '+teeth.join(', ')}</div>:
-        <Choice label="Конструкция" value={kind} onValueChange={v=>patch({kind:v,quantity:'1',work_content:'',teeth:[],fdi_entry:undefined,shade:'',custom:{},input:input==='custom'?'digital':input})}
+        <Choice label="Конструкция" value={kind} onValueChange={v=>assign({...w,kind:v})}
           options={Object.entries(types)} />}
       {explicitQuantity(kind)&&<>
         <Field label={quantityLabel(item?.unit)} type="number" min={1} max={100} step={1} required value={w.quantity}

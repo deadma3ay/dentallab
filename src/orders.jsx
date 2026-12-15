@@ -20,7 +20,7 @@ import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevis
 import { ruleText } from './journal-amounts'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
 import { useCadTransfer } from './cad-transfer'
-import { FdiField, ToothGrid, readFdi } from './fdi'
+import { FdiField, QuantityMismatch, ToothGrid, readFdi } from './fdi'
 import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -330,8 +330,8 @@ export function Orders({ params, production=false,clinic,office=false,owner=fals
               <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
             </div>
             <SheetFooter>
-              <Button variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(defaultStatus);setTeamFilter(officeFilters) }}>Сбросить</Button>
-              <Button onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1,...teamFilter }); setFilterOpen(false) }}>Применить</Button>
+              <Button type="button" variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(defaultStatus);setTeamFilter(officeFilters) }}>Сбросить</Button>
+              <Button type="button" onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1,...teamFilter }); setFilterOpen(false) }}>Применить</Button>
             </SheetFooter>
           </SheetContent>
         </Sheet>
@@ -392,7 +392,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
   const hint=useId()
   const conflicts=[...issue.teeth]
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
-  const {kind,teeth,error,byTeeth,quantity,unitPrice,valid}=entryLine(row)
+  const {kind,teeth,error,byTeeth,automatic,quantity,unitPrice,valid,partial,excess}=entryLine(row)
   const chooseKind=catalog?.journal_kind==='ask'
   const rules=workFields(catalog,catalog?kind:undefined)
   const missingFields=neededFields(catalog,catalog?kind:undefined,{...row,teeth:!error&&teeth.length})
@@ -417,7 +417,8 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
         onValueChange={material=>update({material})} readOnly={!!catalog?.material}/>}
       {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index} value={row.shade||''} onValueChange={shade=>update({shade})}/>}
       <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
-        type="number" value={byTeeth||chooseKind&&kind==='model'?quantity:count} onChange={event=>update({count:event.target.value})} readOnly={byTeeth||chooseKind&&kind==='model'}
+        type="number" value={automatic||chooseKind&&kind==='model'?quantity:count}
+        onChange={event=>update({count:event.target.value,manual_count:true})} readOnly={chooseKind&&kind==='model'}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
       {(isLabStaff||catalog)&&<Field label={custom?'Тариф за ед., ₽':'Цена за ед., ₽'} name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
         onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
@@ -433,6 +434,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
         <FdiField name={'teeth'+index} value={text} error={error} change={setText}/>
         <p className="pb-2 text-sm text-muted-foreground">Выберите зубы на схеме или введите номера.{teeth.length>0&&' Выбрано '+teeth.length}</p>
       </div>
+      {valid&&(partial||excess)&&<QuantityMismatch kind={kind} quantity={quantity} selected={teeth.length} index={index} update={update}/>}
       <ToothGrid teeth={teeth} disabled={!!error} toggle={change} conflicts={conflicts} conflictId={hint}/>
       {conflicts.length>0&&<p id={hint} className="text-sm font-medium text-destructive">
         {conflicts.length===1?'Зуб ':'Зубы '}{conflicts.join(', ')} · также в {issue.others.size===1?'работе':'работах'} № {[...issue.others].join(', ')}.
@@ -485,11 +487,12 @@ function KeepWorks({rows,next,apply}) {
     const catalog=fresh.get(row.catalog.id)
     if (!catalog||catalog.journal_kind!==row.catalog.journal_kind||catalog.unit!==row.catalog.unit)
       return <Problem>Работа «{row.catalog.name}» изменилась или недоступна. Вернитесь к наряду и проверьте её.</Problem>
-    const {kind,teeth,error,quantity,valid,byTeeth}=entryLine(row)
+    const {kind,teeth,error,quantity,valid,automatic}=entryLine(row)
     if (error||!valid||catalog.journal_kind==='ask'&&!['single','bridge','model'].includes(kind))
       return <Problem>Чтобы оставить работу «{catalog.name}», вернитесь к наряду и проверьте {error?'номера зубов':!kind?'единицу расчёта':'количество'}.</Problem>
     works.push({catalog,teeth:kind==='model'?'':teeth.join(' '),
-      count:byTeeth?(kind==='bridge'?'':'1'):String(quantity),
+      count:automatic?(kind==='bridge'?'':'1'):String(quantity),
+      ...(row.manual_count&&{manual_count:true}),
       ...(catalog.journal_kind==='ask'?{basis:kind}:{})})
   }
   const before=officeReview(rows),after=officeReview(works)
@@ -536,12 +539,16 @@ function OrderForm({ user, csrf, params,initial }) {
   const [assignment,setAssignment]=useState(saved?.assignment||'')
   const [scanLink,setScanLink]=useState({url:saved?.source_url||'',expired:saved?.link_expired})
   const [switchSource,askSwitch]=useState(false)
+  const [scanIssues,setScanIssues]=useState(()=>saved?.scan_issue?[{key:'',reason:'До сохранения часть сканов не прошла проверку. Сверьте список и прикрепите недостающие файлы.'}]:[])
   const [doctorChoice,resetDoctorChoice]=useState(0)
   const [formVersion,resetForm]=useState(0)
   const from=formVersion===0?params.get('from'):null
   const back=pickupId?'#/logistics/'+pickupId:isClinicActivityPath(from)?from:'#/orders'
   const [sourceKind,chooseSource]=useState(saved?.source||'digital')
   const [branch,setBranch]=useState(saved?.branch?{id:saved.branch,restoring:true}:null)
+  const [collect,setCollect]=useState(false)
+  const [collectionReview,setCollectionReview]=useState(null)
+  const checkCollection=collect&&sourceKind==='physical'&&user.role==='clinic'&&collectionReview
   const [pickedDoctor,setDoctor]=useState(saved?.doctor_id??null)
   const [manual,setManual]=useState(!!saved?.manual)
   const [doctorName,setDoctorName]=useState(saved?.doctor||'')
@@ -600,6 +607,7 @@ function OrderForm({ user, csrf, params,initial }) {
     clinic,branch:branch?.id||'',doctor_id:doctorId,doctor:doctorName,manual:manual||undefined,due,title:titleText,
     reference,priority:urgency,source:pickupId?'physical':sourceKind,pickup:pickupId||'',rows,samples,assignment,
     source_url:digital?scanLink.url:'',link_expired:digital&&!!scanLink.expired,
+    ...(digital&&scanIssues.length>0&&{scan_issue:true}),
   }:null)
   const reusable=nextClinic&&simple?rows.filter(row=>row.catalog):[]
   function changeClinic(works) {
@@ -612,6 +620,7 @@ function OrderForm({ user, csrf, params,initial }) {
     setAssignment('')
     setScanLink({url:''})
     changeFiles([],0)
+    setScanIssues([])
     chooseSource('digital')
     setSamples({mode:'pending'})
     setDue('')
@@ -626,7 +635,12 @@ function OrderForm({ user, csrf, params,initial }) {
     if (from||params.has('clinic')) history.replaceState(history.state,'','#/orders/new'+(draft.id?'?draft='+draft.id:''))
   }
   const waitForLink=digital&&linkWait(scanLink,files.length)
-  const blocked=!check.ready||pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
+  const quantityBlocked=rows.some(row=>{
+    if (portal&&row.catalog) return false
+    const {partial,excess}=entryLine(row)
+    return excess||partial&&!simple
+  })
+  const blocked=quantityBlocked||!check.ready||pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
   function readAssignment(text) {
     const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
@@ -659,9 +673,9 @@ function OrderForm({ user, csrf, params,initial }) {
   function submit(event) {
     event.preventDefault()
     const form = fields(event.currentTarget)
-    if (busy||blocked||quote.blocked||!rows.length||simple&&review.problem||clinicDigital&&scans.invalid) return
+    if (busy||blocked||checkCollection||quote.blocked||!rows.length||simple&&review.problem||clinicDigital&&scans.invalid) return
     const accept=simple&&event.nativeEvent.submitter?.value==='accept'
-    if (accept&&!review.ready) return
+    if (accept&&(!review.ready||digital&&scanIssues.length>0)) return
     let units=0
     for (const [index,row] of rows.entries()) {
       if (portal&&row.catalog) {
@@ -686,6 +700,7 @@ function OrderForm({ user, csrf, params,initial }) {
       ...Object.fromEntries(['name','teeth','material','shade','quantity','price','implant_system','work_content']
         .filter(field => field !== 'price' || isLabStaff).map(field => [field,form[field+index]])),
       unit_mode:entryLine(rows[index]).kind,
+      ...(simple&&entryLine(rows[index]).partial?{partial_teeth:true}:{}),
       ...(simple&&rows[index].one_time?.length?{one_time:rows[index].one_time}:{}),
       ...(catalog ? {catalog_id:catalog.id,catalog_price:catalog.price} : {}),
       ...(catalog?.entry_revision?{entry_revision:catalog.entry_revision}:{}),
@@ -745,6 +760,7 @@ function OrderForm({ user, csrf, params,initial }) {
                 setBranch(value)
                 if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
               }} onChange={value=>{
+                if (collect&&value?.id!==branch?.id) setCollectionReview(true)
                 setBranch(value);setSamples({mode:'pending'})
               }} autoSingle={portal||simple||user.role==='clinic'}/>
             </>}
@@ -756,18 +772,19 @@ function OrderForm({ user, csrf, params,initial }) {
             <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
             {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
               <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
-                if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing)) return askSwitch(true)
+                if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing||scanIssues.length)) return askSwitch(true)
                 if (clinicDigital&&value==='physical') {
                   if (scans.files.length) return askSwitch(true)
                   scans.change([])
                 }
+                if (value!=='physical') {setCollect(false);setCollectionReview(null)}
                 chooseSource(value);setSamples({mode:'pending'})
               }} disabled={mutation.pending}
                 options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
             {clinicDigital&&<EntryScans files={scans.files} change={scans.change} busy={busy}
               onInvalid={scans.setInvalid} progress={scans.progress}/>}
             {digital&&<>
-              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}>
+              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress} officeIssues={scanIssues} setOfficeIssues={setScanIssues}>
                 <OfficeScanLink link={scanLink} change={setScanLink} files={files.length} ready={clinic&&draft.ready()}
                   clinic={clinic} request={!assignment.trim()&&!rows.length}/>
               </EntryScans>
@@ -792,7 +809,8 @@ function OrderForm({ user, csrf, params,initial }) {
             </div>
             </details>
             {user.role==='clinic'&&portal&&sourceKind==='physical'&&!pickupId&&
-              (branch?<CollectionFields key={branch.id} branch={branch}/>:<p className="text-sm text-muted-foreground">Для забора слепков выберите филиал.</p>)}
+              (branch?<CollectionFields branch={branch} enabled={collect} setEnabled={v=>{setCollect(v);setCollectionReview(null)}}
+                needsReview={collectionReview} onReview={setCollectionReview}/>:<p className="text-sm text-muted-foreground">Для забора слепков выберите филиал.</p>)}
           </CardContent>
         </Card>
         <Card className="gap-4 shadow-none">
@@ -854,12 +872,12 @@ function OrderForm({ user, csrf, params,initial }) {
           review={review} pairs={pairs} onRefresh={()=>mutation.setError('')}
           busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
           source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
-          waitForLink={waitForLink} invalidLink={!!scanLink.invalid}/>:<div className="flex flex-wrap justify-end gap-2">
+          waitForLink={waitForLink} invalidLink={!!scanLink.invalid} incompleteScans={digital&&scanIssues.length>0}/>:<div className="flex flex-wrap justify-end gap-2">
           {review&&!review.problem&&!pairs.blocked&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
           {!busy&&<Button variant="outline" asChild><a href={back}>Отмена</a></Button>}
           {scans.uncertain?<Button type="button" disabled={mutation.pending} onClick={scans.uncertain}>
             {mutation.pending?'Проверяем…':'Проверить отправку'}</Button>:
-            <Button type="submit" disabled={busy||blocked||quote.blocked||!rows.length||clinicDigital&&scans.invalid}>
+            <Button type="submit" disabled={busy||blocked||checkCollection||quote.blocked||!rows.length||clinicDigital&&scans.invalid}>
               {scans.upload?'Отправляем сканы…':mutation.pending?'Сохраняю…':scans.failed?'Повторить отправку':'Создать заказ'}</Button>}
         </div>}
       </form>}
@@ -874,7 +892,7 @@ function OrderForm({ user, csrf, params,initial }) {
           <Button variant="outline" onClick={()=>askSwitch(false)}>Отмена</Button>
           <Button onClick={()=>{
             if (clinicDigital) scans.change([])
-            else changeFiles([],0)
+            else {changeFiles([],0);setScanIssues([])}
             setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
           }}>Перейти к слепку</Button>
         </DialogFooter>

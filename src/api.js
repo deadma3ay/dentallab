@@ -73,7 +73,7 @@ export async function api(action = 'session', params = {}, options = {}) {
   if (!response.ok) {
     if (action!=='session'&&[401,403,409].includes(response.status)) window.dispatchEvent(new Event('dental:check-access'))
     throw Object.assign(new Error(result.error ?? 'Запрос не выполнен.'), {
-      status: response.status, clinicMatches: result.clinic_matches,
+      status: response.status, clinicMatches: result.clinic_matches, invoiceState:result.invoice_state,
     })
   }
   return result

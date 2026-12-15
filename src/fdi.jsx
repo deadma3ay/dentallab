@@ -21,6 +21,24 @@ export function readFdi(text='',kind) {
   return {values}
 }
 
+export function QuantityMismatch({kind,quantity,selected,index,update}) {
+  const left=quantity-selected
+  const last=selected%10
+  const teen=selected>=11&&selected<=14
+  const caption=last===1&&!teen?'Указан '+selected+' зуб':'Указано '+selected+(last>=2&&last<=4&&!teen?' зуба':' зубов')
+  const focusNumbers=event=>event.currentTarget.form?.elements.namedItem('teeth'+index)?.focus()
+  return <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+    <span role="status">{left>0?caption+' из '+quantity:'Выбрано больше зубов, чем указано в количестве.'}</span>
+    <Button type="button" className="max-lg:min-h-11" variant="outline" size="sm" onClick={focusNumbers}>
+      {left>0?'Указать ещё '+left:'Проверить номера'}
+    </Button>
+    {(kind!=='bridge'||selected>=2)&&<Button type="button" className="max-lg:min-h-11" variant="outline" size="sm"
+      onClick={()=>update({count:kind==='bridge'?'':'1',manual_count:undefined})}>
+      Изменить количество на {selected}
+    </Button>}
+  </div>
+}
+
 export function FdiField({value,change,error,name,undo}) {
   const id=useId()
   function paste(event) {

@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix="autointake-",ignore_cleanup_errors=True
             if action=="notifications":
                 return route.fulfill(json=dict(unread=0))
             if action=="clinic-branches":
-                return route.fulfill(json=[branch])
+                return route.fulfill(json=[branch,dict(branch,id="40000000-0000-4000-8000-000000000005",
+                    name="Второй",address="Тестовая, 2",contact="Новый контакт",opens_at="10:00",closes_at="16:00")])
             if action=="clinics" and user["role"]=="owner":
                 return route.fulfill(json=[clinic])
             if action=="journal":
@@ -139,13 +140,29 @@ with tempfile.TemporaryDirectory(prefix="autointake-",ignore_cleanup_errors=True
     user.update(name="Врач",role="clinic",journal=False,portal_pricing=True,clinic_id=f["clinic"],clinic_doctor_id="doctor")
     p.goto(ORIGIN+"/#/orders/new")
     choose("Что передаёт клиника","Слепок или модель")
+    choose("Филиал","Центральный · Тестовая, 1")
     p.get_by_role("checkbox",name="Заказать забор при приёмке наряда").click()
-    for key,value in dict(title="Коронки",name0="Коронка",due_on="2026-12-17",visit_date="2026-12-16",shipment_count="2").items():
+    for key,value in dict(name0="Коронка",shipment_count="3").items():
         p.locator("input[name="+key+"]").fill(value)
+    p.get_by_label("Срок",exact=True).fill("17122026")
+    p.get_by_label("Дата забора",exact=True).fill("16122026")
+    choose("Филиал","Второй · Тестовая, 2")
+    expect(p.get_by_role("checkbox",name="Заказать забор при приёмке наряда")).to_be_checked()
+    expect(p.locator("[name=shipment_count]")).to_have_value("3")
+    expect(p.locator("[name=visit_date]")).to_have_value("2026-12-16")
+    expect(p.locator("[name=collection_contact]")).to_have_value("Новый контакт")
+    expect(p.locator("[name=window_from]")).to_have_value("10:00")
+    expect(p.locator("[name=window_to]")).to_have_value("16:00")
+    expect(button("Создать заказ")).to_be_disabled()
+    p.get_by_role("checkbox",name="Адрес, время и контакт проверены").click()
+    choose("Филиал","Центральный · Тестовая, 1")
+    p.get_by_role("checkbox",name="Адрес, время и контакт проверены").click()
+    p.get_by_label("Единица расчёта",exact=True).click()
+    p.get_by_role("option",name="Отдельные изделия",exact=True).click()
     capture(p.locator("form").first,"pickup")
     p.locator("form").first.evaluate("f=>f.requestSubmit()")
     expect(p.get_by_text("Сверьте расчёт",exact=True)).to_be_visible()
-    assert sent[-1][0]=="new-order" and sent[-1][1]["collection"]==dict(pickup,shipment_count="2"),sent[-1]
+    assert sent[-1][0]=="new-order" and sent[-1][1]["collection"]==dict(pickup,shipment_count="3"),sent[-1]
     assert not errors,errors
     print("Local API responses",p.locator("script[type=module]").first.get_attribute("src"))
     print("PASS auto intake UI: owner permission, review and pickup, doctor window, 6 viewport sizes, no site writes")

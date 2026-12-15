@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix="purpose-",ignore_cleanup_errors=True) a
     stage=os.getenv("DENTAL_PROJECT_STAGE")
     sent=[]
     recorded=[]
+    searches=[]
     user.update(role="accountant",name="Бухгалтер",journal=False)
     clinic=dict(id=f["clinic"],name="Клиника «Белая линия»")
     purpose="Оплата по счёту № 142, наряды № 31 и 32"
@@ -68,6 +69,10 @@ with tempfile.TemporaryDirectory(prefix="purpose-",ignore_cleanup_errors=True) a
             if action=="clinic-advances":
                 return route.fulfill(json=dict(available=0,count=len(recorded),rows=recorded))
             if action=="receipt-targets":
+                term=params.get("q",[""])[0]
+                searches.append(term)
+                if term=="123":
+                    return route.fulfill(status=503,json=dict(error="Список временно недоступен"))
                 return route.fulfill(json=dict(count=5,rows=targets))
             if action=="advance-moves":
                 return route.fulfill(json=[])
@@ -104,6 +109,29 @@ with tempfile.TemporaryDirectory(prefix="purpose-",ignore_cleanup_errors=True) a
     p.get_by_role("button",name="Учесть платёж").click()
     dialog=p.get_by_role("dialog")
     expect(dialog).to_contain_text(clinic["name"])
+    search=dialog.get_by_label("Найти наряд",exact=True)
+    dialog.get_by_label("Сумма оплаты, ₽").fill("1500")
+    dialog.locator("[name=reference]").fill("ПП-581")
+    selected=dialog.get_by_role("checkbox").first
+    selected.check()
+    for width in (1366,390):
+        p.set_viewport_size(dict(width=width,height=820))
+        for term in ("1","123",""):
+            search.fill(term)
+            if term=="123":
+                expect(dialog.get_by_text("Список временно недоступен")).to_be_visible()
+                before=len(searches)
+                dialog.get_by_role("button",name="Повторить",exact=True).click()
+                expect(dialog.get_by_text("Список временно недоступен")).to_be_visible()
+                assert len(searches)==before+1
+            else:
+                expect(selected).to_be_checked()
+            expect(search).to_have_value(term)
+            assert searches[-1]==term and not sent and not errors,(searches,sent,errors)
+            expect(dialog.get_by_label("Сумма оплаты, ₽")).to_have_value("1500")
+            expect(dialog.locator("[name=reference]")).to_have_value("ПП-581")
+    selected.uncheck()
+    print("PASS UX-01/30 receipt search, failed list, one retry, no submit")
     dialog.get_by_label("Сумма оплаты, ₽").fill("20000")
     dialog.locator("[name=reference]").fill("ПП-581")
     dialog.get_by_text("По назначению",exact=True).click()

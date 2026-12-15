@@ -100,17 +100,7 @@ function InvoiceOrderPaymentDialog({row,csrf,close,refresh,onRecorded}) {
           <div className="flex flex-wrap justify-between gap-1"><span>Долг по наряду</span><strong>{rub(bill.balance)}</strong></div>
           {bill.grouped&&<p className="mt-1 text-muted-foreground">По всему счёту осталось {rub(bill.invoice_due)}. Деньги зачтутся только за наряд № {row.number}.</p>}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount}
-            onFocus={e=>e.target.select()} onChange={e=>setAmount(e.target.value)}/>
-          <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today} max={today} required/>
-          <Choice label="Способ оплаты" value={method} options={Object.entries(paymentMethods)} onValueChange={setMethod}/>
-          <Field label="Номер или основание" name="reference" maxLength={100} required/>
-        </div>
-        <details className="text-sm">
-          <summary className="cursor-pointer font-medium text-primary">Добавить комментарий</summary>
-          <Field className="mt-2" label="Комментарий для лаборатории" name="note" maxLength={400}/>
-        </details>
+        <PaymentFields amount={amount} onAmount={setAmount} method={method} setMethod={setMethod} today={today}/>
         {!valid?<Problem>{paid>bill.balance?'Сумма больше долга по наряду. Для оплаты нескольких нарядов откройте счёт.':'Укажите сумму больше нуля с точностью до копейки.'}</Problem>:
           <p className="text-sm" role="status">После оплаты {paid===bill.balance?'долг по наряду будет погашен':'останется '+rub(bill.balance-paid)}.</p>}
         <Problem>{mutation.error}</Problem>
@@ -123,43 +113,98 @@ function InvoiceOrderPaymentDialog({row,csrf,close,refresh,onRecorded}) {
   </Dialog>
 }
 
-export function InvoicePayment({ id, balance, csrf, refresh }) {
+function PaymentFields({amount,onAmount,method,setMethod,today}) {
+  return <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount}
+            onFocus={e=>e.target.select()} onChange={e=>onAmount(e.target.value)}/>
+          <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today} max={today} required/>
+          <Choice label="Способ оплаты" value={method} options={Object.entries(paymentMethods)} onValueChange={setMethod}/>
+          <Field label="Номер или основание" name="reference" maxLength={100} required/>
+        </div>
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium text-primary">Добавить комментарий</summary>
+          <Field className="mt-2" label="Комментарий для лаборатории" name="note" maxLength={400}/>
+        </details>
+  </>
+}
+
+export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   const [amount,setAmount]=useState('')
+  const [method,setMethod]=useState('bank')
+  const [bill,setBill]=useState({balance,revision})
+  const [previous,setPrevious]=useState(null)
   const [confirmed,setConfirmed]=useState(false)
-  const overpayment=Math.round(Number(amount.trim().replace(',','.'))*100)-Math.max(0,balance)
-  return <Dialog open={open} onOpenChange={next=>{
+  const [retry,setRetry]=useState(null)
+  const paid=paymentCents(amount)
+  const excess=remaining=>Math.max(0,paid-Math.max(0,remaining))
+  const overpayment=excess(bill.balance)
+  const valid=!!paid&&(!overpayment||confirmed)
+  function changeOpen(next) {
+    if (mutation.pending) return
     setOpen(next)
     if (next) {
       mutation.setError('')
-      setAmount(balance>0?(balance/100).toFixed(2):'')
+      setBill({balance,revision})
+      setAmount(balance>0?(balance/100).toFixed(2).replace('.',','):'')
+      setMethod('bank')
+      setPrevious(null)
       setConfirmed(false)
-    }
-  }}>
+      setRetry(null)
+    } else if (previous||retry) refresh()
+  }
+  function submit(event) {
+    event.preventDefault()
+    if (!valid||mutation.pending) return
+    const body=retry??{id,...fields(event.currentTarget),method,expected_balance:bill.balance,
+      invoice_revision:bill.revision,confirmed_excess:overpayment,overpayment_confirmed:confirmed}
+    mutation.send('payment',body,()=>{
+      setOpen(false)
+      refresh()
+    },failure=>{
+      if (!failure.status||failure.status>=500) {
+        setRetry(body)
+        mutation.setError('Нет ответа о записи. Повторите тот же запрос или проверьте платёж в сверке.')
+        return
+      }
+      setRetry(null)
+      if (failure.invoiceState) {
+        setPrevious({...bill,excess:overpayment})
+        setBill(failure.invoiceState)
+        setConfirmed(false)
+        mutation.setError('')
+      }
+    })
+  }
+  return <Dialog open={open} onOpenChange={changeOpen}>
     <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
-    <DialogContent>
+    <DialogContent className="max-h-[92dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>Оплата счёта</DialogTitle>
-        <DialogDescription>{balance<0?'Текущая переплата':'Остаток к оплате'} {rub(Math.abs(balance))}.</DialogDescription>
+        <DialogDescription>{bill.balance<0?'Текущая переплата':'Остаток к оплате'} {rub(Math.abs(bill.balance))}.</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={event=>{
-        event.preventDefault()
-        mutation.send('payment',{id,...fields(event.currentTarget),overpayment_confirmed:confirmed},()=>{
-          setOpen(false)
-          refresh()
-        })
-      }}>
-        <Field label="Сумма, ₽" name="amount" required inputMode="decimal" value={amount} onChange={event=>{
-          setAmount(event.target.value)
-          setConfirmed(false)
-        }} />
-        <Field label="Номер платежа" name="reference" maxLength={100} required />
-        {overpayment>0&&<label className="flex items-center gap-2 text-sm">
-          <Checkbox required checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
-          Учесть {rub(overpayment)} как переплату
-        </label>}
+      <form className="space-y-4" onSubmit={submit}>
+        <fieldset className="min-w-0 space-y-4" disabled={mutation.pending||!!retry}>
+          <PaymentFields amount={amount} method={method} setMethod={setMethod} today={labDay(new Date())}
+            onAmount={value=>{setAmount(value);setConfirmed(false);mutation.setError('')}}/>
+          {previous&&<div role="alert" className="space-y-1 rounded-lg border p-3 text-sm">
+            <p className="font-semibold">Счёт изменился. Платёж не записан.</p>
+            <p>Было к оплате {rub(Math.max(0,previous.balance))}, переплата {rub(previous.excess)}.</p>
+            <p>Сейчас к оплате {rub(Math.max(0,bill.balance))}, переплата {rub(overpayment)}.</p>
+            {previous.revision!==bill.revision&&<p>Редакция счёта изменилась с № {previous.revision} на № {bill.revision}.</p>}
+          </div>}
+          {!!amount&&!paid&&<Problem>Укажите положительную сумму с точностью до копейки.</Problem>}
+          {overpayment>0&&<label className="flex items-center gap-2 text-sm">
+            <Checkbox required checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
+            Учесть {rub(overpayment)} как переплату
+          </label>}
+        </fieldset>
         <Problem>{mutation.error}</Problem>
-        <DialogFooter><Button type="submit" disabled={mutation.pending||(overpayment>0&&!confirmed)}>Сохранить</Button></DialogFooter>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>changeOpen(false)}>Отмена</Button>
+          <Button type="submit" disabled={mutation.pending||!valid}>{retry?'Повторить запрос':'Подтвердить оплату'}</Button>
+        </DialogFooter>
       </form>
     </DialogContent>
   </Dialog>

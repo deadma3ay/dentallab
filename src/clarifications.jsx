@@ -65,7 +65,7 @@ function Retry({ mutation, refresh }) {
 }
 
 function Parameter({field,row}) {
-  const [text,setText]=useState('')
+  const [text,setText]=useState(row.known_teeth||'')
   const name=field+'-'+row.item_id
   if (field==='shade'||field==='material') return <PresetField shade={field==='shade'} name={name} required/>
   if (field!=='teeth') return <Field name={name} label={labels[field]} maxLength={100} required/>
@@ -73,7 +73,7 @@ function Parameter({field,row}) {
   const toggle=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
   return <div className="space-y-2">
     <FdiField name={name} value={text} change={setText} error={error}/>
-    <p className={caption}>{row.kind==='bridge'?'Для моста укажите минимум два номера.':
+    <p className={caption}>{row.kind==='bridge'&&!row.known_teeth?'Для моста укажите минимум два номера.':
       'Нужно выбрать '+row.quantity+'.'} Выбрано {teeth.length}</p>
     <ToothGrid teeth={teeth} toggle={toggle} disabled={!!error}/>
   </div>

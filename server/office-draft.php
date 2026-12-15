@@ -233,6 +233,7 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         if (!empty($body[$field])) requireValue((bool)query($db,"SELECT 1 FROM $table WHERE lab_id=? AND clinic_id=? AND id=?",
             [...$scope,id($body[$field])])->fetchColumn(),'Связь с другой клиникой недопустима.');
     if (!empty($raw['manual'])) $body['manual']=true;
+    if (($raw['scan_issue']??false)===true) $body['scan_issue']=true;
     // The form contains only opaque keys. Accept file contents through the checked upload path.
     $count=$raw['file_count']??0;
     requireValue(is_int($count)&&$count>=0&&$count<=20,'К наряду можно приложить до 20 сканов.');
@@ -255,6 +256,7 @@ function officeDraftBody(PDO $db,array $user,mixed $raw): string {
         requireValue(!isset($keys[$key]),'Одна строка повторяется в черновике.');
         $keys[$key]=true;
         $line=officeDraftStrings($row,['key','teeth','count','basis','name','price','material','shade','implant_system','work_content']);
+        if (($row['manual_count']??false)===true) $line['manual_count']=true;
         $prices=journalOneTimePrices($user,$row,true);
         if ($prices) {
             requireValue(isset($row['catalog_id']),'Разовая цена доступна для работы из прайса.');
@@ -330,9 +332,11 @@ function saveOfficeDraft(PDO $db,array $user,array $data): array {
 function clearOfficeDraft(PDO $db,array $user,array $data,?array $order=null): array {
     $scope=officeDraftScope($db,$user);
     $row=query($db,"DELETE FROM office_drafts WHERE lab_id=? AND author_id=? AND draft_id=? AND revision=? AND body->>'clinic_batch' IS NULL
-        RETURNING body->>'clinic' AS clinic,body->>'pickup' AS pickup",
+        RETURNING body->>'clinic' AS clinic,body->>'pickup' AS pickup,body->>'scan_issue' AS scan_issue",
         [...$scope,id($data['draft_id']??null),id($data['revision']??null)])->fetch();
     requireValue((bool)$row,OFFICE_CONFLICT,409);
+    if (($order['accept_now']??false)===true)
+        requireValue($row['scan_issue']!=='true','Сначала проверьте список сканов или сохраните заявку без приёмки.',409);
     if ($order!==null) requireValue(($row['pickup']??'')===($order['pickup']??'')
         &&$row['clinic']===($order['clinic']??null),'Черновик относится к другой клинике или заявке на забор.',409);
     return ['cleared'=>true];

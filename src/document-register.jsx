@@ -24,18 +24,52 @@ function getFilters(params) {
   return Object.fromEntries(Object.entries(defaultFilters).map(([field,initial])=>[field,params.get(field)??initial]))
 }
 
-export function InvoiceTotals({ totals }) {
+function WorkBalances({ works,clinic }) {
+  const basis=[works.on_handoff&&'выдачи',works.on_ready&&'прохождения ОТК',works.on_invoice&&'выставления счёта'].filter(Boolean)
+  const link=clinic&&works.first_charge&&'#/finance/reconciliation?'+new URLSearchParams({
+    clinic,from:works.first_charge,to:works.today,view:'items',state:'open'})
+  return <section aria-label="Остатки за всё время" className="space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-semibold">Остатки за всё время</h2>
+      {link&&<a className="table-link inline-flex min-h-11 items-center text-sm lg:min-h-8" href={link}>Сверить по работам</a>}
+    </div>
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {[
+        ['К получению по работам',works.outstanding],['Из них по счетам',works.billed],
+        ['Без счёта',works.unbilled],['Свободный аванс',works.available],
+      ].map(([label,amount],index)=><div key={label} className={'flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 sm:block '+
+        (index===3?'border-t pt-3 sm:border-t-0 sm:pt-0 lg:border-l lg:pl-5':'')}>
+        <dt className="text-sm text-muted-foreground">{label}</dt>
+        <dd className={'break-words font-[650] tabular-nums '+(index===0?'text-xl':'text-lg')}>{rub(amount)}</dd>
+      </div>)}
+    </dl>
+    <p className="text-sm text-muted-foreground">
+      {!!basis.length&&'Начисляем на дату '+basis.join(' или ')+' по условиям наряда. '}
+      {works.available>0&&'Свободный аванс уменьшит долг после распределения. '}
+      {works.on_invoice&&link&&'В сверке по работам видны только наряды журнала.'}
+    </p>
+  </section>
+}
+
+export function InvoiceTotals({ totals,works,clinic,filtered=false }) {
   const hasOverpayment=Number(totals.overpaid)>0
   const refunded=Number(totals.refunded??0)
   const appliedDiffers=Number(totals.applied)!==Number(totals.paid)-refunded
-  const items=[['Начислено',totals.total],['Получено по счетам',totals.paid],...(refunded?[['Возвращено',refunded]]:[]),
+  const items=[['Выставлено по счетам',totals.total],['Получено по счетам',totals.paid],...(refunded?[['Возвращено',refunded]]:[]),
     ...(appliedDiffers?[['Учтено по счетам',totals.applied]]:[]),
-    ['К оплате',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
+    ['Остаток по счетам',totals.due],...(hasOverpayment?[['Переплата',totals.overpaid]]:[])]
   const columns=items.length===3?'sm:grid-cols-3':items.length===4?'sm:grid-cols-2 lg:grid-cols-4':
     items.length===5?'sm:grid-cols-2 xl:grid-cols-5':'sm:grid-cols-2 xl:grid-cols-6'
-  return <Card className="mb-6 shadow-none"><CardContent className={'grid gap-3 '+columns}>
-    {items
-      .map(([label,amount])=><div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{rub(amount)}</p></div>)}
+  return <Card className="mb-6 py-4 shadow-none"><CardContent className="space-y-3">
+    {works&&<WorkBalances works={works} clinic={clinic}/>}
+    <details open={filtered||hasOverpayment||!works}>
+      <summary>{filtered?'Итоги по счетам с учётом фильтров':'Итоги по счетам'}</summary>
+      <dl className={'mt-3 grid gap-3 '+columns}>
+        {items.map(([label,amount])=><div key={label}>
+          <dt className="text-sm text-muted-foreground">{label}</dt><dd className="break-words text-lg font-[650]">{rub(amount)}</dd>
+        </div>)}
+      </dl>
+    </details>
   </CardContent></Card>
 }
 
@@ -67,7 +101,7 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
   return <>
-    {!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Выставленные счета и фактические оплаты':'Счета, акты, детализация и заказ-наряды'}>
+    {!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Долг за работы, счета и авансы всех клиник':'Счета, акты, детализация и заказ-наряды'}>
       {(reception||finance&&managesClinics(user.role))&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
       {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
@@ -79,7 +113,8 @@ export function Documents({ user, params, finance=false,clinic,reception=false }
         <Button size="lg" asChild><a href="#/documents/new"><Plus />Создать документ</a></Button>
       </>}
     </Heading>}
-    {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} />}
+    {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} works={result.data.work_totals}
+      clinic={clinic} filtered={filtersActive}/>}
     <section className="panel" aria-label="Реестр документов">
       <Tabs value={activeTab} onValueChange={kind=>change({kind,page:1})} className="gap-0">
         <div className="registry-toolbar">

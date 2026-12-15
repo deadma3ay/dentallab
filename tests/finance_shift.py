@@ -94,7 +94,7 @@ def exercise(f):
     assert int(invoice(1)["applied_paid"])==0 and invoice(1)["snapshot"]["paid_before_issue"]==200025
     assert owner.request("journal",id=orders[1])["balance"]==900000
     assert int(report()["closing"])==1599975
-    book.request("payment",dict(id=docs[0],amount="1000",reference="QA 202",overpayment_confirmed=True))
+    book.request("payment",dict(id=docs[0],amount="1000",reference="QA 202",overpayment_confirmed=True,expected_balance=0,invoice_revision=1,confirmed_excess=100000))
     transfer=book.request("payment-transfer",dict(id=docs[0],target_id=docs[1],reason="QA",amount="500"))
     reverse=dict(id=docs[0],transfer=transfer["id"],reason="QA")
     grant_finance(owner,book)

@@ -78,8 +78,7 @@ export function IntakeDecision({order}) {
   return <p className="rounded-lg border bg-muted/40 p-3 text-sm"><strong>Ручная проверка.</strong> {reasons[rule.outcome]}</p>
 }
 
-export function CollectionFields({branch}) {
-  const [enabled,setEnabled]=useState(false)
+export function CollectionFields({branch,enabled,setEnabled,needsReview,onReview}) {
   return <div className="space-y-3 sm:col-span-2">
     <Label className="leading-normal"><Checkbox name="collect" checked={enabled} onCheckedChange={v=>setEnabled(v===true)} />
       Заказать забор при приёмке наряда</Label>
@@ -88,11 +87,15 @@ export function CollectionFields({branch}) {
       <div className="form-grid">
         <Field label="Дата забора" name="visit_date" type="date" required/>
         <Field label="Количество мест" name="shipment_count" type="number" defaultValue="1" min="1" max="20" required/>
-        <Field label="С" name="window_from" type="time" required defaultValue={branch.opens_at?.slice(0,5)}/>
-        <Field label="До" name="window_to" type="time" required defaultValue={branch.closes_at?.slice(0,5)}/>
-        <Field label="Контакт для курьера" className="sm:col-span-2" name="collection_contact"
+        <Field key={'from-'+branch.id} label="С" name="window_from" type="time" required defaultValue={branch.opens_at?.slice(0,5)}/>
+        <Field key={'to-'+branch.id} label="До" name="window_to" type="time" required defaultValue={branch.closes_at?.slice(0,5)}/>
+        <Field key={'contact-'+branch.id} label="Контакт для курьера" className="sm:col-span-2" name="collection_contact"
           defaultValue={[branch.contact,branch.phone].filter(Boolean).join(' · ')} required maxLength={200}/>
       </div>
+      {needsReview!==null&&<div className="space-y-2 rounded-lg border p-3 text-sm" role="status">
+        <p>Филиал изменился. Проверьте адрес, часы забора и контакт для курьера.</p>
+        <Label><Checkbox checked={!needsReview} onCheckedChange={v=>onReview(!v)}/>Адрес, время и контакт проверены</Label>
+      </div>}
     </>}
   </div>
 }

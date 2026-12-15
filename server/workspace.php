@@ -165,7 +165,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $party=query($db,'SELECT * FROM clinics WHERE lab_id=? AND id=?',$scope)->fetch();
         $party['party_version']=clinicEditVersion($party);
         $overview=['party'=>$party,'orders'=>orderCounts($db,$scope,' AND o.clinic_id=?')];
-        if ($user['role']==='owner') $overview['totals']=invoiceTotals($db,documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope);
+        if ($user['role']==='owner') $overview+=financeTotals($db,$user,$scope,
+            documentScopeSql(" AND o.clinic_id=? AND d.kind='invoice'"),$scope);
         return $overview;
     }
     if ($action === 'settings') {
@@ -838,13 +839,40 @@ function documentScopeSql(string $filter,bool $withHistory=false,bool $selectInv
         $where";
 }
 
-function invoiceTotals(PDO $db,string $base,array $scope): array {
+// The register filters refer to invoices only. Keep the current order balance
+// and unallocated money independent of those filters, in the same SQL snapshot.
+function financeTotals(PDO $db,array $user,array $scope,string $base,array $invoiceArgs): array {
+    financeAccess($user);
+    $lab=$user['lab_id'];
+    $oneClinic=isset($scope[1]);
+    $clinic=$oneClinic?' AND o.clinic_id=?':'';
+    $advances=clinicAdvanceScope(oneClinic:$oneClinic);
+    $firstCharge=$oneClinic?'(SELECT min(e.charged_on) FROM dental_charge_events e
+        JOIN candidates c ON c.lab_id=e.lab_id AND c.id=e.order_id WHERE c.journal_enabled AND c.by_work)':'NULL';
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
     $applied=APPLIED_DOCUMENT_PAYMENTS;
-    return query($db,"SELECT COALESCE(sum($effective),0) AS total,COALESCE(sum(paid.sum),0) AS paid,
+    // officeOrderLedger uses the invoice share *instead of* the original
+    // charge when billed. Never offset other orders with an overpayment.
+    $row=journalPage($db,'WITH candidates AS MATERIALIZED (SELECT '.OFFICE_BALANCE_KEYS."
+        FROM orders o WHERE o.lab_id=?$clinic), ledger AS (".officeOrderLedger()."),
+        balances AS (SELECT COALESCE(sum(balance) FILTER (WHERE invoice_id IS NOT NULL),0) AS billed,
+            COALESCE(sum(balance) FILTER (WHERE invoice_id IS NULL),0) AS unbilled,
+            bool_or(by_work AND basis='ready') AS on_ready,
+            bool_or(by_work AND basis IS DISTINCT FROM 'ready') AS on_handoff,
+            bool_or(NOT by_work) AS on_invoice
+            FROM ledger WHERE balance>0)
+        SELECT (SELECT jsonb_build_object('outstanding',billed+unbilled,'billed',billed,'unbilled',unbilled,
+            'available',(SELECT COALESCE(sum(a.amount-moves.used),0) $advances),
+            'on_ready',on_ready,'on_handoff',on_handoff,'on_invoice',on_invoice,
+            'first_charge',$firstCharge,'today',(now() AT TIME ZONE dental_zone(?))::date) FROM balances) AS work_totals,
+        COALESCE(sum($effective),0) AS total,COALESCE(sum(paid.sum),0) AS paid,
         COALESCE(sum(refunded.sum),0) AS refunded,
         COALESCE(sum($applied),0) AS applied,COALESCE(sum(GREATEST(0,$effective-$applied)),0) AS due,
-        COALESCE(sum(GREATEST(0,$applied-$effective)),0) AS overpaid $base",$scope)->fetch();
+        COALESCE(sum(GREATEST(0,$applied-$effective)),0) AS overpaid $base",
+        [...$scope,$lab,$lab,$lab,$lab,...$scope,$lab,...$invoiceArgs]);
+    $work=json_decode($row['work_totals'],true,4,JSON_THROW_ON_ERROR);
+    unset($row['work_totals']);
+    return ['totals'=>$row,'work_totals'=>$work];
 }
 
 function canReadDocumentPayments(PDO $db,array $user): bool {
@@ -852,6 +880,7 @@ function canReadDocumentPayments(PDO $db,array $user): bool {
 }
 
 function documentRegister(PDO $db,array $user,array $params,array $scope,string $filter): array {
+    $balanceScope=$scope;
     $accountant=$user['role']==='accountant';
     $finance = $accountant||($params['finance'] ?? '')==='1';
     if ($finance) {
@@ -929,7 +958,7 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         foreach ($result['rows'] as &$row) unset($row['paid'],$row['payment_state']);
         unset($row);
     }
-    if ($finance) $result['totals']=invoiceTotals($db,$base,$scope);
+    if ($finance) $result+=financeTotals($db,$user,$balanceScope,$base,$scope);
     if ($accountant) $result['finance_access']=accountantAccess($db,$user);
     return $result;
 }
@@ -1845,28 +1874,53 @@ function documentSnapshot(PDO $db, array $order,bool $newInvoice=false): array {
     ];
 }
 
+final class InvoiceStateChanged extends RuntimeException {
+    public function __construct(public readonly int $balance,public readonly int $revision) {
+        parent::__construct('Счёт изменился. Проверьте остаток и подтвердите оплату заново.',409);
+    }
+}
+
 function addPayment(PDO $db, array $user, array $data): array {
     financeAccess($user);
     $lab = $user['lab_id'];
     $doc = id($data['id'] ?? null);
     $base=documentScopeSql(" AND d.id=? AND d.kind='invoice'");
-    $balance=query($db,'SELECT '.EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS.' '.$base,[$lab,$doc])->fetchColumn();
-    requireValue($balance!==false,'Счёт не найден.',404);
+    // writeWorkspace holds the lab lock for this read, the approval check and the insert.
+    $current=query($db,'SELECT d.revision,o.clinic_id,'.EFFECTIVE_DOCUMENT_TOTAL.'-'.APPLIED_DOCUMENT_PAYMENTS.' AS balance '.$base,[$lab,$doc])->fetch();
+    requireValue((bool)$current,'Счёт не найден.',404);
+    $balance=(int)$current['balance'];
+    $revision=(int)$current['revision'];
+    $clinic=$current['clinic_id'];
     $amount = money($data['amount'] ?? null);
     $reference = text($data,'reference','Номер платежа',100,true);
-    $prior = query($db,'SELECT amount FROM payments WHERE lab_id=? AND document_id=? AND reference=?',[$lab,$doc,$reference])->fetchColumn();
-    if ($prior !== false) {
-        requireValue((int)$prior===$amount,'Платёж с этим номером уже зарегистрирован.',409);
+    $dated=array_key_exists('received_on',$data)||array_key_exists('method',$data)||array_key_exists('note',$data);
+    $day=$dated?optionalDate($data,'received_on','Дата оплаты'):null;
+    $method=$dated?text($data,'method','Способ оплаты',20,true):null;
+    $note=$dated?text($data,'note','Комментарий',400):null;
+    if ($dated) {
+        requireValue($day&&$day<=journalToday(),'Проверьте дату оплаты.');
+        requireValue(in_array($method,['bank','cash','card','other'],true),'Выберите способ оплаты.');
+    }
+    $prior = query($db,'SELECT amount,received_on,office_method,office_note,order_id FROM payments
+        WHERE lab_id=? AND document_id=? AND reference=?',[$lab,$doc,$reference])->fetch();
+    if ($prior) {
+        requireValue((int)$prior['amount']===$amount&&(!$dated||(!$prior['order_id']&&$prior['received_on']===$day
+            &&$prior['office_method']===$method&&$prior['office_note']===$note)),'Платёж с этим номером уже зарегистрирован.',409);
         return ['ok'=>true];
     }
-    $clinic=query($db,'SELECT o.clinic_id FROM documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
-        WHERE d.lab_id=? AND d.id=?',[$lab,$doc])->fetchColumn();
     requireUnusedReference($db,[$lab,$clinic],$reference);
     requireValue($amount>0,'Сумма должна быть положительной.');
-    requireValue($amount<=(int)$balance||($data['overpayment_confirmed']??false)===true,
+    $excess=max(0,$amount-max(0,$balance));
+    $checked=$dated||isset($data['expected_balance'])||isset($data['invoice_revision'])||isset($data['confirmed_excess']);
+    if ($checked||($data['overpayment_confirmed']??false)===true) {
+        if (($data['expected_balance']??null)!==$balance||($data['invoice_revision']??null)!==$revision
+            ||($data['confirmed_excess']??0)!==$excess) throw new InvoiceStateChanged($balance,$revision);
+    }
+    requireValue(!$excess||($data['overpayment_confirmed']??false)===true,
         'Сумма превышает остаток. Подтвердите регистрацию переплаты.');
-    $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id) VALUES (?,?,?,?,?) RETURNING id',
-        [$lab,$doc,$amount,$reference,$user['id']])->fetchColumn();
+    if ($dated) requireOpenPostingDay($db,[$lab,$clinic],$day);
+    $payment=query($db,'INSERT INTO payments(lab_id,document_id,amount,reference,author_id,received_on,office_method,office_note)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING id',[$lab,$doc,$amount,$reference,$user['id'],$day,$method,$note])->fetchColumn();
     notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'clinic',$clinic);
     notify($db,$lab,'payment','payment:'.$payment,'document',$doc,'accountants',null,$user['id']);
     if ($user['role']==='accountant') notify($db,$lab,'payment','payment:'.$payment,'document',$doc);

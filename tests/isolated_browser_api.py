@@ -86,6 +86,10 @@ def exercise():
         from office_intake_browser import fixture
         users,context=fixture()
         send(context)
+    elif sys.argv[2:]==["--office-quantity"]:
+        from office_quantity_browser import fixture
+        users,context=fixture()
+        send(context)
     elif sys.argv[2:]==["--ordinary-inquiry"]:
         from ordinary_inquiry import browser_fixture
         users,context=browser_fixture()
@@ -240,10 +244,24 @@ def exercise():
         users,context=fixture(f)
         if sys.argv[2]=="--journal-lookup": toggle(f["lab"],True)
         send(context)
+    elif sys.argv[2:]==["--invoice-audit"]:
+        from office_debt import fixture
+        from datetime import datetime,timedelta
+        from zoneinfo import ZoneInfo
+        f=setup()
+        users,context=fixture(f)
+        colleague=sign_in(f["email"],f["password"])
+        day=(datetime.now(ZoneInfo("Asia/Yekaterinburg")).date().replace(day=1)-timedelta(days=1)).isoformat()
+        colleague.request("payment",dict(id=context["doc"],amount="8000",reference="Внесено ранее"))
+        send(dict(doc=context["doc"],day=day))
     elif sys.argv[2:]==["--office-debt"]:
         from office_debt import fixture
         users,context=fixture(setup())
         send(context)
+    elif sys.argv[2:]==["--work-totals"]:
+        from work_totals_browser import fixture, bill
+        users,context=fixture(setup())
+        send({"clinic":context["clinic"]})
     elif sys.argv[2:]==["--worker-history"]:
         from order_lookup import staff_fixture
         users,context=staff_fixture(setup())
@@ -393,6 +411,14 @@ def exercise():
             return
         signal.alarm(150)
         data=json.loads(line)
+        if sys.argv[2:]==["--invoice-audit"] and data.get("simulation")=="pay":
+            colleague.request("payment",dict(id=context["doc"],amount="500",reference="Второй сотрудник"))
+            send({"paid":True})
+            continue
+        if sys.argv[2:]==["--work-totals"] and data.get("simulation")=="bill":
+            bill(users,context)
+            send({"billed":True})
+            continue
         if branch_visits and "branch_action" in data:
             send(support(users,data["branch_action"],data["params"]))
             continue

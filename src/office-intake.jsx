@@ -4,22 +4,22 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { readFdi } from './fdi'
 import { fieldNames, workFields } from './work-fields'
-import { explicitQuantity } from './work-kinds'
+import { explicitQuantity, toothQuantity } from './work-kinds'
 import { DeleteButton, Choice, Field, Problem, rub } from './ui'
 import { distributeAdjustment, oneTimeCents, percentText, percentValue, priceTargets, ruleText } from './journal-amounts'
 import { api, cadDownloadUrl } from './api'
 import { ScanDialog } from './scan-dialog'
 
 // Use the very same count for the editable row, the total and the submit action.
-export function entryLine({catalog,teeth:text='',basis='',count='1',price='0'}) {
+export function entryLine({catalog,teeth:text='',basis='',count='1',manual_count,price='0'}) {
   const kind=catalog?.journal_kind&&catalog.journal_kind!=='ask'?catalog.journal_kind:basis
   const model=catalog?.journal_kind==='ask'&&kind==='model'
   const {values:teeth=[],error}=readFdi(model?'':text,kind)
-  const byTeeth=teeth.length>0&&['single','bridge'].includes(kind)
-  const quantity=model?1:byTeeth?teeth.length:Number(count)
+  const selection=toothQuantity(kind,teeth.length,count,manual_count)
+  const quantity=model?1:selection.quantity
   const unitPrice=catalog?(catalog.rate_base??catalog.price):/^\d+(?:[.,]\d{1,2})?$/.test(price.trim())?Math.round(Number(price.replace(',','.'))*100):null
   const valid=!!kind&&Number.isInteger(quantity)&&quantity>=(kind==='bridge'?2:1)&&quantity<=(kind==='single'?20:100)
-  return {kind,teeth,error,byTeeth,quantity,unitPrice,valid}
+  return {...selection,kind,teeth,error,quantity,unitPrice,valid}
 }
 
 // Compare the original rows, before a row of individual crowns is split up.
@@ -89,10 +89,10 @@ export function ToothReview({check,onRefresh}) {
 }
 
 export function officePriceWork(row) {
-  const {kind,quantity,teeth,error,valid,unitPrice}=entryLine(row)
+  const {kind,quantity,teeth,error,valid,unitPrice,partial,excess}=entryLine(row)
   const catalog=row.catalog
   const supported=['single','bridge','model','kit','repair'].includes(kind)
-  const available=supported&&valid&&!error&&(kind!=='model'||quantity===1)&&
+  const available=supported&&valid&&!error&&!partial&&!excess&&(kind!=='model'||quantity===1)&&
     (!['single','bridge'].includes(kind)||teeth.length>0)
   const work={kind:available?kind:'single',teeth:available&&kind!=='model'?teeth:[],
     quantity,one_time:row.one_time}
@@ -113,7 +113,7 @@ export function officeReview(rows,adjustment=null) {
   const reasons=[]
   for (const [i,row] of rows.entries()) {
     const c=row.catalog
-    const {kind,teeth,error,quantity,unitPrice,valid}=entryLine(row)
+    const {kind,teeth,error,quantity,unitPrice,valid,partial,excess}=entryLine(row)
     const prefix=rows.length>1?'Работа '+(i+1)+'. ':''
     if (!kind) {
       problem ||= prefix+'Выберите единицу расчёта.'
@@ -157,6 +157,9 @@ export function officeReview(rows,adjustment=null) {
       }
     }
     const missing=[]
+    if (excess) problem ||= prefix+'Выбрано больше зубов, чем указано в количестве.'
+    if (partial&&quantity>32) problem ||= prefix+'На схеме 32 зуба. Проверьте количество звеньев моста.'
+    if (partial) missing.push('остальные номера зубов')
     if (line.parts.some(p=>!p.base&&!p.free)) {priced=false;missing.push('цену')}
     if (!c||!c.template_steps) missing.push('план работ')
     if (c?.extra_billing) missing.push('доплату за операции')
@@ -246,9 +249,9 @@ export function OfficeAdjustment({rows,review,owner,value,change,disabled}) {
   </section>
 }
 
-export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink}) {
+export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink,incompleteScans}) {
   const {problem,units,priced,total,reasons}=review
-  const ready=review.ready&&!pairs.blocked
+  const ready=review.ready&&!pairs.blocked&&!incompleteScans
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
     {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
       <ToothReview check={pairs} onRefresh={onRefresh}/>
@@ -256,6 +259,7 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
         <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{!priced?' · Сумма после оценки':total?' на '+rub(total):' · Без оплаты'}</p>
         {priced&&!!review.bp&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
         {reasons.map(reason=><p key={reason}>{reason}</p>)}
+        {incompleteScans&&<p className="text-destructive">Не все сканы приняты. Исправьте список файлов в начале формы или сохраните заявку без запуска в работу.</p>}
         {!waitForLink&&<p className="text-muted-foreground">{ready?
           source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
             hasFiles?'Сканы перейдут в наряд. Начать работу можно после проверки.':
@@ -276,9 +280,10 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
   </section>
 }
 
-export function EntryScans({files,change,busy,progress,children,onInvalid}) {
+export function EntryScans({files,change,busy,progress,children,onInvalid,officeIssues,setOfficeIssues}) {
   const id=useId()
-  const [message,updateMessage]=useState('')
+  const [localIssues,setLocalIssues]=useState([])
+  const issues=officeIssues??localIssues
   const [selected,select]=useState(null)
   // Only checked files from this employee's saved draft have an original.
   // Local selections and unsubmitted clinic files never get a download URL.
@@ -287,22 +292,30 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
     return {officeDraft:progress.draftId,version_id:file.id,title:file.name.slice(0,dot),
       format:file.name.slice(dot+1).toLowerCase(),bytes:file.size,sha256:file.sha256}
   }):[]
-  function setMessage(text) {
-    updateMessage(text)
-    onInvalid?.(!!text)
+  function report(rows) {
+    if (setOfficeIssues) setOfficeIssues(rows)
+    else {setLocalIssues(rows);onInvalid?.(rows.length>0)}
   }
   function add(list) {
     if (busy||!list.length) return
-    const next=[...files,...list]
-    if (next.length>20) return setMessage('К наряду можно приложить до 20 сканов.')
-    const invalid=next.find(file=>!/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>20*1024*1024)
-    if (invalid) return setMessage('Проверьте файл «'+invalid.name+'». Нужен непустой STL, PLY или OBJ до 20 МБ.')
-    if (next.reduce((sum,file)=>sum+file.size,0)>200*1024*1024)
-      return setMessage('Общий размер сканов для одного наряда не должен превышать 200 МБ.')
-    if (new Set(next.map(file=>file.name.trim().toLowerCase())).size!==next.length)
-      return setMessage('В списке уже есть файл с таким именем. Для разных сканов укажите разные имена.')
-    setMessage('')
-    change(next)
+    const next=[...files]
+    const problems=new Map(issues.map(row=>[row.key,row]))
+    let total=files.reduce((sum,file)=>sum+file.size,0)
+    for (const file of list) {
+      const key=file.name.trim().toLowerCase()
+      const reason=next.length>=20?'К наряду можно приложить до 20 сканов.':
+        !/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>20*1024*1024?'Нужен непустой STL, PLY или OBJ до 20 МБ.':
+        total+file.size>200*1024*1024?'Общий размер сканов для одного наряда не должен превышать 200 МБ.':
+        next.some(row=>row.name.trim().toLowerCase()===key)?'В списке уже есть файл с таким именем. Для разных сканов укажите разные имена.':''
+      if (reason) problems.set(key,{key,name:file.name,reason})
+      else {
+        problems.delete(key)
+        next.push(file)
+        total+=file.size
+      }
+    }
+    report([...problems.values()])
+    if (next.length!==files.length) change(next)
   }
   return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]"
     onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
@@ -331,7 +344,7 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
         </div>}
         <DeleteButton size="icon-sm" className="col-start-2 row-start-1 max-lg:size-11 sm:col-start-3"
           aria-label={'Убрать '+file.name} disabled={busy}
-          onClick={()=>{setMessage('');change(files.filter(f=>f!==file))}}/>
+          onClick={()=>{report(issues.filter(row=>row.key!==file.name.trim().toLowerCase()));change(files.filter(f=>f!==file))}}/>
       </li>
     })}</ul>}
     {!!files.length&&<div role="status" className="space-y-2">
@@ -342,8 +355,11 @@ export function EntryScans({files,change,busy,progress,children,onInvalid}) {
         {progress.percent<100?' · '+progress.percent+' %':''}. Оставьте страницу открытой.</p>:
         <p className="text-muted-foreground">{progress.notice||('Сканов в черновике · '+progress.done+' из '+files.length)}</p>}
     </div>}
-    <Problem>{message}</Problem>
-    {message&&onInvalid&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>setMessage('')}>
+    {issues.length>0&&<div role="alert" className="space-y-1 text-destructive">
+      <p className="font-semibold">Принято {files.length} из {files.length+issues.length}</p>
+      {issues.map(row=><p key={row.key}>{row.name&&'«'+row.name+'» · '}{row.reason}</p>)}
+    </div>}
+    {issues.length>0&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>report([])}>
       {files.length?'Оставить только файлы из списка':'Продолжить без сканов'}
     </Button>}
   </div>

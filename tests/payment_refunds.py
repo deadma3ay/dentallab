@@ -44,7 +44,7 @@ def main():
 
     overpayment = dict(id=source, amount="100", reference="Входящий 2")
     owner.request("payment", overpayment, expect=422)
-    owner.request("payment", dict(overpayment, overpayment_confirmed=True))
+    owner.request("payment", dict(overpayment, overpayment_confirmed=True,expected_balance=6000,invoice_revision=1,confirmed_excess=4000))
     owner.request("payment-transfer", dict(id=source, target_id=target, amount="30", reason="Перенос переплаты"))
     assert owner.request("document", id=source)["refundable"] == 11000
     assert owner.request("document", id=target)["refundable"] == 0

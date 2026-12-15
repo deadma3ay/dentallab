@@ -6,7 +6,7 @@ require_once __DIR__.'/work-fields.php';
 // "ask" type or a title containing a product name cannot imply a diagnosis.
 function missingIntakeFields(PDO $db,string $lab,array $orders): array {
     $in=implode(',',array_fill(0,count($orders),'?'));
-    $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.shade,i.implant_system,i.material,c.implant_hidden,c.shade_rule,c.material_rule,
+    $items=query($db,"SELECT i.order_id,i.id::text AS item_id,i.name,i.quantity,i.teeth,i.entry_kind,i.shade,i.implant_system,i.material,c.implant_hidden,c.shade_rule,c.material_rule,
             CASE WHEN i.price_snapshot->>'request'='true' THEN i.price_snapshot->>'kind' ELSE COALESCE(i.entry_kind,c.journal_kind) END AS journal_kind,
             c.implant_required,row_number() OVER (PARTITION BY i.order_id ORDER BY i.id) AS position
         FROM order_items i LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
@@ -14,14 +14,17 @@ function missingIntakeFields(PDO $db,string $lab,array $orders): array {
     $result=[];
     foreach ($items as $item) {
         $fields=[];
+        $incompleteBridge=$item['entry_kind']==='bridge'&&trim($item['teeth'])!==''&&
+            count(preg_split('/[ ,]+/',trim($item['teeth'])))<(int)$item['quantity'];
         if (in_array($item['journal_kind'],['single','bridge'],true)) {
-            if (trim($item['teeth'])==='') $fields[]='teeth';
+            if (trim($item['teeth'])===''||$incompleteBridge) $fields[]='teeth';
         }
         foreach (workFieldRules($item,$item['journal_kind']??'ask') as $key=>$rule) {
             if ($rule==='required'&&trim($item[$key])==='') $fields[]=$key;
         }
         if ($fields) $result[$item['order_id']][]=['item_id'=>$item['item_id'],'name'=>$item['name'],
-            'kind'=>$item['journal_kind'],'position'=>(int)$item['position'],'quantity'=>(int)$item['quantity'],'fields'=>$fields];
+            'kind'=>$item['journal_kind'],'position'=>(int)$item['position'],'quantity'=>(int)$item['quantity'],'fields'=>$fields]
+            +($incompleteBridge?['known_teeth'=>$item['teeth']]:[]);
     }
     return $result;
 }
@@ -169,7 +172,7 @@ function applyClarificationFields(PDO $db,array $scope,array $required,mixed $an
                 $numbers=preg_split('/[ ,]+/',$value);
                 requireValue(count($numbers)===count(array_unique($numbers)),
                     "Позиция $position. Номер зуба повторяется.");
-                if (in_array($kinds[$item]??null,['single','bridge'],true)) {
+                if (isset($line['known_teeth'])||in_array($kinds[$item]??null,['single','bridge'],true)) {
                     requireValue(count($numbers)===$line['quantity'],"Позиция $position. Число зубов не совпадает с тарифным количеством.");
                 }
                 requireValue($line['kind']==='bridge'?count($numbers)>=2:count($numbers)===$line['quantity'],

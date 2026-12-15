@@ -486,8 +486,8 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     .price-list .price-name, .price-list .price-actions { grid-column: 1 / -1; }
     .price-list .price-name { font-weight: 600; font-size: 15px; }
     .price-list .price-name > .table-link { display: flex; align-items: center; min-height: 44px; }
-    .price-list .price-actions { display: flex; align-items: center; gap: 8px; }
-    .price-list .price-actions a[data-variant="link"] { background: var(--secondary); min-height: 44px; flex-grow: 1; }
+    .price-list .price-actions { display: flex; justify-content: flex-end; }
+    .price-list .price-actions button { min-width: 44px; min-height: 44px; }
     .price-list td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--muted-foreground); margin-bottom: 2px; }
   }
   .order-sections .section-picker { display: none; }

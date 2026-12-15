@@ -211,7 +211,7 @@ try {
     $one=readWorkspace($db,$u,'document-preview',['id'=>$ids[2],'kind'=>'invoice']);
     checkGroup($one['total']===10500&&$one['snapshot']['paid_before_issue']===1000,'correction in individual reissue');
     $singleId=issueDocument($db,$orders[2],['kind'=>'invoice','preview_hash'=>$one['preview_hash']])['id'];
-    addPayment($db,$u,['id'=>$singleId,'amount'=>'120','reference'=>'excess','overpayment_confirmed'=>true]);
+    addPayment($db,$u,['id'=>$singleId,'amount'=>'120','reference'=>'excess','overpayment_confirmed'=>true,'expected_balance'=>9500,'invoice_revision'=>1,'confirmed_excess'=>2500]);
     registerInvoiceRefund($db,$u,['id'=>$singleId,'amount'=>'5','reference'=>'ref','reason'=>'QA']);
     checkGroup($cancelPlan($singleId)['free']===2000,'exact overpayment after refund');
     $priorClosing=$report()['closing'];

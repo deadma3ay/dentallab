@@ -61,7 +61,7 @@ function Overview({ data,csrf,refresh }) {
         </a>
       </Card>)}
     </div>
-    {totals&&<><h2 className="mb-2 font-semibold">Финансы за всё время</h2><InvoiceTotals totals={totals} /></>}
+    {totals&&<InvoiceTotals totals={totals} works={data.work_totals} clinic={party.id} />}
     <Card className="shadow-none">
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>Контакты и реквизиты</CardTitle>

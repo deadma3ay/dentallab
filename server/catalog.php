@@ -232,8 +232,15 @@ function entryUnits(array $items,bool $portal,bool $accept,array $rates,array $o
             if (in_array($kind,['kit','repair'],true))
                 requireValue($teeth||text($item,'work_content','Состав работы',300)!=='','Уточните состав работы № '.($index+1).'.');
         }
-        if ($teeth&&in_array($kind,['single','bridge'],true))
-            requireValue($count===count($teeth),'Количество не совпадает с выбранными зубами.');
+        if ($teeth&&in_array($kind,['single','bridge'],true)&&$count!==count($teeth)) {
+            // Only an explicitly incomplete request may reserve a place in
+            // the list of items for each unknown tooth. No production yet.
+            requireValue(!$portal&&!$accept&&!$prices&&($item['partial_teeth']??false)===true
+                &&$count>count($teeth)&&$count<=32,'Количество не совпадает с выбранными зубами.');
+            // Keep the original kind for intake even for work outside the
+            // price list, or when the catalogue changes before clarification.
+            $item['entry_kind']=$kind;
+        }
         requireValue($kind!=='bridge'||$count>=2,'Укажите минимум два звена моста.');
         $size=$kind==='single'?$count:1;
         requireValue(count($out)+$size<=20,'В наряде может быть до 20 выдаваемых изделий.');

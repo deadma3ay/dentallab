@@ -249,6 +249,9 @@ try {
     $encoded=json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     header('Server-Timing: app;dur='.number_format((hrtime(true)-$startedAt)/1000000,2,'.',''));
     echo $encoded;
+} catch (InvoiceStateChanged $e) {
+    http_response_code(409);
+    echo json_encode(['error'=>$e->getMessage(),'invoice_state'=>['balance'=>$e->balance,'revision'=>$e->revision]],JSON_UNESCAPED_UNICODE);
 } catch (ClinicConflict $e) {
     http_response_code(409);
     echo json_encode(['error'=>$e->getMessage(),'clinic_matches'=>$e->review],JSON_UNESCAPED_UNICODE);

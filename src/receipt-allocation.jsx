@@ -59,7 +59,7 @@ function WorkPicker({ clinic,order,lines,choose }) {
   const result=useQuery('receipt-targets',{clinic,...(order?{order:order.id}:{}),
     ...(order?.receipt_revision?{receipt_revision:order.receipt_revision}:{}),q:term,page})
   return <div className="space-y-2">
-    {!order&&<SearchBox label="Найти наряд" placeholder="Номер, бланк или работа" value={term} onChange={v=>{setTerm(v);setPage(1)}} />}
+    {!order&&<SearchBox label="Найти наряд" placeholder="Номер, бланк или работа" value={term} onChange={event=>{setTerm(event.target.value);setPage(1)}} />}
     <Result state={result}>{data=><>
       <div className="max-h-52 divide-y overflow-y-auto rounded-lg border px-3 text-sm">
         {data.rows.map(r=><Label key={r.item_id} className="flex items-start gap-3 py-3 leading-normal">
