@@ -43,6 +43,9 @@ def exercise(f):
     owner.request(preview,expect=422,**dict(query,period="2026-13"))
     owner.request("clinic-billing",dict(id=clinic,mode="monthly"))
     first=delivered(f,owner,tech,day)
+    for client in (doctor,tech):
+        client.request("order-documents",id=first,with_handoffs="1",expect=403)
+    other.request("order-documents",id=first,with_handoffs="1",expect=404)
     old=inspect()
     assert old["invoices"]==old["acts"]==1 and old["total"]==900000
     act=owner.request("issue",dict(id=first,kind="act"))["id"]
@@ -117,6 +120,10 @@ def exercise(f):
     owner.request(issue,dict(query,preview_hash=more["preview_hash"],with_acts="0"),expect=409)
     second=owner.request(issue,dict(query,preview_hash=more["preview_hash"]))
     assert len(second["files"])==2
+    delivered_docs=admin.request("order-documents",id=partial,with_handoffs="1")
+    assert delivered_docs["covered"] and not delivered_docs["can_bill"]
+    assert len({h["act_id"] for h in delivered_docs["handoffs"]})==2
+    assert not any(r["id"]==partial for r in admin.request("document-orders",with_handoffs="1"))
     inv=second["files"][0]["id"]
     assert owner.request("journal",id=partial)["invoice_id"]==inv
     cancellation=owner.request("invoice-cancellation-preview",id=inv)
@@ -134,6 +141,19 @@ def exercise(f):
             assert len(rows("monthly_document_sets"))==2 and len(rows("monthly_document_files"))==5
             assert len(rows("order_charges"))==6
     print("PASS monthly set: one concurrent issue, exact PDF bytes, closed ZIP after cancellation, no duplicate acts or debt.")
+    # A ready-basis invoice can precede physical handoff. Its act remains selectable after billing.
+    qc_items=owner.request("journal",id=qc)["items"]
+    owner.request("journal-handoff",dict(id=qc,handed_on=day,recipient="Получатель ОТК",item_ids=[i["id"] for i in qc_items]))
+    after=admin.request("order-documents",id=qc,with_handoffs="1")
+    assert after["covered"] and not after["can_bill"] and not after["handoffs"][0]["act_id"]
+    assert any(r["id"]==qc and r["by_handoff"] for r in admin.request("document-orders",with_handoffs="1"))
+    assert not any(r["id"]==qc for r in admin.request("document-orders"))
+    args=dict(id=qc,kind="act",handoff_id=after["handoffs"][0]["id"])
+    act=admin.request("document-preview",**args)
+    assert act["total"]==900000
+    admin.request("issue",dict(args,preview_hash=act["preview_hash"]))
+    assert not any(r["id"]==qc for r in admin.request("document-orders",with_handoffs="1"))
+    print("PASS issue a missing act after the QC invoice without offering a second invoice")
 
 
 def five_orders(f):

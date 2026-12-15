@@ -18,6 +18,11 @@ const NO_LINKED_DELIVERY = "NOT EXISTS (SELECT 1 FROM logistics_requests l
     WHERE l.lab_id=o.lab_id AND l.order_id=o.id AND l.kind='delivery' AND l.status<>'canceled')";
 const CAN_DRAFT_LEGACY_DELIVERY = "(o.status='ready' AND NOT o.planned_production
     AND o.handover_mode IS NULL AND ".NO_LINKED_DELIVERY.")";
+// One missing act per actual handoff, independently of invoice and payment state.
+const MISSING_HANDOFF_ACT = "EXISTS (SELECT 1 FROM order_handoffs h
+    WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND NOT EXISTS (
+        SELECT 1 FROM dental_current_documents a WHERE a.lab_id=h.lab_id AND a.order_id=h.order_id
+            AND a.handoff_id=h.id AND a.kind='act'))";
 const OFFICE_ACTION_FIELDS = 'o.lab_id,(o.delivery_draft IS NOT NULL OR '.CAN_DRAFT_LEGACY_DELIVERY.') AS draft_ready';
 
 // Only return the next operation, never the private question or its author.
@@ -34,7 +39,7 @@ function officeNextAction(bool $owner): string {
                 WHEN ".ORDER_VACANCY." THEN 'assign' END":'';
     $intake=$owner?"WHEN o.unpriced THEN 'price'":"WHEN o.unpriced THEN NULL";
     $help=$owner?"WHEN o.help_needed THEN 'help'":'';
-    return "CASE
+    return "COALESCE(CASE
         WHEN o.status IN ('closed','canceled') THEN NULL
         WHEN o.status='transferred' THEN CASE WHEN o.draft_ready THEN 'delivery' END
         $help
@@ -54,7 +59,8 @@ function officeNextAction(bool $owner): string {
         WHEN jsonb_exists(o.sample_states,'replace') THEN 'replace'
         WHEN o.draft_ready THEN 'delivery'
         $production
-    END";
+    END,CASE WHEN o.handover_mode IS NOT NULL AND NOT o.warranty AND o.status<>'canceled'
+        AND ".MISSING_HANDOFF_ACT." THEN 'act' END)";
 }
 
 // Only the action queue must classify *all* candidates before pagination.
@@ -88,7 +94,7 @@ function officeQueuePage(PDO $db,array $user,string $status,string $fields,strin
     $field=$attention?'office_action':'today_reason';
     $reason=$attention?officeNextAction($user['role']==='owner'):OFFICE_TODAY;
     $first=$exact.($attention?"(o.office_action='help') DESC,":'');
-    $eligible=$attention?"o.status NOT IN ('closed','canceled')":"o.status<>'canceled'";
+    $eligible=$attention?"o.status<>'canceled' AND (o.status<>'closed' OR (o.handover_mode IS NOT NULL AND NOT o.warranty))":"o.status<>'canceled'";
     $rows=officePageRows($user['role']==='owner',$first.$sort,$attention);
     // Apply the authorised search scope first. Derive and count the queue
     // before LIMIT, in the same snapshot even when the last row disappears.

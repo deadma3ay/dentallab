@@ -25,7 +25,7 @@ import { Logistics } from './logistics'
 import { Reserve, quantity } from './stock'
 import { PlanHint } from './catalog'
 import { AppendWorks } from './portal-basket'
-import { IssueDocuments } from './document-preview'
+import { HandoffPapers, IssueDocuments } from './document-preview'
 import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
 import { ProductionTimer } from './production-timer'
@@ -533,9 +533,17 @@ function OperationForm({ onSave, pending, error, reserved, timer }) {
 }
 
 function OrderDocuments({ order, canIssueDocuments, csrf }) {
-  const result = useQuery('order-documents',{id:order.id})
-  const from='#/orders/'+order.id+'?tab=docs'
+  const from=location.hash
   const canIssueWorkOrder=activeWork.includes(order.status)||canIssue.includes(order.status)
+  if (canIssueDocuments&&order.handover_mode&&!order.warranty) {
+    return <HandoffPapers key={order.id} orderId={order.id} csrf={csrf} from={from}
+      workOrder={canIssueWorkOrder&&<IssueWorkOrder orderId={order.id} csrf={csrf} from={from}/>}/>
+  }
+  return <OrderDocumentList {...{order,canIssueDocuments,csrf,from,canIssueWorkOrder}}/>
+}
+
+function OrderDocumentList({order,canIssueDocuments,csrf,from,canIssueWorkOrder}) {
+  const result = useQuery('order-documents',{id:order.id})
   return <>
     <Result state={result}>{docs => docs.length
       ? <ul className="mb-4 divide-y rounded-lg border">{docs.map(doc=><li key={doc.id} className="px-3 py-2 text-sm"><a className="table-link flex items-center gap-2" href={'#/documents/'+doc.id+'?from='+encodeURIComponent(from)}><FileText size={16} />{docLabels[doc.kind]} № {doc.number}</a></li>)}</ul>
@@ -543,9 +551,8 @@ function OrderDocuments({ order, canIssueDocuments, csrf }) {
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&(!order.handover_mode||order.total>0&&(order.accrual_basis==='ready'||['delivered','closed'].includes(order.status)))&&canIssue.includes(order.status)&&
-        <IssueDocuments orderId={order.id} csrf={csrf} from={from} actOnly={!order.total&&order.items.some(i=>i.no_charge&&!i.canceled_at)}
-          separateAct={order.accrual_basis==='ready'&&!['delivered','closed'].includes(order.status)} />}
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&canIssue.includes(order.status)&&
+        <IssueDocuments orderId={order.id} csrf={csrf} from={from} actOnly={!order.total&&order.items.some(i=>i.no_charge&&!i.canceled_at)} />}
     </div>
   </>
 }

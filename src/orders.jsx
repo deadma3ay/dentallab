@@ -134,6 +134,7 @@ function OfficeAction({row,from,owner,filter}) {
     incident:['Проверить передачу',card+'&tab=logistics'],
     reschedule:['Уточнить забор',card+'&tab=logistics'],
     delivery:['Оформить доставку',card+'&tab=logistics'],
+    act:['Оформить акт',card+'&tab=docs'],
     close:['Завершить наряд',card]
   }
   const [label,href]=actions[action]||['Открыть наряд',card]

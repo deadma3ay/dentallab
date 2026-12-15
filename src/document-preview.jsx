@@ -32,6 +32,8 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
     <CardHeader className="border-b">
       <CardTitle className="text-xl">{title}</CardTitle>
       <p className="text-sm text-muted-foreground">{documentScopeLabel(snapshot)}</p>
+      {kind==='act'&&snapshot.handoff&&<p className="text-sm [overflow-wrap:anywhere]">
+        {snapshot.handoff.mode==='delivery'?'Доставка':'Самовывоз'} · {date(snapshot.handoff.handed_on)} · Получатель {snapshot.handoff.recipient}</p>}
       {kind!=='act'&&snapshot.charge_label&&<p className="text-sm text-muted-foreground">{snapshot.charge_label}</p>}
       {kind==='detail'&&snapshot.doctor&&<p className="text-sm text-muted-foreground">Врач · {snapshot.doctor}</p>}
     </CardHeader>
@@ -66,7 +68,6 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
         {kind==='invoice'&&snapshot.paid_before_issue!=null?<InvoiceAmounts total={total} paid={snapshot.paid_before_issue} />:
           <p>Итого <strong className="ml-2">{rub(total)}</strong></p>}
       </div>
-      {kind==='act'&&snapshot.handoff&&<p>{snapshot.handoff.mode==='delivery'?'Доставка':'Самовывоз'} · {date(snapshot.handoff.handed_on)} · Получатель {snapshot.handoff.recipient}</p>}
       {kind==='act'&&<div className="grid gap-6 py-6 text-sm sm:grid-cols-2">
         <Signature heading="Исполнитель" party={seller} /><Signature heading="Заказчик" party={client} />
       </div>}
@@ -117,7 +118,8 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
   const from=params?.get('from')
   const back=invoiceOnly?'#/documents/preparation':isClinicActivityPath(from)?from:'#/documents'
   const [id,setId]=useState(params?.get('order')??'')
-  const search=useBillingSearch('document-orders',{clinic,target:params?.get('order')??'',...(workOrder&&{kind:'work_order'})})
+  const search=useBillingSearch('document-orders',{clinic,target:params?.get('order')??'',...(workOrder&&{kind:'work_order'}),
+    ...(!workOrder&&!invoiceOnly&&{with_handoffs:'1'})})
   return <>
     <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
     <div className="mb-4 max-w-3xl"><BillingSearch search={search} invoiceOnly={invoiceOnly} onEdit={()=>setId('')} /></div>
@@ -137,39 +139,94 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
       </Empty></Card>
       if (!selected) return form(null)
       if (workOrder) return form(<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />)
+      if (selected.by_handoff) return <HandoffPapers key={id} orderId={id} csrf={csrf} from={back} wrapForm={form}
+        prepared={params?.get('prepared')==='1'}/>
       return <IssueDocuments invoiceOnly={invoiceOnly} actOnly={selected.act_only} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly&&params?.get('prepared')==='1'} wrapForm={form} />
     }}</Result>
   </>
 }
 
-export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,invoiceOnly=false,separateAct=false,actOnly=false }) {
+export function HandoffPapers({orderId,csrf,from,wrapForm,prepared,workOrder}) {
+  const result=useQuery('order-documents',{id:orderId,with_handoffs:'1'})
+  return <Result state={result}>{data=>{
+    const issued=new Set(data.documents.map(d=>d.kind))
+    const available=data.can_bill?['invoice','detail'].filter(kind=>!issued.has(kind)):[]
+    const receipts=data.handoffs
+    const linked=data.documents.filter(d=>d.kind!=='act'||!receipts.some(h=>h.act_id===d.id))
+    const list=inputs=><div className="min-w-0 space-y-4">
+      {linked.length>0&&<div className="flex flex-wrap gap-2">{linked.map(doc=>
+        <Button key={doc.id} asChild variant="outline" size="sm"><a href={'#/documents/'+doc.id+'?from='+encodeURIComponent(from)}>
+          <FileText/>{docLabels[doc.kind]} № {doc.number}</a></Button>)}</div>}
+      {inputs}
+      {!receipts.length&&<p className="text-sm text-muted-foreground">Акт появится после выдачи изделий.</p>}
+      {data.covered?<p className="text-sm text-muted-foreground">Наряд уже включён в сводный счёт.</p>:
+        data.free?<p className="text-sm text-muted-foreground">Наряд без оплаты. Счёт не нужен.</p>:
+        !data.can_bill&&receipts.length>0&&<p className="text-sm text-muted-foreground">Счёт на весь наряд появится, когда выдадите остальные изделия.</p>}
+      {!issued.has('work_order')&&workOrder}
+    </div>
+    return <IssueDocuments {...{orderId,csrf,from,prepared,receipts,available}} initialKind={available[0]}
+      preferAct={!wrapForm}
+      wrapForm={inputs=>wrapForm?wrapForm(list(inputs)):list(inputs)}
+      separateAct={receipts.length!==1||!!receipts[0].act_id}/>
+  }}</Result>
+}
+
+function ReceiptList({receipts,active,show,from}) {
+  return <section aria-label="Акты сдачи" className="space-y-3">
+    <h3 className="font-semibold">Акты сдачи</h3>
+    {receipts.map(h=><div key={h.id} className={'space-y-2 rounded-lg border p-4 text-sm [overflow-wrap:anywhere]'+(active===h.id?' border-primary':'')}>
+      <p className="font-medium">{date(h.handed_on)} · {h.recipient}</p>
+      <p>{h.contents} · <strong>{rub(h.total)}</strong></p>
+      {h.act_id?<a className="table-link inline-flex items-center gap-2" href={'#/documents/'+h.act_id+'?from='+encodeURIComponent(from)}>
+        <FileText size={16}/>Акт № {h.act_number}</a>:
+        <Button type="button" variant="outline" onClick={()=>show(h.id)} aria-pressed={active===h.id}>
+          <Eye/>Предпросмотр акта</Button>}
+    </div>)}
+  </section>
+}
+
+export function IssueDocuments({ orderId, csrf, prepared=false,from,initialKind='invoice',handoffId,wrapForm,
+  invoiceOnly=false,separateAct=false,actOnly=false,receipts,available,preferAct=false }) {
   const [selectedKind,setKind]=useState(initialKind)
   const kind=actOnly?'act':selectedKind
   const [act,setAct]=useState(prepared&&!separateAct)
-  const [detail,setDetail]=useState(prepared)
+  const [detail,setDetail]=useState(prepared&&(!available||available.includes('detail')))
   const [due,setDue]=useState('')
   const [open,setOpen]=useState(false)
   const wide=useDocumentPanel(setOpen,Boolean(wrapForm))
-  const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]].filter(([key])=>key!=='act'||!separateAct)
-  const inputs=<form className="space-y-3" onSubmit={event=>{event.preventDefault();if(!wide)setOpen(true)}}>
+  const [receipt,setReceipt]=useState(()=>wide&&preferAct?receipts?.find(h=>!h.act_id)?.id:null)
+  const canPrepare=!available||available.length>0
+  const active=receipt??(wide&&!canPrepare?receipts?.find(h=>!h.act_id)?.id:null)
+  const options=Object.entries(billingDocLabels).filter(([k])=>available?available.includes(k):k!=='act'||!separateAct)
+  const secondary=[['act','Выпустить акт',act,setAct],['detail','Выпустить детализацию',detail,setDetail]]
+    .filter(([key])=>key==='act'?!separateAct:!available||available.includes(key))
+  const inputs=<>
+    {receipts?.length>0&&<ReceiptList receipts={receipts} active={active} from={from}
+      show={id=>{setReceipt(id);if(!wide)setOpen(true)}}/>}
+    {canPrepare&&(wide&&active?<Button type="button" variant="outline" onClick={()=>setReceipt(null)}>
+      {kind==='invoice'?'Вернуться к счёту':'Вернуться к детализации'}</Button>:
+    <form className="space-y-3" onSubmit={event=>{event.preventDefault();setReceipt(null);if(!wide)setOpen(true)}}>
       <div className="flex flex-wrap items-end gap-3">
         {actOnly?<p className="self-center text-sm">Наряд без оплаты. Можно выпустить акт на 0 ₽.</p>:
-          !handoffId&&!invoiceOnly&&<Choice label="Тип документа" options={Object.entries(billingDocLabels).filter(([k])=>k!=='act'||!separateAct)} value={kind} onValueChange={setKind} />}
+          !handoffId&&!invoiceOnly&&(options.length===1?<strong className="self-center text-sm">{docLabels[kind]}</strong>:
+            <Choice label="Тип документа" options={options} value={kind} onValueChange={setKind} />)}
         {kind==='invoice'&&<Field type="date" label="Оплатить до" value={due} onChange={event=>setDue(event.target.value)} />}
         {!wide&&<Button type="submit" variant={handoffId?'outline':'default'}><Eye />{handoffId||actOnly?'Предпросмотр акта':'Предпросмотр'}</Button>}
       </div>
-      {separateAct&&<p className="text-sm text-muted-foreground">Акты оформляются по фактическим выдачам в журнале.</p>}
-      {kind==='invoice'&&!invoiceOnly&&<div className="flex flex-wrap gap-4">
+      {separateAct&&!receipts&&<p className="text-sm text-muted-foreground">Акты оформляются по фактическим выдачам в журнале.</p>}
+      {kind==='invoice'&&!invoiceOnly&&secondary.length>0&&<div className="flex flex-wrap gap-4">
         {secondary.map(([key,label,checked,select])=><Label key={key} className="gap-2">
           <Checkbox checked={checked} onCheckedChange={value=>select(value===true)} />{label}
         </Label>)}
       </div>}
-    </form>
+    </form>)}
+  </>
   const form=wrapForm?wrapForm(inputs):inputs
-  const preview=<DocumentConfirmation key={kind+'-'+act+'-'+detail} inline={wide} orderId={orderId} csrf={csrf} kind={kind} from={from}
+  const preview=active?<DocumentConfirmation key={active} inline={wide} orderId={orderId} csrf={csrf} kind="act" from={from}
+    extra={{handoff_id:active}}/>:canPrepare&&<DocumentConfirmation key={kind+'-'+act+'-'+detail} inline={wide} orderId={orderId} csrf={csrf} kind={kind} from={from}
     extra={{handoff_id:handoffId,pay_due_on:kind==='invoice'?due:'',with_act:kind==='invoice'&&act,with_detail:kind==='invoice'&&detail}} />
-  if (wide) return <div className="document-editor-layout">{form}{preview}</div>
-  return <>{form}<Dialog open={open} onOpenChange={setOpen}>{open&&preview}</Dialog></>
+  if (wide) return preview?<div className="document-editor-layout">{form}{preview}</div>:form
+  return <>{form}<Dialog open={open} onOpenChange={value=>{setOpen(value);if(!value)setReceipt(null)}}>{open&&preview}</Dialog></>
 }
 
 function invoiceAmounts(total,paid) {
@@ -187,6 +244,7 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
   const types=[kind,...(extra.with_act?['act']:[]),...(extra.with_detail?['detail']:[])]
   const content=<Result state={result}>{data=>data.multiple_handoffs&&extra.with_act?
       <Problem>Для каждой выдачи нужен отдельный акт. Снимите отметку «Выпустить акт» и откройте нужную выдачу в журнале.</Problem>:<>
+      <div className={inline?'space-y-3':'min-h-28 space-y-3 overflow-y-auto'}>
       <InvoiceBank check={data.bank_check} seller={data.snapshot.seller} csrf={csrf}
         refresh={()=>{mutation.setError('');result.refresh()}}/>
       <Tabs defaultValue={inline||data.snapshot.handoff&&kind==='act'?kind:'data'} className="min-w-0 overflow-x-auto">
@@ -208,14 +266,15 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
         </TabsContent>
         {types.map(type=>{
           const draft=type==='act'&&data.act?data.act:data
-          return <TabsContent key={type} value={type} className={inline?'document-preview-scroll':undefined}>
+          return <TabsContent key={type} value={type} className={inline?'document-preview-scroll !max-h-[min(60svh,max(240px,100svh-410px))]':undefined}>
             {type==='invoice'&&extra.pay_due_on&&<p className="mb-2 text-sm">Оплатить до {date(extra.pay_due_on)}</p>}
             <DocumentPaper snapshot={draft.snapshot} total={draft.total}
             title={docLabels[type]} kind={type} /></TabsContent>
         })}
       </Tabs>
+      </div>
       <Problem>{mutation.error}</Problem>
-      <DialogFooter>
+      <DialogFooter className="shrink-0 sm:flex-wrap">
         {!inline&&<DialogClose asChild><Button type="button" variant="outline">Вернуться к форме</Button></DialogClose>}
         {mutation.error&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
         <Button type="button" disabled={mutation.pending||!!data.bank_check} onClick={()=>mutation.send(
@@ -231,8 +290,8 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
       <CardContent className="min-w-0 space-y-3">{content}</CardContent>
     </Card>
   </aside>
-  return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
-    <DialogHeader><DialogTitle>Проверка перед выпуском</DialogTitle>
+  return <DialogContent className="flex max-h-[90svh] flex-col overflow-y-auto sm:max-w-[896px]">
+    <DialogHeader className="shrink-0"><DialogTitle>Проверка перед выпуском</DialogTitle>
       <DialogDescription>Проверьте реквизиты, позиции и итоговую сумму.</DialogDescription></DialogHeader>
     {content}
   </DialogContent>

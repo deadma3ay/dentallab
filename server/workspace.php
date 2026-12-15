@@ -456,22 +456,46 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
                     (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
+        // An act belongs to a receipt. It may still be missing before full accrual
+        // or after the order has been included in a period invoice.
+        $includeActs=!$grant&&($params['with_handoffs']??'')==='1'&&($params['kind']??'')!=='work_order';
+        if ($includeActs) $eligible="($eligible) OR (NOT o.warranty AND o.handover_mode IS NOT NULL AND ".MISSING_HANDOFF_ACT.")";
         if ($grant) $eligible.=" AND NOT ".OFFICE_FREE_ORDER." AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind='invoice')";
         $actOnly=($params['kind']??'')==='work_order'?'false':OFFICE_FREE_ORDER;
         $info=$grant?"'' AS title,'' AS doctor,'' AS case_code,'' AS clinic_reference":'o.title,o.doctor,o.case_code,o.clinic_reference';
+        if ($includeActs) $info.=',o.handover_mode IS NOT NULL AS by_handoff';
         return billingSearch($db,"SELECT o.id,o.number,c.name AS clinic,$info,$actOnly AS act_only,
             (o.accrual_basis='ready' AND o.status IN ('ready','transferred')) AS separate_act
             FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
             WHERE o.lab_id=? $clinicFilter AND ($eligible)",$scope,$params,false);
     }
     if ($action === 'order-documents') {
+        $withHandoffs=($params['with_handoffs']??'')==='1';
+        if ($withHandoffs) manageClinic($user);
         $order = visibleOrder($db,$user,$params['id'] ?? null);
         $scope=[$lab,$order['id'],documentBillingAnchor($db,$lab,$order['id'])];
         $doctor=$user['clinic_doctor_id']??null;
         if ($doctor) $scope[]=$doctor;
-        return query($db,"SELECT id,kind,number FROM dental_current_documents d WHERE lab_id=? AND
+        $documents=query($db,"SELECT id,kind,number FROM dental_current_documents d WHERE lab_id=? AND
             (order_id=? OR (order_id=? AND kind<>'work_order' AND snapshot->>'period' IS NOT NULL))
             ".($doctor?' AND '.doctorDocumentVisibility():'').' ORDER BY created_at DESC',$scope)->fetchAll();
+        if (!$withHandoffs) return $documents;
+        requireValue($order['handover_mode']&&!$order['warranty'],'Для этого наряда нет актов по выдачам.',409);
+        $handoffs=query($db,"SELECT h.id,h.handed_on,h.recipient,a.id AS act_id,a.number AS act_number,
+            sum(c.amount)::bigint AS total,
+            string_agg(concat_ws(' · ',i.name,NULLIF(i.teeth,''),CASE WHEN i.quantity>1 THEN i.quantity||' '||i.unit END),
+                ', ' ORDER BY i.id) AS contents
+            FROM order_handoffs h
+            JOIN order_handoff_items c ON c.lab_id=h.lab_id AND c.order_id=h.order_id AND c.handoff_id=h.id
+            JOIN order_items i ON i.lab_id=c.lab_id AND i.order_id=c.order_id AND i.id=c.item_id
+            LEFT JOIN dental_current_documents a ON a.lab_id=h.lab_id AND a.order_id=h.order_id AND a.kind='act' AND a.handoff_id=h.id
+            WHERE h.lab_id=? AND h.order_id=?
+            GROUP BY h.id,h.handed_on,h.recipient,h.created_at,a.id,a.number ORDER BY h.handed_on,h.created_at,h.id",
+            [$lab,$order['id']])->fetchAll();
+        $covered=periodBilled($db,$order);
+        return ['documents'=>$documents,'handoffs'=>$handoffs,'covered'=>$covered,
+            'can_bill'=>!$covered&&in_array($order['status'],['ready','transferred','delivered','closed'],true)
+                &&billableAfterAcceptance($db,$order),'free'=>(int)$order['total']===0];
     }
     $scope = $clinic ? [$lab,$clinic] : [$lab];
     $filter = $clinic ? ' AND o.clinic_id=?' : '';

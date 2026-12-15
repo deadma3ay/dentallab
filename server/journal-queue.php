@@ -91,10 +91,7 @@ function journalQueue(PDO $db,array $scope,bool $finance,bool $single,string $ex
         $manager=$owner?'true':'false';
         // A payment does not close an outstanding handoff act. Check this
         // before paging, independently of access to the payment ledger.
-        $papers="EXISTS (SELECT 1 FROM order_handoffs h
-            WHERE h.lab_id=o.lab_id AND h.order_id=o.id AND NOT EXISTS (
-                SELECT 1 FROM dental_current_documents a WHERE a.lab_id=h.lab_id AND a.order_id=h.order_id
-                    AND a.handoff_id=h.id AND a.kind='act'))";
+        $papers=MISSING_HANDOFF_ACT;
         if ($owner) $papers.=" OR (o.status IN ('delivered','closed') AND o.total>0
             AND charges.amount=o.total AND EXISTS (SELECT 1 FROM clinics c WHERE c.lab_id=o.lab_id
                 AND c.id=o.clinic_id AND c.billing_mode IN ('per_order','monthly'))

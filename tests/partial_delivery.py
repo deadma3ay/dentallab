@@ -73,6 +73,21 @@ def exercise(f, cancel=False):
     act = admin.request("document-preview", id=order, kind="act", handoff_id=part["handoffs"][0]["id"])
     assert act["total"] == 450000 and act["snapshot"]["handoff"]["mode"] == "delivery"
     assert act["snapshot"]["items"][0]["name"].endswith("11")
+    papers=lambda: admin.request("order-documents",id=order,with_handoffs="1")
+    pending=lambda client: {r["id"]:r["office_action"] for r in client.request("orders",status="attention")["rows"]}
+    assert pending(admin)[order]==pending(owner)[order]=="act"
+    choose=lambda: [r for r in admin.request("document-orders",with_handoffs="1") if r["id"]==order]
+    assert choose()[0]["by_handoff"] and not any(r["id"]==order for r in admin.request("document-orders"))
+    partial=papers()
+    assert not partial["can_bill"] and not partial["covered"] and not partial["free"]
+    assert len(partial["handoffs"])==1 and partial["handoffs"][0]["contents"].endswith("11")
+    assert partial["handoffs"][0]["recipient"]=="Регистратор А" and partial["handoffs"][0]["total"]==450000
+    admin.request("document-preview",id=order,kind="invoice",expect=409)
+    if not cancel:
+        issue=dict(id=order,kind="act",handoff_id=act["handoff_id"],preview_hash=act["preview_hash"])
+        first_id=admin.request("issue",issue)["id"]
+        assert papers()["handoffs"][0]["act_id"]==first_id and not choose()
+        assert order not in pending(admin)
     assert [i["production_state"] for i in owner.request("order", id=order)["items"]] == ["delivered","transferred"]
     print("OK LG03 · reverse package mapping, required recipient, 1 delivered, 1 held, 4500 charged")
     if cancel:
@@ -101,6 +116,15 @@ def exercise(f, cancel=False):
     assert len(repeat["snapshot"]["items"])==len(second_act["snapshot"]["items"])==1
     assert repeat["snapshot"]["items"][0]["name"].endswith("11")
     assert second_act["snapshot"]["items"][0]["name"].endswith("12")
+    completed=papers()
+    assert pending(admin)[order]=="act"
+    assert completed["can_bill"] and choose()[0]["by_handoff"]
+    assert [r["act_id"] for r in completed["handoffs"]]==[first_id,None]
+    assert [r["contents"].split(" · ")[-1] for r in completed["handoffs"]]==["11","12"]
+    assert [r["total"] for r in completed["handoffs"]]==[450000,450000]
+    assert admin.request("issue",issue)["id"]==first_id
+    admin.request("issue",dict(issue,handoff_id=following),expect=409)
+    assert len(papers()["documents"])==1 and read()["balance"]==900000
     print("OK delivery · office confirmed remainder, two receipts, 9000 due")
 
 
