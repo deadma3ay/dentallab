@@ -249,7 +249,7 @@ function documentPath(doc,order) {
   return '#/documents/'+doc+'?from='+encodeURIComponent(order?link(order):'#/journal')
 }
 
-const paperLink='inline-flex items-center text-left text-primary font-medium hover:underline underline-offset-4 max-lg:min-h-11'
+const paperLink='journal-paper-action inline-flex items-center text-left text-primary font-medium hover:underline underline-offset-4 max-lg:min-h-11'
 
 function HelpLink({row}) {
   if (!row.help_needed) return null

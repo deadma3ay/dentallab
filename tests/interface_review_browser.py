@@ -16,8 +16,10 @@ MEASURE="""() => {
     const label=e=>(e.innerText||e.getAttribute('aria-label')||e.placeholder||e.tagName).trim().slice(0,42)
     const small=content.filter(e=>parseFloat(getComputedStyle(e).fontSize)<13)
     const hit=controls.filter(e=>e.getBoundingClientRect().height < (innerWidth<768?44:32))
-    const smallTargets=hit.filter(e=>innerWidth<768&&e.getAttribute("aria-hidden")!=="true"&&
-        (e.closest("label")||e).getBoundingClientRect().height<44)
+    const minHeight=matchMedia('(max-width: 767px), (pointer: coarse)').matches?44:32
+    const smallTargets=controls.filter(e=>e.getAttribute("aria-hidden")!=="true"&&
+        !e.closest('.journal-compact,.print-document')&&
+        (e.closest("label")||e).getBoundingClientRect().height<minHeight-0.1)
     const height=e=>Math.round(e.getBoundingClientRect().height)
     const nav=[...document.querySelectorAll('[data-slot="sidebar-content"] a[data-slot="sidebar-menu-button"] > span:last-child')].filter(visible)
     const cutOffNav=nav.filter(e=>e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1||

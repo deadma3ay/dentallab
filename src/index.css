@@ -473,7 +473,34 @@
   .tech-queue td[data-slot] { padding-block: 18px; }
   .supply-alert > section { margin-top: 0; border-top: 0; padding-top: 0; }
 }
+@layer utilities {
+  @media screen {
+    :where([data-slot="sheet-content"],[data-slot="dialog-content"]) > .absolute:where(button:has(> .sr-only)) {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 32px;
+      min-height: 32px;
+      top: 8px;
+      right: 8px;
+    }
+  }
+}
 @media screen {
+  :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) label:has(> [role="checkbox"]):not(:where(.journal-compact *, .print-document *, [class*="min-h-"])) {
+    min-height: var(--record-link-height, 32px);
+    cursor: pointer;
+  }
+  :is(.workspace-content,[data-slot="sheet-content"],[data-slot="dialog-content"]) details > summary:not(:where(.journal-compact *, .print-document *)) {
+    min-height: var(--record-link-height, 32px);
+    align-content: center;
+  }
+  .office-orders td > a:not([data-slot="button"]),
+  .office-orders td > button:not([data-slot]),
+  .journal-paper-action:not(:where(.journal-compact *, .print-document *)) {
+    min-height: var(--record-link-height, 32px);
+    align-content: center;
+  }
   :is(.workspace-content :is(td, .supply-alert, [data-slot="card-content"]), [data-slot="sheet-content"]) a.table-link:not(:where(.journal-compact *, .print-document *, p *, .flex, .inline-flex)) {
     display: inline-flex;
     align-items: center;
