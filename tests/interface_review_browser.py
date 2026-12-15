@@ -19,6 +19,11 @@ MEASURE="""() => {
     const smallTargets=hit.filter(e=>innerWidth<768&&e.getAttribute("aria-hidden")!=="true"&&
         (e.closest("label")||e).getBoundingClientRect().height<44)
     const height=e=>Math.round(e.getBoundingClientRect().height)
+    const nav=[...document.querySelectorAll('[data-slot="sidebar-content"] a[data-slot="sidebar-menu-button"] > span:last-child')].filter(visible)
+    const cutOffNav=nav.filter(e=>e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1||
+        e.getBoundingClientRect().bottom>e.parentElement.getBoundingClientRect().bottom+1)
+    const records=controls.filter(e=>e.matches('a.table-link')&&!e.closest('.journal-compact,.print-document'))
+    const shortLinks=records.filter(e=>height(e)<(matchMedia('(max-width: 767px), (pointer: coarse)').matches?44:32))
     const clippedTables=[...root.querySelectorAll('.tech-queue,.supply-lines,.office-orders,.journal-grid table,.price-list')]
         .filter(t=>visible(t)&&t.parentElement.scrollWidth>t.parentElement.clientWidth+1)
     const smallActions=controls.filter(e=>innerWidth<768&&e.matches(
@@ -31,6 +36,8 @@ MEASURE="""() => {
         return boxes.length>1&&boxes.at(-1).top>boxes[0].top+4
     })
     return {heading:root.querySelector('h1,h2')?.innerText,width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,
+        nav:nav.map(label),cutOffNav:cutOffNav.map(label),shortLinks:shortLinks.map(e=>[label(e),height(e)]),
+        shortestLink:records.length?Math.min(...records.map(height)):null,
         clipped:clippedTables.map(e=>e.className),smallActions:smallActions.map(e=>[label(e),e.getBoundingClientRect().width,height(e),e.dataset.slot]),splitDates:splitDates.length,
         height:document.documentElement.scrollHeight,words:root.innerText.trim().split(/\\s+/).length,
         controls:controls.length,belowSize:hit.length,smallExamples:hit.slice(0,8).map(e=>[label(e),height(e)]),
@@ -249,8 +256,11 @@ def run(pw,peer,folder):
                 report.setdefault(key,[]).append(result)
                 if w in (1440,390):
                     p.screenshot(path=folder/f"{label}-{key}-{w}.png",animations="disabled")
-                if result["overflow"]>1 or result["clipped"] or result["smallActions"] or result["splitDates"]:
-                    issues.append((key,w))
+                if key=="purchasing" and w==1440:
+                    assert "Контрагенты лаборатории" in result["nav"],result["nav"]
+                if (result["overflow"]>1 or result["clipped"] or result["smallActions"] or result["splitDates"]
+                        or result["cutOffNav"] or result["shortLinks"] or result["smallTargets"] or result["under13"]):
+                    issues.append((key,w,result["cutOffNav"],result["shortLinks"],result["smallTargets"],result["under13"]))
             check_help(p,key,folder,label)
             interactions(p,key)
             if key=="buyer":
