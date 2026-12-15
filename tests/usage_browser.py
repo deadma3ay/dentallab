@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix="usage-check-",ignore_cleanup_errors=Tru
     assert [r["used_lots"][0]["label"] for r in current["tasks"]]==["Z-B","Z-A"]
     assert int(current["total"])==900000 and current["status"]=="ready"
     owner.goto(ORIGIN+"/#/stock/"+material)
+    owner.get_by_role("tab",name="Движения",exact=True).click()
     table=owner.get_by_role("table",name="Журнал движений")
     expect(table).to_contain_text("Возврат из расхода")
     expect(table.get_by_text("Исправление № 1")).to_have_count(2)

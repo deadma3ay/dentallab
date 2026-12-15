@@ -8,9 +8,9 @@ import { RouteCoordinates } from './routing-inputs'
 import { Choice, Empty, Field, Heading, Problem, Result, fields } from './ui'
 
 export function BranchChoice({ clinic, value, onChange, autoSingle=false, restore }) {
-  const result = useQuery(clinic ? 'clinic-branches' : 'session', clinic ? {clinic} : {})
+  const result = useQuery(clinic ? 'clinic-branches' : null, clinic ? {clinic} : {})
   useEffect(()=>{
-    if (value?.restoring&&result.data) restore(result.data.find(row=>row.id===value.id)||null)
+    if (clinic&&value?.restoring&&Array.isArray(result.data)) restore(result.data.find(row=>row.id===value.id)||null)
     else if (autoSingle&&clinic&&!value&&result.data?.length===1) onChange(result.data[0])
   },[autoSingle,clinic,result.data,value,onChange,restore])
   if (!clinic) return null

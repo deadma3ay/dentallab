@@ -226,7 +226,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       const menu=<OrderMenu {...{row,from,office,showTeam,step,print,onPay,onRemoval}}/>
       return <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)}>
       <TableCell className="office-id">
-        <a data-order-link={row.id} className="table-link" title={label} aria-label={label}
+        <a data-row-link="" data-order-link={row.id} className="table-link" title={label} aria-label={label}
           href={route(row.id, from)}>№ {row.number}{(!office||!row.work&&!separateWork)&&' · '+row.title}</a>
         {row.priority==='urgent'&&<span className="block text-xs font-medium text-destructive">Срочный</span>}
         <PreviousOrder row={row}/>
@@ -579,8 +579,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const saved=initial?.body
   const isLabStaff=managesClinics(user.role)
   const pickupId=saved?saved.pickup:params.get('pickup')
-  const pickup=useQuery(pickupId?'logistics-item':'session',pickupId?{id:pickupId}:{})
-  const clinics = useQuery(isLabStaff ? 'clinics' : 'session')
+  const pickup=useQuery(pickupId?'logistics-item':null,pickupId?{id:pickupId}:{})
+  const clinics = useQuery(isLabStaff ? 'clinics' : null)
   const mutation = useMutation(csrf)
   const formElement=useRef(null)
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??saved?.clinic??params.get('clinic')??'')

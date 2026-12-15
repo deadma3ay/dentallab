@@ -6,7 +6,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
@@ -17,6 +16,8 @@ import { PrintLabels, lotTag } from './labels'
 import { asMaterialLine, ProductionMaterialForm } from './material-options'
 import { deficit, outstanding, supplies } from './task-status'
 import { supplyTiming } from './order-team'
+import { StockPurchase } from './stock-purchase'
+import { StockCount } from './stock-count'
 
 const qtyFormatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 export const quantity = value => qtyFormatter.format(Number(value)/1000)
@@ -74,8 +75,7 @@ function BlockedStock({row}) {
   </>
 }
 
-function StockRegister({rows,params}) {
-  const [open,setOpen]=useState(false)
+function stockSelection(rows,params) {
   const query=params.get('q')||''
   const units=[['all','Все'],...Array.from(new Set(rows.map(r=>r.unit))).sort().map(unit=>[unit,unit])]
   const choice=(list,key)=>list.find(([id])=>id===params.get(key))||list[0]
@@ -86,6 +86,44 @@ function StockRegister({rows,params}) {
   const matches=supplyMatch(query)
   const searched=rows.filter(row=>matches(row.name,row.sku))
   const visible=searched.filter(row=>stockMatches(row,applied))
+  return {query,units,state,lots,lotLabel,unit,applied,searched,visible}
+}
+
+function StockLine({row,params,showBlocked,buy}) {
+  const free=available(row)
+  const low=free<row.minimum
+  const empty=free===0
+  const target=Number(row.target)||Number(row.minimum)
+  const level=target?Math.min(free/target,1):Number(!empty)
+  const status=empty?(row.stock>0?'Нет свободных':'Нет в наличии'):low?'Дефицит':'В наличии'
+  const description='Доступно '+quantity(free)+' '+row.unit+(target?' из '+quantity(target)+' '+row.unit+' по плану':' · Целевой остаток не задан')
+  return <TableRow className={low||empty?'stock-low':''}>
+    <TableCell><a className="table-link" href={supplyRoute('#/stock/'+row.id,params)}>{row.name}</a></TableCell>
+    <TableCell data-label="Артикул" className="text-muted-foreground">{row.sku}</TableCell>
+    <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell>
+    <TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
+    {showBlocked&&<TableCell data-label="Заблокировано"><BlockedStock row={row}/></TableCell>}
+    <TableCell data-label="Доступно" className="font-semibold">{quantity(free)} {row.unit}</TableCell>
+    <TableCell data-label="Минимум">{quantity(row.minimum)} {row.unit}</TableCell>
+    <TableCell data-label="Статус">
+      <span className={'text-sm font-medium '+(low||empty?'text-red-700':'text-emerald-800')}>{status}</span>
+    </TableCell>
+    <TableCell data-label="Запас">
+      <progress className="stock-level" value={level} max={1} title={description}
+        aria-label={'Запас · '+row.name} aria-valuetext={description}/>
+    </TableCell>
+    {buy&&<TableCell data-label="Действия" className="text-right stock-actions">
+      <Actions label={'Действия · '+row.name} items={[
+        {text:'Создать закупку',icon:ShoppingCart,onSelect:()=>buy(row)},
+        {text:'Открыть материал',icon:Boxes,href:supplyRoute('#/stock/'+row.id,params)},
+      ]}/>
+    </TableCell>}
+  </TableRow>
+}
+
+function StockRegister({rows,params,buy}) {
+  const [open,setOpen]=useState(false)
+  const {query,units,state,lots,lotLabel,unit,applied,searched,visible}=stockSelection(rows,params)
   const showBlocked=visible.some(row=>row.blocked_quantity>0)
   const active=query||state!=='all'||lots!=='all'||unit!=='all'
   const change=updates=>changeSupplySearch('#/stock',params,updates)
@@ -120,18 +158,9 @@ function StockRegister({rows,params}) {
             <TableHead>На складе</TableHead><TableHead>В резерве</TableHead>
             {showBlocked&&<TableHead>Заблокировано</TableHead>}
             <TableHead>Доступно</TableHead><TableHead>Минимум</TableHead>
+            <TableHead>Статус</TableHead><TableHead>Запас</TableHead>{buy&&<TableHead><span className="sr-only">Действия</span></TableHead>}
           </TableRow></TableHeader>
-          <TableBody>{visible.map(row=><TableRow key={row.id}>
-            <TableCell><a className="table-link" href={supplyRoute('#/stock/'+row.id,params)}>{row.name}</a></TableCell>
-            <TableCell data-label="Артикул" className="text-muted-foreground">{row.sku}</TableCell>
-            <TableCell data-label="На складе">{quantity(row.stock)} {row.unit}</TableCell>
-            <TableCell data-label="В резерве">{quantity(row.reserved)} {row.unit}</TableCell>
-            {showBlocked&&<TableCell data-label="Заблокировано"><BlockedStock row={row}/></TableCell>}
-            <TableCell data-label="Доступно" className="font-semibold">{quantity(available(row))} {row.unit}
-              {available(row)<row.minimum&&<Badge variant="outline" className="ml-1 border-amber-200 bg-amber-50 text-amber-900">Дефицит</Badge>}
-            </TableCell>
-            <TableCell data-label="Минимум">{quantity(row.minimum)} {row.unit}</TableCell>
-          </TableRow>)}</TableBody>
+          <TableBody>{visible.map(row=><StockLine key={row.id} row={row} params={params} showBlocked={showBlocked} buy={buy}/>)}</TableBody>
         </Table>}
       </div>
     </TabsContent>
@@ -140,16 +169,28 @@ function StockRegister({rows,params}) {
 
 export function Stock({ csrf,role='owner',params }) {
   const result=useQuery('stock')
+  const [saved,setSaved]=useState(0)
+  const [purchase,buy]=useState(null)
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">
       {role==='owner'&&<>
         <Button variant="outline" asChild><a href="#/suppliers">Поставщики</a></Button>
         <Button variant="outline" asChild><a href="#/purchases">Закупки</a></Button>
       </>}
-      {role!=='purchaser'&&<NewMaterial csrf={csrf} />}
+      {role!=='purchaser'&&<>
+        {!!result.data?.length&&<StockCount csrf={csrf} quantity={quantity}
+          selected={()=>stockSelection(result.data,params).visible.map(row=>row.id)}
+          onSaved={count=>{setSaved(count);result.refresh()}}/>}
+        <NewMaterial csrf={csrf} />
+      </>}
     </Heading>
+    {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
+      <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
+      <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
+    </div>}
+    {purchase&&<StockPurchase row={purchase} csrf={csrf} close={()=>buy(null)}/>}
     <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params}/>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
+      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} buy={role==='storekeeper'?null:buy}/>:<Empty icon={Boxes} title="Склад пока пуст" />}</Result>
     </section>
   </>
 }
@@ -189,6 +230,10 @@ export function Material({ id, csrf,role='owner',params }) {
   const [open,setOpen]=useState(false)
   const [operation,setOperation]=useState(null)
   const canReceive=role!=='purchaser'
+  const canSupply=role!=='storekeeper'
+  const hasPurchases=result.data?.lots?.some(lot=>lot.batch_id||lot.waybill_number)
+  const [view,setView]=useState(!canReceive||canSupply&&params.get('tab')==='suppliers'?'suppliers':
+    params.get('tab')==='movements'?'movements':'lots')
   return <Result state={result}>{row=><>
     <Heading title={row.name} description={'Артикул ' + row.sku + ' · Единица учёта: ' + row.unit} back={supplyRoute('#/stock',params)}>
       {canReceive&&<Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
@@ -208,27 +253,38 @@ export function Material({ id, csrf,role='owner',params }) {
         </DialogContent>
       </Dialog>}
     </Heading>
-    <Card className="mb-4 shadow-none"><CardContent className="stock-levels grid gap-4 sm:grid-cols-3">
-      {[['На складе',row.stock],['В резерве',row.reserved],['Доступно',available(row)]].map(([label,value])=>
-        <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-[650]">{quantity(value)} {row.unit}</p></div>)}
-      {Number(row.blocked_quantity)>0&&<p className="text-sm text-muted-foreground sm:col-span-3">Заблокировано по сроку или на карантине · {quantity(row.blocked_quantity)} {row.unit}</p>}
-    </CardContent></Card>
-    {canReceive&&<><section className="panel mb-4">
-      <div className="flex flex-wrap items-center gap-3 px-5 py-3">
-        <h2 className="font-[650]">Партии</h2>
-        <div className="lot-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <dl className="panel mb-4 grid grid-cols-2 gap-3 px-5 py-3 sm:flex sm:flex-wrap sm:gap-x-10">
+      {[['На складе',row.stock],['В резерве',row.reserved],...(Number(row.blocked_quantity)>0?[['Заблокировано',row.blocked_quantity]]:[]),
+        ['Доступно',available(row)],['Минимум',row.minimum]].map(([label,value])=>
+        <div key={label} className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
+          <dt className="text-sm text-muted-foreground">{label}</dt>
+          <dd className={'font-semibold '+(label==='Доступно'&&(!value||value<row.minimum)?'text-red-700':'')}>{quantity(value)} {row.unit}</dd>
+        </div>)}
+    </dl>
+    <Tabs value={view} onValueChange={setView} className="panel gap-0">
+      <div className="registry-toolbar gap-x-3 border-b">
+        <TabsList className="line-tabs" aria-label="Материал">
+          {canReceive&&<TabsTrigger value="lots">Партии</TabsTrigger>}
+          {canReceive&&<TabsTrigger value="movements">Движения</TabsTrigger>}
+          {canSupply&&<TabsTrigger value="suppliers">Поставщики</TabsTrigger>}
+        </TabsList>
+        {canReceive&&view==='lots'&&
+        <div className="lot-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 py-2">
           <PrintLabels labels={row.lots.filter(lot=>Number(lot.remaining)>0).map(lot=>({
             code:lotTag(lot.id),title:row.name,subtitle:lotName(lot)+(lot.expires_on?' · до '+date(lot.expires_on):''),
           }))} />
           {role==='owner'&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>
             mutation.send('stock-expiry-policy',{material:id,block_expired:!row.block_expired},result.refresh)}>
-            {row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
+            <Ban/>{row.block_expired?'Разрешить просроченные партии':'Блокировать просроченные партии'}
           </Button>}
-        </div>
+        </div>}
       </div>
+      {canReceive&&<TabsContent value="lots">
       {!open&&<div className="px-5"><Problem>{mutation.error}</Problem></div>}
       {row.lots.length?<Table className="supply-lines lot-register" aria-label="Партии материала">
-        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Бирка</TableHead><TableHead>Приход</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
+        <TableHeader><TableRow><TableHead>Партия</TableHead><TableHead>Бирка</TableHead>
+          {hasPurchases&&<TableHead>Закупка</TableHead>}
+          <TableHead>Дата прихода</TableHead><TableHead>Учтено</TableHead><TableHead>Остаток</TableHead>
           <TableHead>Годен до</TableHead><TableHead>Цена за {row.unit}</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{row.lots.map(lot=><TableRow key={lot.id}>
           <TableCell data-label="Партия">{lotName(lot)}
@@ -236,10 +292,13 @@ export function Material({ id, csrf,role='owner',params }) {
               onClick={()=>setOperation({kind:'blank',lot})}>Заготовка {lot.blank}</Button>:
               <small className="block max-w-52 whitespace-normal [overflow-wrap:anywhere]">Заготовка {lot.blank}</small>)}
             {lot.quarantined&&<p className="max-w-56 whitespace-normal break-words text-sm text-amber-800">Карантин · {lot.review_reason}</p>}
-            {lot.batch_id&&<a className="table-link block text-xs" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
-            {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>
+          </TableCell>
           <TableCell data-label="Бирка" className="text-muted-foreground">{lotTag(lot.id)}</TableCell>
-          <TableCell data-label="Приход">{lot.opening_balance?'—':date(lot.received_at,true)}</TableCell>
+          {hasPurchases&&<TableCell data-label="Закупка">
+            {!lot.batch_id&&!lot.waybill_number&&'—'}
+            {lot.batch_id&&<a className="table-link" href={'#/purchases/'+lot.batch_id}>Закупка № {lot.batch_number}</a>}
+            {lot.waybill_number&&<small className="block max-w-56 whitespace-normal break-words text-muted-foreground">Накладная № {lot.waybill_number} от {date(lot.waybill_date)}</small>}</TableCell>}
+          <TableCell data-label="Дата прихода">{lot.opening_balance?'—':date(lot.received_at,true)}</TableCell>
           <TableCell data-label="Учтено">{quantity(lot.quantity)} {row.unit}</TableCell>
           <TableCell data-label="Остаток">{quantity(lot.remaining)} {row.unit}
             {lot.blank&&lot.remaining_cost!=null&&<small className="block text-muted-foreground">{rub(lot.remaining_cost)}</small>}</TableCell>
@@ -253,9 +312,8 @@ export function Material({ id, csrf,role='owner',params }) {
             }]:[])]} /></TableCell>
         </TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Партий пока нет" />}
-    </section>
-    <section className="panel">
-      <h2 className="px-5 py-3 font-[650]">Журнал движений</h2>
+    </TabsContent>}
+    {canReceive&&<TabsContent value="movements">
       {row.movements.length?<Table className="supply-lines stock-history" aria-label="Журнал движений">
         <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Количество</TableHead><TableHead>Куда</TableHead>
           <TableHead>Заказ</TableHead><TableHead>Основание</TableHead><TableHead>Партии</TableHead><TableHead>Дата</TableHead><TableHead>Сотрудник</TableHead></TableRow></TableHeader>
@@ -265,7 +323,7 @@ export function Material({ id, csrf,role='owner',params }) {
             {item.return_supplier&&<small className="block max-w-52 whitespace-normal break-words">{item.return_supplier}</small>}
             {item.return_batch&&<a href={'#/purchases/'+item.return_batch} className="table-link block text-xs">Закупка № {item.return_batch_number}</a>}
             {item.item_name&&<div className="max-w-52 whitespace-normal text-sm">{[item.item_name,item.item_teeth,item.task_name].filter(Boolean).join(' · ')}</div>}</TableCell>
-          <TableCell data-label="Заказ">{item.order_id?<><a className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
+          <TableCell data-label="Заказ">{item.order_id?<><a data-row-link="" className="table-link" href={'#/orders/'+item.order_id}>Заказ № {item.order_number}</a>
             <div className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={item.order_title}>{item.order_title}</div></>:
             item.order_number?'Заказ № '+item.order_number:'—'}</TableCell>
           <TableCell data-label="Основание" className="whitespace-normal [overflow-wrap:anywhere]">{item.correction_revision&&<small className="block text-muted-foreground">Исправление № {item.correction_revision}</small>}{item.note || '—'}
@@ -284,7 +342,6 @@ export function Material({ id, csrf,role='owner',params }) {
           <TableCell data-label="Дата">{date(item.created_at,true)}</TableCell>
           <TableCell data-label="Сотрудник">{item.author}</TableCell></TableRow>)}</TableBody>
       </Table>:<Empty icon={Boxes} title="Движений ещё нет" />}
-    </section>
     <LotAuditHistory material={row} openReverse={(audit,lot)=>setOperation({kind:'reverse',lot,audit})} />
     {!!row.lot_reviews?.length&&<details className="panel mb-4 p-4 text-sm">
       <HistorySummary>История карантина</HistorySummary>
@@ -293,11 +350,13 @@ export function Material({ id, csrf,role='owner',params }) {
         <p className="text-muted-foreground">{event.author} · {date(event.created_at,true)}</p>
       </li>)}</ul>
     </details>}
+    </TabsContent>}
+    {canSupply&&<TabsContent value="suppliers"><MaterialVendors material={row} csrf={csrf} refresh={result.refresh} role={role} /></TabsContent>}
+    </Tabs>
     {operation?.kind==='blank'?<BlankAllocation material={row} lot={operation.lot} close={()=>setOperation(null)} />:
       operation?.kind==='hold'?<LotHold material={row} lot={operation.lot} csrf={csrf}
       close={()=>setOperation(null)} refresh={result.refresh} />:operation&&<LotAuditDialog material={row} operation={operation} csrf={csrf}
-      close={()=>setOperation(null)} refresh={result.refresh} />}</>}
-    {role!=='storekeeper'&&<MaterialVendors material={row} csrf={csrf} refresh={result.refresh} role={role} />}
+      close={()=>setOperation(null)} refresh={result.refresh} />}
   </>}</Result>
 }
 
@@ -555,7 +614,7 @@ export function Purchases({ csrf,role='owner' }) {
             {row.status==='draft'&&<Actions label={'Действия · '+row.material} disabled={!!row.supplier_id&&mutation.pending}
               items={[row.supplier_id?{text:'Сформировать лист',icon:ClipboardList,
                 onSelect:()=>mutation.send('purchase-prepare',{supplier_id:row.supplier_id},outcome=>{window.location.hash='/purchases/'+outcome.id})}
-                :{text:'Назначить поставщика',icon:Building2,href:'#/stock/'+row.material_id}]}/>}
+                :{text:'Назначить поставщика',icon:Building2,href:'#/stock/'+row.material_id+'?tab=suppliers'}]}/>}
             {role!=='purchaser'&&row.status==='ordered'&&<Actions label={'Действия · '+row.material}
               items={[{text:'Принять поставку',icon:PackageCheck,onSelect:()=>{mutation.setError('');setParts([blankLot()]);select(row)}}]}/>}
           </TableCell>

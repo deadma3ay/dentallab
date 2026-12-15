@@ -135,6 +135,7 @@ with tempfile.TemporaryDirectory(prefix="receipt-lots-",ignore_cleanup_errors=Tr
     assert stock["stock"]==5000 and len(stock["lots"])==3
     assert [len(row["lots"]) for row in stock["movements"] if row["kind"]=="purchase"]==[1,2]
     p.goto(ORIGIN+"/#/stock/"+material)
+    p.get_by_role("tab",name="Движения",exact=True).click()
     table=p.get_by_role("table",name="Журнал движений")
     expect(table).to_contain_text("Ц-02")
     table.screenshot(path=folder/"Dental-receipt-movements.png")

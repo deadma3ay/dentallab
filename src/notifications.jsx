@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Bell, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowRight, Bell, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -87,12 +88,58 @@ function target(row,journal) {
   return '#/notifications'
 }
 
-export function NotificationLink({ unread }) {
-  return <Button asChild size="sm" variant="ghost" className="ml-auto">
-    <a href="#/notifications" aria-label={unread?'Уведомления, непрочитанных '+unread:'Уведомления'}>
-      <Bell />{unread>0&&<span className="rounded-full bg-primary px-2 text-xs text-primary-foreground">{unread>99?'99+':unread}</span>}
-    </a>
-  </Button>
+function noticeDetails(row) {
+  return [row.wait_label,row.wait_label&&row.target==='order'?null:row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')
+}
+
+function openNotice(event,row,mutation,refreshCount,close) {
+  if (event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return
+  if (mutation.pending) { event.preventDefault();return }
+  if (!row.read_at) mutation.send('notification-read',{id:row.id},refreshCount)
+  close?.()
+}
+
+function RecentNotifications({csrf,journal,refreshCount,close}) {
+  const result=useQuery('notifications',{page:1},15000)
+  const mutation=useMutation(csrf)
+  return <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
+    <Result state={result}>{list=>list.rows.length?
+      <ul className="divide-y">{list.rows.slice(0,5).map(row=><li key={row.id}>
+        <a href={target(row,journal)} onClick={event=>openNotice(event,row,mutation,refreshCount,close)}
+          className="flex items-start gap-2.5 rounded-md px-3 py-2.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+          <span className={'mt-1.5 size-2 shrink-0 rounded-full '+(row.read_at?'bg-transparent':'bg-primary')}>
+            {!row.read_at&&<span className="sr-only">Не прочитано</span>}
+          </span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className={row.read_at?'font-normal':'font-semibold'}>{descriptions[row.type]??'Обновление в Dental'}</span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">{noticeDetails(row)}</span>
+          </span>
+        </a>
+      </li>)}</ul>:<p className="px-3 py-6 text-center text-sm text-muted-foreground">Уведомлений пока нет</p>}</Result>
+  </div>
+}
+
+export function NotificationLink({unread,csrf,journal,refreshCount}) {
+  const [open,setOpen]=useState(false)
+  const close=()=>setOpen(false)
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <Button type="button" size={unread?'sm':'icon-sm'} variant="ghost" className="ml-auto data-[state=open]:bg-accent"
+        aria-label={unread?'Уведомления, непрочитанных '+unread:'Уведомления'}>
+        <Bell />{unread>0&&<span className="rounded-full bg-primary px-2 text-xs text-primary-foreground">{unread>99?'99+':unread}</span>}
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align="end" collisionPadding={8} aria-label="Последние уведомления"
+      className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(23rem,calc(100vw-16px))] flex-col overflow-hidden rounded-[10px] p-0">
+      <PopoverTitle className="border-b px-4 py-3 font-semibold">Уведомления</PopoverTitle>
+      <RecentNotifications csrf={csrf} journal={journal} refreshCount={refreshCount} close={close}/>
+      <div className="border-t p-1">
+        <Button asChild variant="ghost" className="w-full justify-between text-primary">
+          <a href="#/notifications" onClick={close}>Все уведомления<ArrowRight/></a>
+        </Button>
+      </div>
+    </PopoverContent>
+  </Popover>
 }
 
 export function Notifications({ csrf,refreshCount,journal }) {
@@ -117,13 +164,9 @@ export function Notifications({ csrf,refreshCount,journal }) {
         }} />Уведомлять о сообщениях</Label>
       </div>
       {list.rows.length?<ul className="divide-y">{list.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
-        <div><a className="table-link" href={target(row,journal)} onClick={async event=>{
-          if (row.read_at||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return
-          event.preventDefault()
-          await mutation.send('notification-read',{id:row.id},refreshCount)
-          window.location.hash=target(row,journal)
-        }}>{descriptions[row.type]??'Обновление в Dental'}</a>
-          <p className="text-sm text-muted-foreground">{[row.wait_label,row.wait_label&&row.target==='order'?null:row.reference_label,date(row.deliver_at,true)].filter(Boolean).join(' · ')}</p></div>
+        <div><a className="table-link" href={target(row,journal)} onClick={event=>openNotice(event,row,mutation,refreshCount)}>
+          {descriptions[row.type]??'Обновление в Dental'}</a>
+          <p className="text-sm text-muted-foreground">{noticeDetails(row)}</p></div>
         {!row.read_at&&<Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>{
           if (unread&&list.rows.length===1&&page>1) setPage(page-1)
           mutation.send('notification-read',{id:row.id},refresh)

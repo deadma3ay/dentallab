@@ -10,7 +10,7 @@ def run(pw,peer,folder):
         sku=table.locator('tbody td[data-label="Артикул"]').filter(has_text="SYN-ZR")
         name=table.locator("thead th").filter(has_text="Материал")
         stock=table.locator("thead th").filter(has_text="На складе")
-        rest=["В резерве","Заблокировано","Доступно","Минимум"]
+        rest=["В резерве","Заблокировано","Доступно","Минимум","Статус","Запас","Действия"]
         original=["Материал","Артикул","На складе",*rest]
         reordered=["На складе","Материал",*rest]
         def size(): return name.bounding_box()["width"]
@@ -107,6 +107,7 @@ def run(pw,peer,folder):
             panel=menu()
             if w==320:p.screenshot(path=folder/"Dental-columns-phone.png",animations="disabled")
             assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
+            expect(button(panel,"Готово")).to_be_in_viewport(ratio=0.98)
             if w==1280:button(panel,"Сбросить").click()
             button(panel,"Готово").click()
         expect(sku).to_be_visible()

@@ -160,7 +160,7 @@ function officeRoute(array $user,string $method,string $action): void {
         ['controller','GET']=>['quality-queue','cad-download','notifications'],
         ['controller','POST']=>[...$notifications,'production-quality','production-rework'],
         ['storekeeper','GET']=>[...$shared,'stock-units'],
-        ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
+        ['storekeeper','POST']=>[...$notifications,'material','stock-receipt','stock-count','stock-lot-audit','stock-lot-quarantine','purchase-receive','purchase-check'],
         ['purchaser','GET']=>[...$shared,'supplier','suppliers','purchase-pdf','supplier-invoice-pdf','supplier-invoice-inbox-pdf'],
         ['purchaser','POST']=>[...$notifications,'supplier','supplier-material','purchase-prepare','purchase-arrival','purchase-mail-queue',
             'purchase-mail-reconcile','purchase-sent','supplier-invoice','supplier-invoice-attachment','purchase-cancel','purchase-reply-review'],

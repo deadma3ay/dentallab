@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { openTableRecord } from "@/record-row"
 import { ColumnTools } from "@/column-settings"
 import { cn } from "@/lib/utils"
 
@@ -76,6 +77,7 @@ function TableRow({ className, children, ...props }: React.ComponentProps<"tr">)
   return (
     <tr
       data-slot="table-row"
+      onClick={openTableRecord}
       className={cn(
         "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
         className

@@ -96,8 +96,8 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
       }}>
         <fieldset className="grid min-w-0 gap-4" disabled={mutation.pending}>
         <div className="form-grid items-end">
-          <Field label={lab?'Название лаборатории':supplier?'Название контрагента':'Название клиники'} name="name" required maxLength={100} defaultValue={entry.name} />
-          <Field label="Полное юридическое наименование" name="legal_name" maxLength={160} defaultValue={entry.legal_name} />
+          <Field label={lab?'Название лаборатории':supplier?'Название поставщика':'Название клиники'} name="name" required maxLength={100} defaultValue={entry.name} />
+          <Field label="Юридическое название" name="legal_name" maxLength={160} defaultValue={entry.legal_name} />
         </div>
         <div className="grid items-end gap-4 sm:grid-cols-3">{identifiers.map(identifier)}</div>
         <Field label="Юридический адрес" name="address" maxLength={240} defaultValue={entry.address} />

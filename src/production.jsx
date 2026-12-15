@@ -249,6 +249,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
   const params={...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
   const result=useQuery('production-queue',params,20000)
+  const unplanned=useQuery(!technician&&!orderId?'production-unplanned':null)
   function reload() {
     result.refresh()
     bump(v=>v+1)
@@ -343,7 +344,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
             <TableCell data-label="Наряд">{technician?<><span>№ {task.number}</span>
               <small className="block text-muted-foreground">{task.item_tag||task.case_code}</small>
               <TaskScanAction task={task} run={run} pending={mutation.pending}/></>:
-              <a className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
+              <a data-row-link="" className="table-link" href={'#/orders/'+task.order_id+'?tab=work'}>№ {task.number}</a>}</TableCell>
             <TableCell data-label="Операция"><span className="font-semibold">{task.name}</span>
               {technician&&!task.started_at&&<small className="block text-primary">
                 {task.technician_id?'Назначено мне':'Свободно · по бирке'}
@@ -411,12 +412,11 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
           <Empty title="Нет подходящих открытых заданий" />}
       </section>
     }}</Result>
-    {!technician&&!orderId&&<UnplannedOrders csrf={csrf} onPlanned={result.refresh} />}
+    {!technician&&!orderId&&<UnplannedOrders result={unplanned} csrf={csrf} onPlanned={result.refresh} />}
   </>
 }
 
-function UnplannedOrders({ csrf,onPlanned }) {
-  const result=useQuery('production-unplanned')
+function UnplannedOrders({ result,csrf,onPlanned }) {
   const mutation=useMutation(csrf)
   if (result.data?.length===0&&!result.error&&!mutation.error) return null
   return <section className="panel mt-4">

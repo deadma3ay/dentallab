@@ -65,7 +65,79 @@ function stockLotQuarantine(PDO $db,array $user,array $data): array {
     return ['ok'=>true,'revision'=>$changed];
 }
 
-function stockLotAudit(PDO $db,array $user,array $data): array {
+// A count is physical stock, including held and quarantined lots. Never spread a
+// difference across lots with different prices, expiry dates or restrictions.
+function stockCountRows(PDO $db,array $user,?array $materials=null): array {
+    supplyAccess($user,'storekeeper');
+    $filter=$materials?' AND m.id IN ('.implode(',',array_fill(0,count($materials),'?')).')':'';
+    $rows=query($db,"SELECT m.id AS material,m.name,m.sku,m.unit,m.stock,m.reserved,m.block_expired,
+        l.id AS lot_id,l.label,l.expires_on,l.opening_balance,l.review_revision,l.quarantined,
+        l.expires_on<(now() AT TIME ZONE dental_zone(m.lab_id))::date AS expired,
+        coalesce(l.remaining,0) AS remaining,
+        (SELECT max(s.id) FROM stock_movements s WHERE s.lab_id=m.lab_id AND s.material_id=m.id) AS last_movement
+        FROM materials m LEFT JOIN stock_lots l ON l.lab_id=m.lab_id AND l.material_id=m.id AND l.remaining>0
+        WHERE m.lab_id=? $filter ORDER BY m.name,m.id,l.expires_on NULLS LAST,l.received_at,l.id",
+        [$user['lab_id'],...($materials??[])])->fetchAll();
+    foreach ($rows as &$row) {
+        $row['revision']=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR));
+        unset($row['last_movement'],$row['review_revision']);
+    }
+    return $rows;
+}
+
+// The workspace transaction holds the lab lock and records the request key.
+function saveStockCount(PDO $db,array $user,array $data): array {
+    supplyAccess($user,'storekeeper');
+    $lines=$data['lines']??null;
+    requireValue(is_array($lines)&&array_is_list($lines)&&count($lines)>0&&count($lines)<=250,
+        'Укажите фактическое количество в 1–250 строках.');
+    $requested=[];
+    foreach ($lines as $line) {
+        requireValue(is_array($line)&&array_key_exists('lot_id',$line),'Проверьте строки пересчёта.');
+        $material=id($line['material']??null);
+        $lot=$line['lot_id']===null?0:stockAuditNumber($line['lot_id'],1);
+        requireValue(!isset($requested[$material][$lot]),'Партия указана дважды.');
+        $requested[$material][$lot]=$line;
+    }
+    $changes=[];
+    foreach (stockCountRows($db,$user,array_keys($requested)) as $row) {
+        $m=$row['material'];
+        $lot=$row['lot_id']??0;
+        if (!isset($requested[$m][$lot])) continue;
+        $line=$requested[$m][$lot];
+        unset($requested[$m][$lot]);
+        if (!$requested[$m]) unset($requested[$m]);
+        requireValue(($line['revision']??null)===$row['revision']&&($lot||!$row['stock']),
+            $row['sku'].' — данные изменились. Обновите остатки и сверьте количество.',409);
+        $after=milliQuantity($line['quantity']??null,true);
+        if ($after!==(int)$row['remaining']) $changes[$m][]=[$row,$after,$line['quantity']];
+    }
+    requireValue(!$requested,'Состав партий изменился. Обновите остатки и сверьте количество.',409);
+    $saved=0;
+    foreach ($changes as $material=>$items) {
+        // Post gains first so a transfer between lots does not temporarily
+        // breach a hold. Reallocate only once, using the final usable balance.
+        usort($items,static fn($a,$b)=>($b[1]-$b[0]['remaining'])<=>($a[1]-$a[0]['remaining']));
+        foreach ($items as [$row,$after,$raw]) {
+            $reason='Пересчёт остатков на складе';
+            if ($row['lot_id']===null) {
+                stockMovement($db,$user,$material,null,'receipt',$after,$reason,stockLotDetails(['lot'=>'Пересчёт']));
+            } else {
+                try {
+                    stockLotAudit($db,$user,['material'=>$material,'lot_id'=>$row['lot_id'],
+                        'expected_remaining'=>$row['remaining'],'kind'=>'count','reason'=>$reason,'quantity'=>$raw],true);
+                } catch (RequestError $error) {
+                    throw new RequestError($row['sku'].' — '.$error->getMessage(),$error->getCode());
+                }
+            }
+            ++$saved;
+        }
+        if ($items[0][0]['lot_id']!==null) allocateProductionMaterial($db,$user,$material);
+    }
+    return ['saved'=>$saved];
+}
+
+function stockLotAudit(PDO $db,array $user,array $data,bool $deferAllocation=false): array {
     supplyAccess($user,'storekeeper');
     $lab=$user['lab_id'];
     $material=id($data['material']??null);
@@ -169,8 +241,10 @@ function stockLotAudit(PDO $db,array $user,array $data): array {
             VALUES (?,?,?,?,?,?) RETURNING id',[$lab,$material,$user['id'],$movementKind,abs($delta),$reason])->fetchColumn();
         query($db,'INSERT INTO stock_movement_lots(lab_id,material_id,lot_id,movement_id,quantity,cost)
             VALUES (?,?,?,?,?,?)',[...$scope,$movement,abs($delta),$cost]);
-        if ($delta>0) allocateProductionMaterial($db,$user,$material);
-        else refreshPurchaseDraft($db,$lab,$material);
+        if (!$deferAllocation) {
+            if ($delta>0) allocateProductionMaterial($db,$user,$material);
+            else refreshPurchaseDraft($db,$lab,$material);
+        }
     }
     $audit=query($db,'INSERT INTO stock_lot_audits(lab_id,material_id,lot_id,movement_id,author_id,supplier_id,kind,
         before_quantity,after_quantity,reason,reverses_id,return_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',

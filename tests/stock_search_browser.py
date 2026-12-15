@@ -4,7 +4,7 @@ import re
 from zoneinfo import ZoneInfo
 
 
-def fixture(f):
+def fixture(f,include_foreign=False):
     from supply_roles import sign_in,invite
     from journal_shift import toggle,setup
     from production_lots import receive
@@ -45,10 +45,13 @@ def fixture(f):
     store.request("suppliers",expect=403)
     tech.request("stock",expect=403)
     second=setup()
-    assert sign_in(second["email"],second["password"]).request("stock")==[]
+    foreign=sign_in(second["email"],second["password"])
+    assert foreign.request("stock")==[]
     toggle(f["lab"],False)
     print("PASS isolated lab, roles, expiry/quarantine intersection and reserve",flush=True)
-    return dict(email=owner,store=store,buyer=buyer),dict(zr=zr)
+    users=dict(email=owner,store=store,buyer=buyer)
+    if include_foreign: users["foreign"]=foreign
+    return users,dict(zr=zr)
 
 
 def run(pw,peer,folder):
@@ -68,15 +71,20 @@ def run(pw,peer,folder):
         p.keyboard.press("Escape")
         r=rows().filter(has_text="SYN-ZR")
         expect(r).to_contain_text("Карантин")
-        assert [x.split()[0] for x in r.locator("td").all_inner_texts()[2:]]==["10","3","2","5","6"]
+        assert [x.split()[0] for x in r.locator("td").all_inner_texts()[2:7]]==["10","3","2","5","6"]
+        expect(r.locator('td[data-label="Статус"]')).to_have_text("Дефицит")
+        expect(r.locator('td[data-label="Доступно"]')).to_have_text("5 г")
+        assert r.locator("td[data-label=Запас] progress").evaluate("e=>e.value") == 0.25
+        assert r.evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(255, 243, 243)"
         for width in [1920,1440,1280,1024,768,390,320]:
             p.set_viewport_size(dict(width=width,height=870))
+            p.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+            if width in (1920,390,320,1280,1024):
+                p.screenshot(path=folder/f"Dental-stock-search-{width}.png",animations="disabled")
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             assert table().evaluate("e=>e.parentElement.scrollWidth<=e.parentElement.clientWidth+1"),width
             if width>=1280:
                 assert rows().filter(has_text="ZZ-PMM").evaluate("e=>e.offsetHeight<=50"),width
-            if width in (1920,390,320,1280):
-                p.screenshot(path=folder/f"Dental-stock-search-{width}.png",animations="disabled")
         search().fill("заготовка")
         expect(rows()).to_have_count(2)
         tab("Дефицит").click()
@@ -92,12 +100,13 @@ def run(pw,peer,folder):
         expect(button(sheet,"Показать · 0")).to_be_visible()
         sheet.get_by_text("г",exact=True).click()
         button(sheet,"Показать · 1").click()
-        r.get_by_role("link").click()
-        expect(p.get_by_role("heading",name="Партии",exact=True)).to_be_visible()
+        r.locator('[data-label="Доступно"]').click()
+        expect(tab("Партии")).to_be_visible()
         back=p.get_by_role("link",name="Назад",exact=True)
         expect(back).to_have_count(1)
         for width in (1440,1024,390,320):
             p.set_viewport_size(dict(width=width,height=910))
+            button(p,"Бирки").evaluate("e=>Promise.allSettled(e.parentElement.getAnimations({subtree:true}).map(a=>a.finished))")
             left=button(p,"Бирки").bounding_box()
             right=button(p,"Блокировать просроченные партии").bounding_box()
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
@@ -105,6 +114,10 @@ def run(pw,peer,folder):
                 assert 0<right["x"]-left["width"]-left["x"]<=10 and abs(right["height"]-left["height"])<1,(width,left,right)
             assert back.bounding_box()["y"]+back.bounding_box()["height"]<=p.locator("h1").bounding_box()["y"]+1
             if width!=1024:p.screenshot(path=folder/f"Dental-stock-lots-{width}.png",animations="disabled")
+        tab("Движения").click()
+        expect(p.get_by_role("table",name="Журнал движений")).to_be_visible()
+        tab("Поставщики").click()
+        expect(p.get_by_label("Артикул поставщика")).to_be_visible()
         back.click()
         expect(search()).to_have_value("zro2")
         expect(tab("Дефицит")).to_have_attribute("aria-selected","true")
@@ -126,12 +139,24 @@ def run(pw,peer,folder):
             expect(rows()).to_have_count(1)
             expect(button(p,"Добавить материал")).to_have_count(int(role=="store"))
         p.goto(p.url.split("#")[0]+"#/suppliers")
-        term=p.get_by_role("searchbox",name="Найти контрагента")
+        term=p.get_by_role("searchbox",name="Найти поставщика")
+        headings=p.locator("table.supplier-register thead th")
+        labels=["Поставщик","Контакт","ИНН","Автоотправка"]
+        expect(headings).to_have_text(labels)
+        for width in (1440,390,320):
+            p.set_viewport_size(dict(width=width,height=820))
+            expect(button(p,"Столбцы")).to_be_visible()
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            p.screenshot(path=folder/f"Dental-suppliers-{width}.png",animations="disabled")
+        p.set_viewport_size(dict(width=1440,height=900))
+        term.fill("Склад материалов")
+        expect(p.get_by_role("link",name="Тестовая керамика")).to_have_count(0)
+        expect(headings).to_have_text(labels)
         term.fill("7712 345 678")
         expect(p.get_by_role("link",name="Тестовая керамика")).to_be_visible()
         expect(p.get_by_role("link",name="Склад материалов")).to_have_count(0)
         term.fill("Ильина")
-        p.get_by_role("link",name="Тестовая керамика").click()
+        p.locator("table.supplier-register tbody tr").filter(has_text="Тестовая керамика").locator('[data-label="Контакт"]').click()
         p.get_by_role("link",name="Назад",exact=True).click()
         expect(term).to_have_value("Ильина")
         assert not errors and not saved,(errors,saved)

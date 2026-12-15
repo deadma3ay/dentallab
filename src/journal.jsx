@@ -504,7 +504,7 @@ function JournalList({rows,view,focus,selection,print,search,onRemoval}) {
     <ul className="divide-y border-t lg:hidden">{rows.map(row=><li key={row.id} className={selection.active?'relative pl-7':''}>
       {selection.active&&selection.box(row,'absolute left-4 top-4 size-5')}
       <div className="space-y-2 break-words p-4 text-sm">
-        <a {...bind(row)} className="block space-y-1">
+        <a data-row-link="" {...bind(row)} className="block space-y-1">
         <strong>№ {row.number} · {row.clinic}</strong>
         <PreviousOrder row={row}/>
         {row.doctor&&<p><span className="text-muted-foreground">Врач · </span>{row.doctor}</p>}

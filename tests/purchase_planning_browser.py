@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="supply-check-",ignore_cleanup_errors=Tr
     name="Цирконий "+tag
     material=post("material",name=name,sku=tag,unit="г",minimum="4",target="6")["id"]
     owner.goto(ORIGIN+"/#/stock/"+material)
+    owner.get_by_role("tab",name="Поставщики",exact=True).click()
     owner.get_by_label("Поставщик",exact=True).click()
     owner.get_by_role("option",name=supplier,exact=True).click()
     owner.get_by_label("Артикул поставщика").fill(tag)

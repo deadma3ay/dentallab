@@ -26,19 +26,23 @@ const mailIssue=state=>state==='sending'?'Результат отправки н
 const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 
+const supplierFields=[['contact','Контакт'],['phone','Телефон'],['email','Почта для заказов'],['inn','ИНН']]
+
 export function SupplierRegister({params}) {
   const result=useQuery('suppliers')
   const query=params.get('q')||''
   const matches=supplyMatch(query)
   const change=q=>changeSupplySearch('#/suppliers',params,{q})
+  const columns=supplierFields.filter(([key])=>result.data?.some(s=>s[key]))
   const rows=result.data?.filter(s=>matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
   return <>
-    <Heading title="Контрагенты лаборатории" description="Поставщики материалов и производственные подрядчики">
-      <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить контрагента</a></Button>
+    <Heading title="Поставщики" description="Материалы и услуги для лаборатории" back="#/stock">
+      <Button size="lg" asChild><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>
     </Heading>
-    <section className="panel">
-      <div className="toolbar pb-3">
-        <SearchBox label="Найти контрагента" placeholder="Название, ИНН или контакт" value={query} maxLength={160} onChange={e=>change(e.target.value)}/>
+    <section className="panel supplier-panel">
+      <div className="registry-toolbar gap-2 py-3">
+        <SearchBox label="Найти поставщика" placeholder="Название, ИНН, телефон или почта" value={query} maxLength={160} onChange={e=>change(e.target.value)}/>
+        <span data-supplier-columns="" className="empty:hidden"/>
       </div>
       <Result state={result}>{all=><>
         {query&&<div className="registry-results">
@@ -46,32 +50,30 @@ export function SupplierRegister({params}) {
           <Button size="sm" variant="ghost" onClick={()=>change('')}>Сбросить поиск</Button>
         </div>}
         <div className="border-t">{rows.length?<Table className="supply-lines supplier-register" aria-label="Контрагенты лаборатории">
-        <TableHeader><TableRow><TableHead>Поставщик</TableHead><TableHead>ИНН</TableHead><TableHead>Почта закупок</TableHead><TableHead>Телефон</TableHead><TableHead>Контакт</TableHead>
+        <TableHeader><TableRow><TableHead>Поставщик</TableHead>
+          {columns.map(([key,label])=><TableHead key={key}>{label}</TableHead>)}
           <TableHead>Автоотправка</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(supplier=><TableRow key={supplier.id}>
           <TableCell><a className="table-link" href={supplyRoute('#/suppliers/'+supplier.id,params)}>{supplier.name}</a></TableCell>
-          <TableCell data-label="ИНН">{supplier.inn||'—'}</TableCell>
-          <TableCell data-label="Почта закупок">{supplier.email||'—'}</TableCell>
-          <TableCell data-label="Телефон">{supplier.phone||'—'}</TableCell>
-          <TableCell data-label="Контакт">{supplier.contact||'—'}</TableCell>
+          {columns.map(([key,label])=><TableCell key={key} data-label={label}>{supplier[key]||'—'}</TableCell>)}
           <TableCell data-label="Автоотправка"><Badge variant="outline">{supplier.auto_email?'Разрешена':'Выключена'}</Badge></TableCell>
         </TableRow>)}</TableBody>
-      </Table>:query?<Empty icon={Building2} title="Контрагенты не найдены" message="Измените запрос или сбросьте поиск."/>:
-        <Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте контрагента и назначьте его в карточке материала." />}</div>
+      </Table>:query?<Empty icon={Building2} title="Поставщики не найдены" message="Измените запрос или сбросьте поиск."/>:
+        <Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте поставщика здесь или при создании закупки." />}</div>
       </>}</Result>
     </section>
   </>
 }
 
 export function Supplier({ id,csrf,role='owner',params }) {
-  const result=useQuery(id?'supplier':'session',id?{id}:{})
+  const result=useQuery(id?'supplier':null,id?{id}:{})
   const mutation=useMutation(csrf)
   const auto=useMutation(csrf)
   return <>
-    <Heading title={id?'Реквизиты поставщика':'Новый контрагент'} back={supplyRoute('#/suppliers',params)} />
+    <Heading title={id?'Реквизиты поставщика':'Новый поставщик'} back={supplyRoute('#/suppliers',params)} />
     <Result state={result}>{source=><>
       <Card className="mb-4 shadow-none">
-        <CardHeader><CardTitle>Контрагент</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Поставщик</CardTitle></CardHeader>
         <CardContent><PartyEditor party={id?source:{}} supplier mutation={mutation} onSave={saved=>{
           if (id) result.refresh()
           else window.location.hash='/suppliers/'+saved.id
@@ -99,9 +101,9 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
   const mutation=useMutation(csrf)
   const [selected,setSelected]=useState('')
   const linked=material.suppliers.find(row=>row.supplier_id===selected)
-  return <Card className="mt-4 shadow-none">
-    <CardHeader><CardTitle>Поставщики материала</CardTitle></CardHeader>
-    <CardContent className="space-y-4">
+  const [editing,setEditing]=useState(!material.suppliers.length)
+  return <div className="space-y-4 p-4">
+    {!editing&&<Button variant="outline" onClick={()=>setEditing(true)}><Plus/>Настроить поставщиков</Button>}
       {material.suppliers.length>0&&<ul className="divide-y rounded-lg border">
         {material.suppliers.map(row=><li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm" key={row.supplier_id}>
           <div><a className="table-link" href={'#/suppliers/'+row.supplier_id}>{row.name}</a>
@@ -110,7 +112,7 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
           {row.preferred&&<Badge variant="outline">Основной</Badge>}
         </li>)}
       </ul>}
-      <Result state={result}>{rows=>rows.length?<form key={selected} className="space-y-4" onSubmit={event=>{
+      {editing&&<Result state={result}>{rows=>rows.length?<form key={selected} className="max-w-3xl space-y-4" onSubmit={event=>{
         event.preventDefault()
         const values=fields(event.currentTarget)
         mutation.send('supplier-material',{...values,material_id:material.id,preferred:values.preferred==='on'},refresh)
@@ -126,10 +128,13 @@ export function MaterialVendors({ material,csrf,refresh,role='owner' }) {
         </div>
         <p className="text-sm text-muted-foreground">При заданной фасовке пополняем до минимального остатка целыми упаковками. Без фасовки пополняем до целевого остатка.</p>
         <Label className="gap-2"><Checkbox defaultChecked={linked?.preferred??material.suppliers.length===0} name="preferred" />Основной поставщик материала</Label>
-        <Problem>{mutation.error}</Problem><Button type="submit" disabled={mutation.pending}>Сохранить привязку</Button>
-      </form>:<Button asChild variant="outline"><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>}</Result>
-    </CardContent>
-  </Card>
+        <Problem>{mutation.error}</Problem>
+        <div className="flex flex-wrap gap-2">
+          {material.suppliers.length>0&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>setEditing(false)}>Отмена</Button>}
+          <Button type="submit" disabled={mutation.pending}>Сохранить привязку</Button>
+        </div>
+      </form>:<Button asChild variant="outline"><a href="#/suppliers/new"><Plus />Добавить поставщика</a></Button>}</Result>}
+  </div>
 }
 
 const replyReason={missing_ref:'В ответе нет номера закупки',ambiguous:'В ответе несколько листов',

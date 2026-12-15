@@ -1,28 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, transferMesh, useQuery } from './api'
 import { Heading, Problem, Result, rub } from './ui'
 import { DeleteDraft, DraftRegister, editor } from './journal-draft'
+import { FileContext } from './office-files'
 
-const FileContext=createContext(null)
 const link=id=>'#/orders/new?draft='+id
 export { link as officeDraftLink }
-
-// Only unfinished uploads need a browser File. Confirmed scans live in the
-// private draft and can be resumed from another device by the same employee.
-export function OfficeFiles({children}) {
-  const [cache]=useState(()=>new Map())
-  useEffect(()=>{
-    function warn(e) {
-      if (!cache.size) return
-      e.preventDefault()
-      e.returnValue=true
-    }
-    window.addEventListener('beforeunload',warn)
-    return ()=>window.removeEventListener('beforeunload',warn)
-  },[cache])
-  return <FileContext.Provider value={cache}>{children}</FileContext.Provider>
-}
 
 export function OfficeDraftList({enabled,children,...props}) {
   const cache=useContext(FileContext)

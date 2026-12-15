@@ -52,6 +52,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
       if (!cards) measureColumns(table,columns)
       const slot=table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
         table.classList.contains('office-orders')?table.closest('.panel')?.querySelector('[data-order-columns]'):
+        table.classList.contains('supplier-register')?table.closest('.supplier-panel')?.querySelector('[data-supplier-columns]'):
         table.classList.contains('stock-register')?table.closest('[data-slot="tabs"]')?.querySelector('[data-stock-columns]'):
         table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
         table.classList.contains('tech-queue')?table.closest('.panel')?.querySelector('[data-production-columns]'):
@@ -179,12 +180,14 @@ function Settings({table,layout,id,setOrder}) {
         <Columns3/>{slot&&<span className="hidden xl:inline">Столбцы</span>}
       </Button>
     </PopoverTrigger>
-    <PopoverContent align="end" aria-label="Столбцы таблицы" collisionPadding={12} className="w-[min(21rem,calc(100vw-24px))] p-0" onClick={e=>e.stopPropagation()}>
+    <PopoverContent align="end" aria-label="Столбцы таблицы" collisionPadding={12}
+      className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(21rem,calc(100vw-24px))] flex-col overflow-y-auto p-0"
+      onClick={e=>e.stopPropagation()}>
       <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
         <h3 className="font-semibold">Столбцы</h3>
         {!cards&&<span className="text-xs text-muted-foreground">Ширина, px</span>}
       </div>
-      <div className="max-h-[min(48dvh,26rem)] overflow-y-auto px-4 py-1">
+      <div className="min-h-16 max-h-[min(48dvh,26rem)] overflow-y-auto px-4 py-1">
         {!cards&&<div className="border-b py-2.5">
           <Button type="button" size="sm" variant="outline" onClick={()=>save({...settings,widths:{},fit:true})}>Автоподбор ширины</Button>
           {visible.length>1&&<p className="mt-2 text-xs text-muted-foreground">Чтобы поменять столбцы местами, перетащите заголовок в таблице.</p>}

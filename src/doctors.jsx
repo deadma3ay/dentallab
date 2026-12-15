@@ -10,7 +10,7 @@ import { ClinicSections } from './clinic-sections'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, statusLabels } from './ui'
 
 export function DoctorChoice({ clinic,onChange,initial,initialName='',onName,onMode }) {
-  const doctors=useQuery(clinic?'clinic-doctors':'session',clinic?{clinic}:{})
+  const doctors=useQuery(clinic?'clinic-doctors':null,clinic?{clinic}:{})
   const [selected,setSelected]=useState(initial||'none')
   if (!clinic) return null
   return <Result state={doctors}>{rows=>rows.length?

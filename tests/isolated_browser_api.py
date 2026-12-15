@@ -30,6 +30,10 @@ def exercise():
         if ordinary:
             toggle(f["lab"],False)
         send({"due":f["due"],"ordinary":ordinary})
+    elif sys.argv[2:]==["--stock-count"]:
+        from stock_count_browser import fixture
+        users,context=fixture(setup())
+        send(context)
     elif sys.argv[2:]==["--stock-search"]:
         from stock_search_browser import fixture
         users,context=fixture(setup())

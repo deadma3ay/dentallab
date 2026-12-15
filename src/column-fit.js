@@ -4,7 +4,12 @@ export function measureColumns(table,columns) {
   if (!context) return
   const font=getComputedStyle(table)
   context.font=font.fontSize+' '+font.fontFamily
-  const textWidth=text=>Math.ceil(context.measureText(text.slice(0,90)).width)
+  const widths=new Map()
+  function textWidth(text) {
+    const sample=text.slice(0,90)
+    if (!widths.has(sample)) widths.set(sample,Math.ceil(context.measureText(sample).width))
+    return widths.get(sample)
+  }
   for (const column of columns) {
     const {cell,label}=column
     const silent=!!cell.querySelector('.sr-only')
@@ -12,7 +17,9 @@ export function measureColumns(table,columns) {
     column.content=0
     column.controls=0
   }
-  for (const row of Array.from(table.tBodies[0]?.rows??[]).slice(0,32)) {
+  const rows=table.tBodies[0]?.rows
+  for (let i=0;i<Math.min(rows?.length??0,32);i++) {
+    const row=rows[i]
     if (row.cells.length!==columns.length) continue
     for (const cell of row.cells) {
       const col=columns[Number(cell.dataset.columnSource)-1]??columns[cell.cellIndex]

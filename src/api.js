@@ -79,14 +79,20 @@ export async function api(action = 'session', params = {}, options = {}) {
   return result
 }
 
+// Disabled dependencies (e.g. no clinic selected) need no placeholder session request.
+const emptyQuery={data:{},refresh:()=>{}}
 export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null) {
   const key = JSON.stringify(params)
   const [version, setVersion] = useState(0)
   const [result, setResult] = useState({ loading: true })
   useEffect(() => {
+    if (action===null) {
+      setResult(current=>current.loading?current:{loading:true})
+      return
+    }
     const controller = new AbortController()
     let timer
-    setResult({ loading: true })
+    setResult(current=>current.loading?current:{ loading: true })
     function schedule() {
       if (pollMs&&!controller.signal.aborted) timer=setTimeout(()=>{
         if (document.visibilityState==='visible') load()
@@ -109,6 +115,7 @@ export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null) {
     load()
     return () => {controller.abort();clearTimeout(timer)}
   }, [action, key, version, pollMs, bodyCsrf])
+  if (action===null) return emptyQuery
   return { ...result, refresh: () => setVersion(v => v + 1) }
 }
 

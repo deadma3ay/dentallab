@@ -166,6 +166,11 @@ function PeriodPreview({ csrf,params,invoiceOnly }) {
   </DialogContent>
 }
 
+function preparationLink(row,selection) {
+  if (selection&&row.mode!=='handoff') return '#/orders/'+row.order_id
+  return '#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1')
+}
+
 function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
   return <Table>
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
@@ -174,15 +179,15 @@ function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
     <TableBody>{rows.map(row=><TableRow key={row.order_id}>
       {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
         disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
-      <TableCell>№ {row.number}{row.title&&' · '+row.title}
+      <TableCell><a className="table-link" href={preparationLink(row,selection)}>№ {row.number}{row.title&&' · '+row.title}</a>
         <small className="block text-muted-foreground">{row.accrual_basis&&accrualLabels[row.accrual_basis]+' · '}{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
       <TableCell className="text-right"><Actions label={'Действия заказа № '+row.number}
         items={[(!selection||row.mode==='handoff')?{
           text:row.mode==='handoff'?'Подготовить счёт':'Открыть комплект',icon:row.mode==='handoff'?FilePlus2:Files,
-          href:'#/documents/new?order='+row.order_id+(row.mode==='handoff'?'':'&prepared=1'),
-        }:{text:'Открыть заказ',icon:Eye,href:'#/orders/'+row.order_id}]}/></TableCell>
+          href:preparationLink(row,selection),
+        }:{text:'Открыть заказ',icon:Eye,href:preparationLink(row,selection)}]}/></TableCell>
     </TableRow>)}</TableBody>
   </Table>
 }

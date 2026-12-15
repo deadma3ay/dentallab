@@ -1182,6 +1182,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='cad-decision') return decideCadVersion($db,$user,$data);
     if ($action==='cad-approve-set') return approveFirstCadSet($db,$user,$data);
     if ($action==='stock-lot-audit') return stockLotAudit($db,$user,$data);
+    if ($action==='stock-count') return saveStockCount($db,$user,$data);
     if ($action==='stock-lot-quarantine') return stockLotQuarantine($db,$user,$data);
     if ($action==='operation-time-correct') return correctOperationTime($db,$user,$data);
     if ($action==='usage-correct') return correctUsage($db,$user,$data);

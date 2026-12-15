@@ -321,7 +321,7 @@ export function MonthlyDocuments({csrf,owner,params}) {
   const returnTo='#/documents/preparation?'+new URLSearchParams({mode:'month',clinic,period,doctor,...(from&&{from})})
   const [batch,setBatch]=useState(null)
   const [progress,setProgress]=useState(null)
-  const doctors=useQuery(clinic?'clinic-doctors':'session',clinic?{clinic,all:'1'}:{})
+  const doctors=useQuery(clinic?'clinic-doctors':null,clinic?{clinic,all:'1'}:{})
   const mutation=useMutation(csrf)
   const busy=mutation.pending||progress!==null
   const reset=()=>{mutation.setError('');setBatch(null)}

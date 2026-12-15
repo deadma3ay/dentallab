@@ -120,6 +120,7 @@ with tempfile.TemporaryDirectory(prefix="returns-",ignore_cleanup_errors=True) a
     dialog.locator("[name=reason]").fill("Скол на диске")
     capture(dialog,"stock")
     dialog.get_by_role("button",name="Подтвердить возврат").click()
+    p.get_by_role("tab",name="Движения",exact=True).click()
     table=p.get_by_role("table",name="Журнал движений")
     expect(table).to_contain_text("Возвратная накладная № В-107")
     expect(table).to_contain_text(supplier)

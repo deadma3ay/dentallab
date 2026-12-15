@@ -387,6 +387,11 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
         $total+=$amount;
     }
     if (!$eligible) return null;
+    return createPurchaseBatch($db,$lab,$supplier,$eligible,$total,$automatic);
+}
+
+function createPurchaseBatch(PDO $db,string $lab,array $supplier,array $eligible,int $total,bool $automatic): string {
+    $supplierId=$supplier['id'];
     requireValue($total<=1000000000,'Закупочный лист превышает допустимую сумму.');
     $number=query($db,'SELECT COALESCE(max(number),0)+1 FROM purchase_batches WHERE lab_id=?',[$lab])->fetchColumn();
     $buyer=purchaseBuyer($db,$lab);
@@ -403,6 +408,50 @@ function preparePurchase(PDO $db,string $lab,string $supplierId,bool $automatic=
     if ($automatic) queuePurchaseMail($db,$batch);
     notify($db,$lab,'purchase','purchase:'.$batch['id'],'purchase',$batch['id']);
     return $batch['id'];
+}
+
+function stockPurchaseOptions(PDO $db,array $user,string $material): array {
+    supplyAccess($user,'purchaser');
+    $lab=$user['lab_id'];
+    [$item,$free,$need]=purchasePosition($db,$lab,$material);
+    $incoming=query($db,"SELECT id,batch_id,quantity,received FROM purchase_orders
+        WHERE lab_id=? AND material_id=? AND status='ordered' ORDER BY id",[$lab,$material])->fetchAll();
+    $suppliers=query($db,'SELECT s.id,s.name,sm.supplier_sku,sm.unit_price,sm.pack_quantity,sm.preferred
+        FROM suppliers s LEFT JOIN supplier_materials sm ON sm.lab_id=s.lab_id AND sm.supplier_id=s.id AND sm.material_id=?
+        WHERE s.lab_id=? ORDER BY sm.preferred DESC NULLS LAST,s.name,s.id',[$material,$lab])->fetchAll();
+    $pending=array_sum(array_column($incoming,'quantity'))-array_sum(array_column($incoming,'received'));
+    return ['pending'=>$pending,'suggested'=>$need?:max(0,(int)$item['target']-$free-$pending),
+        'suppliers'=>$suppliers,'version'=>hash('sha256',json_encode([$material,$free,$need,$incoming,$suppliers],JSON_THROW_ON_ERROR))];
+}
+
+// Unlike the supplier-wide command, a row action must never pick up other drafts.
+function purchaseFromStock(PDO $db,array $user,array $data): array {
+    $lab=$user['lab_id'];
+    $material=id($data['material_id']??null);
+    $options=stockPurchaseOptions($db,$user,$material);
+    requireValue(($data['version']??null)===$options['version'],'Данные закупки изменились. Откройте форму заново.',409);
+    if (isset($data['new_supplier'])) {
+        $name=text($data,'new_supplier','Название поставщика',100,true);
+        requireValue(!query($db,'SELECT 1 FROM suppliers WHERE lab_id=? AND dental_fold(name)=dental_fold(?)',[$lab,$name])->fetchColumn(),
+            'Такой поставщик уже есть. Выберите его из списка.');
+        $supplierId=saveParty($db,$user,'supplier',['name'=>$name,'email'=>$data['email']??''])['id'];
+    } else $supplierId=id($data['supplier_id']??null);
+    $supplier=procurementSupplier($db,$lab,$supplierId);
+    $item=stockMaterial($db,$lab,$material);
+    $pack=array_column($options['suppliers'],'pack_quantity','id')[$supplierId]??null;
+    $quantity=milliQuantity($data['quantity']??null);
+    requireValue(!$pack||$quantity%$pack===0,'Количество должно быть кратно упаковке.');
+    $price=money($data['unit_price']??null);
+    $total=purchaseCost($quantity,$price);
+    requireValue($total>0,'Проверьте цену и количество. Сумма должна быть больше нуля.');
+    $line=query($db,"INSERT INTO purchase_orders(lab_id,material_id,quantity) VALUES (?,?,?)
+        ON CONFLICT(lab_id,material_id) WHERE status='draft' DO UPDATE SET quantity=excluded.quantity RETURNING id",
+        [$lab,$material,$quantity])->fetchColumn();
+    $id=createPurchaseBatch($db,$lab,$supplier,[['id'=>$line,'name'=>$item['name'],'unit'=>$item['unit'],
+        'supplier_sku'=>text($data,'supplier_sku','Артикул поставщика',64,true),'unit_price'=>$price,
+        'pack_quantity'=>$pack,'quantity'=>$quantity]],$total,false);
+    refreshPurchaseDraft($db,$lab,$material);
+    return ['id'=>$id];
 }
 
 function registerArrivalDate(PDO $db,array $user,array $batch,?string $date,string $note): void {
@@ -460,6 +509,7 @@ function procurementWrite(PDO $db,array $user,string $action,array $data): array
         return ['ok'=>true];
     }
     if ($action==='purchase-prepare') {
+        if (array_key_exists('material_id',$data)) return purchaseFromStock($db,$user,$data);
         $batch=preparePurchase($db,$lab,id($data['supplier_id']??null));
         requireValue(is_string($batch),'У поставщика нет черновиков закупок.',409);
         return ['id'=>$batch];

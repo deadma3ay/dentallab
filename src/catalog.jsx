@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useState } from 'react'
 import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, ListPlus, Package, Pencil, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -16,8 +16,12 @@ import { ruleText } from './journal-amounts'
 import { labDay } from './lab-time'
 import { PresetField } from './dental-presets'
 import { PriceToolbar, defaultPrices } from './price-filters'
-import { ProductionTemplate } from './production'
-import { DeleteButton, Actions, Choice, Empty, Field, Heading, Problem, Result, fields, rub } from './ui'
+import { DeleteButton, Actions, Choice, Empty, Field, Heading, Loading, Problem, Result, fields, rub } from './ui'
+
+const TemplateEditor=lazy(()=>import('./production').then(module=>({default:module.ProductionTemplate})))
+function ProductionTemplate(props) {
+  return <Suspense fallback={<Loading/>}><TemplateEditor {...props}/></Suspense>
+}
 
 export function PlanHint({steps}) {
   if (steps==null) return null
@@ -152,7 +156,7 @@ function PriceTable({clinic,clinicName,office,owner,csrf}) {
 }
 
 export function CatalogEditor({ id, csrf, request, order }) {
-  const state=useQuery(id ? 'catalog' : 'session',id ? {id} : {})
+  const state=useQuery(id ? 'catalog' : null,id ? {id} : {})
   const back=id&&/^[a-f0-9-]{36}$/i.test(request||order)?(request?'#/journal/'+request:'#/orders/'+order):null
   return <>
     <Heading title={id?'Позиция каталога':'Новая позиция'} back={back||'#/catalog'}>

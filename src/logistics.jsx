@@ -129,8 +129,8 @@ export function NewLogistics({ user, csrf, params }) {
   const back=from==='#/dashboard'||/^#\/orders(?:\?|$)/.test(from||'')?from:order?'#/orders/'+order:'#/logistics'
   const requestedKind=params.get('kind')
   const initialKind=!user.clinic_id&&order&&['delivery','return'].includes(requestedKind)?requestedKind:'pickup'
-  const sourceOrder = useQuery(order?'order':'session',order?{id:order}:{})
-  const availableClinics = useQuery(user.clinic_id ? 'session' : 'clinics')
+  const sourceOrder = useQuery(order?'order':null,order?{id:order}:{})
+  const availableClinics = useQuery(user.clinic_id ? null : 'clinics')
   const mutation = useMutation(csrf)
   const [clinic,setClinic]=useState(user.clinic_id??'')
   const [branch,setBranch]=useState(null)

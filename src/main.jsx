@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { Boxes, Building2, ChevronDown, ClipboardList, FileText, Headset, House, Layers3, LogOut, MessageSquare, Package, Settings as Gear, Tags, Users, Settings2, ShoppingCart, Truck, Wallet, Wrench } from 'lucide-react'
 import '@fontsource-variable/onest'
 import './index.css'
+import { warmNavigation, warmEntry } from './navigation'
+import { openListRecord } from './record-row'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -11,24 +13,32 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, Si
 import { WorkspaceChoices, WorkspaceTitle } from './workspace-help'
 import { api, setActiveWorkspace, useMutation, useQuery } from './api'
 import { selectLabTime } from './lab-time'
-import { Dashboard, NewOrder, Orders } from './orders'
-import { OfficeFiles } from './office-draft'
+import { OfficeFiles } from './office-files'
 import { Subscription, SubscriptionNotice } from './subscription'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
 import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-offline'
-import { ClinicBranches } from './branches'
-import { ClinicDoctors } from './doctors'
 import { NotificationLink, Notifications } from './notifications'
 import { CadWarning } from './cad-health'
 import { ColumnScope } from './column-settings'
 import { CadTransferProvider, TransferNotice } from './cad-transfer'
-import { Catalog, CatalogEditor, ClinicPricing } from './catalog'
 import { Field, Loading, Problem, fields, managesClinics } from './ui'
 
+const modules = new Map()
 function lazyPage(load, name) {
+  modules.set(name,load)
   return lazy(async () => ({ default: (await load())[name] }))
 }
 
+const orders = () => import('./orders')
+const Orders = lazyPage(orders, 'Orders')
+const NewOrder = lazyPage(orders, 'NewOrder')
+const Dashboard = lazyPage(orders, 'Dashboard')
+const catalog = () => import('./catalog')
+const Catalog = lazyPage(catalog, 'Catalog')
+const CatalogEditor = lazyPage(catalog, 'CatalogEditor')
+const ClinicPricing = lazyPage(catalog, 'ClinicPricing')
+const ClinicBranches = lazyPage(() => import('./branches'), 'ClinicBranches')
+const ClinicDoctors = lazyPage(() => import('./doctors'), 'ClinicDoctors')
 const Order = lazyPage(() => import('./order'), 'Order')
 const Journal = lazyPage(() => import('./journal'), 'Journal')
 const records = () => import('./records')
@@ -188,11 +198,11 @@ function OfficeMenu({user,route,close}) {
   </nav>
 }
 
-function OfficeTools({owner,unread,section}) {
+function OfficeTools({owner,section,notifications}) {
   return <div className="ml-auto flex shrink-0 items-center gap-1">
     <Button asChild size="icon-sm" variant="ghost"><a href="#/messages" title="Сообщения" aria-label="Сообщения"
       aria-current={section==='messages'?'page':undefined}><MessageSquare/></a></Button>
-    <NotificationLink unread={unread}/>
+    {notifications}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button size="icon-sm" variant="ghost" aria-label="Управление" title="Управление"><Gear/></Button>
@@ -263,11 +273,10 @@ function Workspace({ session, route, refresh }) {
   const courier=user.role==='courier'
   const accountant=user.role==='accountant'
   const supply=['storekeeper','purchaser'].includes(user.role)
-  const summary=useQuery('notifications',owner?{summary:'1',cad:'1'}:{summary:'1'})
-  useEffect(()=>{
-    const timer=setInterval(()=>{if (document.visibilityState==='visible') summary.refresh()},45000)
-    return ()=>clearInterval(timer)
-  },[])
+  const summary=useQuery('notifications',owner?{summary:'1',cad:'1'}:{summary:'1'},45000)
+  useEffect(()=>warmNavigation(modules,user.journal),[user.journal])
+  const notifications=<NotificationLink unread={summary.data?.unread??0} csrf={csrf}
+    journal={user.journal} refreshCount={summary.refresh}/>
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
   const journal=user.journal&&(!section||section==='journal')
@@ -398,9 +407,8 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <WorkspaceTitle session={session} onWorkspace={onWorkspace}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
-        {clinical?<OfficeTools owner={owner} section={section} unread={summary.data?.unread??0}/>:
-          <NotificationLink unread={summary.data?.unread??0} />}</header>
-      <div className="workspace-content" key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
+        {clinical?<OfficeTools owner={owner} section={section} notifications={notifications}/>:notifications}</header>
+      <div className="workspace-content" onClick={openListRecord} key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         <TransferNotice route={route} />
         {owner&&section!=='settings'&&<CadWarning health={summary.data?.cad} />}
@@ -436,6 +444,7 @@ function App() {
   }
   useEffect(()=>{
     refresh()
+    warmEntry(modules,window.location.hash)
     const changed = () => setRoute(locationState())
     window.addEventListener('hashchange',changed)
     return ()=>window.removeEventListener('hashchange',changed)

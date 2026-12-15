@@ -54,7 +54,7 @@ function AdvanceRegister({ clinic,clinicName,page,csrf,owner }) {
             <TableHead className="text-right">Действия</TableHead>
           </TableRow></TableHeader>
           <TableBody>{data.rows.map(row=><TableRow key={row.id}>
-            <TableCell><Button variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button>
+            <TableCell><Button data-row-link="" type="button" variant="link" className="h-auto p-0" onClick={()=>setDialog({kind:'history',row})}>{row.reference}</Button>
               <p className="text-xs text-muted-foreground">{row.voided_at?'Сторнировано':row.opening?'Начальный остаток':row.origin_invoice?'Перенос оплаты':paymentMethods[row.method]||'Аванс'}</p>
             </TableCell>
             <TableCell>{date(row.received_on||row.created_at)}</TableCell>
