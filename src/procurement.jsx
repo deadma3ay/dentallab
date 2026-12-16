@@ -1,5 +1,6 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { SupplySwitch } from './supply-switch'
+import { RegisterTools } from './register-tools'
 import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
 import { Ban, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, ClipboardCopy, ClipboardList, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
@@ -10,11 +11,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { useMutation, useQuery, useRegisterQuery } from './api'
 import { PartyEditor } from './party-editor'
 import { lotTag } from './labels'
 import { blankLot, receiptLine, ReceiptLots, WaybillFields } from './stock-lot-fields'
-import { Actions, HistorySummary, SearchBox, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const stages={prepared:'Запрос готов',sent:'Запрос отправлен',invoiced:'Счёт получен',paid:'Оплачено',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
@@ -28,29 +29,37 @@ const qtyFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3})
 const qty=milli=>qtyFormatter.format(Number(milli)/1000)
 
 const supplierFields=[['contact','Контакт'],['phone','Телефон'],['email','Почта для заказов'],['inn','ИНН']]
+const supplierFilters=[
+  {key:'auto',label:'Автоотправка',options:[['all','Все'],['yes','Разрешена'],['no','Выключена']]},
+  {key:'mail',label:'Почта для заказов',options:[['all','Все'],['yes','Указана'],['no','Не указана']]},
+]
+const yesNo=value=>['yes','no'].includes(value)?value:'all'
 
 export function SupplierRegister({params}) {
-  const result=useQuery('suppliers')
+  const result=useRegisterQuery('suppliers')
   const query=params.get('q')||''
   const matches=supplyMatch(query)
+  const auto=yesNo(params.get('auto')), mail=yesNo(params.get('mail'))
   const change=q=>changeSupplySearch('#/suppliers',params,{q})
   const columns=supplierFields.filter(([key])=>result.data?.some(s=>s[key]))
-  const rows=result.data?.filter(s=>matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
+  const rows=result.data?.filter(s=>(auto==='all'||(auto==='yes')===Boolean(s.auto_email))&&
+    (mail==='all'||(mail==='yes')===Boolean(s.email?.trim()))&&
+    matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
   return <>
     <Heading title="Поставщики" description="Материалы и услуги для лаборатории">
       <SupplySwitch active="suppliers" params={params}/>
     </Heading>
     <section className="panel supplier-panel">
-      <div className="registry-toolbar gap-2 py-3">
-        <SearchBox label="Найти поставщика" placeholder="Название, ИНН, телефон или почта" value={query} maxLength={160} onChange={e=>change(e.target.value)}/>
+      <RegisterTools label="Найти поставщика" placeholder="Название, ИНН, телефон или почта" query={query} onSearch={change}
+        summary={query&&result.data&&<>
+          <span role="status">Найдено {rows.length} из {result.data.length}</span>
+          <Button size="sm" variant="link" onClick={()=>change('')}>Сбросить поиск</Button>
+        </>}
+        groups={supplierFilters} values={{auto,mail}} onApply={values=>changeSupplySearch('#/suppliers',params,values)}>
         <span data-supplier-columns="" className="empty:hidden"/>
         <Button asChild className="register-create"><a href={supplyRoute('#/suppliers/new',params)}><Plus />Добавить поставщика</a></Button>
-      </div>
-      <Result state={result}>{all=><>
-        {query&&<div className="registry-results">
-          <span role="status">Найдено {rows.length} из {all.length}</span>
-          <Button size="sm" variant="ghost" onClick={()=>change('')}>Сбросить поиск</Button>
-        </div>}
+      </RegisterTools>
+      <Result state={result}>{all=>
         <div className="border-t">{rows.length?<Table className="supply-lines supplier-register" aria-label="Контрагенты лаборатории">
         <TableHeader><TableRow><TableHead>Поставщик</TableHead>
           {columns.map(([key,label])=><TableHead key={key}>{label}</TableHead>)}
@@ -60,9 +69,9 @@ export function SupplierRegister({params}) {
           {columns.map(([key,label])=><TableCell key={key} data-label={label}>{supplier[key]||'—'}</TableCell>)}
           <TableCell data-label="Автоотправка"><Badge variant="outline">{supplier.auto_email?'Разрешена':'Выключена'}</Badge></TableCell>
         </TableRow>)}</TableBody>
-      </Table>:query?<Empty icon={Building2} title="Поставщики не найдены" message="Измените запрос или сбросьте поиск."/>:
+      </Table>:all.length?<Empty icon={Building2} title="Поставщики не найдены" message="Измените запрос или сбросьте фильтры."/>:
         <Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте поставщика здесь или при создании закупки." />}</div>
-      </>}</Result>
+      }</Result>
     </section>
   </>
 }
@@ -204,7 +213,7 @@ export function ProcurementOverview({ role='owner',csrf,params,renderReceipts })
   const [returnsPage,setReturnsPage]=useState(1)
   const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
   const focus=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(review||'')?review:''
-  const overview=useQuery('purchase-workspace',{view:'register',reply_page:page,review:focus,return_page:returnsPage})
+  const overview=useRegisterQuery('purchase-workspace',{view:'register',reply_page:page,review:focus,return_page:returnsPage})
   const receiving=role==='storekeeper'
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
     {!receiving&&data.open_returns?.count>0&&<section className="panel" aria-label="Возвраты на сверке">
@@ -222,10 +231,7 @@ export function ProcurementOverview({ role='owner',csrf,params,renderReceipts })
       </div>}
     </section>}
     {!receiving&&data.replies?.count>0&&<section className="panel" aria-label="Ответы поставщиков">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-        <h2 className="font-[650]">Ответы на разборе · {data.replies.count}</h2>
-        <Button type="button" variant="outline" size="sm" onClick={overview.refresh}>Обновить</Button>
-      </div>
+      <h2 className="border-b px-5 py-3 font-[650]">Ответы на разборе · {data.replies.count}</h2>
       <ul className="divide-y">{data.replies.rows.map(row=><ReviewReply key={row.id} row={row}
         csrf={csrf} refresh={overview.refresh} focus={focus===row.id}/>)}</ul>
       {data.replies.count>10&&<div className="flex items-center justify-between border-t px-5 py-3 text-sm">
@@ -248,12 +254,38 @@ export function ProcurementOverview({ role='owner',csrf,params,renderReceipts })
         </TableRow>)}</TableBody>
       </Table>
     </section>}
-    <section className="panel" aria-label="Закупочные листы">
-      <h2 className="px-5 py-3 font-[650]">Закупочные листы</h2>
-      {data.batches.length?<Table className="supply-lines min-w-[590px]">
+    <BatchRegister data={data} receiving={receiving} params={params}/>
+    {!!data.incoming?.length&&renderReceipts(data.incoming,overview.refresh)}
+  </div>}</Result>
+}
+
+function BatchRegister({data,receiving,params}) {
+  const query=params.get('batch_q')||''
+  const [term,setTerm]=useState(query.trim())
+  useEffect(()=>{
+    if (query.trim()===term) return
+    const timer=setTimeout(()=>setTerm(query.trim()),200)
+    return ()=>clearTimeout(timer)
+  },[query,term])
+  const statuses=Object.entries(stages).filter(([id])=>!receiving||['paid','partial','received','short_closed'].includes(id))
+  const status=statuses.find(([id])=>id===params.get('batch_status'))?.[0]||'all'
+  const invoice=receiving?'all':yesNo(params.get('batch_invoice'))
+  const groups=[{key:'batch_status',label:'Этап закупки',options:[['all','Все'],...statuses]}]
+  if (!receiving) groups.push({key:'batch_invoice',label:'Счёт из почты',options:[['all','Все'],['yes','На проверке'],['no','Нет на проверке']]})
+  const filtered=!!term||status!=='all'||invoice!=='all'
+  const request={view:'batches',...(term&&{batch_q:term}),...(status!=='all'&&{batch_status:status}),...(invoice!=='all'&&{batch_invoice:invoice})}
+  const result=useRegisterQuery(filtered?'purchase-workspace':null,request)
+  const change=values=>changeSupplySearch('#/purchases',params,values)
+  return <section className="panel" aria-label="Закупочные листы" data-register="">
+    <h2 className="px-5 pt-3 font-[650]">Закупочные листы</h2>
+    <RegisterTools label="Найти закупку" placeholder="Номер закупки или поставщик" query={query} onSearch={batch_q=>change({batch_q})}
+      values={{batch_status:status,batch_invoice:invoice}} groups={groups} onApply={change}>
+      <span data-register-columns="" className="empty:hidden"/>
+    </RegisterTools>
+    <Result state={filtered?result:{data:data.batches}}>{rows=>rows.length?<><Table aria-label="Закупочные листы" className="register-table supply-lines min-w-[590px]">
         <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
           <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>
-        <TableBody>{data.batches.map(batch=><TableRow key={batch.id}>
+        <TableBody>{rows.map(batch=><TableRow key={batch.id}>
           <TableCell><a className="table-link" href={supplyRoute('#/purchases/'+batch.id,params)}>Закупка № {batch.number}</a></TableCell>
           <TableCell data-label="Поставщик">{batch.supplier_name}</TableCell>{!receiving&&<TableCell data-label="Сумма" className="fin-value">{requestAmount(batch)}</TableCell>}
           <TableCell data-label="Этап"><PurchaseProgress batch={batch} small/>
@@ -263,10 +295,10 @@ export function ProcurementOverview({ role='owner',csrf,params,renderReceipts })
             {batch.has_incoming_invoice&&<span className="mt-1 block text-xs text-muted-foreground">Счёт из почты · проверить</span>}
           </TableCell><TableCell data-label="Дата" className="text-sm text-muted-foreground">{date(batch.created_at)}</TableCell>
         </TableRow>)}</TableBody>
-      </Table>:<Empty icon={ClipboardList} title={receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}
-    </section>
-    {!!data.incoming?.length&&renderReceipts(data.incoming,overview.refresh)}
-  </div>}</Result>
+      </Table>
+      {rows.length===100&&<p className="p-3 text-sm text-muted-foreground">Показаны последние 100 закупок. Уточните поиск или выберите фильтры.</p>}
+    </>:<Empty icon={ClipboardList} title={filtered?'Закупки не найдены':receiving?'Листов к приёмке пока нет':'Закупочных листов пока нет'} />}</Result>
+  </section>
 }
 
 function ReceiptForm({batch,mutation,role,refresh}) {

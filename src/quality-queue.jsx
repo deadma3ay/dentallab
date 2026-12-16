@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, ClipboardCheck, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ClipboardCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useQuery } from './api'
+import { useRegisterQuery, useQuery } from './api'
 import { Empty, Heading, PageBack, Result, SearchBox, date } from './ui'
 import { ReviewDetails } from './quality-review'
 
@@ -13,25 +13,19 @@ export function QualityQueue({csrf}) {
   const [page,go]=useState(1)
   const [active,open]=useState(null)
   const [message,tell]=useState('')
-  const queue=useQuery('quality-queue',{page,q:query.trim()})
-  function refresh() {
-    tell('')
-    queue.refresh()
-  }
+  const queue=useRegisterQuery(active?null:'quality-queue',{page,q:query.trim()})
   if(active) return <ReviewUnit key={active} id={active} csrf={csrf} onBack={notice=>{
     open(null)
     tell(notice)
     queue.refresh()
   }}/>
   return <>
-    <Heading title="На проверке" description="Изделия с завершёнными операциями">
-      <Button variant="outline" onClick={refresh}><RefreshCw/>Обновить</Button>
-    </Heading>
+    <Heading title="На проверке" description="Изделия с завершёнными операциями"/>
     {message&&<p role="status" className="panel mb-4 p-4 text-sm">{message}</p>}
     <section className="panel overflow-hidden" aria-label="Очередь контроля">
       <div className="flex flex-wrap items-center justify-between gap-3 p-5">
         <h2 className="font-semibold">Контроль качества</h2>
-        <div className="w-full sm:max-w-xs">
+        <div className="min-w-0 flex-auto basis-60">
           <SearchBox label="Поиск изделий" placeholder="Наряд, код, изделие или зуб" maxLength={100} value={query}
             onChange={event=>{search(event.target.value);go(1);tell('')}}/>
         </div>

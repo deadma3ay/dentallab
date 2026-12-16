@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useEffect, useState } from 'react'
 import { LogisticsSwitch, VisitToolbar, useVisitSearch, visitKinds as kinds, visitStates } from './visit-tools'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { LinkPickup } from './sample-distribution'
 import { PickupReceipts } from './pickup-receipts'
@@ -100,7 +100,7 @@ export function VisitRegister({order,checkBranch,inline,day,couriers,onChoose,re
     return ()=>clearTimeout(timer)
   },[query])
   const scope=order?{order}:checkBranch?{check_branch:checkBranch}:day?{route_day:day}:{}
-  const result=useQuery('logistics',{...scope,...filters,...(term&&{q:term}),page})
+  const result=useRegisterQuery('logistics',{...scope,...filters,...(term&&{q:term}),page},30000)
   return <section data-register="" className={inline?'':'panel'} aria-label={day?'Визиты на дату':'Логистические заявки'}>
       <VisitToolbar search={search} mode={day?'day':'requests'}>
         {receipts}

@@ -117,13 +117,13 @@ export function Result({ state, children }) {
   if (state.loading) return <Loading />
   if (state.expired) return <Problem>Сессия истекла. <a className="underline" href="/">Войти снова</a></Problem>
   if (state.error) return <div className="space-y-3"><Problem>{state.error}</Problem><Button type="button" variant="outline" onClick={state.refresh}>Повторить</Button></div>
-  return children(state.data)
+  return <>{state.stale&&<p role="status" className="px-4 py-2 text-sm text-amber-900">Не удалось обновить список. Показываем последние данные и повторим попытку автоматически.</p>}{children(state.data)}</>
 }
 
-export function SearchBox({ value, onChange, placeholder, maxLength, label='Поиск заказов', inputRef, children }) {
+export function SearchBox({ value, onChange, placeholder, maxLength, label='Поиск заказов', inputRef, onKeyDown, children }) {
   return <InputGroup className="min-w-52 flex-1">
     <InputGroupAddon><Search /></InputGroupAddon>
-    <InputGroupInput ref={inputRef} type="search" aria-label={label} value={value} onChange={onChange} placeholder={placeholder} maxLength={maxLength} />
+    <InputGroupInput ref={inputRef} type="search" onKeyDown={onKeyDown} aria-label={label} value={value} onChange={onChange} placeholder={placeholder} maxLength={maxLength} />
     {children&&<InputGroupAddon align="inline-end">{children}</InputGroupAddon>}
   </InputGroup>
 }

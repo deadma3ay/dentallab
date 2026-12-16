@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Dialog } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useQuery } from './api'
+import { useRegisterQuery, useQuery } from './api'
 import { DocumentKind } from './document-kind'
 import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
@@ -85,7 +85,7 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
   const [query,setQuery]=useState(initialQuery)
   const [filtersOpen,setFiltersOpen]=useState(false)
   const page=Math.max(1,Number(params.get('page'))||1)
-  const result=useQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page,clinic,order})
+  const result=useRegisterQuery('documents',{...applied,q:initialQuery,finance:finance?'1':'0',page,clinic,order},30000)
   const filtersActive=Boolean(initialQuery || Object.entries(applied).some(([field,value])=>value!==defaultFilters[field]))
   function change(updates,replace=false) {
     const next=new URLSearchParams(params)
@@ -130,10 +130,10 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
               {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
+            <span data-register-columns="" className="empty:hidden"/>
             {newDocument&&!clinic&&<Button variant="outline" className="register-shortcut" asChild>
               <a href="#/documents/new?kind=work_order"><FileText/>Подготовить бланк наряда</a>
             </Button>}
-            <span data-register-columns="" className="empty:hidden"/>
             {newDocument&&<Button className="register-create" asChild><a href={newDocument}><Plus />Создать документ</a></Button>}
             {!order&&!clinic&&finance&&result.data?.finance_access?.issue&&
               <Button className="register-create" asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}

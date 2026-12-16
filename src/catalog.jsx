@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api, useMutation, useQuery } from './api'
+import { api, useMutation, useRegisterQuery, useQuery } from './api'
 import { ClinicSections } from './clinic-sections'
 import { ruleText } from './journal-amounts'
 import { labDay } from './lab-time'
@@ -40,7 +40,7 @@ function useCatalogSearch(active,clinic,doctor,filters) {
     return ()=>clearTimeout(timer)
   },[query])
   const params={active:active?'1':'0',q:committed,page,clinic,...(filters?{register:'1',...filters}:{}),...(active?{portal:'1'}:clinic?{clinic_context:1}:{}),...(doctor?{doctor_id:doctor}:{})}
-  const state=useQuery('catalog',params)
+  const state=useRegisterQuery('catalog',params,filters?30000:0)
   const pending=query.trim()!==committed||state.loading||(!state.error&&state.dataKey!==JSON.stringify(params))
   const count=state.data?.count
   useEffect(()=>{
@@ -94,13 +94,12 @@ export function Catalog({csrf,office=false,owner=true,journal=false}) {
       <ClinicPrices clinic={clinic} setClinic={(id,name)=>{setClinic(id);setClinicName(name)}}/>
       {owner&&target&&<Button variant="outline" asChild><a href={'#/clinics/'+target+'?mode=pricing'}>Настроить тарифы</a></Button>}
     </div>}
-    <PriceTable key={clinic} clinic={target} clinicName={clinicName} office={office&&journal} owner={owner} csrf={csrf}
-      newOrder={office&&(journal?'#/journal/new?fresh=1':'#/orders/new')}/>
+    <PriceTable key={clinic} clinic={target} clinicName={clinicName} office={office&&journal} owner={owner} csrf={csrf}/>
     {office&&journal&&<p className="mt-3 text-sm text-muted-foreground">После выбора врача в наряде проверим его тариф. Цены принятых нарядов сохранятся.</p>}
   </>
 }
 
-function PriceTable({clinic,clinicName,office,owner,csrf,newOrder}) {
+function PriceTable({clinic,clinicName,office,owner,csrf}) {
   const [editing,setEditing]=useState(null)
   const [saved,setSaved]=useState('')
   const individual=owner&&!!clinic
@@ -113,7 +112,7 @@ function PriceTable({clinic,clinicName,office,owner,csrf,newOrder}) {
     {individual&&editing&&<RateEditor id={clinic} partyName={clinicName} item={editing} csrf={csrf}
       close={changed=>{setEditing(null);if(changed)setSaved('Цена для «'+clinicName+'» сохранена');search.state.refresh()}}/>}
     <section className="panel price-panel" aria-label="Каталог позиций">
-      <PriceToolbar owner={owner} search={search} filters={filters} newOrder={newOrder}
+      <PriceToolbar owner={owner} search={search} filters={filters}
         apply={next=>{setFilters(next);search.setPage(1)}}>
         {owner&&<Button asChild className="register-create"><a href="#/catalog/new"><Plus />{individual?'Добавить в общий прайс':'Добавить позицию'}</a></Button>}
       </PriceToolbar>

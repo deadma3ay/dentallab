@@ -111,9 +111,12 @@ def run(pw,peer,folder):
             p.screenshot(path=folder/f"Dental-stock-filter-{width}.png",animations="disabled")
             p.keyboard.press("Escape")
             expect(menu).to_be_hidden()
-        columns=button(p,"Столбцы").bounding_box()
-        create=button(p,"Добавить материал").bounding_box()
-        assert 0<create["x"]-columns["x"]-columns["width"]<=12 and abs(create["y"]-columns["y"])<1 and create["height"]==columns["height"]
+        previous=p.locator('.stock-tools [data-slot="input-group"]').bounding_box()
+        for label in ("Фильтры","Столбцы","Корзина","Внести остатки","Добавить материал"):
+            current=button(p,label).bounding_box()
+            assert 0<current["x"]-previous["x"]-previous["width"]<=12 and abs(current["y"]-previous["y"])<1 and current["height"]==previous["height"],(label,previous,current)
+            previous=current
+        p.locator(".stock-tools").screenshot(path=folder/"Dental-stock-tools.png")
         button(p,"Добавить материал").click()
         expect(p.get_by_role("dialog",name="Новый материал")).to_be_visible()
         p.keyboard.press("Escape")

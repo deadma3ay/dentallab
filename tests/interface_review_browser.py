@@ -185,7 +185,7 @@ def interactions(p,key):
             assert "#/journal/new?work=" in p.url
         else:
             expect(pick).to_have_count(0)
-            expect(p.get_by_role("link",name="Новый наряд",exact=True)).to_have_attribute("href","#/orders/new")
+            expect(p.get_by_role("link",name="Новый наряд",exact=True)).to_have_count(0)
 
 
 def run(pw,peer,folder):

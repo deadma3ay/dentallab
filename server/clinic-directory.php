@@ -57,6 +57,22 @@ function clinicDirectory(PDO $db,array $user,array $data): array {
             'partial',a.partial_handoff,'recorded_at',a.recorded_at)
          FROM clinic_intake_rules a WHERE a.lab_id=c.lab_id AND a.clinic_id=c.id
          ORDER BY a.revision DESC LIMIT 1) AS intake_rule";
+    // Apply filters before pagination, without multiplying rows for clinics with many orders.
+    $contacts=match(text($data,'contacts','Контакты',10)) {
+        'phone'=>" AND coalesce(trim(c.phone),'')<>''",
+        'email'=>" AND coalesce(trim(c.email),'')<>''",
+        'missing'=>" AND coalesce(trim(c.phone),'')='' AND coalesce(trim(c.email),'')=''",
+        default=>'',
+    };
+    $activity=text($data,'activity','Наряды',12);
+    $condition=match($activity) {
+        'active'=>"o.status NOT IN ('canceled','delivered','closed')",
+        'completed'=>"o.status IN ('delivered','closed')",
+        'none'=>"o.status<>'canceled'",
+        default=>'',
+    };
+    if ($condition!=='') $contacts.=' AND '.($activity==='none'?'NOT ':'').
+        "EXISTS (SELECT 1 FROM orders o WHERE o.lab_id=c.lab_id AND o.clinic_id=c.id AND $condition)";
     // Count each order once, after de-duplicating search matches and paging.
     // Active follows the office register. This is the order value, not receipts.
     $sql="WITH hits AS ($hits), best AS (
@@ -65,7 +81,7 @@ function clinicDirectory(PDO $db,array $user,array $data): array {
             SELECT c.id,c.name,c.legal_name,c.inn,c.address,c.phone,c.email,c.contact,c.accrual_basis,c.accrual_revision
                 $office,b.category,b.label,b.archived,
                 row_number() OVER (ORDER BY b.archived,b.priority,dental_fold(c.name),c.id) AS pos
-            FROM best b JOIN clinics c ON c.id=b.id AND c.lab_id=?
+            FROM best b JOIN clinics c ON c.id=b.id AND c.lab_id=? $contacts
         ), bounds AS (
             SELECT count(*) AS total,least(?::int,greatest(1,ceil(count(*)::numeric/$size)::int)) AS page FROM ranked
         ), visible AS MATERIALIZED (

@@ -1,11 +1,12 @@
+import { RegisterTools } from './register-tools'
 import { useState } from 'react'
-import { ArrowRight, RefreshCw } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
-import { useQuery } from './api'
+import { useRegisterQuery, useQuery } from './api'
 import { clearedFilters, workerLabel } from './assignment-filter'
 import { foldName as fold, workerMatch } from './worker-search'
-import { Empty, Result, SearchBox, date } from './ui'
+import { Empty, Result, date } from './ui'
 
 const pools={free:'Без исполнителя',scan:'По бирке'}
 const counts=[['orders','Нарядов'],['tasks','Заданий'],['assigned','Назначено'],['started','В работе'],['paused','На паузе']]
@@ -84,20 +85,25 @@ function LoadRow({row,title,select,active}) {
 
 export function TeamLoad({data,selected,select,children}) {
   const [query,search]=useState('')
+  const [filters,setFilters]=useState({work:'all',deadline:'all'})
   return <section aria-label="Загрузка техников" className="panel min-w-0">
-    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <div className={'flex min-w-0 flex-1 sm:max-w-xs'+(children?' basis-56':'')}><SearchBox label="Найти исполнителя" placeholder="Найти исполнителя" value={query} onChange={event=>search(event.target.value)}/></div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" variant="outline" size="icon" className="max-lg:size-11" title="Обновить загрузку" aria-label="Обновить загрузку" onClick={()=>data.refresh()}><RefreshCw/></Button>
-        <span data-production-columns="" className="empty:hidden"/>
-        {children}
-      </div>
-    </div>
+    <RegisterTools label="Найти исполнителя" query={query} onSearch={search}
+      values={filters} onApply={setFilters} groups={[
+        {key:'work',label:'Загрузка',options:[['all','Все'],['busy','Есть задания'],['idle','Без заданий'],
+          ['assigned','Назначено'],['started','В работе'],['paused','На паузе'],['unknown','Без оценки']]},
+        {key:'deadline',label:'Ближайший срок',options:[['all','Все'],['overdue','Просрочен'],['planned','В срок']]},
+      ]}>
+      <span data-production-columns="" className="empty:hidden"/>
+      {children}
+    </RegisterTools>
     <Result state={data}>{rows=>{
       if (!rows.length) return <Empty title="Пока нет техников и открытых заданий"/>
       const names=workloadNames(rows)
       const match=workerMatch(query)
-      const matches=query.trim()?rows.filter(row=>match(nameOf(row))):rows
+      const {work,deadline}=filters
+      const matches=rows.filter(row=>(!query.trim()||match(names.get(row.worker)||nameOf(row)))&&
+        (work==='all'||(work==='busy'?row.tasks>0:work==='idle'?!Number(row.tasks):row[work]>0))&&
+        (deadline==='all'||row.due&&(deadline==='overdue'?row.overdue:!row.overdue)))
       return matches.length?<Table className="supply-lines team-workload" aria-label="Загрузка техников">
         <TableHeader><TableRow>
           <TableHead>Техник</TableHead>
@@ -112,6 +118,6 @@ export function TeamLoad({data,selected,select,children}) {
 }
 
 export function TeamOverview({children}) {
-  const data=useQuery('orders',{workload:'1'},30000)
+  const data=useRegisterQuery('orders',{workload:'1'},30000)
   return <TeamLoad data={data}>{children}</TeamLoad>
 }

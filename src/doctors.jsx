@@ -5,8 +5,10 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { useMutation, useQuery, useRegisterQuery } from './api'
 import { ClinicSections } from './clinic-sections'
+import { RegisterTools } from './register-tools'
+import { workerMatch } from './worker-search'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, statusLabels } from './ui'
 
 export function DoctorChoice({ clinic,onChange,initial,initialName='',onName,onMode }) {
@@ -89,7 +91,13 @@ function DoctorReview({ clinic,row,csrf,owner,done }) {
 
 export function ClinicDoctors({ id,csrf,owner=true }) {
   const clinics=useQuery('clinics')
-  const doctors=useQuery('clinic-doctors',{clinic:id,all:'1'})
+  const doctors=useRegisterQuery('clinic-doctors',{clinic:id,all:'1'})
+  const [query,search]=useState('')
+  const [status,setStatus]=useState('all')
+  const match=workerMatch(query)
+  const visible=(doctors.data||[]).filter(row=>
+    (status==='all'||(status==='active')===row.active)&&
+    (!query.trim()||match([row.name,row.specialty].join(' '))))
   const mutation=useMutation(csrf)
   const [editing,setEditing]=useState(null)
   const [review,setReview]=useState(null)
@@ -105,16 +113,16 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
       <ClinicSections id={id} current="doctors" owner={owner} />
       {!editing&&<Problem>{mutation.error}</Problem>}
       <section className="panel clinic-directory doctor-directory" data-register="">
-        <div className="registry-toolbar">
-          <div className="registry-tools ml-auto flex-wrap justify-end">
-            <span data-register-columns="" className="empty:hidden"/>
-            <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить врача</Button>
-          </div>
-        </div>
-        <Result state={doctors}>{list=>list.length?<Table className="register-table" aria-label="Врачи клиники">
+        <RegisterTools label="Найти врача" placeholder="ФИО или специальность" query={query} onSearch={search}
+          values={{status}} onApply={next=>setStatus(next.status)}
+          groups={[{key:'status',label:'Статус',options:[['all','Все'],['active','Действующие'],['archived','В архиве']]}]}>
+          <span data-register-columns="" className="empty:hidden"/>
+          <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить врача</Button>
+        </RegisterTools>
+        <Result state={doctors}>{list=>visible.length?<Table className="register-table" aria-label="Врачи клиники">
           <TableHeader><TableRow><TableHead>Врач</TableHead><TableHead>Специальность</TableHead>
             <TableHead>Заказы</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
-          <TableBody>{list.map(row=><TableRow key={row.id}>
+          <TableBody>{visible.map(row=><TableRow key={row.id}>
             <TableCell>{row.name}{!row.active&&<small className="block text-muted-foreground">В архиве</small>}</TableCell>
             <TableCell>{row.specialty||'—'}</TableCell>
             <TableCell><a className="table-link" href={'#/orders?doctor_id='+row.id}>Заказы врача</a></TableCell>
@@ -123,7 +131,7 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
               {text:row.active?'В архив':'Восстановить',icon:row.active?Archive:ArchiveRestore,onSelect:()=>setReview(row)},
             ]} /></TableCell>
           </TableRow>)}</TableBody>
-        </Table>:<Empty title="У клиники пока нет врачей" />}</Result>
+        </Table>:<Empty title={list.length?'Врачи не найдены':'У клиники пока нет врачей'} />}</Result>
       </section>
       <Dialog open={Boolean(review)} onOpenChange={open=>{if(!open)setReview(null)}}>
         {review&&<DoctorReview clinic={clinic} row={review} csrf={csrf} owner={owner} done={()=>{setReview(null);doctors.refresh()}}/>}

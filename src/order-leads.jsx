@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronDown, Pencil, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HistorySummary, Choice, Field, Problem, Result, date } from './ui'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery, useQuery } from './api'
 import { LeadSuggestions } from './dispatch'
 import { ReserveReviewList } from './reserve-review'
 
@@ -103,7 +103,7 @@ export function Coordination({orderId,version,csrf}) {
   const [reservePage,setReservePage]=useState(1)
   const [decision,showDecision]=useState('')
   const [open,expand]=useState(!!orderId)
-  const state=useQuery('production-coordination',{...(orderId&&{order:orderId}),page,version,reserve_page:reservePage},30000)
+  const state=useRegisterQuery('production-coordination',{...(orderId&&{order:orderId}),page,version,reserve_page:reservePage},30000)
   const message=decision&&<p role="status" className="panel mb-4 px-4 py-3 text-sm">{decision}</p>
   if (state.loading||(!state.error&&!state.data?.count&&!state.data?.reserve_inbox)) return message||null
   return <>{message}<Result state={state}>{data=><>

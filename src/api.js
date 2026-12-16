@@ -81,7 +81,14 @@ export async function api(action = 'session', params = {}, options = {}) {
 
 // Disabled dependencies (e.g. no clinic selected) need no placeholder session request.
 const emptyQuery={data:{},refresh:()=>{}}
-export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null) {
+// Only list reads opt in. Never replay a mutation or a request for a quote on focus.
+export function useRegisterQuery(action,params={},pollMs=30000,bodyCsrf=null,paused=false) {
+  const hold=useRef(paused)
+  hold.current=paused
+  return useQuery(action,params,pollMs,bodyCsrf,hold)
+}
+
+export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null, register = null) {
   const key = JSON.stringify(params)
   const [version, setVersion] = useState(0)
   const [result, setResult] = useState({ loading: true })
@@ -91,30 +98,53 @@ export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null) {
       return
     }
     const controller = new AbortController()
-    let timer
+    let timer,loading=false,stopped=false
     setResult(current=>current.loading?current:{ loading: true })
-    function schedule() {
-      if (pollMs&&!controller.signal.aborted) timer=setTimeout(()=>{
-        if (document.visibilityState==='visible') load()
-        else schedule()
-      },pollMs)
+    function blocked() {
+      return document.visibilityState!=='visible'||register&&(register.current||
+        document.querySelector('[role="dialog"][data-state="open"],[role="menu"][data-state="open"],[role="listbox"]')||
+        document.activeElement?.matches('textarea,[contenteditable=true],input:not([type=search])'))
     }
-    async function load() {
+    function schedule() {
+      clearTimeout(timer)
+      if (pollMs&&!stopped&&!controller.signal.aborted) timer=setTimeout(check,pollMs)
+    }
+    function check() {
+      if (loading||stopped||controller.signal.aborted) return
+      if (blocked()) return schedule()
+      load(true)
+    }
+    async function load(background=false) {
+      loading=true
+      clearTimeout(timer)
       try {
         const data=bodyCsrf
           ? await api(action, {}, { signal:controller.signal, data:JSON.parse(key), csrf:bodyCsrf })
           : await api(action, JSON.parse(key), { signal: controller.signal })
-        if (!controller.signal.aborted) setResult({ data, dataKey: key })
+        if (!controller.signal.aborted&&!(background&&register&&blocked())) setResult({ data, dataKey: key })
       } catch (error) {
         if (controller.signal.aborted) return
-        setResult({ error: error.message, expired: error.status === 401, status: error.status })
-        if ([401,403].includes(error.status)) return
+        stopped=[401,403].includes(error.status)
+        const transient=!error.status||error.status>=500
+        setResult(previous=>register&&background&&transient&&previous.dataKey===key?
+          {...previous,stale:true}:{ error:error.message, expired:error.status===401, status:error.status })
+      } finally {
+        loading=false
+        schedule()
       }
-      schedule()
     }
     load()
-    return () => {controller.abort();clearTimeout(timer)}
-  }, [action, key, version, pollMs, bodyCsrf])
+    if (register&&pollMs) {
+      document.addEventListener('visibilitychange',check)
+      window.addEventListener('online',check)
+    }
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange',check)
+      window.removeEventListener('online',check)
+    }
+  }, [action, key, version, pollMs, bodyCsrf,register])
   if (action===null) return emptyQuery
   return { ...result, refresh: () => setVersion(v => v + 1) }
 }

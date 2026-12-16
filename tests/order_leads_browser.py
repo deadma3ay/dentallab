@@ -124,7 +124,8 @@ with tempfile.TemporaryDirectory(prefix="lead-",ignore_cleanup_errors=True) as t
     check(tech,board)
     tech.screenshot(path=folder/"Dental-lead-mobile.png",full_page=True)
     post("production-source",order_id=oid,reference="SCAN-"+order["case_code"])
-    button(tech,"Обновить задания").click()
+    with tech.expect_response(lambda r:"production-coordination" in r.url):
+        tech.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     expect(board).not_to_contain_text("скан")
     expect(board).to_contain_text("В плане")
     assert not errors,errors

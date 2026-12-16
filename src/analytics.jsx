@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Calculator, ChartNoAxesC
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useQuery } from './api'
-import { Choice, Field, Heading, Result, date, fields, rub } from './ui'
+import { Choice, Field, Heading, Result, date, rub } from './ui'
 import { labDay } from './lab-time'
 import './analytics.css'
 
@@ -15,8 +15,15 @@ const time = n => n==null?'—':(n>=60?Math.floor(n/60)+' ч ':'')+(n%60 || n<60
 const dayMs=86400000
 const shift=(day,by)=>new Date(Date.parse(day)+dayMs*by).toISOString().slice(0,10)
 const monthStart=day=>day.slice(0,7)+'-01'
+// Start after the corresponding day, clamped to the last day of the target month.
+function rollingStart(end,months) {
+  const [year,month,day]=end.split('-').map(Number)
+  const target=month-1-months
+  const last=new Date(Date.UTC(year,target+1,0)).getUTCDate()
+  return new Date(Date.UTC(year,target,Math.min(day,last)+1)).toISOString().slice(0,10)
+}
 const sections={clinics:'Клиники',works:'Работы',team:'Техники',losses:'Потери и проверка'}
-const route=(from,to,clinic,tab)=>'#/analytics?'+new URLSearchParams({from,to,...(clinic&&clinic!=='all'?{clinic}:{}),tab})
+const route=(from,to,clinic,tab,period)=>'#/analytics?'+new URLSearchParams({from,to,...(clinic&&clinic!=='all'?{clinic}:{}),tab,...(period&&{period})})
 const costs=[
   ['material','Материалы','#4769cd'],['labor','Труд','#35a594'],['equipment','Оборудование','#8878c5'],
   ['contractor','Подрядчики','#e5a056'],['other','Прочее','#9eafc5']
@@ -27,28 +34,39 @@ export function Analytics({params}) {
   const clinic=params.get('clinic')||''
   const [tab,setTab]=useState(Object.hasOwn(sections,params.get('tab'))?params.get('tab'):'clinics')
   const [problem,setProblem]=useState('')
+  const [range,setRange]=useState({from,to})
+  const [selectedClinic,setClinic]=useState(clinic||'all')
   const report=useQuery('analytics',{from,to,clinic})
-  const presets=[['7 дней',shift(end,-6)],['30 дней',shift(end,-29)],['Этот месяц',monthStart(end)],['Этот год',end.slice(0,4)+'-01-01']]
-  function submit(e) {
-    e.preventDefault()
-    const f=fields(e.currentTarget)
-    if (!f.from||!f.to||f.from>f.to) return setProblem('Проверьте начало и конец периода.')
+  const presets=[['week','7 дней',shift(end,-6)],['days','30 дней',shift(end,-29)],['month','Этот месяц',monthStart(end)],
+    ['half','Полгода',rollingStart(end,6)],['year','Год',rollingStart(end,12)]]
+  // On the 7th or 30th two presets can represent the same dates.
+  const matching=presets.filter(([,,day])=>range.from===day&&range.to===end)
+  const active=(matching.find(([key])=>key===(params.get('period')||'month'))||matching[0])?.[0]
+  function apply(start,finish,period) {
+    if (!start||!finish||start>finish) return setProblem('Проверьте начало и конец периода.')
     setProblem('')
-    const url=route(f.from,f.to,f.clinic,tab)
+    setRange({from:start,to:finish})
+    const url=route(start,finish,selectedClinic,tab,period)
     if (url===window.location.hash) report.refresh()
     else window.location.hash=url
   }
+  function editDate({target}) {
+    setProblem('')
+    setRange({...range,[target.name]:target.value})
+  }
   return <div className="lab-analytics">
-    <Heading title="Аналитика">
+    <Heading title="Аналитика"/>
+    <form className="panel analytics-filter" onSubmit={e=>{e.preventDefault();apply(range.from,range.to,active)}}>
       <div className="periods" role="group" aria-label="Быстрый выбор периода">
-        {presets.map(([label,day])=><button type="button" key={label} aria-pressed={from===day&&to===end}
-          onClick={()=>{window.location.hash=route(day,end,clinic,tab)}}>{label}</button>)}
+        {presets.map(([key,label,day])=><button type="button" key={key} aria-pressed={active===key}
+          onClick={()=>apply(day,end,key)}>{label}</button>)}
       </div>
-    </Heading>
-    <form className="panel analytics-filter" onSubmit={submit}>
-      <Field label="С" name="from" type="date" min="2000-01-01" max={end} defaultValue={from} required/>
-      <Field label="По" name="to" type="date" min="2000-01-01" max={end} defaultValue={to} required/>
-      <Choice label="Клиника" name="clinic" key={String(!!report.data)} defaultValue={clinic||'all'}
+      <div className="analytics-dates">
+        <Field label="С" name="from" type="date" min="2000-01-01" max={end} value={range.from} onChange={editDate} required/>
+        <span aria-hidden="true">—</span>
+        <Field label="По" name="to" type="date" min="2000-01-01" max={end} value={range.to} onChange={editDate} required/>
+      </div>
+      <Choice label="Клиника" name="clinic" value={selectedClinic} onValueChange={setClinic}
         options={[[ 'all','Все клиники'],...(report.data?.clinics||[]).map(c=>[c.id,c.name])]} />
       <Button type="submit"><ChartNoAxesCombined/>Показать</Button>
       <a className="analytics-method-link" href="#analytics-method" onClick={e=>{

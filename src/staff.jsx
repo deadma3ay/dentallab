@@ -6,7 +6,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery } from './api'
+import { LocalRegister } from './register-tools'
 import { percentText } from './journal-amounts'
 import { WaitRules } from './order-waits'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, staffRoleLabels } from './ui'
@@ -47,13 +48,13 @@ function FinanceRights({person,change,mutation,close}) {
 }
 
 export function Staff({ csrf }) {
-  const result=useQuery('staff')
   const mutation=useMutation(csrf)
   const [link,setLink]=useState(null)
   const [grant,setGrant]=useState(null)
   const [receiver,setReceiver]=useState(null)
   const [discounter,setDiscounter]=useState(null)
   const [accountant,setAccountant]=useState(null)
+  const result=useRegisterQuery('staff',{},30000,null,!!grant||mutation.pending)
   function change(action,data) {
     mutation.send(action,data,response=>{
       setLink(response.token?{url:location.origin+'/#/activate/'+response.token,email:data.email.toLowerCase()}:null)
@@ -96,12 +97,20 @@ export function Staff({ csrf }) {
             onClick={()=>change('staff-invite-revoke',{id:invite.id})}>Отозвать приглашение</Button>
         </li>)}</ul>
       </section>}
-      <section className="panel" aria-label="Учётные записи">
-        <h2 className="px-5 py-3 font-semibold">Учётные записи</h2>
-        {data.accounts.length?<Table className="min-w-[530px]">
+      <section className="panel" aria-label="Учётные записи" data-register="">
+        <h2 className="px-5 pt-3 font-semibold">Учётные записи</h2>
+        <LocalRegister rows={data.accounts} label="Найти сотрудника" placeholder="Имя, почта или роль"
+          searchText={person=>[person.name,person.email,staffRoleLabels[person.role]]}
+          groups={[
+            {key:'role',label:'Роль сотрудника',select:true,options:[['all','Все'],...Object.entries(staffRoleLabels).filter(([role])=>data.accounts.some(p=>p.role===role))]},
+            {key:'access',label:'Доступ',options:[['all','Все'],['enabled','Активен'],['disabled','Приостановлен']]},
+          ]}
+          matches={(person,{role,access})=>(role==='all'||person.role===role)&&(access==='all'||(access==='disabled')===!!person.disabled_at)}
+          empty={<Empty title="Сотрудники ещё не подключились" />}>
+          {accounts=><Table className="register-table min-w-[530px]" aria-label="Сотрудники">
           <TableHeader><TableRow><TableHead>Имя</TableHead><TableHead>Почта</TableHead><TableHead>Роль</TableHead><TableHead>Доступ</TableHead>
             <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
-          <TableBody>{data.accounts.map(person=>{
+          <TableBody>{accounts.map(person=>{
             const assigned=data.accounts.filter(row=>row.account_id===person.account_id).map(row=>row.role)
             const available=Object.entries(staffRoleLabels).filter(([role])=>role!=='owner'&&!assigned.includes(role))
             const actions=[
@@ -139,7 +148,7 @@ export function Staff({ csrf }) {
               </form>}
             </TableCell>
           </TableRow>})}</TableBody>
-        </Table>:<Empty title="Сотрудники ещё не подключились" />}
+        </Table>}</LocalRegister>
       </section>
       {data.wait_rules&&<WaitRules rules={data.wait_rules} accounts={data.accounts} csrf={csrf} refresh={result.refresh}/>}
     </>}</Result>

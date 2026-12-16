@@ -20,7 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useQuery, useMutation } from './api'
+import { useRegisterQuery, useQuery, useMutation } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, rub, statusLabels } from './ui'
 import { IssueWorkOrder, SinglePrint, canPrint } from './work-order'
 import { CompactTeam, OrderTeam, executionSummary, itemExecution } from './order-team'
@@ -131,7 +131,7 @@ function Registry({id,route,user,csrf,storage}) {
   },[filter,page,term,storage,wait])
   const target=id||anchor
   const params={filter:filter==='open'?'active':filter,page,q:query,...(wait?{wait}:{}),...(target?{anchor:target}:{}),...(teamActive?team:{})}
-  const reg=useQuery('journal',params,30000)
+  const reg=useRegisterQuery('journal',params,30000)
   const current=reg.dataKey===JSON.stringify(params)?reg.data:null
   const cursor=current?.rows.find(row=>row.id===target)
   const focus=useJournalFocus(id,anchor,setAnchor,current?.page===page?current.rows:null)

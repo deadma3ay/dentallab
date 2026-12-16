@@ -119,16 +119,36 @@ function procurementRead(PDO $db,array $user,string $action,array $params): arra
         return procurementSupplier($db,$lab,id($params['id']??null));
     }
     if ($action==='purchase-workspace') {
+        $onlyBatches=($params['view']??'')==='batches';
+        $filter='';
+        $bind=[$lab];
+        $incoming="(b.status='sent' AND EXISTS(SELECT 1 FROM purchase_invoice_inbox i
+                    WHERE i.lab_id=b.lab_id AND i.batch_id=b.id))";
+        if ($onlyBatches) {
+            $search=text($params,'batch_q','Поиск',160);
+            $status=text($params,'batch_status','Этап',24);
+            $invoice=text($params,'batch_invoice','Счёт',8);
+            if ($search!=='') {
+                $filter.=" AND strpos(replace(dental_fold(concat_ws(' ',b.number,b.supplier_name)),'ё','е'),
+                    replace(dental_fold(?::text),'ё','е'))>0";
+                $bind[]=preg_replace('/^(?:закупка\s*)?№\s*/iu','',$search);
+            }
+            if ($status!=='') {
+                $filter.=' AND b.status=?';
+                $bind[]=$status;
+            }
+            if (!$receiving&&in_array($invoice,['yes','no'],true)) $filter.=' AND '.($invoice==='no'?'NOT ':'').$incoming;
+        }
         $batches=$receiving
-            ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches
-                WHERE lab_id=? AND status IN ('paid','partial','received','short_closed') ORDER BY number DESC LIMIT 100",[$lab])->fetchAll()
+            ? query($db,"SELECT id,number,supplier_name,status,created_at FROM purchase_batches b
+                WHERE lab_id=? AND status IN ('paid','partial','received','short_closed') $filter ORDER BY number DESC LIMIT 100",$bind)->fetchAll()
             : query($db,"SELECT b.*,pm.state AS mail_state,
                 EXISTS(SELECT 1 FROM purchase_orders po WHERE po.lab_id=b.lab_id AND po.batch_id=b.id
                     AND po.item_snapshot->>'price_pending'='true') AS price_pending,
-                (b.status='sent' AND EXISTS(SELECT 1 FROM purchase_invoice_inbox i
-                    WHERE i.lab_id=b.lab_id AND i.batch_id=b.id)) AS has_incoming_invoice FROM purchase_batches b
+                $incoming AS has_incoming_invoice FROM purchase_batches b
                 LEFT JOIN purchase_mail pm ON pm.lab_id=b.lab_id AND pm.batch_id=b.id
-                WHERE b.lab_id=? ORDER BY b.number DESC LIMIT 100",[$lab])->fetchAll();
+                WHERE b.lab_id=? $filter ORDER BY b.number DESC LIMIT 100",$bind)->fetchAll();
+        if ($onlyBatches) return $batches;
         return [
             // The register needs only outstanding standalone deliveries carried over from the old workflow.
             ...(($params['view']??'')==='register'

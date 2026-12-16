@@ -3,9 +3,10 @@ import { Plus, RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { useMutation, useQuery, useRegisterQuery } from './api'
 import { ChatComposer, ChatPhotos } from './chat-composer'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { RegisterTools } from './register-tools'
+import { Empty, Heading, Problem, Result, date } from './ui'
 
 const states={open:'Ожидает ответа',answered:'Есть ответ',closed:'Закрыто'}
 const requestScope=desk=>desk?{desk:'1'}:{}
@@ -22,27 +23,38 @@ function SupportList({ desk,params,route }) {
   const state=params.get('state')??(desk?'open':'')
   const q=params.get('q')??''
   const page=Math.min(10000,Math.max(1,Number(params.get('page'))||1))
-  const result=useQuery('support-tickets',{...requestScope(desk),state,q,page})
+  // Reading the operator queue creates an audit entry. Only explicit actions should do that.
+  const result=useRegisterQuery('support-tickets',{...requestScope(desk),state,q,page},desk?0:30000)
+  const [term,search]=useState(q)
+  useEffect(()=>search(q),[q,route])
+  function apply(next,replace=false) {
+    const url=route+'?'+new URLSearchParams({state:next==='all'?'':next,q:term,page:1})
+    if (!replace) {window.location.hash=url;return}
+    window.history.replaceState(window.history.state,'',url)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }
+  useEffect(()=>{
+    if (desk||term===q) return
+    const timer=setTimeout(()=>apply(state,true),200)
+    return ()=>clearTimeout(timer)
+  },[term,q,state,desk,route])
   const context=new URLSearchParams({state,q,page})
   const listUrl=(next)=>route+'?'+new URLSearchParams({state,q,page:next})
   return <>
     <Heading title={desk?'Очередь поддержки':'Поддержка'}>
       {desk&&<Button variant="outline" asChild><a href="#/support-desk/operations">Кабинет оператора</a></Button>}
-      <Button variant="outline" aria-label="Обновить список" onClick={result.refresh}><RefreshCw /></Button>
     </Heading>
     <section className="panel" data-register="">
-      <form className="flex flex-wrap items-end gap-3 p-4" key={context.toString()} onSubmit={event=>{
-        event.preventDefault()
-        const values=fields(event.currentTarget)
-        window.location.hash=route+'?'+new URLSearchParams({...values,state:values.state==='all'?'':values.state})
-      }}>
-        <Field label="Тема" name="q" defaultValue={q} maxLength={160} />
-        <Choice label="Статус" name="state" defaultValue={state||'all'} options={[['all','Все'],...Object.entries(states)]} />
-        <Button type="submit" variant="outline">Показать</Button>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      <form onSubmit={event=>{event.preventDefault();apply(state)}}>
+        <RegisterTools label="Найти обращение" placeholder="Тема обращения" query={term} onSearch={search}
+          groups={[{key:'state',label:'Статус',options:[['all','Все'],...Object.entries(states)]}]}
+          values={{state:state||'all'}} onApply={values=>apply(values.state)}>
           <span data-register-columns="" className="empty:hidden"/>
-          {!desk&&<Button asChild className="register-create"><a href={route+'/new'}><Plus />Новое обращение</a></Button>}
-        </div>
+          {desk?<>
+            <Button type="submit" variant="outline">Показать</Button>
+            <Button type="button" size="icon" variant="outline" aria-label="Обновить список" onClick={result.refresh}><RefreshCw /></Button>
+          </>:<Button asChild className="register-create"><a href={route+'/new'}><Plus />Новое обращение</a></Button>}
+        </RegisterTools>
       </form>
       <Result state={result}>{data=><>
         {data.rows.length?<Table className="register-table" aria-label="Обращения">

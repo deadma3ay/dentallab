@@ -1,4 +1,3 @@
-import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -46,7 +45,7 @@ function PriceFilters({search,applied,apply}) {
   </>
 }
 
-export function PriceToolbar({owner,search,filters,apply,children,newOrder}) {
+export function PriceToolbar({owner,search,filters,apply,children}) {
   const [open,setOpen]=useState(false)
   const {plan,shape,unit,material,min_price:low,max_price:high}=filters
   const chips=[material,unit,shape!=='all'&&shapes.find(([k])=>k===shape)[1],
@@ -65,7 +64,6 @@ export function PriceToolbar({owner,search,filters,apply,children,newOrder}) {
         <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<PriceFilters search={search} applied={filters} apply={next=>{apply(next);setOpen(false)}}/>}
         </FilterPopover>
-        {newOrder&&<Button variant="outline" className="register-shortcut" asChild><a href={newOrder}><Plus/>Новый наряд</a></Button>}
         <span data-price-columns="" className="empty:hidden"/>
         {children}
       </div>

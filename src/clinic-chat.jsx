@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, MessageSquare, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { useMutation, useQuery } from './api'
+import { useMutation, useQuery, useRegisterQuery } from './api'
 import { ChatComposer, ChatDelete, ChatPhotos } from './chat-composer'
 import { Empty, Heading, Result, SearchBox, date, managesClinics } from './ui'
 
@@ -12,7 +12,7 @@ export function ClinicChatThreads({ user }) {
   const [query,setQuery]=useState('')
   const [term,setTerm]=useState('')
   const [page,setPage]=useState(1)
-  const result=useQuery('clinic-chat-threads',{q:term,page})
+  const result=useRegisterQuery('clinic-chat-threads',{q:term,page})
   const owner=managesClinics(user.role)
   return <section className="panel" aria-label="Общие чаты клиник">
     {owner&&<form className="toolbar" role="search" onSubmit={event=>{

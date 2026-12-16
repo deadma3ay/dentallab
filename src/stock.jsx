@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery, useQuery } from './api'
 import { HistorySummary, Actions, Choice, Empty, Field, FilterGroup, SearchBox, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
@@ -136,12 +136,8 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
   }
   const reset=()=>change({...clearStock,q:''})
   return <>
-    <div className="registry-toolbar stock-toolbar stock-tools gap-x-3">
-      <div className="flex flex-wrap gap-2">
-        {basket&&<StockPurchase cart={basket}/>}
-        {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
-      </div>
-      <div className="registry-tools ml-auto">
+    <div className="registry-toolbar stock-toolbar stock-tools">
+      <div className="registry-tools" role="search">
         <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
           onChange={e=>change({q:e.target.value})}/>
         <FilterPopover open={open} onOpenChange={setOpen}>
@@ -149,6 +145,8 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
             apply={next=>{change(next);setOpen(false)}}/>}
         </FilterPopover>
         <span data-stock-columns="" className="empty:hidden"/>
+        {basket&&<StockPurchase cart={basket}/>}
+        {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
         {create}
       </div>
     </div>
@@ -180,10 +178,10 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
 }
 
 export function Stock({ csrf,role='owner',params,workspace }) {
-  const result=useQuery('stock')
   const [saved,setSaved]=useState(0)
   const cart=useStockCart(workspace,csrf,params)
   const count=useStockCount(csrf,n=>{setSaved(n);result.refresh()})
+  const result=useRegisterQuery('stock',{},30000,null,!!count.params)
   const create=role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf}/>
   return <>
     <Heading title="Склад" description="Материалы, доступный остаток и резерв">

@@ -35,7 +35,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery, useQuery } from './api'
 import { BranchChoice } from './branches'
 import { DoctorChoice } from './doctors'
 import { clinicPath, isClinicActivityPath } from './clinic-sections'
@@ -295,7 +295,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
   const [teamFilter,setTeamFilter]=useState(activeFilters)
   const filtersForPage={ q: initialQuery, status, sort, page, doctor_id:doctorId,clinic,
     worker:worker||undefined,assignment:assignment||undefined,scan_state:scan_state||undefined,sample_state:sample_state||undefined }
-  const result = useQuery('orders',filtersForPage,office?30000:0)
+  const result = useRegisterQuery('orders',filtersForPage,30000)
   const current=result.dataKey===JSON.stringify(filtersForPage)?result.data:null
   const {root,remember,rememberRow,fallback,clear,outside}=useOrderReturn(position,here,current?.rows)
   const change = (updates, replace=false) => {

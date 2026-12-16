@@ -130,13 +130,34 @@ def run(pw, peer, folder):
         page=visit("email","analytics")
         expect(page.get_by_role("heading",name="Аналитика",exact=True)).to_be_visible()
         expect(page.get_by_role("link",name="Аналитика",exact=True).first).to_be_visible()
+        panel=page.locator(".analytics-filter")
+        periods=panel.get_by_role("group",name="Быстрый выбор периода")
+        expect(periods.get_by_role("button")).to_have_text(["7 дней","30 дней","Этот месяц","Полгода","Год"])
+        expect(periods.locator("[aria-pressed=true]")).to_have_text(["Этот месяц"])
+        expect(button(panel,"Открыть календарь")).to_have_count(2)
         choose(page,"Клиника","Северная клиника")
-        button(page,"Показать").click()
+        button(periods,"30 дней").click()
+        expect(periods.locator("[aria-pressed=true]")).to_have_text(["30 дней"])
+        expect(panel.get_by_role("combobox",name="Клиника")).to_have_value("Северная клиника")
+        expect(panel.locator("input[name=clinic]")).to_have_value(str(clinic))
         expect(page.get_by_role("table",name="Клиники")).to_contain_text("Северная клиника")
         expect(page.get_by_role("region",name="Итоги за период")).to_contain_text("249")
-        for width in (1440,1024,390,320):
+        for width in (1920,1440,1024,390,320):
             page.set_viewport_size(dict(width=width,height=950))
+            page.evaluate("()=>document.fonts.ready")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            expect(panel.get_by_role("link",name="Как считаем")).to_be_visible()
+            assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),width
+            panel.screenshot(path=folder/f"Dental-analytics-panel-{width}.png",animations="disabled")
+            if width==390:
+                assert periods.evaluate("el=>new Set(Array.from(el.children,b=>b.offsetTop)).size===1")
+            if width==1920:
+                assert panel.evaluate("""el=>{
+                    const controls = el.querySelectorAll('.periods,[data-slot=input],button[type=submit],a')
+                    const boxes = Array.from(controls,c=>c.getBoundingClientRect())
+                    return boxes.length===6 && boxes.every((b,i)=>Math.abs(b.top-boxes[0].top)<1 &&
+                        Math.abs(b.height-boxes[0].height)<1 && (!i||b.left>=boxes[i-1].right))
+                }""")
             if width in (1440,390):
                 page.screenshot(path=folder/f"Dental-analytics-{width}.png",full_page=True,animations="disabled")
         page.set_viewport_size(dict(width=1440,height=950))
@@ -152,10 +173,21 @@ def run(pw, peer, folder):
         expect(page.locator(".analytics-bar")).to_have_count(7)
         page.get_by_label("С",exact=True).fill("01.01.2012")
         page.get_by_label("По",exact=True).fill("31.01.2012")
+        expect(periods.locator("[aria-pressed=true]")).to_have_count(0)
         button(page,"Показать").click()
         expect(page.get_by_text("За этот период данных нет")).to_be_visible()
-        button(page,"Этот год").click()
+        button(periods,"Год").click()
         expect(page.get_by_role("table",name="Потери и проверка")).to_be_visible()
+        for end,label,start in (("2024-12-16","Полгода","2024-06-17"),("2024-12-16","Год","2023-12-17"),
+                                ("2024-08-31","Полгода","2024-03-01"),("2024-02-29","Год","2023-03-01"),
+                                ("2024-04-07","7 дней","2024-04-01")):
+            page.clock.set_fixed_time(datetime.fromisoformat(end+"T10:00:00+00:00"))
+            page.reload()
+            button(periods,label).click()
+            expect(periods.locator("[aria-pressed=true]")).to_have_text([label])
+            expect(panel.locator("input[name=from]")).to_have_value(start)
+            expect(panel.locator("input[name=to]")).to_have_value(end)
+            expect(panel.get_by_role("combobox",name="Клиника")).to_have_value("Северная клиника")
         assert not errors,errors
         print("PASS analytics browser",flush=True)
     finally:

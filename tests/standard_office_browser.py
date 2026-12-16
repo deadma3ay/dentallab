@@ -59,6 +59,7 @@ def run(pw,peer,folder):
             check_position(button(p,"Добавить клинику"))
             go("Прайс")
             expect(p.get_by_role("table",name="Позиции каталога")).to_be_visible()
+            expect(link("Новый наряд")).to_have_count(0)
             expect(link("Добавить позицию")).to_have_count(int(role=="email"))
             expect(p.locator('a[href^="#/journal/"]')).to_have_count(0)
             if role=="email":

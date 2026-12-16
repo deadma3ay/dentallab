@@ -1,3 +1,4 @@
+import { LocalRegister, RegisterTools } from './register-tools'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { ScanTag, isTag } from './labels'
 import { TaskScans } from './cad'
@@ -12,20 +13,20 @@ import { useConsumption, UsedLots } from './production-lots'
 import { usageLabel } from './consumption-source'
 import { UsageCorrection, UsageHistory } from './usage-corrections'
 import { CheckEditor, ReviewDetails } from './quality-review'
-import { BookOpen, ListChecks, Users, CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, RefreshCw, Timer } from 'lucide-react'
+import { BookOpen, ListChecks, Users, CircleCheck, Clock3, Flag, Pause, Pencil, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { useMutation, useQuery } from './api'
+import { useMutation, useRegisterQuery, useQuery } from './api'
 import { TaskHelp } from './task-help'
 import { operationUnitOptions } from './operation-billing'
 import { EstimateControl, ProductionTimer } from './production-timer'
 import { ProjectQueue } from './dental-projects'
 import { TeamLoad, TeamOverview, workloadNames } from './team-load'
 import { asMaterialLine, MaterialRule, ProductionMaterialForm } from './material-options'
-import { Actions, DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
+import { Actions, DeleteButton, HistorySummary, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, fields, rub } from './ui'
 
 import { qty, outstanding, deficit, supplies, shortages, taskBlocker, taskState } from './task-status'
 
@@ -243,8 +244,14 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     changeView(next)
   }
   const workload=showLoad&&view==='load'
-  const load=useQuery(showLoad?'orders':null,{workload:'1'},30000)
+  const load=useRegisterQuery(showLoad?'orders':null,{workload:'1'},30000)
   const names=workloadNames(showLoad?load.data:[])
+  const [query,search]=useState('')
+  const [term,setTerm]=useState('')
+  useEffect(()=>{
+    const timer=setTimeout(()=>setTerm(query.trim()),200)
+    return ()=>clearTimeout(timer)
+  },[query])
   const [assignee,setAssignee]=useState('all')
   const worker=assignee.startsWith('worker:')?assignee.slice(7):''
   const [tag,setTag]=useState('')
@@ -259,15 +266,17 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     return ()=>clearTimeout(timer)
   },[code,valid,legacy])
   const effectiveTag=lookup&&legacy?'LEGACY:'+lookup:lookup
-  const params={...(worker?{worker}:{}),...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
-  const result=useQuery('production-queue',params,20000)
-  const unplanned=useQuery(!technician&&!orderId?'production-unplanned':null)
+  const params={...(term?{q:term}:{}),...(worker?{worker}:{}),...(orderId?{order:orderId}:{}),...(lookup?{tag:effectiveTag}:{}),...(state==='estimate'?{needs_estimate:'1'}:{})}
+  const result=useRegisterQuery(workload?null:'production-queue',params,20000)
+  const unplanned=useRegisterQuery(showLoad&&!workload?'production-unplanned':null)
   function reload() {
     result.refresh()
-    if (showLoad) load.refresh()
+    if (showLoad) {load.refresh();unplanned.refresh()}
     bump(v=>v+1)
   }
   function focusWorker(row) {
+    search('')
+    setTerm('')
     setView('tasks')
     setAssignee(row.worker?'worker:'+row.worker:'all')
     setState(row.pool||'all')
@@ -290,6 +299,29 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
       reload()
     },reportAction(action)?undefined:reload)
   }
+  const executor=task=>task.outsourced?task.contract?.supplier_name:task.assignee
+  const options=[...names].map(([id,name])=>['worker:'+id,name])
+  if (worker&&!names.has(worker)) options.push([assignee,'Выбранный исполнитель'])
+  const manual=new Set((workload?[]:result.data||[]).filter(t=>!names.size||t.outsourced).map(executor).filter(Boolean))
+  if (assignee.startsWith('name:')) manual.add(assignee.slice(5))
+  for (const name of manual) options.push(['name:'+name,name])
+  options.sort((a,b)=>a[1].localeCompare(b[1],'ru'))
+  const groups=[
+    ...(!technician?[{key:'assignee',label:'Исполнитель',select:true,options:[['all','Все'],...options]}]:[]),
+    {key:'state',label:'Состояние',options:[
+      ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
+      ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
+    ]},
+  ]
+  function changeDraft(current,key,value) {
+    const next={...current,[key]:value}
+    if (['free','scan','external'].includes(next.state)&&next.assignee!=='all') {
+      if (key==='state') next.assignee='all'
+      else next.state='all'
+    }
+    return next
+  }
+  const tagLabel=legacy?'Старый номер или код случая':'Код бирки или номер наряда'
   return <><Heading back={back} title={technician?'Мои задания':'Производство'} description={technician?null:'Задания по исполнителям и срокам'}>
     {showLoad&&<div role="group" aria-label="Вид производства" className="inline-flex max-w-full items-stretch rounded-lg bg-secondary p-1">
       {[['tasks','Задания',ListChecks],['load','Загрузка техников',Users]].map(([key,title,Icon])=>
@@ -308,30 +340,29 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
     <Problem>{mutation.error}</Problem>
     {notice&&<p className="panel mb-4 p-4 text-sm" role="status">№ {notice.number} · {notice.name} · Выполнено, ожидает подтверждения · {rub(notice.amount)}.{' '}
       <a className="table-link" href="#/piecework">Моя выработка</a></p>}
-    {technician&&<div className="mb-4 flex flex-wrap items-end gap-3 max-lg:[&_[data-slot=button]]:min-h-11 max-lg:[&_input]:h-11">
-      <Field className="min-w-0 max-sm:w-full sm:w-80" ref={tagInput} label={legacy?'Старый номер или код случая':'Код бирки или номер наряда'}
-        type="search" maxLength={80} autoComplete="off" value={tag} placeholder={legacy?'Старый номер':'Например, 125'}
-        onKeyDown={event=>{if (event.key==='Enter'&&valid) {
-          event.preventDefault()
-          setLookup(code)
-          event.currentTarget.select()
-        }}}
-        onChange={event=>changeTag(event.target.value)} />
-      <ScanTag legacy={legacy} onLegacyChange={changeTagType} manualRef={tagInput} onRead={changeTag} />
-      {(tag||legacy)&&<Button variant="ghost" onClick={()=>{setLegacy(false);setLookup('');changeTag('')}}>Все задания</Button>}
-      {(legacy||code&&!isTag(code))&&<Label className="basis-full gap-2 max-lg:min-h-11">
-        <Checkbox checked={legacy} onCheckedChange={changeTagType}/>Старая бирка перенесённого наряда
-      </Label>}
-    </div>}
-    <Result state={result}>{tasks=>{
-      if (result.dataKey!==JSON.stringify(params)||((valid||!code)&&lookup!==code)) return null
-      const executor=task=>task.outsourced?task.contract?.supplier_name:task.assignee
-      const options=[...names].map(([id,name])=>['worker:'+id,name])
-      if (worker&&!names.has(worker)) options.push([assignee,'Выбранный исполнитель'])
-      for (const name of new Set(tasks.filter(t=>!names.size||t.outsourced).map(executor).filter(Boolean))) {
-        options.push(['name:'+name,name])
-      }
-      options.sort((a,b)=>a[1].localeCompare(b[1],'ru'))
+    <section className="panel" aria-label="Задания">
+      <RegisterTools label={technician?tagLabel:'Поиск заданий'} query={query} onSearch={search}
+        placeholder="Наряд, операция, конструкция, материал или исполнитель" groups={groups}
+        values={{state,assignee}} changeDraft={changeDraft}
+        onApply={next=>{setAssignee(next.assignee||'all');setState(next.state)}}
+        searchField={technician?<SearchBox inputRef={tagInput} label={tagLabel} maxLength={80}
+          value={tag} placeholder={tagLabel} onChange={event=>changeTag(event.target.value)}
+          onKeyDown={event=>{if (event.key==='Enter'&&valid) {
+            event.preventDefault()
+            setLookup(code)
+            event.currentTarget.select()
+          }}}/>:null}>
+        <span data-production-columns="" className="empty:hidden"/>
+        {technician&&<ScanTag legacy={legacy} onLegacyChange={changeTagType} manualRef={tagInput} onRead={changeTag}/>}
+      </RegisterTools>
+      {technician&&(tag||legacy)&&<div className="registry-results">
+        {(legacy||code&&!isTag(code))&&<Label className="gap-2 max-lg:min-h-11">
+          <Checkbox checked={legacy} onCheckedChange={changeTagType}/>Старая бирка перенесённого наряда
+        </Label>}
+        <Button variant="link" size="sm" onClick={()=>{setLegacy(false);setLookup('');changeTag('')}}>Все задания</Button>
+      </div>}
+      <Result state={result}>{tasks=>{
+      if (result.dataKey!==JSON.stringify(params)||query.trim()!==term||((valid||!code)&&lookup!==code)) return null
       const visible=tasks.filter(task=>lookup===code&&
         (assignee==='all'||worker||'name:'+executor(task)===assignee)&&
         ((['free','scan'].includes(state)&&!task.outsourced&&!task.assignee&&state===(task.work_dispatch==='scan'?'scan':'free'))||
@@ -344,24 +375,9 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
         visible.sort((a,b)=>Number(needsAction(b))-Number(needsAction(a)))
       }
       const byId=new Map(tasks.map(t=>[t.id,t]))
-      const showFilters=!technician||!lookup||state!=='all'||tasks.length>3
       const stateLabel=technician?'Что делать':'Состояние'
       const columns=['Наряд','Операция','Конструкция','Зубы','Оттенок','Кол-во','Материал','Срок',...(!technician?['Исполнитель']:[]),stateLabel]
-      return <section className="panel">
-        <div className={'flex flex-wrap items-end gap-3 '+(showFilters?'p-4':'px-4 py-2')}>
-          {showFilters&&!technician&&<Choice name="assignee-filter" label="Исполнитель" value={assignee||'all'}
-            onValueChange={name=>{setAssignee(name);if (name!=='all'&&['free','scan','external'].includes(state)) setState('all')}}
-            options={[['all','Все'],...options]} />}
-          {showFilters&&<Choice name="state-filter" label="Состояние" value={state}
-            onValueChange={next=>{setState(next);if (['free','scan','external'].includes(next)) setAssignee('all')}} options={[
-            ['all','Все открытые'],['ready','Можно начать'],['active','В работе'],['waiting','Ожидает'],
-            ['estimate','Уточнить время'],...(!technician?[['free','Без исполнителя'],['scan','По бирке'],['external','Внешнее производство']]:[]),
-          ]} />}
-          <div className="ml-auto flex items-center gap-2">
-            <span data-production-columns="" className="empty:hidden"/>
-            <Button variant="outline" size="icon" className="max-lg:size-11" title="Обновить задания" aria-label="Обновить задания" onClick={()=>{mutation.setError('');reload()}}><RefreshCw /></Button>
-          </div>
-        </div>
+      return <>
         {visible.length?<Table className={technician?'tech-queue':'tech-queue owner-queue'} aria-label="Производственные задания">
           <TableHeader><TableRow>{columns.map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{visible.map(task=>{
@@ -443,8 +459,9 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
           })}</TableBody>
         </Table>:technician?<NoTasks code={code} valid={valid} legacy={legacy} filtered={state!=='all'} scoped={!!orderId}/>:
           <Empty title="Нет подходящих открытых заданий" />}
-      </section>
-    }}</Result>
+      </>
+      }}</Result>
+    </section>
     {!technician&&!orderId&&<UnplannedOrders result={unplanned} csrf={csrf} onPlanned={reload} />}
     </>}
   </>
@@ -453,10 +470,14 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
 function UnplannedOrders({ result,csrf,onPlanned }) {
   const mutation=useMutation(csrf)
   if (result.data?.length===0&&!result.error&&!mutation.error) return null
-  return <section className="panel mt-4">
-    <h2 className="px-5 py-4 font-semibold">Заказы с незапланированными позициями</h2>
+  return <section className="panel mt-4" data-register="">
+    <h2 className="px-5 pt-4 font-semibold">Заказы с незапланированными позициями</h2>
     {mutation.error&&<div className="px-5 pb-3"><Problem>{mutation.error}</Problem></div>}
-    <Result state={result}>{orders=>orders.length?<Table aria-label="Заказы с незапланированными позициями">
+    <Result state={result}>{rows=><LocalRegister rows={rows} label="Найти наряд без плана" placeholder="Номер или название наряда"
+      searchText={order=>['№',order.number,order.title,date(order.due_on)]}
+      groups={[{key:'priority',label:'Приоритет',options:[['all','Все'],['urgent','Срочный'],['normal','Обычный']]}]}
+      matches={(order,{priority})=>priority==='all'||order.priority===priority}>
+      {orders=><Table className="register-table" aria-label="Заказы с незапланированными позициями">
       <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead>
         <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{orders.map(order=><TableRow key={order.id}>
@@ -476,7 +497,7 @@ function UnplannedOrders({ result,csrf,onPlanned }) {
               })}]}/>}
         </TableCell>
       </TableRow>)}</TableBody>
-    </Table>:<Empty title="Все принятые позиции запланированы" />}</Result>
+    </Table>}</LocalRegister>}</Result>
   </section>
 }
 

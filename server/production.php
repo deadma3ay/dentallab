@@ -242,7 +242,7 @@ function productionProgress(array $tasks): array {
 }
 
 function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly=false,string $tag='',bool $needsEstimate=false,
-    bool $progressOnly=false,string $worker=''): array {
+    bool $progressOnly=false,string $worker='',string $search=''): array {
     if ($progressOnly) {
         requireValue($order!==null&&!$queueOnly&&$tag===''&&canManageClinic($user),'Карточка недоступна.',403);
     } else requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
@@ -299,6 +299,24 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
             AND (tagged.id=t.item_id OR (w.basis='order' AND EXISTS(SELECT 1 FROM production_tasks child
                 WHERE child.lab_id=t.lab_id AND child.order_id=t.order_id
                   AND child.batch_task_id=t.id AND child.item_id=tagged.id))) AND $itemFilter)";
+    }
+    if ($search!=='') {
+        requireValue($queueOnly&&$user['role']==='owner','Поиск доступен владельцу.',403);
+        $term=preg_replace('/^№\s*/u','',$search);
+        if (str_starts_with($search,'№')&&ctype_digit($term)) {
+            $where.=' AND o.number::text=?';
+            $scope[]=$term;
+        } else {
+            // Match words in any order, before applying the queue limit.
+            $where.=" AND NOT EXISTS (
+                SELECT 1 FROM regexp_split_to_table(replace(dental_fold(?::text),'ё','е'),'[[:space:]]+') word
+                WHERE strpos(replace(dental_fold(concat_ws(' ',o.number,o.case_code,t.name,t.assignee,
+                    i.name,i.teeth,i.shade,i.material,i.work_content,m.name,m.sku,
+                    CASE WHEN t.outsourced THEN (SELECT j.supplier_name FROM contract_jobs j
+                        WHERE j.lab_id=t.lab_id AND j.task_id=t.id AND j.canceled_at IS NULL LIMIT 1) END
+                )),'ё','е'),word)=0)";
+            $scope[]=$term;
+        }
     }
     if ($worker!=='') {
         requireValue($queueOnly&&$user['role']==='owner'&&preg_match('/^[a-f0-9]{32}$/D',$worker)===1,'Проверьте исполнителя.');

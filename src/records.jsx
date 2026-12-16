@@ -1,3 +1,4 @@
+import { RegisterTools } from './register-tools'
 import { useEffect, useState } from 'react'
 import { Building2, Download, FileText, Link2, Pencil, Plus, Printer, Stethoscope } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -18,8 +19,8 @@ import { InvoiceAdvances } from './clinic-advances'
 import { CadHealth } from './cad-health'
 import { clinicPath,isClinicActivityPath } from './clinic-sections'
 import { ClinicMemberships, ClinicNewInvite } from './clinic-memberships'
-import { useMutation, useQuery } from './api'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, SearchBox, date, docLabels, fields, journalReturn, managesClinics, rub } from './ui'
+import { useMutation, useRegisterQuery, useQuery } from './api'
+import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, docLabels, fields, journalReturn, managesClinics, rub } from './ui'
 
 function ExistingClinicEditor({id,mutation,onSave}) {
   const info=useQuery('clinic-overview',{clinic:id})
@@ -28,13 +29,13 @@ function ExistingClinicEditor({id,mutation,onSave}) {
 
 export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
   const [term,setTerm]=useState(search.q)
-  const result=useQuery('clinic-directory',search,0,csrf)
+  const result=useRegisterQuery('clinic-directory',search,30000,csrf)
   const pending=term.trim()!==search.q||result.dataKey&&result.dataKey!==JSON.stringify(search)
   useEffect(()=>{
     if (term.trim()===search.q) return
-    const timer=setTimeout(()=>onSearch({q:term.trim(),page:1}),160)
+    const timer=setTimeout(()=>onSearch({...search,q:term.trim(),page:1}),160)
     return ()=>clearTimeout(timer)
-  },[term,search.q,onSearch])
+  },[term,search,onSearch])
   const mutation = useMutation(csrf)
   const [dialog, openDialog] = useState(null)
   const [billing,setBilling] = useState(null)
@@ -44,24 +45,24 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
   const [membershipClinic,setMembershipClinic]=useState(null)
   function edit(clinic) { mutation.setError(''); openDialog(clinic) }
   function saved() { openDialog(null);result.refresh() }
-  function clearSearch() { setTerm('');onSearch({q:'',page:1}) }
+  const filtered=!!(search.activity||search.contacts)
   return <>
     <Heading title="Клиники" description="Контакты и заказы клиник за всё время" />
     {!dialog && <Problem>{mutation.error}</Problem>}
     <section className="panel clinic-directory" aria-label="Реестр клиник">
-      <div className="flex flex-wrap items-center gap-3 p-4 sm:px-5">
-        <div className="flex w-full max-w-[28rem]">
-          <SearchBox label="Найти клинику" value={term} maxLength={160} placeholder="Название, реквизиты, врач или филиал"
-            onChange={event=>setTerm(event.target.value)} />
-        </div>
-        <span className="text-sm text-muted-foreground" role="status">{pending||result.loading?'Поиск…':
-          result.data&&(search.q?'Найдено · ':'Всего · ')+result.data.count}</span>
-        {term&&<Button size="sm" variant="link" onClick={clearSearch}>Сбросить</Button>}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <span data-clinic-columns="" className="empty:hidden"/>
-          <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить клинику</Button>
-        </div>
-      </div>
+      <RegisterTools label="Найти клинику" placeholder="Название, реквизиты, врач или филиал" query={term} onSearch={setTerm}
+        groups={[
+          {key:'activity',label:'Наряды',options:[['all','Все'],['active','Есть в работе'],['completed','Есть выполненные'],['none','Без нарядов']]},
+          {key:'contacts',label:'Контакты',options:[['all','Все'],['phone','Есть телефон'],['email','Есть почта'],['missing','Нет телефона и почты']]},
+        ]}
+        values={{activity:search.activity||'all',contacts:search.contacts||'all'}}
+        onApply={({activity,contacts})=>onSearch({q:term.trim(),page:1,...(activity!=='all'&&{activity}),...(contacts!=='all'&&{contacts})})}
+        summary={<><span role="status">{pending||result.loading?'Поиск…':
+          result.data&&(search.q||filtered?'Найдено · ':'Всего · ')+result.data.count}</span>
+          {term&&<Button size="sm" variant="link" onClick={()=>setTerm('')}>Сбросить</Button>}</>}>
+        <span data-clinic-columns="" className="empty:hidden"/>
+        <Button className="register-create" onClick={()=>edit({})}><Plus/>Добавить клинику</Button>
+      </RegisterTools>
       <Result state={pending?{loading:true}:result}>{data=>data.rows.length ? <>
         <Table aria-label="Клиники" className="table-fixed">
         <TableHeader><TableRow>
@@ -104,7 +105,7 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
           <span>{data.page} из {Math.ceil(data.count/data.size)}</span>
           <Button size="sm" variant="outline" disabled={data.page*data.size>=data.count} onClick={()=>onSearch({...search,page:data.page+1})}>Далее</Button>
         </div>}
-      </> : search.q?<Empty icon={Building2} title="Клиники не найдены" message="Попробуйте другую часть названия, ИНН или фамилию врача." />:
+      </> : search.q||filtered?<Empty icon={Building2} title="Клиники не найдены" message="Попробуйте другую часть названия, ИНН или фамилию врача." />:
       <Empty icon={Building2} title="Клиник пока нет" message="Добавьте первую клинику, чтобы оформлять для неё заказы." />}</Result>
     </section>
     <Dialog open={Boolean(membershipClinic)} onOpenChange={open=>{if (!open) setMembershipClinic(null)}}>

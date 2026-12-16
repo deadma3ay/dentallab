@@ -1,8 +1,9 @@
-import { Eye, MessageSquare, RefreshCw } from 'lucide-react'
+import { Eye, MessageSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { IncomingScans } from './incoming-scans'
-import { useQuery } from './api'
+import { useRegisterQuery } from './api'
+import { LocalRegister } from './register-tools'
 import { clinicPath } from './clinic-sections'
 import { ClinicChatPage, ClinicChatThreads } from './clinic-chat'
 import { Actions, Empty, Heading, Result, date } from './ui'
@@ -24,15 +25,20 @@ export function MessagesWorkspace({ id,user,csrf,params,refreshCount }) {
 }
 
 export function Inbox({ clinic,navigation }) {
-  const result=useQuery('inbox',{clinic})
+  const result=useRegisterQuery('inbox',{clinic},20000)
   const back=clinic?clinicPath(clinic,'messages')+'&thread=orders':'#/messages'
   return <>
-    {!clinic&&<Heading title="Сообщения" description="Последние сообщения по заказам">
-      <Button variant="outline" onClick={result.refresh}><RefreshCw />Обновить</Button>
-    </Heading>}
+    {!clinic&&<Heading title="Сообщения" description="Последние сообщения по заказам"/>}
     {navigation}
-    <section className="panel" aria-label="Переписка">
-      <Result state={result}>{rows=>rows.length?<Table className="min-w-[590px]">
+    <section className="panel" aria-label="Переписка" data-register="">
+      <Result state={result}>{messages=><LocalRegister rows={messages} label="Найти переписку"
+        placeholder="Наряд, клиника, автор или последнее сообщение"
+        searchText={row=>['№',row.number,row.title,row.clinic,row.body,row.author]}
+        groups={[{key:'author',label:'Автор последнего сообщения',select:true,
+          options:[['all','Все'],...Array.from(new Set(messages.map(m=>m.author).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ru')).map(name=>[name,name])]}]}
+        matches={(row,{author})=>author==='all'||author===row.author}
+        empty={<Empty icon={MessageSquare} title="Переписки пока нет" message="Напишите первое сообщение в карточке заказа." />}>
+        {rows=><Table className="register-table min-w-[590px]" aria-label="Переписка по заказам">
         <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Последнее сообщение</TableHead>
           <TableHead>Дата и время</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=>{
@@ -45,7 +51,8 @@ export function Inbox({ clinic,navigation }) {
             <TableCell className="text-xs text-muted-foreground">{date(row.created_at,true)}</TableCell>
             <TableCell className="text-right"><Actions label={'Действия заказа № '+row.number} items={[{text:'Открыть переписку',icon:Eye,href}]} /></TableCell></TableRow>
         })}</TableBody>
-      </Table>:<Empty icon={MessageSquare} title="Переписки пока нет" message="Напишите первое сообщение в карточке заказа." />}</Result>
+      </Table>}</LocalRegister>}</Result>
+      {result.data?.length===100&&<p className="px-5 py-2 text-sm text-muted-foreground">Поиск по 100 последним перепискам.</p>}
     </section>
   </>
 }
