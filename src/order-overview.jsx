@@ -114,7 +114,7 @@ function ScanCard({order,owner,open,csrf,refresh}) {
   const canConfirm=state==='missing'&&owner&&order.planned_production&&!order.has_cad_files&&!order.production_paused_at&&
     ['accepted','modeling','production','quality'].includes(order.status)&&order.tasks?.some(t=>!t.scan_ready&&!t.finished_at&&!t.item_canceled_at)
   const action={
-    missing:['Нужен скан',canConfirm?<>Файл или номер <span className="@max-[350px]:sr-only">проверенного </span>скана.</>:'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
+    missing:['Нужен скан',canConfirm?<>Файл или номер <span className="@max-[265px]:sr-only">проверенного </span>скана.</>:'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
     review:['Скан на проверке',owner?'Проверьте новую версию и примите решение.':'Скан проверяет владелец лаборатории.',owner?'Проверить скан':'Открыть файлы'],
     replace:['Нужна замена скана','В разделе «Файлы» есть причина отказа и форма загрузки исправленного скана.','Заменить скан'],
     verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
@@ -122,11 +122,11 @@ function ScanCard({order,owner,open,csrf,refresh}) {
   const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
   return <section aria-label="Скан наряда" className="order-scan grid min-w-0 content-center rounded-xl border bg-card px-4 py-3">
     <ScanLine aria-hidden="true" className="order-scan-icon self-center text-primary" strokeWidth={1.35}/>
-    <div>
+    <div className="@container">
       <h2 className="text-xl font-semibold">{action[0]}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
     </div>
-    <div className="order-scan-actions grid gap-1.5">
+    <div className="order-scan-actions flex gap-2">
       <Button type="button" onClick={open}><Icon/>{action[2]}</Button>
       {canConfirm&&<QuickChange {...{order,csrf,refresh}}/>}
     </div>

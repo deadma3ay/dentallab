@@ -112,10 +112,13 @@ def run(pw,peer,folder):
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             page.screenshot(path=folder/f"Dental-stages-{width}.png",full_page=True,animations="disabled")
             page.locator(".order-overview").screenshot(path=folder/f"Dental-overview-{width}.png",animations="disabled")
-            first=button(scan,"Загрузить скан").bounding_box()
+            upload=button(scan,"Загрузить скан")
+            first=upload.bounding_box()
             second=reference.bounding_box()
-            assert first["x"]==second["x"] and first["y"]+first["height"]<second["y"]
-            assert first["height"]==second["height"] and first["width"]==second["width"]
+            assert first["x"]+first["width"]<second["x"],(width,first,second)
+            assert first["y"]==second["y"] and first["height"]==second["height"],(width,first,second)
+            for control in (upload,reference):
+                assert control.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1"),(width,control)
             for line in (scan.locator("h2"),scan.locator("p")):
                 assert line.evaluate("el=>el.getBoundingClientRect().height<=parseFloat(getComputedStyle(el).lineHeight)+1"),width
             if width>=1024:
@@ -184,7 +187,7 @@ def run(pw,peer,folder):
         expect(stages.locator('[aria-current="step"]')).to_have_count(1)
         expect(team).to_contain_text("Техник смены")
         assert not errors,errors
-        print("PASS order stages: chevrons, compact scan and technician, facts, file confirmed, manufacturing, 1920/1440/1280/390/320/1024",flush=True)
+        print("PASS order stages: chevrons, side-by-side scan actions, technician, facts, file confirmed, manufacturing, 1920/1440/1280/390/320/1024",flush=True)
     except Exception:
         print("UI errors",errors,flush=True)
         page.screenshot(path=folder/"Dental-card-failure.png",animations="disabled")
