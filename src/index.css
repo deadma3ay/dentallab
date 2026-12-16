@@ -74,7 +74,7 @@
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
 .order-status-actions { --status-height: 36px; }
 .order-status-actions > button { min-height: var(--status-height); }
-.order-status-actions > [aria-haspopup="menu"] { width: var(--status-height); flex-shrink: 0; }
+.order-status-actions > [data-size="icon-sm"] { width: var(--status-height); flex-shrink: 0; }
 @media screen and (max-width: 767px), screen and (pointer: coarse) {
   .order-status-actions { --status-height: 44px; }
 }

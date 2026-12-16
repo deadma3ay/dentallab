@@ -231,6 +231,11 @@ export function Order({ id, params, user, csrf }) {
     <Heading title={'Заказ № ' + order.number} description={<CardDescription order={order}/>} back={back}
       besideTitle={<div className="order-status-actions inline-flex min-w-0 max-w-full items-center gap-2">
         <CardStatus order={order} office={canManage}/>
+        {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
+          <Button type="button" size="icon-sm" variant="outline" aria-label="Возобновить" title="Возобновить производство"
+            disabled={update.pending} onClick={()=>save('production-resume',{})}><Play aria-hidden="true"/></Button>:
+          <Button type="button" size="icon-sm" variant="outline" aria-label="Пауза" title="Пауза" aria-haspopup="dialog"
+            disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause aria-hidden="true"/></Button>)}
         {(order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
           items={[...order.next.filter(value=>value!=='canceled').map(value => ({
             text: transitionLabels[value], icon: ArrowRight,
@@ -239,9 +244,6 @@ export function Order({ id, params, user, csrf }) {
                 inquiry_version:value==='accepted'?order.inquiry?.version:undefined}),
           })),...orderRemovalItems(order,setRemoval)]} />}
       </div>}>
-      {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
-        <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>save('production-resume',{})}><Play />Возобновить</Button>:
-        <Button size="sm" variant="outline" disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause />Пауза</Button>)}
       {order.original_order&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
         Рекламация к заказу № {order.original_order.number}</a></Button>}
     </Heading>

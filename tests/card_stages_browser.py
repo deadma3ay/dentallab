@@ -75,7 +75,13 @@ def run(pw,peer,folder):
         expect(icon).to_be_visible()
         expect(waiting.locator("svg:visible")).to_have_count(2)
         assert waiting.evaluate(palette)==colors and colors[2]=="6px",colors
-        for control in (button(page,"Пауза"),button(page,"Действия с нарядом")):
+        controls=page.locator(".order-status-actions")
+        pause=button(controls,"Пауза")
+        menu=button(controls,"Действия с нарядом")
+        expect(pause).to_have_attribute("title","Пауза")
+        expect(pause).to_have_text("")
+        expect(pause.locator("svg")).to_be_visible()
+        for control in (pause,menu):
             assert control.evaluate(background)=="rgb(255, 255, 255)"
         expect(items.nth(0)).to_have_attribute("data-state","past")
         expect(items.nth(1)).to_have_attribute("data-state","skipped")
@@ -95,10 +101,14 @@ def run(pw,peer,folder):
             expect(change).to_be_visible()
             expect(reference).to_be_visible()
             current(2,"Принят")
-            dots=button(page,"Действия с нарядом").bounding_box()
             progress=waiting.bounding_box()
-            assert abs(dots["y"]-progress["y"])<1 and abs(dots["height"]-progress["height"])<1,(width,progress,dots)
-            assert 4<=dots["x"]-progress["x"]-progress["width"]<=12,(width,progress,dots)
+            previous=progress
+            for control in (pause,menu):
+                box=control.bounding_box()
+                assert abs(box["y"]-progress["y"])<1 and abs(box["height"]-progress["height"])<1,(width,progress,box)
+                assert box["height"]==box["width"] and 4<=box["x"]-previous["x"]-previous["width"]<=12,(width,previous,box)
+                previous=box
+            controls.screenshot(path=folder/f"Dental-controls-{width}.png",animations="disabled")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             page.screenshot(path=folder/f"Dental-stages-{width}.png",full_page=True,animations="disabled")
             page.locator(".order-overview").screenshot(path=folder/f"Dental-overview-{width}.png",animations="disabled")
@@ -140,6 +150,18 @@ def run(pw,peer,folder):
                 expect(block).to_be_visible()
                 assert block.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),(width,block)
 
+        pause.click()
+        pause_dialog=page.get_by_role("dialog",name="Пауза производства")
+        pause_dialog.get_by_role("textbox").fill("Проверка паузы в карточке")
+        button(pause_dialog,"Поставить на паузу").click()
+        expect(pause_dialog).to_be_hidden()
+        resume=button(controls,"Возобновить")
+        expect(resume).to_have_text("")
+        expect(resume.locator("svg")).to_be_visible()
+        expect(button(controls,"На паузе")).to_be_visible()
+        resume.click()
+        expect(pause).to_be_visible()
+        expect(waiting).to_be_visible()
         page.evaluate("()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{window.copied=v}}})")
         copy=facts.locator(".order-reference button")
         assert copy.bounding_box()["height"]==facts.locator(".order-priority").bounding_box()["height"]
