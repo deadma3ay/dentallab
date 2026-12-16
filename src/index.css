@@ -247,14 +247,43 @@
 @media (max-width: 1024px), (pointer: coarse) {
   .fdi-grid { --four: 188px; }
 }
-.order-line-fields { display: grid; align-items: start; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); }
-.order-line-fields > .field:first-child { grid-column: span 2; }
-@media (min-width: 1280px) {
-  .order-line-fields { grid-template-columns: repeat(5, minmax(0,1fr)); }
+/* The clinic can add a branch and a doctor after the form has opened. */
+.entry-basics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items: start;
+  gap: 12px 16px;
 }
-@media (max-width: 760px) {
-  .order-line-fields > .field:first-child { grid-column: 1 / -1; }
-  .order-line-fields { grid-template-columns: 1fr; }
+.entry-basics > * { min-width: 0; }
+.entry-basics .field:has(#clinic-reference) { max-width: none; }
+@container (min-width: 460px) and (max-width: 887px) {
+  .entry-basics:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.order-line-fields {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The small “Из прайса” note shares a label row with the material. */
+.order-line-fields .field > :first-child { min-height: 18px; align-items: center; }
+@container (min-width: 400px) {
+  .order-line-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-line-fields:has(> :nth-child(odd):last-child) > .field:first-child { grid-column: span 2; }
+}
+@container (min-width: 640px) {
+  .order-line-fields { grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); }
+  .order-line-fields:has(> :nth-child(odd):last-child) > .field:first-child { grid-column: auto; }
+}
+@container (min-width: 1010px) {
+  .order-line-fields:not(:has(> :nth-child(7))) { display: flex; }
+  .order-line-fields > .field { flex: 1 1 160px; }
+  .order-line-fields > .field:first-child { flex: 3 2 260px; }
+  .order-line-fields > .line-quantity { flex: .4 0 106px; }
+  .order-line-fields > .line-price { flex: .6 0 128px; }
+}
+@container (min-width: 1190px) {
+  .order-line-fields { display: flex; }
 }
 /* Keep the chart and the main action in view on a laptop. */
 .order-entry.panel { overflow: visible; }
@@ -834,7 +863,7 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     min-height: var(--record-link-height, 32px);
     cursor: pointer;
   }
-  /* Keep the native details keyboard behaviour. Only the trigger changes. */
+  /* One frame for the header and its contents, including controlled disclosures. */
   details > summary::-webkit-details-marker { display: none; }
   details > summary::marker { content: ""; }
   :is(details > summary, button.disclosure) {
@@ -880,10 +909,26 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     text-align: center;
     font-variant-numeric: proportional-nums;
   }
-  :is(details[open] > summary, button.disclosure[aria-expanded="true"]) {
-    background: var(--accent); color: var(--accent-foreground); border-color: var(--input);
+  :is(details[open], .disclosure-group:has(> button.disclosure[aria-expanded="true"])) {
+    --disclosure-pad: clamp(8px, 2vw, 14px);
+    min-width: 0;
+    padding: 0 var(--disclosure-pad) var(--disclosure-pad);
+    border: 1px solid var(--input);
+    border-radius: 8px;
+    background: var(--card);
   }
-  details[open] > summary { margin-bottom: 8px; }
+  .disclosure-group, .disclosure-group > fieldset { min-width: 0; }
+  :is(details[open] > summary, .disclosure-group > button.disclosure[aria-expanded="true"]) {
+    width: calc(100% + 2 * var(--disclosure-pad));
+    max-width: none;
+    margin-inline: calc(-1 * var(--disclosure-pad));
+    margin-bottom: var(--disclosure-pad);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 7px 7px 0 0;
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
   details[open] > summary .history-count { background: var(--card); color: inherit; }
   :is(details[open] > summary, button.disclosure[aria-expanded="true"])::after { transform: rotate(180deg); }
   @media (hover: hover) {

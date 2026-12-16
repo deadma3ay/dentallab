@@ -214,7 +214,7 @@ function ClinicFields({clinicSelect,incoming,priceItem,clinic,owner,csrf,draft,p
       </div>
       <ReferenceField check={check} />
       <LeadChoice value={lead} onChange={setLead}/>
-      <div className="col-span-full space-y-3">
+      <div className="disclosure-group col-span-full">
         <Button type="button" className="disclosure" variant="ghost" aria-expanded={more} aria-controls="journal-extra"
           onClick={()=>setMore(!more)}>Дополнительно</Button>
         <div id="journal-extra" hidden={!more}>

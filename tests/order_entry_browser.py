@@ -16,11 +16,7 @@ def run(pw,peer,folder):
         if name.startswith("work-"):
             check_rows(p,grid)
             if width==1366:
-                name_box=field("Конструкция").bounding_box()
-                material=field("Материал").bounding_box()
-                price_box=field("Цена за ед., ₽").bounding_box()
-                assert name_box["width"]>2*material["width"]
-                assert price_box["x"]==name_box["x"] and price_box["y"]>name_box["y"]
+                check_line(part)
         else:
             # Radix measures the anchor again after the viewport changes.
             expect(part).to_be_in_viewport(ratio=0.99)
@@ -31,9 +27,55 @@ def run(pw,peer,folder):
     def field(name):
         return p.get_by_label(name,exact=True)
 
+    def check_line(part):
+        fields=part.locator(".order-line-fields")
+        boxes=fields.evaluate("el=>Array.from(el.children,c=>c.getBoundingClientRect())")
+        assert len(boxes)>=5 and max(b["top"] for b in boxes)-min(b["top"] for b in boxes)<1,boxes
+        assert boxes[0]["width"]>boxes[1]["width"]>part.locator(".line-quantity").bounding_box()["width"]
+        controls=fields.evaluate("""el=>Array.from(el.children,c=>
+            c.querySelector('input:not([type=hidden]), [role=combobox]').getBoundingClientRect().top)""")
+        assert max(controls)-min(controls)<1,controls
+        assert fields.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        assert all(a["right"]<b["left"] for a,b in zip(boxes,boxes[1:]))
+
+    def check_basics(count):
+        details=p.locator("details:has(#clinic-reference)")
+        main=details.locator("xpath=..")
+        trigger=details.locator("summary")
+        trigger.click()
+        expect(field("Номер работы в клинике")).to_be_visible()
+        expect(main.locator(".entry-basics").first.locator(":scope > *")).to_have_count(count)
+        p.evaluate("()=>document.fonts.ready")
+        for width in (1920,1366,1024,768,390,320):
+            p.set_viewport_size(dict(width=width,height=880))
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+            assert details.evaluate("""e=>{
+                const b=e.getBoundingClientRect(), h=e.firstElementChild.getBoundingClientRect()
+                return getComputedStyle(e).borderLeftWidth==='1px' && Math.abs(h.width-b.width+2)<1 &&
+                  Array.from(e.querySelectorAll('input:not([type=hidden])')).every(i=>{
+                    const r=i.getBoundingClientRect()
+                    return r.left>b.left && r.right<b.right && r.bottom<b.bottom && r.top>h.bottom
+                  })
+            }"""),width
+            for group in main.locator(".entry-basics").all():
+                boxes=group.evaluate("el=>Array.from(el.children,c=>c.getBoundingClientRect())")
+                assert group.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),width
+                if width>=1366:
+                    assert max(b["top"] for b in boxes)-min(b["top"] for b in boxes)<1,(width,boxes)
+                    assert all(a["right"]<b["left"] for a,b in zip(boxes,boxes[1:]))
+                elif width<400:
+                    assert all(a["bottom"]<b["top"] for a,b in zip(boxes,boxes[1:]))
+            if width in (1366,390) or count==4 and width==1920:
+                main.screenshot(path=folder/f"Dental-entry-basics-{count}-{width}.png",animations="disabled")
+        p.set_viewport_size(dict(width=1366,height=768))
+        trigger.click()
+        expect(field("Номер работы в клинике")).to_be_hidden()
+
     try:
         price=button(p,"Выбрать из прайса")
         expect(price).to_be_disabled()
+        check_basics(3)
+        expect(button(p,"Добавить работу вне прайса")).to_have_attribute("data-variant","outline")
         clinic=field("Клиника")
         clinic.click()
         clinic.fill("ори")
@@ -45,6 +87,9 @@ def run(pw,peer,folder):
         expect(p.get_by_role("option")).to_have_count(0)
         clinic.press("Escape")
         expect(clinic).to_have_value("Клиника «Орион»")
+        expect(field("Врач")).to_be_visible()
+        check_basics(4)
+        print("PASS 3 or 4 primary fields, three framed details, 320–1920",flush=True)
         expect(field("Название заказа")).to_have_value("")
         due=field("Срок")
         due.fill("31.02.2031")
@@ -105,6 +150,11 @@ def run(pw,peer,folder):
         pressed.click()
         expect(field("Материал")).to_have_value("Керамика из прайса")
         expect(field("Цена за ед., ₽")).to_have_value("3000.00")
+        part=p.get_by_role("region",name="Работа 1",exact=True)
+        p.set_viewport_size(dict(width=1920,height=900))
+        check_line(part)
+        part.locator(".order-line-fields").screenshot(path=folder/"Dental-entry-preset-1920.png",animations="disabled")
+        p.set_viewport_size(dict(width=1366,height=768))
         expect(field("Срок")).to_have_value("11.02.2031")
         button(p,"Удалить позицию 1").click()
         expect(work).to_be_visible()
@@ -521,7 +571,8 @@ def run(pw,peer,folder):
         expect(confirmation).to_contain_text("уведомление в Dental")
         check_dialog_actions(confirmation)
         button(confirmation,"Перевести в ожидание").click()
-        expect(p.locator(".page-heading").get_by_text("Ожидает исходных данных",exact=True)).to_be_visible()
+        waiting=p.locator('ol[aria-label="Этапы наряда"] li[aria-current="step"]')
+        expect(waiting).to_have_attribute("title",re.compile("^Ожидает исходных данных"))
         button(p,"Открыть переписку").click()
         expect(p.get_by_role("tab",name="Переписка")).to_have_attribute("aria-selected","true")
         button(p,"Действия с нарядом").click()

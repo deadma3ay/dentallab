@@ -106,31 +106,33 @@ export function PartyEditor({ party,mutation,onSave,lab=false,supplier=false,inl
           <Field label="Электронная почта" name="email" type="email" maxLength={254} defaultValue={entry.email} />
         </div>
         {!lab&&<Field label="Контактное лицо" name="contact" maxLength={200} defaultValue={entry.contact} />}
-        <Button type="button" variant="ghost" className="disclosure" aria-expanded={extra} aria-controls={detailsId} onClick={()=>setExtra(!extra)}>
-          Дополнительные реквизиты
-        </Button>
-        <fieldset id={detailsId} hidden={!extra} className={extra?'space-y-5':undefined}>
-          <div className="form-grid">
-            <Field label="Почтовый адрес" name="mailing_address" maxLength={240} defaultValue={entry.mailing_address} />
-            <Field label="Адрес доставки" name="delivery_address" maxLength={240} defaultValue={entry.delivery_address} />
-          </div>
-          <section className="space-y-4 rounded-lg border p-4" aria-label="Банковские реквизиты">
-            <h2 className="font-[650]">Банковские реквизиты</h2>
-            <div className="form-grid items-end">
-              {bankFields.map(identifier)}
-            </div>
-            {lab&&<div className="field"><Label htmlFor={bankDetailsId}>Дополнительные банковские сведения</Label>
-              <Textarea id={bankDetailsId} name="bank_details" maxLength={500} defaultValue={entry.bank_details} /></div>}
-          </section>
-          <section className="space-y-4 rounded-lg border p-4" aria-label="Подписант">
-            <h2 className="font-[650]">Подписант</h2>
+        <div className="disclosure-group">
+          <Button type="button" variant="ghost" className="disclosure" aria-expanded={extra} aria-controls={detailsId} onClick={()=>setExtra(!extra)}>
+            Дополнительные реквизиты
+          </Button>
+          <fieldset id={detailsId} hidden={!extra} className={extra?'space-y-5':undefined}>
             <div className="form-grid">
-              <Field label="ФИО подписанта" name="signer_name" maxLength={160} defaultValue={entry.signer_name} />
-              <Field label="Должность" name="signer_position" maxLength={100} defaultValue={entry.signer_position} />
+              <Field label="Почтовый адрес" name="mailing_address" maxLength={240} defaultValue={entry.mailing_address} />
+              <Field label="Адрес доставки" name="delivery_address" maxLength={240} defaultValue={entry.delivery_address} />
             </div>
-            <Field label="Основание полномочий" name="signer_authority" maxLength={240} defaultValue={entry.signer_authority} />
-          </section>
-        </fieldset>
+            <section className="space-y-4 rounded-lg border p-4" aria-label="Банковские реквизиты">
+              <h2 className="font-[650]">Банковские реквизиты</h2>
+              <div className="form-grid items-end">
+                {bankFields.map(identifier)}
+              </div>
+              {lab&&<div className="field"><Label htmlFor={bankDetailsId}>Дополнительные банковские сведения</Label>
+                <Textarea id={bankDetailsId} name="bank_details" maxLength={500} defaultValue={entry.bank_details} /></div>}
+            </section>
+            <section className="space-y-4 rounded-lg border p-4" aria-label="Подписант">
+              <h2 className="font-[650]">Подписант</h2>
+              <div className="form-grid">
+                <Field label="ФИО подписанта" name="signer_name" maxLength={160} defaultValue={entry.signer_name} />
+                <Field label="Должность" name="signer_position" maxLength={100} defaultValue={entry.signer_position} />
+              </div>
+              <Field label="Основание полномочий" name="signer_authority" maxLength={240} defaultValue={entry.signer_authority} />
+            </section>
+          </fieldset>
+        </div>
         {matches&&<SimilarClinics review={matches} confirmed={confirmed} confirm={confirm}/>}
         </fieldset>
         <Problem>{mutation.error}</Problem>

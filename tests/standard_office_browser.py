@@ -57,6 +57,24 @@ def run(pw,peer,folder):
             go("Клиники")
             expect(p.get_by_role("table",name="Клиники")).to_be_visible()
             check_position(button(p,"Добавить клинику"))
+            if role=="email":
+                button(p,"Добавить клинику").click()
+                toggle=button(p,"Дополнительные реквизиты")
+                toggle.click()
+                panel=toggle.locator("xpath=..")
+                expect(panel.locator("fieldset").first).to_be_visible()
+                for width in (1366,390,320):
+                    p.set_viewport_size(dict(width=width,height=780))
+                    assert panel.evaluate("""e=>{
+                        const b=e.getBoundingClientRect(), f=e.querySelector('fieldset').getBoundingClientRect()
+                        return getComputedStyle(e).borderLeftWidth==='1px' && f.left>b.left && f.right<b.right &&
+                          f.bottom<b.bottom && e.scrollWidth<=e.clientWidth+1 && b.right<=innerWidth
+                    }"""),width
+                p.set_viewport_size(dict(width=1366,height=768))
+                toggle.click()
+                expect(panel.locator("fieldset").first).to_be_hidden()
+                p.keyboard.press("Escape")
+                expect(toggle).to_be_hidden()
             go("Прайс")
             expect(p.get_by_role("table",name="Позиции каталога")).to_be_visible()
             expect(link("Новый наряд")).to_have_count(0)

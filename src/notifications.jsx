@@ -1,11 +1,16 @@
-import { useState } from 'react'
-import { ArrowRight, Bell, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  AlarmClock, ArrowLeftRight, ArrowRight, Bell, Boxes, CalendarDays, Check, ChevronLeft, ChevronRight,
+  CircleCheck, CircleX, ClipboardList, Clock3, LifeBuoy, MailWarning, MapPin, MessageSquare, PackageCheck,
+  PackageMinus, Pause, ReceiptText, RotateCcw, Route, ScanLine, TriangleAlert, Truck, UserCheck, Wallet, Wrench
+} from 'lucide-react'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { useMutation, useQuery } from './api'
 import { Choice, Empty, Heading, Problem, Result, date } from './ui'
+import { DocumentKind } from './document-kind'
 
 const descriptions={
   project_review:'Сверить работы DentalCAD',project_approved:'Техник подтвердил состав DentalCAD',
@@ -61,6 +66,40 @@ const descriptions={
   subscription_payment:'Оплата подписки подтверждена',subscription_renewal_failed:'Продление подписки не удалось',
 }
 
+const blue='bg-[#e8eeff] text-primary', teal='bg-[#e5f0f1] text-[#145663]'
+const amber='bg-amber-100 text-amber-900', red='bg-red-100 text-destructive'
+const noticeIcons={
+  purchase:[ClipboardList,blue],purchase_short:[PackageMinus,red],stock:[Boxes,amber],
+  purchase_paid:[PackageCheck,teal],purchase_invoice_received:[ReceiptText,blue],
+  purchase_mail_failed:[MailWarning,red],purchase_mail_unknown:[MailWarning,amber],
+  purchase_reply_review:[MessageSquare,amber],purchase_short_closed:[CircleCheck,teal],
+  purchase_return:[RotateCcw,amber],purchase_return_closed:[RotateCcw,teal],
+  order:[ClipboardList,blue],order_lead:[UserCheck,blue],order_ready:[CircleCheck,teal],
+  order_delivered:[PackageCheck,teal],order_paused:[Pause,amber],order_canceled:[CircleX,red],
+  due:[Clock3,amber],overdue:[AlarmClock,red],wait:[Clock3,amber],warranty:[TriangleAlert,red],
+  fitting:[CalendarDays,blue],fitting_conflict:[CalendarDays,amber],fitting_canceled:[CalendarDays,red],
+  task:[Wrench,blue],shift:[ArrowLeftRight,blue],reserve:[Boxes,amber],
+  task_help:[MessageSquare,amber],task_help_reply:[MessageSquare,teal],task_material_reserved:[Boxes,teal],
+  project:[ScanLine,blue],cad:[ScanLine,blue],scan:[ScanLine,teal],
+  message:[MessageSquare,blue],clinic_message:[MessageSquare,blue],clarification:[MessageSquare,blue],
+  logistics:[Truck,blue],courier:[Truck,amber],route:[Route,blue],branch:[MapPin,amber],
+  logistics_failed:[Truck,red],logistics_routing_delay:[Truck,amber],shipment:[TriangleAlert,red],shipment_resolved:[CircleCheck,teal],
+  invoice:[ReceiptText,blue],payment:[Wallet,teal],advance:[Wallet,teal],
+  support:[LifeBuoy,blue],subscription:[Wallet,teal],subscription_renewal_failed:[Wallet,red],
+}
+
+function NoticeIcon({row}) {
+  const {type,read_at}=row
+  const [Icon,tone]=noticeIcons[type]??noticeIcons[type.split('_')[0]]??[Bell,'bg-secondary text-secondary-foreground']
+  return <span data-notification-icon={type} className="relative size-9 shrink-0">
+    {type.startsWith('document_')?<DocumentKind kind={type.slice(9)}/>:
+      <span aria-hidden="true" className={'grid size-9 place-items-center rounded-lg '+tone}><Icon size={16}/></span>}
+    {!read_at&&<span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-primary ring-2 ring-card">
+      <span className="sr-only">Не прочитано</span>
+    </span>}
+  </span>
+}
+
 function target(row,journal) {
   if (row.type==='route_morning') return '#/logistics/routes?date='+row.route_date+'&inputs=1'
   if (row.type==='courier_review') return '#/logistics/routes'
@@ -99,17 +138,24 @@ function openNotice(event,row,mutation,refreshCount,close) {
   close?.()
 }
 
-function RecentNotifications({csrf,journal,refreshCount,close}) {
-  const result=useQuery('notifications',{page:1},15000)
+export function useNotificationQuery(params,interval,onCount) {
+  const result=useQuery('notifications',params,interval)
+  // Keep the last confirmed count while a list or the header is reloading.
+  useEffect(()=>{
+    if (result.data) onCount(result.data.unread)
+  },[result.data,onCount])
+  return result
+}
+
+function RecentNotifications({csrf,journal,refreshCount,onCount,close}) {
+  const result=useNotificationQuery({page:1},15000,onCount)
   const mutation=useMutation(csrf)
   return <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
     <Result state={result}>{list=>list.rows.length?
       <ul className="divide-y">{list.rows.slice(0,5).map(row=><li key={row.id}>
         <a href={target(row,journal)} onClick={event=>openNotice(event,row,mutation,refreshCount,close)}
           className="flex items-start gap-2.5 rounded-md px-3 py-2.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
-          <span className={'mt-1.5 size-2 shrink-0 rounded-full '+(row.read_at?'bg-transparent':'bg-primary')}>
-            {!row.read_at&&<span className="sr-only">Не прочитано</span>}
-          </span>
+          <NoticeIcon row={row}/>
           <span className="min-w-0 [overflow-wrap:anywhere]">
             <span className={row.read_at?'font-normal':'font-semibold'}>{descriptions[row.type]??'Обновление в Dental'}</span>
             <span className="mt-0.5 block text-xs text-muted-foreground">{noticeDetails(row)}</span>
@@ -119,20 +165,23 @@ function RecentNotifications({csrf,journal,refreshCount,close}) {
   </div>
 }
 
-export function NotificationLink({unread,csrf,journal,refreshCount}) {
+export function NotificationLink({unread,csrf,journal,refreshCount,onCount}) {
   const [open,setOpen]=useState(false)
   const close=()=>setOpen(false)
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" size={unread?'sm':'icon-sm'} variant="ghost" className="ml-auto data-[state=open]:bg-accent"
+      <Button type="button" size="icon-sm" variant="ghost" className="ml-auto w-auto min-w-8 gap-0 px-1 data-[state=open]:bg-accent"
         aria-label={unread?'Уведомления, непрочитанных '+unread:'Уведомления'}>
-        <Bell />{unread>0&&<span className="rounded-full bg-primary px-2 text-xs text-primary-foreground">{unread>99?'99+':unread}</span>}
+        <Bell />{unread>0&&<span data-notification-count="" aria-hidden="true"
+          className="-ml-1 inline-flex h-4 min-w-4 -translate-y-2 items-center justify-center rounded-full bg-destructive px-1 text-[11px] leading-none font-semibold text-white tabular-nums ring-1 ring-card">
+          {unread>99?'99+':unread}
+        </span>}
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" collisionPadding={8} aria-label="Последние уведомления"
       className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(23rem,calc(100vw-16px))] flex-col overflow-hidden rounded-[10px] p-0">
       <PopoverTitle className="border-b px-4 py-3 font-semibold">Уведомления</PopoverTitle>
-      <RecentNotifications csrf={csrf} journal={journal} refreshCount={refreshCount} close={close}/>
+      <RecentNotifications csrf={csrf} journal={journal} refreshCount={refreshCount} onCount={onCount} close={close}/>
       <div className="border-t p-1">
         <Button asChild variant="ghost" className="w-full justify-between text-primary">
           <a href="#/notifications" onClick={close}>Все уведомления<ArrowRight/></a>
@@ -142,10 +191,10 @@ export function NotificationLink({unread,csrf,journal,refreshCount}) {
   </Popover>
 }
 
-export function Notifications({ csrf,refreshCount,journal }) {
+export function Notifications({ csrf,refreshCount,onCount,journal }) {
   const [unread,setUnread]=useState(false)
   const [page,setPage]=useState(1)
-  const result=useQuery('notifications',{unread:unread?'1':'0',page},15000)
+  const result=useNotificationQuery({unread:unread?'1':'0',page},15000,onCount)
   const mutation=useMutation(csrf)
   function refresh() { result.refresh();refreshCount() }
   return <><Heading title="Уведомления">
@@ -164,10 +213,15 @@ export function Notifications({ csrf,refreshCount,journal }) {
         }} />Уведомлять о сообщениях</Label>
       </div>
       {list.rows.length?<ul className="divide-y">{list.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
-        <div><a className="table-link" href={target(row,journal)} onClick={event=>openNotice(event,row,mutation,refreshCount)}>
-          {descriptions[row.type]??'Обновление в Dental'}</a>
-          <p className="text-sm text-muted-foreground">{noticeDetails(row)}</p></div>
-        {!row.read_at&&<Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>{
+        <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+          <NoticeIcon row={row}/>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <a className="table-link" href={target(row,journal)} onClick={event=>openNotice(event,row,mutation,refreshCount)}>
+              {descriptions[row.type]??'Обновление в Dental'}</a>
+            <p className="text-sm text-muted-foreground">{noticeDetails(row)}</p>
+          </div>
+        </div>
+        {!row.read_at&&<Button size="sm" className="ml-auto" variant="outline" disabled={mutation.pending} onClick={()=>{
           if (unread&&list.rows.length===1&&page>1) setPage(page-1)
           mutation.send('notification-read',{id:row.id},refresh)
         }}>Отметить прочитанным</Button>}

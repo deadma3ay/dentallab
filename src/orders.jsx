@@ -432,7 +432,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
   const editor=canPrice&&catalog?officePriceWork(row):null
   const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
-  return <section aria-label={'Работа '+(index+1)} className="space-y-4 border-t pt-4 first:border-t-0 first:pt-0">
+  return <section aria-label={'Работа '+(index+1)} className="@container space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
     <div className="flex items-center justify-between gap-3">
       <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}
         {isLabStaff&&catalog&&<PlanHint steps={catalog.template_steps}/>}
@@ -448,11 +448,11 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
       {rules.material!=='hidden'&&<PresetField name={'material'+index} value={catalog?.material||row.material||''}
         onValueChange={material=>update({material})} readOnly={!!catalog?.material}/>}
       {rules.shade!=='hidden'&&<PresetField shade name={'shade'+index} value={row.shade||''} onValueChange={shade=>update({shade})}/>}
-      <Field label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
+      <Field className="line-quantity" label={explicitQuantity(kind)?quantityLabel(catalog.unit):kind==='bridge'?'Звеньев в мосте':'Количество'} name={'quantity'+index}
         type="number" value={automatic||chooseKind&&kind==='model'?quantity:count}
         onChange={event=>update({count:event.target.value,manual_count:true})} readOnly={chooseKind&&kind==='model'}
         min={kind==='bridge'?2:1} max={kind==='single'?20:100} required/>
-      {(isLabStaff||catalog)&&<Field label={custom?'Тариф за ед., ₽':'Цена за ед., ₽'} name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
+      {(isLabStaff||catalog)&&<Field className="line-price" label={custom?'Тариф за ед., ₽':'Цена за ед., ₽'} name={'price'+index} value={catalog?(repricing?'…':(unitPrice/100).toFixed(2)):price}
         onChange={e=>update({price:e.target.value})} inputMode="decimal" required readOnly={!!catalog}/>}
       {!catalog&&<Choice label="Единица расчёта" name={'unit_mode'+index} required value={basis} onValueChange={basis=>update({basis})}
         placeholder="Выберите способ расчёта" options={[[ 'single','Отдельные изделия' ],[ 'bridge','Звенья моста' ],[ 'set','Комплект' ],[ 'service','Услуга' ]]}/>}
@@ -781,38 +781,40 @@ function OrderForm({ user, csrf, params,initial }) {
       : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
         {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back} progress={progress}/>}
         <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <Card className="gap-4 shadow-none">
+        <Card className="gap-3 py-4 shadow-none">
           <CardHeader><CardTitle>Основное</CardTitle></CardHeader>
-          <CardContent className="form-grid">
-            {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
-              {simple?<OfficeClinic clinics={data} csrf={csrf} selected={selectedClinic} pick={pickClinic} disabled={mutation.pending}/>:
-                isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={mutation.pending}
-                  onValueChange={pickClinic} options={data.map(clinic => [clinic.id,clinic.name])} />}
-              <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} restore={value=>{
-                setBranch(value)
-                if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
-              }} onChange={value=>{
-                if (collect&&value?.id!==branch?.id) setCollectionReview(true)
-                setBranch(value);setSamples({mode:'pending'})
-              }} autoSingle={portal||simple||user.role==='clinic'}/>
-            </>}
-            {!user.clinic_doctor_id&&<DoctorChoice key={(pickupId?visit.clinic_id:selectedClinic)+'/'+doctorChoice} clinic={pickupId?visit.clinic_id:selectedClinic}
-              initial={manual?'manual':pickedDoctor??(pickupId?visit.requested_doctor_id:null)} initialName={doctorName} onName={setDoctorName}
-              onMode={value=>{setManual(value);setDoctorName('')}} onChange={value=>{
-                setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
-              }} />}
-            <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
-            {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
-              <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
-                if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing||scanIssues.length)) return askSwitch(true)
-                if (clinicDigital&&value==='physical') {
-                  if (scans.files.length) return askSwitch(true)
-                  scans.change([])
-                }
-                if (value!=='physical') {setCollect(false);setCollectionReview(null)}
-                chooseSource(value);setSamples({mode:'pending'})
-              }} disabled={mutation.pending}
-                options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
+          <CardContent className="form-grid @container">
+            <div className="col-span-full entry-basics">
+              {pickupId?<p className="text-sm">{[visit.clinic,visit.branch?.name,visit.address].filter(Boolean).join(' · ')}</p>:<>
+                {simple?<OfficeClinic clinics={data} csrf={csrf} selected={selectedClinic} pick={pickClinic} disabled={mutation.pending}/>:
+                  isLabStaff&&<Choice required label="Клиника" name="clinic" value={selectedClinic} disabled={mutation.pending}
+                    onValueChange={pickClinic} options={data.map(clinic => [clinic.id,clinic.name])} />}
+                <BranchChoice key={selectedClinic} clinic={selectedClinic} value={branch} restore={value=>{
+                  setBranch(value)
+                  if (!value) {setSamples({mode:'pending'});mutation.setError('Филиал из черновика недоступен. Проверьте место получения слепков.')}
+                }} onChange={value=>{
+                  if (collect&&value?.id!==branch?.id) setCollectionReview(true)
+                  setBranch(value);setSamples({mode:'pending'})
+                }} autoSingle={portal||simple||user.role==='clinic'}/>
+              </>}
+              {!user.clinic_doctor_id&&<DoctorChoice key={(pickupId?visit.clinic_id:selectedClinic)+'/'+doctorChoice} clinic={pickupId?visit.clinic_id:selectedClinic}
+                initial={manual?'manual':pickedDoctor??(pickupId?visit.requested_doctor_id:null)} initialName={doctorName} onName={setDoctorName}
+                onMode={value=>{setManual(value);setDoctorName('')}} onChange={value=>{
+                  setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
+                }} />}
+              <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
+              {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
+                <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
+                  if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing||scanIssues.length)) return askSwitch(true)
+                  if (clinicDigital&&value==='physical') {
+                    if (scans.files.length) return askSwitch(true)
+                    scans.change([])
+                  }
+                  if (value!=='physical') {setCollect(false);setCollectionReview(null)}
+                  chooseSource(value);setSamples({mode:'pending'})
+                }} disabled={mutation.pending}
+                  options={[['digital','Скан или файл'],['physical','Слепок или модель']]} />}
+            </div>
             {clinicDigital&&<EntryScans files={scans.files} change={scans.change} busy={busy}
               onInvalid={scans.setInvalid} progress={scans.progress}/>}
             {digital&&<>
@@ -834,7 +836,7 @@ function OrderForm({ user, csrf, params,initial }) {
               Выбран слепок. Сканы не загрузятся. Чтобы их приложить, вернитесь к варианту «Скан или файл».</p>}
             <details className="col-span-full" open={user.role!=='clinic'&&(!simple||!!(saved?.title||saved?.reference||saved?.priority==='urgent')&&formVersion===0)}>
             <summary className="cursor-pointer text-sm font-medium text-primary">{user.role==='clinic'?'Название, срочность и номер работы':'Дополнительно'}</summary>
-            <div className="form-grid pt-4">
+            <div className="entry-basics">
             <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
             <Choice label="Приоритет" name="priority" value={urgency} onValueChange={setUrgency} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             <ReferenceField check={check}/>
@@ -877,7 +879,7 @@ function OrderForm({ user, csrf, params,initial }) {
               remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
-          <Button type="button" variant="ghost" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>
+          <Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>
           {simple&&<OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
             disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
             change={next=>{setAdjustment(next);mutation.setError('')}}/>}

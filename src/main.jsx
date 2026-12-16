@@ -11,13 +11,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { WorkspaceChoices, WorkspaceTitle } from './workspace-help'
-import { api, setActiveWorkspace, useMutation, useQuery } from './api'
+import { api, setActiveWorkspace, useMutation } from './api'
 import { selectLabTime } from './lab-time'
 import { OfficeFiles } from './office-files'
 import { Subscription, SubscriptionNotice } from './subscription'
 import { CourierPlanner, CourierStaff, CourierWorkspace, OfflineCourierWorkspace, clearCourierStorage } from './courier'
 import { clearOfflineCourierRoute, readOfflineCourierRoute } from './courier-offline'
-import { NotificationLink, Notifications } from './notifications'
+import { NotificationLink, Notifications, useNotificationQuery } from './notifications'
 import { CadWarning } from './cad-health'
 import { ColumnScope } from './column-settings'
 import { CadTransferProvider, TransferNotice } from './cad-transfer'
@@ -279,9 +279,10 @@ function Workspace({ session, route, refresh }) {
   const accountant=user.role==='accountant'
   const supply=['storekeeper','purchaser'].includes(user.role)
   const supplySection=['stock','purchases','suppliers'].includes(section)
-  const summary=useQuery('notifications',owner?{summary:'1',cad:'1'}:{summary:'1'},45000)
+  const [unread,setUnread]=useState(0)
+  const summary=useNotificationQuery(owner?{summary:'1',cad:'1'}:{summary:'1'},45000,setUnread)
   useEffect(()=>warmNavigation(modules,user.journal),[user.journal])
-  const notifications=<NotificationLink unread={summary.data?.unread??0} csrf={csrf}
+  const notifications=<NotificationLink unread={unread} onCount={setUnread} csrf={csrf}
     journal={user.journal} refreshCount={summary.refresh}/>
   const supportSection=section==='support'||(section==='support-desk'&&user.support_operator)
   const operations=section==='support-desk'&&id==='operations'&&user.support_operator
@@ -297,7 +298,7 @@ function Workspace({ session, route, refresh }) {
   } else if (section==='piecework'&&user.piecework) {
     page=<Piecework csrf={csrf} owner={owner} id={id} />
   } else if (section==='notifications') {
-    page=<Notifications csrf={csrf} refreshCount={summary.refresh} journal={user.journal} />
+    page=<Notifications csrf={csrf} refreshCount={summary.refresh} onCount={setUnread} journal={user.journal} />
   } else if (operations) {
     page=<SupportOperations params={params} />
   } else if (supportSection) {
@@ -502,7 +503,7 @@ function App() {
     <ClinicWorkspaceJoin key={route.id} token={route.id} session={session} refresh={refresh} />
   </Suspense>
   return <ColumnScope.Provider value={[session.user.lab_id,session.user.id,session.user.role,route.section].join(':')}>
-    <Workspace key={[session.user.id,session.user.clinic_doctor_id,session.user.zone_revision].join('/')} session={session} route={route} refresh={refresh} />
+    <Workspace key={[session.user.lab_id,session.user.id,session.user.clinic_doctor_id,session.user.zone_revision].join('/')} session={session} route={route} refresh={refresh} />
   </ColumnScope.Provider>
 }
 
