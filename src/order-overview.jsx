@@ -114,19 +114,19 @@ function ScanCard({order,owner,open,csrf,refresh}) {
   const canConfirm=state==='missing'&&owner&&order.planned_production&&!order.has_cad_files&&!order.production_paused_at&&
     ['accepted','modeling','production','quality'].includes(order.status)&&order.tasks?.some(t=>!t.scan_ready&&!t.finished_at&&!t.item_canceled_at)
   const action={
-    missing:['Нужен скан',canConfirm?'Загрузите файл или укажите номер уже проверенного скана.':'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
+    missing:['Нужен скан',canConfirm?<>Файл или номер <span className="@max-[350px]:sr-only">проверенного </span>скана.</>:'Добавьте файл STL, PLY или OBJ для проверки.','Загрузить скан'],
     review:['Скан на проверке',owner?'Проверьте новую версию и примите решение.':'Скан проверяет владелец лаборатории.',owner?'Проверить скан':'Открыть файлы'],
     replace:['Нужна замена скана','В разделе «Файлы» есть причина отказа и форма загрузки исправленного скана.','Заменить скан'],
     verified:['Скан проверен',order.clarification_pending?'Открытый запрос врачу требует отдельного ответа.':'Для приёмки наряда нужно подтверждение лаборатории.','Открыть файлы'],
   }[state]
   const Icon=state==='missing'||state==='replace'?Paperclip:FileSearch
-  return <section aria-label="Скан наряда" className="order-scan grid min-w-0 content-center rounded-xl border bg-card p-5">
+  return <section aria-label="Скан наряда" className="order-scan grid min-w-0 content-center rounded-xl border bg-card px-4 py-3">
     <ScanLine aria-hidden="true" className="order-scan-icon self-center text-primary" strokeWidth={1.35}/>
     <div>
       <h2 className="text-xl font-semibold">{action[0]}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{action[1]}</p>
     </div>
-    <div className="order-scan-actions grid gap-2">
+    <div className="order-scan-actions grid gap-1.5">
       <Button type="button" onClick={open}><Icon/>{action[2]}</Button>
       {canConfirm&&<QuickChange {...{order,csrf,refresh}}/>}
     </div>
@@ -142,21 +142,19 @@ function TeamCard({order,owner,csrf,refresh}) {
   const initials=solo?.assignee?.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('')
   const progress=simple&&order.team_progress?.[solo.task_id]
   const reason=progress&&taskBlocker({...progress,assignee:solo.assignee,started_at:solo.state==='started'})
-  return <section aria-label="Исполнители" className="flex min-w-0 flex-col justify-center rounded-xl border bg-card px-5 py-4 [overflow-wrap:anywhere]">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+  return <section aria-label="Исполнители" className="flex min-w-0 flex-col justify-center rounded-xl border bg-card px-4 py-3 [overflow-wrap:anywhere]">
+    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold">{simple?'Исполнитель':'Исполнители'}</h2>
       {canAssign&&<QuickChange {...{order,csrf,refresh,task}}/>}
     </div>
-    {simple?<div>
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold uppercase text-primary">
-          {initials||<UserRound className="size-5"/>}
-        </span>
-        <div>
-          <p className="font-semibold">{solo.assignee||'Не назначен'}</p>
-          <p className="text-sm text-muted-foreground">{reason==='Ожидает скан'&&solo.assignee?
-            <>Зубной техник<span className="sr-only"> · {reason}</span></>:reason||({started:'В работе',done:'Выполнено',assigned:'Назначено',paused:'На паузе'})[solo.state]}</p>
-        </div>
+    {simple?<div className="flex items-center gap-2">
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold uppercase text-primary">
+        {initials||<UserRound className="size-5"/>}
+      </span>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <p className="font-semibold @max-[350px]:text-sm">{solo.assignee||'Не назначен'}</p>
+        <p className="text-sm text-muted-foreground @max-[350px]:text-[13px]">{reason==='Ожидает скан'&&solo.assignee?
+          <>Зубной техник<span className="sr-only"> · {reason}</span></>:reason||({started:'В работе',done:'Выполнено',assigned:'Назначено',paused:'На паузе'})[solo.state]}</p>
       </div>
     </div>:<OrderTeam order={order} detail/>}
   </section>

@@ -88,7 +88,7 @@ def run(pw,peer,folder):
         expect(page.locator("dl.order-fact-extras")).to_contain_text("Филиал")
         positions=page.locator("table.order-lines")
         page.get_by_role("heading",name="Позиции",exact=True).click()
-        for width,height in ((1920,970),(1440,950),(390,844),(320,760),(1024,810)):
+        for width,height in ((1920,970),(1440,950),(1280,800),(390,844),(320,760),(1024,810)):
             page.set_viewport_size(dict(width=width,height=height))
             page.evaluate("()=>document.fonts.ready")
             expect(waiting).to_be_visible()
@@ -101,11 +101,19 @@ def run(pw,peer,folder):
             assert 4<=dots["x"]-progress["x"]-progress["width"]<=12,(width,progress,dots)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
             page.screenshot(path=folder/f"Dental-stages-{width}.png",full_page=True,animations="disabled")
+            page.locator(".order-overview").screenshot(path=folder/f"Dental-overview-{width}.png",animations="disabled")
             first=button(scan,"Загрузить скан").bounding_box()
             second=reference.bounding_box()
             assert first["x"]==second["x"] and first["y"]+first["height"]<second["y"]
+            assert first["height"]==second["height"] and first["width"]==second["width"]
+            for line in (scan.locator("h2"),scan.locator("p")):
+                assert line.evaluate("el=>el.getBoundingClientRect().height<=parseFloat(getComputedStyle(el).lineHeight)+1"),width
             if width>=1024:
                 assert icon.bounding_box()["x"]<scan.locator("h2").bounding_box()["x"]<first["x"]
+                assert scan.bounding_box()["height"]<=106,(width,scan.bounding_box())
+            if width>=1280:
+                assert team.bounding_box()["height"]==scan.bounding_box()["height"]
+            assert team.locator("p").evaluate_all("ps=>Math.abs(ps[0].getBoundingClientRect().top-ps[1].getBoundingClientRect().top)<5"),width
             if width>=1440:
                 x=positions.locator('td[data-label="Сумма"]').first.evaluate("e=>e.getBoundingClientRect().right-parseFloat(getComputedStyle(e).paddingRight)")
                 edge=page.locator('.order-totals dd').first.evaluate("e=>e.getBoundingClientRect().right")
@@ -119,7 +127,7 @@ def run(pw,peer,folder):
                     new Set([0,1,2,3].map(i=>style(i).backgroundColor)).size===4
             }"""),width
             expect(icon).to_be_visible()
-            assert icon.bounding_box()["width"]>=(48 if width<=390 else 84)
+            assert 36<=icon.bounding_box()["width"]<=(44 if width<=390 else 56)
             if width<=390:
                 expect(page.locator(".flow-caption")).to_have_text("Принят · 3 из 10")
             else:
@@ -154,7 +162,7 @@ def run(pw,peer,folder):
         expect(stages.locator('[aria-current="step"]')).to_have_count(1)
         expect(team).to_contain_text("Техник смены")
         assert not errors,errors
-        print("PASS order stages: chevrons, scan icon, facts, technician unchanged, file confirmed, manufacturing, 1920/1440/390/320/1024",flush=True)
+        print("PASS order stages: chevrons, compact scan and technician, facts, file confirmed, manufacturing, 1920/1440/1280/390/320/1024",flush=True)
     except Exception:
         print("UI errors",errors,flush=True)
         page.screenshot(path=folder/"Dental-card-failure.png",animations="disabled")
