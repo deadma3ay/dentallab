@@ -2,7 +2,7 @@ import { recordTarget } from './record-row'
 
 // Only resolve code for an intended destination. Never load patient data on hover.
 const sections={
-  production:'ProductionQueue', technicians:'Technicians', stock:'Stock', suppliers:'SupplierRegister',
+  production:'ProductionQueue', technicians:'Technicians', stock:'SupplyRegisters', suppliers:'SupplyRegisters',
   messages:'MessagesWorkspace', staff:'Staff', support:'Support', 'support-desk':'Support',
   catalog:'Catalog', analytics:'Analytics', logistics:'Logistics', piecework:'Piecework',
   settings:'Settings', finance:'Documents',
@@ -11,7 +11,8 @@ function destination(hash,journal) {
   const [section,id]=hash.slice(2).split('?')[0].split('/')
   if (!section||section==='journal') return journal?'Journal':'Orders'
   if (section==='orders') return id&&id!=='new'?'Order':'Orders'
-  if (section==='purchases') return id?'PurchaseBatch':'Purchases'
+  if (section==='purchases') return id?'PurchaseBatch':'SupplyRegisters'
+  if (section==='suppliers'&&id) return 'Supplier'
   if (section==='clinics') return id?'ClinicWorkspace':'Clinics'
   if (section==='documents') return !id?'Documents':id==='new'?'NewDocument':id==='preparation'?'BillingPreparations':'Document'
   if (section==='finance'&&id==='reconciliation') return 'Reconciliation'

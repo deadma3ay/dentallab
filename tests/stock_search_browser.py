@@ -1,6 +1,7 @@
 """UX-50, only against the disposable --stock-search peer."""
 from datetime import datetime
 import re
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 
@@ -74,6 +75,18 @@ def run(pw,peer,folder):
         expect(switch().get_by_role("link")).to_have_text(["Склад","Поставщики","Закупки"])
         expect(p.locator(".page-heading").get_by_role("button",name="Добавить материал")).to_have_count(0)
         expect(rows()).to_have_count(3)
+        # visit() already navigated, so use completed responses for the initial preload.
+        p.wait_for_function("""()=>{
+            const loaded=new Set()
+            for (const entry of performance.getEntriesByType('resource')) {
+                if (entry.initiatorType!=='fetch'||entry.responseStatus!==200) continue
+                const url=new URL(entry.name)
+                if (url.pathname!=='/api.php') continue
+                const action=url.searchParams.get('action')
+                if (action!=='purchase-workspace'||url.searchParams.get('view')==='register') loaded.add(action)
+            }
+            return ['stock','suppliers','purchase-workspace'].every(action=>loaded.has(action))
+        }""")
         expect(p.get_by_role("button",name=re.compile("Рабочее место"))).to_have_count(0)
         button(p,"Управление").click()
         expect(p.get_by_role("menuitem",name="Настройки",exact=True)).to_be_visible()
@@ -144,22 +157,57 @@ def run(pw,peer,folder):
         expect(button(sheet,"Показать · 0")).to_be_visible()
         sheet.get_by_text("г",exact=True).click()
         button(sheet,"Показать · 1").click()
-        segment("Поставщики").click()
-        selected("Поставщики")
+        heading=p.locator(".page-heading").element_handle()
+        nav=switch().element_handle()
+        history_length=p.evaluate("history.length")
+        repeated=[]
+        def watch_register(request):
+            url=urlsplit(request.url)
+            if request.method!="GET" or url.path!="/api.php": return
+            query=parse_qs(url.query)
+            action=query.get("action",[""])[0]
+            if action in ("stock","suppliers") or (action=="purchase-workspace" and query.get("view")==["register"]):
+                repeated.append(url.query)
+        p.on("request",watch_register)
+        timings=[]
+        def change_register(label):
+            link=segment(label)
+            target=link.evaluate("e=>e.href")
+            # Start on the browser's own click event, excluding Playwright actionability checks.
+            link.evaluate("""e=>e.addEventListener('click',()=>{
+                window.switchTime=null
+                const started=performance.now()
+                requestAnimationFrame(function measure(){
+                    if (!e.hasAttribute('aria-current') && performance.now()-started<2000) return requestAnimationFrame(measure)
+                    window.switchTime={ms:Math.round(performance.now()-started),
+                        ready:!!document.querySelector('.stock-register,.supplier-register,[aria-label="Закупочные листы"]') &&
+                            !document.querySelector('.workspace-content [aria-label="Загрузка"]')}
+                })
+            },{once:true})""")
+            link.click()
+            selected(label)
+            assert p.url==target and p.evaluate("history.length")==history_length,(label,p.url,target)
+            assert p.locator(".page-heading").evaluate("(e,old)=>e===old",heading),label
+            assert switch().evaluate("(e,old)=>e===old",nav),label
+            timing=p.wait_for_function("()=>window.switchTime").json_value()
+            assert timing["ready"],(label,timing)
+            timings.append(timing["ms"])
+        change_register("Поставщики")
         term=p.get_by_role("searchbox",name="Найти поставщика")
         term.fill("Ильина")
-        segment("Закупки").click()
-        selected("Закупки")
+        change_register("Закупки")
         expect(p.get_by_role("region",name="Закупочные листы")).to_be_visible()
-        segment("Склад").click()
-        selected("Склад")
+        change_register("Склад")
         expect(search()).to_have_value("zro2")
         expect(rows()).to_have_count(1)
         expect(p.locator(".registry-results")).to_contain_text("Карантин")
-        segment("Поставщики").click()
+        change_register("Поставщики")
         expect(term).to_have_value("Ильина")
-        segment("Склад").click()
-        selected("Склад")
+        change_register("Склад")
+        expect(rows()).to_have_count(1)
+        p.remove_listener("request",watch_register)
+        assert not repeated,repeated
+        print("PASS preloaded tabs, stable heading and history, no new requests, click to frame (ms)",timings,flush=True)
         print("PASS stock switch, preserved searches and filters, toolbar alignment",flush=True)
         r.locator('[data-label="Доступно"]').click()
         expect(tab("Партии")).to_be_visible()

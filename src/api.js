@@ -83,8 +83,11 @@ export async function api(action = 'session', params = {}, options = {}) {
 const emptyQuery={data:{},refresh:()=>{}}
 // Only list reads opt in. Never replay a mutation or a request for a quote on focus.
 export function useRegisterQuery(action,params={},pollMs=30000,bodyCsrf=null,paused=false) {
-  const hold=useRef(paused)
-  hold.current=paused
+  const hold=useRef({paused})
+  useEffect(()=>{
+    hold.current.paused=paused
+    if (!paused) hold.current.resume?.()
+  },[paused])
   return useQuery(action,params,pollMs,bodyCsrf,hold)
 }
 
@@ -98,10 +101,10 @@ export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null, regis
       return
     }
     const controller = new AbortController()
-    let timer,loading=false,stopped=false
+    let timer,loading=false,stopped=false,lastRead=0
     setResult(current=>current.loading?current:{ loading: true })
     function blocked() {
-      return document.visibilityState!=='visible'||register&&(register.current||
+      return document.visibilityState!=='visible'||register&&(register.current.paused||
         document.querySelector('[role="dialog"][data-state="open"],[role="menu"][data-state="open"],[role="listbox"]')||
         document.activeElement?.matches('textarea,[contenteditable=true],input:not([type=search])'))
     }
@@ -130,17 +133,21 @@ export function useQuery(action, params = {}, pollMs = 0, bodyCsrf = null, regis
           {...previous,stale:true}:{ error:error.message, expired:error.status===401, status:error.status })
       } finally {
         loading=false
+        lastRead=Date.now()
         schedule()
       }
     }
     load()
     if (register&&pollMs) {
+      // A paused tab may have missed a poll. Revalidate it without clearing its rows.
+      register.current.resume=()=>{if (Date.now()-lastRead>=pollMs) check()}
       document.addEventListener('visibilitychange',check)
       window.addEventListener('online',check)
     }
     return () => {
       controller.abort()
       clearTimeout(timer)
+      if (register) delete register.current.resume
       document.removeEventListener('visibilitychange',check)
       window.removeEventListener('online',check)
     }

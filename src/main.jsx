@@ -58,7 +58,6 @@ const DocumentEditor = lazyPage(() => import('./document-editor'), 'DocumentEdit
 const procurement = () => import('./procurement')
 const PurchaseBatch = lazyPage(procurement, 'PurchaseBatch')
 const Supplier = lazyPage(procurement, 'Supplier')
-const SupplierRegister = lazyPage(procurement, 'SupplierRegister')
 const production = () => import('./production')
 const ProductionQueue = lazyPage(production, 'ProductionQueue')
 const QualityQueue = lazyPage(() => import('./quality-queue'), 'QualityQueue')
@@ -80,8 +79,7 @@ const DispatchVisit = lazyPage(logistics, 'DispatchVisit')
 const NewLogistics = lazyPage(logistics, 'NewLogistics')
 const stock = () => import('./stock')
 const Material = lazyPage(stock, 'Material')
-const Purchases = lazyPage(stock, 'Purchases')
-const Stock = lazyPage(stock, 'Stock')
+const SupplyRegisters = lazyPage(stock, 'SupplyRegisters')
 const MessagesWorkspace = lazyPage(() => import('./inbox'), 'MessagesWorkspace')
 
 const navigation = [
@@ -280,6 +278,7 @@ function Workspace({ session, route, refresh }) {
   const courier=user.role==='courier'
   const accountant=user.role==='accountant'
   const supply=['storekeeper','purchaser'].includes(user.role)
+  const supplySection=['stock','purchases','suppliers'].includes(section)
   const summary=useQuery('notifications',owner?{summary:'1',cad:'1'}:{summary:'1'},45000)
   useEffect(()=>warmNavigation(modules,user.journal),[user.journal])
   const notifications=<NotificationLink unread={summary.data?.unread??0} csrf={csrf}
@@ -323,11 +322,13 @@ function Workspace({ session, route, refresh }) {
       section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly csrf={csrf} key={params.toString()} params={params} />:
       section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
-  } else if (supply) {
-    if (section==='stock') page=id?<Material params={params} id={id} csrf={csrf} role={user.role} />:<Stock workspace={user.lab_id+':'+user.id} params={params} csrf={csrf} role={user.role} />
-    else if (section==='suppliers'&&user.role==='purchaser')
-      page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} role={user.role} />:<SupplierRegister params={params} />
-    else page=section==='purchases'&&id?<PurchaseBatch key={id} id={id} params={params} csrf={csrf} role={user.role} />:<Purchases params={params} csrf={csrf} role={user.role} />
+  } else if (supply||owner&&supplySection) {
+    const active=supplySection&&(section!=='suppliers'||user.role!=='storekeeper')?section:'purchases'
+    if (section==='stock'&&id) page=<Material params={params} id={id} csrf={csrf} role={user.role} />
+    else if (section==='suppliers'&&id&&user.role!=='storekeeper')
+      page=<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} role={user.role} />
+    else if (section==='purchases'&&id) page=<PurchaseBatch key={id} id={id} params={params} csrf={csrf} role={user.role} />
+    else page=<SupplyRegisters active={active} workspace={user.lab_id+':'+user.id} params={params} csrf={csrf} role={user.role} />
   } else if (standardList) {
     page=<Orders params={params} office owner={owner} csrf={csrf} drafts={!user.portal_pricing} position={orderPosition}/>
   } else if (standard&&section==='journal') {
@@ -379,12 +380,6 @@ function Workspace({ session, route, refresh }) {
     page=id==='reconciliation'?<Reconciliation csrf={csrf} key={params.toString()} params={params} />:
       id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
       id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
-  } else if (section==='stock' && owner) {
-    page=id?<Material params={params} id={id} csrf={csrf} />:<Stock workspace={user.lab_id+':'+user.id} params={params} csrf={csrf} />
-  } else if (section==='purchases' && owner) {
-    page=id?<PurchaseBatch key={id} id={id} params={params} csrf={csrf} />:<Purchases params={params} csrf={csrf} />
-  } else if (section==='suppliers' && owner) {
-    page=id?<Supplier params={params} id={id==='new'?undefined:id} csrf={csrf} />:<SupplierRegister params={params} />
   } else if (section==='logistics') {
     page=id==='routes'?(owner?<CourierPlanner key={params.toString()} csrf={csrf} initialDay={params.get('date')}
       initialCourier={params.get('courier')} showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
@@ -418,7 +413,7 @@ function Workspace({ session, route, refresh }) {
         <WorkspaceTitle session={session} onWorkspace={onWorkspace}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
         {clinical?<OfficeTools owner={owner} section={section} notifications={notifications}/>:notifications}</header>
-      <div className="workspace-content" onClick={openListRecord} key={journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
+      <div className="workspace-content" onClick={openListRecord} key={page?.type===SupplyRegisters?'supply-registers':journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         <TransferNotice route={route} />
         {owner&&section!=='settings'&&<CadWarning health={summary.data?.cad} />}

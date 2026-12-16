@@ -1,5 +1,5 @@
 import { FilterPopover } from './ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { estimateLabel, usageLabel } from './consumption-source'
 import { Ban, Boxes, CircleCheck, ClipboardCheck, PackageCheck, Pencil, Plus, ShoppingCart, SearchX, Trash2, Undo2 } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -10,7 +10,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useRegisterQuery, useQuery } from './api'
 import { HistorySummary, Actions, Choice, Empty, Field, FilterGroup, SearchBox, Heading, Problem, Result, date, fields, rub } from './ui'
-import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog } from './procurement'
+import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog, SupplierRegister, usePurchaseRegister } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
 import { asMaterialLine, ProductionMaterialForm } from './material-options'
@@ -177,30 +177,45 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
   </>
 }
 
-export function Stock({ csrf,role='owner',params,workspace }) {
+export function SupplyRegisters({active,csrf,role,params,workspace}) {
   const [saved,setSaved]=useState(0)
   const cart=useStockCart(workspace,csrf,params)
   const count=useStockCount(csrf,n=>{setSaved(n);result.refresh()})
-  const result=useRegisterQuery('stock',{},30000,null,!!count.params)
-  const create=role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf}/>
+  // Start the requested list first. Keep data local to this workspace, not in browser storage.
+  const [warm,setWarm]=useState(false)
+  useEffect(()=>setWarm(true),[])
+  const stock=active==='stock'
+  const suppliers=active==='suppliers'
+  const purchases=active==='purchases'
+  const result=useRegisterQuery(stock||warm?'stock':null,{},30000,null,!stock||!!count.params)
+  const directory=useRegisterQuery(role!=='storekeeper'&&(suppliers||warm)?'suppliers':null,{},30000,null,!suppliers)
+  const register=usePurchaseRegister(role,params,purchases||warm,purchases)
+  const units=useQuery(role!=='purchaser'&&warm?'stock-units':null)
+  const create=role!=='purchaser'&&!count.params&&<NewMaterial csrf={csrf} units={units}/>
+  const [title,description]=stock?['Склад','Материалы, доступный остаток и резерв']:
+    suppliers?['Поставщики','Материалы и услуги для лаборатории']:
+    role==='storekeeper'?['Приёмка поставок','Закупки и приёмка материалов']:['Закупки','Запросы поставщикам, счета и приёмка']
   return <>
-    <Heading title="Склад" description="Материалы, доступный остаток и резерв">
-      {!count.params&&<SupplySwitch active="stock" params={params} role={role}/>}
+    <Heading title={title} description={description}>
+      {(!stock||!count.params)&&<SupplySwitch active={active} params={params} role={role}/>}
     </Heading>
-    {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
-      <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
-      <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
-    </div>}
-    <section className="panel" aria-label="Остатки">
-      <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} create={create} cart={role==='storekeeper'?null:cart}
-        count={count} begin={role==='purchaser'?null:()=>setSaved(0)}/>:
-        <>{create&&<div className="flex justify-end px-5 pt-3">{create}</div>}<Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
-    </section>
+    {suppliers?<SupplierRegister params={params} result={directory}/>:
+      purchases?<ProcurementOverview register={register} csrf={csrf} params={params}
+        renderReceipts={(rows,refresh)=><StandaloneReceipts rows={rows} refresh={refresh} csrf={csrf}/>}/>:<>
+        {saved>0&&<div role="status" className="mb-3 flex items-center gap-2 text-sm text-emerald-800">
+          <CircleCheck size={16}/>Остатки сохранены. Обновлено строк — {saved}.
+          <Button variant="ghost" size="sm" onClick={()=>setSaved(0)}>Закрыть</Button>
+        </div>}
+        <section className="panel" aria-label="Остатки">
+          <Result state={result}>{rows=>rows.length?<StockRegister rows={rows} params={params} create={create} cart={role==='storekeeper'?null:cart}
+            count={count} begin={role==='purchaser'?null:()=>setSaved(0)}/>:
+            <>{create&&<div className="flex justify-end px-5 pt-3">{create}</div>}<Empty icon={Boxes} title="Склад пока пуст" /></>}</Result>
+        </section>
+    </>}
   </>
 }
 
-function NewMaterial({ csrf }) {
-  const units=useQuery('stock-units')
+function NewMaterial({ csrf,units }) {
   const mutation=useMutation(csrf)
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={value=>{setOpen(value);mutation.setError('')}}>
@@ -589,17 +604,6 @@ export function Reserve({order,csrf,refresh}) {
       </Table>
     </section>}
   </div>
-}
-
-export function Purchases({ csrf,role='owner',params }) {
-  const receiving=role==='storekeeper'
-  return <>
-    <Heading title={receiving?'Приёмка поставок':'Закупки'} description={receiving?undefined:'Запросы поставщикам, счета и приёмка'}>
-      <SupplySwitch active="purchases" params={params} role={role}/>
-    </Heading>
-    <ProcurementOverview role={role} csrf={csrf} params={params}
-      renderReceipts={(rows,refresh)=><StandaloneReceipts rows={rows} refresh={refresh} csrf={csrf}/>}/>
-  </>
 }
 
 // Preserve receipt access for confirmed deliveries created before the cart.

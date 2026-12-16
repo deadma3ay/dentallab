@@ -1,5 +1,4 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
-import { SupplySwitch } from './supply-switch'
 import { RegisterTools } from './register-tools'
 import { labDay } from './lab-time'
 import { useEffect, useRef, useState } from 'react'
@@ -35,8 +34,7 @@ const supplierFilters=[
 ]
 const yesNo=value=>['yes','no'].includes(value)?value:'all'
 
-export function SupplierRegister({params}) {
-  const result=useRegisterQuery('suppliers')
+export function SupplierRegister({params,result}) {
   const query=params.get('q')||''
   const matches=supplyMatch(query)
   const auto=yesNo(params.get('auto')), mail=yesNo(params.get('mail'))
@@ -45,10 +43,7 @@ export function SupplierRegister({params}) {
   const rows=result.data?.filter(s=>(auto==='all'||(auto==='yes')===Boolean(s.auto_email))&&
     (mail==='all'||(mail==='yes')===Boolean(s.email?.trim()))&&
     matches(s.name,s.legal_name,s.inn,s.email,s.phone,s.contact))||[]
-  return <>
-    <Heading title="Поставщики" description="Материалы и услуги для лаборатории">
-      <SupplySwitch active="suppliers" params={params}/>
-    </Heading>
+  return (
     <section className="panel supplier-panel">
       <RegisterTools label="Найти поставщика" placeholder="Название, ИНН, телефон или почта" query={query} onSearch={change}
         summary={query&&result.data&&<>
@@ -73,7 +68,7 @@ export function SupplierRegister({params}) {
         <Empty icon={Building2} title="Поставщиков пока нет" message="Добавьте поставщика здесь или при создании закупки." />}</div>
       }</Result>
     </section>
-  </>
+  )
 }
 
 export function Supplier({ id,csrf,role='owner',params }) {
@@ -208,13 +203,20 @@ function ReviewReply({row,csrf,refresh,focus}) {
   </li>
 }
 
-export function ProcurementOverview({ role='owner',csrf,params,renderReceipts }) {
+export function usePurchaseRegister(role,params,enabled,active) {
   const [page,setPage]=useState(1)
   const [returnsPage,setReturnsPage]=useState(1)
-  const review=new URLSearchParams(location.hash.split('?')[1]).get('review')
+  const review=params.get('review')
   const focus=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(review||'')?review:''
-  const overview=useRegisterQuery('purchase-workspace',{view:'register',reply_page:page,review:focus,return_page:returnsPage})
+  const overview=useRegisterQuery(enabled?'purchase-workspace':null,
+    {view:'register',reply_page:page,review:focus,return_page:returnsPage},30000,null,!active)
   const receiving=role==='storekeeper'
+  const batches=useBatchSearch(params,receiving,enabled,active)
+  return {overview,focus,setPage,setReturnsPage,receiving,batches}
+}
+
+export function ProcurementOverview({register,csrf,params,renderReceipts}) {
+  const {overview,focus,setPage,setReturnsPage,receiving,batches}=register
   return <Result state={overview}>{data=><div className="mb-4 space-y-4">
     {!receiving&&data.open_returns?.count>0&&<section className="panel" aria-label="Возвраты на сверке">
       <h2 className="px-5 py-3 font-[650]">Закупки с возвратами на сверке · {data.open_returns.count}</h2>
@@ -254,12 +256,12 @@ export function ProcurementOverview({ role='owner',csrf,params,renderReceipts })
         </TableRow>)}</TableBody>
       </Table>
     </section>}
-    <BatchRegister data={data} receiving={receiving} params={params}/>
+    <BatchRegister data={data} receiving={receiving} params={params} search={batches}/>
     {!!data.incoming?.length&&renderReceipts(data.incoming,overview.refresh)}
   </div>}</Result>
 }
 
-function BatchRegister({data,receiving,params}) {
+function useBatchSearch(params,receiving,enabled,active) {
   const query=params.get('batch_q')||''
   const [term,setTerm]=useState(query.trim())
   useEffect(()=>{
@@ -274,7 +276,12 @@ function BatchRegister({data,receiving,params}) {
   if (!receiving) groups.push({key:'batch_invoice',label:'Счёт из почты',options:[['all','Все'],['yes','На проверке'],['no','Нет на проверке']]})
   const filtered=!!term||status!=='all'||invoice!=='all'
   const request={view:'batches',...(term&&{batch_q:term}),...(status!=='all'&&{batch_status:status}),...(invoice!=='all'&&{batch_invoice:invoice})}
-  const result=useRegisterQuery(filtered?'purchase-workspace':null,request)
+  const result=useRegisterQuery(enabled&&filtered?'purchase-workspace':null,request,30000,null,!active)
+  return {result,filtered,query,invoice,status,groups}
+}
+
+function BatchRegister({data,receiving,params,search}) {
+  const {result,filtered,query,invoice,status,groups}=search
   const change=values=>changeSupplySearch('#/purchases',params,values)
   return <section className="panel" aria-label="Закупочные листы" data-register="">
     <h2 className="px-5 pt-3 font-[650]">Закупочные листы</h2>

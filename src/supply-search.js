@@ -1,16 +1,18 @@
-// Both endpoints already return the full register for this laboratory and role.
-// Keep only the query in the route so returning always reads fresh balances.
+// Shareable URLs contain the filters only. The rows live in the current warehouse screen.
 export function supplyRoute(path, params, patch={}) {
   const next=new URLSearchParams(params)
   for (const [key,value] of Object.entries(patch)) {
-    if (!value||key!=='q'&&value==='all') next.delete(key)
+    if (!value||value==='all'&&!['q','supplierQ','batch_q','stock'].includes(key)) next.delete(key)
     else next.set(key,value)
   }
   return path+(next.size?'?'+next:'')
 }
 
 export function changeSupplySearch(section,params,patch) {
-  const url=supplyRoute(section,params,patch)
+  replaceSupplyRoute(supplyRoute(section,params,patch))
+}
+
+export function replaceSupplyRoute(url) {
   if (url===window.location.hash) return
   window.history.replaceState(window.history.state,'',url)
   window.dispatchEvent(new HashChangeEvent('hashchange'))
