@@ -271,12 +271,15 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
             <Button type="button" variant="outline" onClick={()=>submit(true)}>Ссылка истекла</Button>
           </div>}
         </>}
-        {direct&&files.length>0?<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+        {(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
+          className="min-w-0" hint="STL, PLY или OBJ · до 20 МБ каждый"
+          onAdd={direct?list=>setFiles([...files,...list]):undefined}
+          onChange={e=>setFiles(Array.from(e.target.files))}/>}
+        {direct&&files.length>0&&<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
           {files.map((f,i)=><p key={i}>{f.name}</p>)}
           <DeleteButton size="sm" onClick={()=>setFiles([])}>Убрать файлы</DeleteButton>
-        </div>:(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
-          className="min-w-0" onChange={e=>setFiles(Array.from(e.target.files))}/>}
-        <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов STL, PLY или OBJ по 20 МБ, всего до 200 МБ. Используйте обезличенные имена.</p>
+        </div>}
+        <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов общим размером до 200 МБ. Используйте обезличенные имена.</p>
         {!!row?.manifest.length&&!row.expired&&<Button type="button" variant="outline" onClick={()=>setReplace(!replace)}>
           {replace?'Сохранить прежний состав':'Исправить состав комплекта'}</Button>}
         {replace&&<p className="text-sm">Выберите все недостающие файлы заново. Полученные файлы останутся в комплекте.</p>}

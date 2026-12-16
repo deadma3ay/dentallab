@@ -55,7 +55,8 @@ def run(pw,peer,folder):
             expect(button(p,"Создать заказ")).to_be_disabled()
             button(p,"Продолжить без сканов").click()
             expect(button(p,"Создать заказ")).to_be_enabled()
-            picker.set_input_files([upper,lower])
+            from file_drop_browser import drop_files
+            drop_files(picker,[upper,lower])
             button(p,"Создать заказ").click()
             p.wait_for_url(re.compile(r"#/orders/[0-9a-f-]{36}"))
             expect(p.get_by_text("Загружено сканов · 2 из 2",exact=False)).to_be_visible()

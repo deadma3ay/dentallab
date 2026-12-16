@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
-import { Paperclip, ScanText } from 'lucide-react'
+import { ScanText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { FilePicker } from '@/components/ui/file-picker'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DeleteButton, Problem } from './ui'
@@ -74,13 +74,14 @@ export function RequisitesImport({ onReview }) {
         }}
         placeholder="Вставьте наименование, ИНН и адрес" rows={4} disabled={busy}/>
     </div>
-    <div className="rounded-lg border border-dashed bg-muted p-4 text-sm" onDragOver={event=>event.preventDefault()}
-      onDrop={event=>{event.preventDefault();if(!busy)choose(event.dataTransfer.files[0])}}>
-      <Input id={inputId} ref={input} type="file" accept=".png,.jpg,.jpeg,.txt,.csv" className="sr-only" tabIndex={-1}
+    <div className="min-w-0 space-y-2">
+      <FilePicker id={inputId} ref={input} accept=".png,.jpg,.jpeg,.txt,.csv" disabled={busy}
+        aria-label="Выбрать файл с реквизитами" aria-describedby={inputId+'-chosen'} hint="PNG, JPG, TXT или CSV до 5 МБ"
         onChange={event=>{choose(event.target.files[0]);event.target.value=''}} />
-      <Button type="button" variant="outline" disabled={busy} onClick={()=>input.current?.click()}><Paperclip />Выбрать файл</Button>
-      <p className="mt-2 text-muted-foreground">{file?file.name:'PNG, JPG, TXT или CSV до 5 МБ. Можно перетащить файл сюда.'}</p>
-      {file&&<DeleteButton disabled={busy} onClick={()=>setFile(null)}>Убрать файл</DeleteButton>}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span id={inputId+'-chosen'} aria-live="polite" className="min-w-0 [overflow-wrap:anywhere]">{file?.name}</span>
+        {file&&<DeleteButton disabled={busy} onClick={()=>{choose(null);input.current?.focus()}}>Убрать файл</DeleteButton>}
+      </div>
     </div>
     <Problem>{error}</Problem>
     <Button type="button" disabled={busy||(!file&&!value.trim())} onClick={extract}>

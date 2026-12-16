@@ -37,8 +37,10 @@ def run(pw,peer,folder):
             p.get_by_role("option",name="Центральный",exact=True).click()
         dialog.get_by_label("Задание врача").fill(text)
         payload=stl.replace("vertex 1 0 0","vertex "+str(num)+" 0 0")
-        dialog.get_by_label("Файлы сканов").set_input_files(dict(
-            name="scan.stl",mimeType="application/octet-stream",buffer=payload.encode()))
+        from file_drop_browser import drop_files
+        drop_files(dialog.get_by_label("Файлы сканов"),[dict(
+            name="scan.stl",mimeType="application/octet-stream",buffer=payload.encode())])
+        expect(dialog.get_by_text("scan.stl",exact=True)).to_have_count(1)
         button(dialog,"Проверить комплект" if text else "Сохранить во входящих").click()
     try:
         field("Клиника").fill("Смирнова")

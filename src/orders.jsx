@@ -19,7 +19,8 @@ import { OfficeReadiness } from './readiness'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { canPayOrder, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OfficeClinic, OfficeAssignment } from './office-input'
-import { assignmentLink, linkWait, OfficeScanLink } from './office-scan-link'
+import { stripScanLinks, linkWait, SavedScanLink } from './office-scan-link'
+import { RequestText } from './scan-request'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
 import { ruleText } from './journal-amounts'
 import { SamplePlan, officePayload, mappedSamples } from './samples'
@@ -569,6 +570,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const [selectedClinic,setSelectedClinic]=useState(user.clinic_id??saved?.clinic??params.get('clinic')??'')
   const [nextClinic,setNextClinic]=useState(null)
   const [assignment,setAssignment]=useState(saved?.assignment||'')
+  const [linkSkipped,setLinkSkipped]=useState(false)
   const [scanLink,setScanLink]=useState({url:saved?.source_url||'',expired:saved?.link_expired})
   const [switchSource,askSwitch]=useState(false)
   const [scanIssues,setScanIssues]=useState(()=>saved?.scan_issue?[{key:'',reason:'До сохранения часть сканов не прошла проверку. Сверьте список и прикрепите недостающие файлы.'}]:[])
@@ -650,6 +652,7 @@ function OrderForm({ user, csrf, params,initial }) {
     setBranch(null)
     setRows(works)
     setAssignment('')
+    setLinkSkipped(false)
     setScanLink({url:''})
     changeFiles([],0)
     setScanIssues([])
@@ -675,11 +678,9 @@ function OrderForm({ user, csrf, params,initial }) {
   const blocked=quantityBlocked||!check.ready||pairs.blocked||rates.blocked||simple&&(!!waitForLink||!draft.ready()||!!branch?.restoring||rows.some(officeRevision)||progress.pending||
     !pickupId&&sourceKind==='digital'&&missing>0)
   function readAssignment(text) {
-    const found=digital&&text.length>assignment.length+1&&!scanLink.invalid&&(!scanLink.url||scanLink.expired)&&assignmentLink(text)
-    if (found&&found.url!==scanLink.url) {
-      setScanLink({url:found.url})
-      setAssignment(found.assignment)
-    } else setAssignment(text)
+    const value=digital&&text.length>assignment.length+1?stripScanLinks(text):text
+    setLinkSkipped(value!==text)
+    setAssignment(value)
   }
   const quote=usePortalBasket(rows,portal,pickupId?pickup.data?.clinic_id:selectedClinic,doctorId)
   function initialRowIsBlank() {
@@ -805,7 +806,7 @@ function OrderForm({ user, csrf, params,initial }) {
               <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
               {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
                 <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
-                  if (digital&&value==='physical'&&(scanLink.url||scanLink.invalid||files.length||missing||scanIssues.length)) return askSwitch(true)
+                  if (digital&&value==='physical'&&(scanLink.url||files.length||missing||scanIssues.length)) return askSwitch(true)
                   if (clinicDigital&&value==='physical') {
                     if (scans.files.length) return askSwitch(true)
                     scans.change([])
@@ -818,10 +819,14 @@ function OrderForm({ user, csrf, params,initial }) {
             {clinicDigital&&<EntryScans files={scans.files} change={scans.change} busy={busy}
               onInvalid={scans.setInvalid} progress={scans.progress}/>}
             {digital&&<>
-              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress} officeIssues={scanIssues} setOfficeIssues={setScanIssues}>
-                <OfficeScanLink link={scanLink} change={setScanLink} files={files.length} ready={clinic&&draft.ready()}
-                  clinic={clinic} request={!assignment.trim()&&!rows.length}/>
-              </EntryScans>
+              <EntryScans files={files} change={changeFiles} busy={mutation.pending} progress={progress}
+                officeIssues={scanIssues} setOfficeIssues={setScanIssues}/>
+              {scanLink.url&&<div className="col-span-full">
+                <SavedScanLink link={scanLink} remove={()=>setScanLink({url:''})} ready={clinic&&draft.ready()}/>
+              </div>}
+              {!!files.length&&!assignment.trim()&&!rows.length&&<details className="col-span-full text-sm">
+                <summary>Врач не прислал задание</summary><RequestText received/>
+              </details>}
               {missing>0&&<div className="col-span-full space-y-2 text-sm text-amber-900">
                 <p>Не все сканы успели сохраниться. Прикрепите недостающие файлы ({missing}) или добавьте их после регистрации.</p>
                 <Button type="button" variant="outline" onClick={()=>changeFiles(files,0)}>Прикрепить позже</Button>
@@ -865,6 +870,9 @@ function OrderForm({ user, csrf, params,initial }) {
                 setRows(items)
                 mutation.setError('')
               }}/>}
+            {digital&&linkSkipped&&<p role="status" className="text-sm text-muted-foreground">
+              Ссылка исключена из задания. Прикрепите сами файлы сканов в разделе «Основное».
+            </p>}
             {simple&&!rows.length&&clinic&&<QuickWork clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
             {rows.map(({key,catalog},index) => portal&&catalog?
             <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
@@ -905,8 +913,8 @@ function OrderForm({ user, csrf, params,initial }) {
         {rates.blocked?<p role="status">{!rates.error&&'Проверяем цены врача и клиники…'}</p>:simple?<OfficeSubmit
           review={review} pairs={pairs} onRefresh={()=>mutation.setError('')}
           busy={mutation.pending} empty={!rows.length} back={back} draft={clinic?draft:null} blocked={blocked}
-          source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending||!!scanLink.invalid}
-          waitForLink={waitForLink} invalidLink={!!scanLink.invalid} incompleteScans={digital&&scanIssues.length>0}/>:<div className="flex flex-wrap justify-end gap-2">
+          source={pickupId?'physical':sourceKind} hasFiles={!!files.length} uploading={progress.pending}
+          waitForLink={waitForLink} incompleteScans={digital&&scanIssues.length>0}/>:<div className="flex flex-wrap justify-end gap-2">
           {review&&!review.problem&&!pairs.blocked&&review.priced&&rows.length>0&&<strong className="mr-auto self-center">Итого {rub(review.total)}</strong>}
           {!busy&&<Button variant="outline" asChild><a href={back}>Отмена</a></Button>}
           {scans.uncertain?<Button type="button" disabled={mutation.pending} onClick={scans.uncertain}>
@@ -920,14 +928,15 @@ function OrderForm({ user, csrf, params,initial }) {
       <DialogContent>
         <DialogHeader><DialogTitle>Перейти к слепку или модели?</DialogTitle>
           <DialogDescription>{clinicDigital?'Уберём сканы из заказа. Выбранные работы сохранятся.':
-            'Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.'}</DialogDescription>
+            scanLink.url?'Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.':
+              'Из черновика будут удалены сканы. Работы и задание врача сохранятся.'}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={()=>askSwitch(false)}>Отмена</Button>
           <Button onClick={()=>{
             if (clinicDigital) scans.change([])
             else {changeFiles([],0);setScanIssues([])}
-            setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
+            setLinkSkipped(false);setScanLink({url:''});chooseSource('physical');setSamples({mode:'pending'});askSwitch(false)
           }}>Перейти к слепку</Button>
         </DialogFooter>
       </DialogContent>
@@ -942,10 +951,10 @@ function OrderForm({ user, csrf, params,initial }) {
         </DialogHeader>
         <div className="space-y-1 text-sm">
           <p>Данные прежней клиники{rows.length?', срок и параметры работ':''} очистятся.</p>
-          {(assignment||files.length>0||missing>0||scanLink.url||scanLink.invalid)&&<p>
+          {(assignment||files.length>0||missing>0||scanLink.url)&&<p>
             {assignment?'Текст задания будет удалён. ':''}
             {files.length||missing?'Сканы уберём из черновика. ':''}
-            {scanLink.url||scanLink.invalid?'Ссылка на сканы будет удалена.':''}
+            {scanLink.url?'Ссылка на сканы будет удалена.':''}
           </p>}
           {physical&&<p>Укажите заново, как получить слепки.</p>}
         </div>

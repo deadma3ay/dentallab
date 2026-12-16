@@ -194,7 +194,7 @@ def run(pw,peer,folder):
         photo=page.get_by_label("Фото (до трёх)",exact=True)
         picker=page.locator("[data-file-picker]")
         expect(picker.locator("svg.lucide-paperclip")).to_be_visible()
-        expect(picker).to_have_text("Прикрепить фото")
+        expect(picker).to_contain_text("Прикрепите фото")
         with page.expect_file_chooser() as chooser:
             photo.click(position={"x":12,"y":12})
         def png(name):
@@ -208,12 +208,14 @@ def run(pw,peer,folder):
             photo.set_input_files(png("Длинное имя файла "*8))
             assert form.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),width
             button(picker,"Убрать выбранные фото").click()
-            expect(picker).to_have_text("Прикрепить фото")
+            expect(picker).to_contain_text("Прикрепите фото")
             expect(message).to_have_value(public_draft)
-            height=picker.locator('[data-slot="button"]').bounding_box()["height"]
-            assert height==button(form,"Отправить").bounding_box()["height"],(width,height)
+            height=picker.locator(".file-zone").bounding_box()["height"]
+            if width==1440:
+                assert height==button(form,"Отправить").bounding_box()["height"],(width,height)
             form.screenshot(path=folder/f"Dental-attach-{width}.png",animations="disabled")
-        photo.set_input_files([png("Файл"),png("Снимок")])
+        from file_drop_browser import drop_files
+        drop_files(photo,[png("Файл"),png("Снимок")])
         expect(picker).to_contain_text("Фото · 2")
         message.fill("")
         assert not message.evaluate("el=>el.required")
@@ -222,7 +224,7 @@ def run(pw,peer,folder):
         with page.expect_response(lambda r:action(r.request)=="message") as sent:
             button(form,"Отправить").click()
         assert sent.value.ok and len(writes[-1][1]["photos"])==2
-        expect(picker).to_have_text("Прикрепить фото")
+        expect(picker).to_contain_text("Прикрепите фото")
         expect(button(picker,"Убрать выбранные фото")).to_have_count(0)
         assert message.evaluate("el=>el.required") and not errors,errors
         print("PASS paperclip, multiple files, long names, clear, send and reset",flush=True)

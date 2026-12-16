@@ -104,7 +104,7 @@ export function DraftRegister({active,children,csrf,action='journal-draft',link=
           {row.work_count>1?' и ещё '+(row.work_count-1):''}
           <div><DraftSource row={row}/></div>
           {row.link_state&&<p className={row.link_state==='attached'?'text-muted-foreground':'font-medium text-amber-900'}>
-            {{download:'Нужно скачать файлы',expired:'Нужна новая ссылка на сканы',attached:'Сканы прикреплены'}[row.link_state]}
+            {{download:'Нужно скачать файлы',expired:'Ссылка на сканы истекла',attached:'Сканы прикреплены'}[row.link_state]}
           </p>}
         </TableCell>
         <TableCell className="whitespace-normal text-muted-foreground" data-label="Изменено">

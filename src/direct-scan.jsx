@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Paperclip } from 'lucide-react'
+import { useFileDrop } from '@/components/ui/file-picker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
@@ -91,6 +92,7 @@ function Review({selection,draft,csrf,direct}) {
 
 export function DirectScan({draft,csrf,selection,select,disabled}) {
   const close=()=>{if (!draft.busy) select(null)}
+  const drop=useFileDrop(files=>select({files:Array.from(files)}),disabled)
   const direct={
     fixed:draft.current,files:selection?.files,lock:draft.lock,pending:disabled,
     review(id,duplicate,start=false) {
@@ -100,7 +102,7 @@ export function DirectScan({draft,csrf,selection,select,disabled}) {
   }
   return <Dialog open={!!selection} onOpenChange={open=>open?select({}):close()}>
     <DialogTrigger asChild>
-      <Button type="button" variant="outline" disabled={disabled}><Paperclip/>Прикрепить сканы</Button>
+      <Button type="button" variant="outline" data-file-trigger="" {...drop} disabled={disabled}><Paperclip/>Прикрепить сканы</Button>
     </DialogTrigger>
     <DialogContent className="max-h-[92svh] overflow-y-auto p-4 sm:max-w-2xl sm:p-6" showCloseButton={!draft.busy}
       onDragOver={e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()}}

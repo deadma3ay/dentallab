@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Download, Paperclip, Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Download, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScanDialog } from './scan-dialog'
@@ -13,26 +13,6 @@ import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
 const fileSize=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
-
-function ScanPicker({label,disabled,accept}) {
-  const id=useId()
-  const [name,setName]=useState('')
-  return <div className="field min-w-0">
-    <Label htmlFor={id}>{label}</Label>
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Button asChild variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
-        <span><Paperclip/>Выбрать файл
-          <input id={id} type="file" name="mesh" accept={accept} required disabled={disabled}
-            className="absolute -inset-px size-[calc(100%+2px)] cursor-pointer opacity-0" aria-describedby={id+'-name'}
-            onChange={event=>setName(event.target.files?.[0]?.name||'')}/>
-        </span>
-      </Button>
-      <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]" id={id+'-name'} aria-live="polite">
-        {name||'Файл не выбран'}
-      </span>
-    </div>
-  </div>
-}
 
 function ScanRows({data,view,task=false}) {
   return <ul className="divide-y border-y">
@@ -139,7 +119,8 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
         <div className={inline?'min-w-0 space-y-3':'form-grid'}>
           {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
             options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
-          <ScanPicker label="Файл STL, PLY или OBJ до 20 МБ" disabled={uploading} accept=".stl,.ply,.obj"/>
+          <Field type="file" name="mesh" required className="min-w-0" label="Скан" hint="STL, PLY или OBJ до 20 МБ"
+            disabled={uploading} accept=".stl,.ply,.obj"/>
         </div>
         <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':inline?'Загрузить скан':'Загрузить исходник'}</Button>
       </form>:null
@@ -154,7 +135,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
           {data.can_upload&&<form className="space-y-3" onSubmit={upload}>
             <input type="hidden" name="series" value={row.id}/>
             <input type="hidden" name="replaces" value={row.version_id}/>
-            <ScanPicker label={'Исправленный скан · '+row.format.toUpperCase()+' до 20 МБ'}
+            <Field type="file" name="mesh" required className="min-w-0" label="Исправленный скан" hint={row.format.toUpperCase()+' до 20 МБ'}
               disabled={uploading} accept={'.'+row.format}/>
             <p className="text-muted-foreground">Имя файла может отличаться. Версию {row.version+1} проверит владелец лаборатории.</p>
             <Button type="submit" disabled={uploading}><Upload/>Загрузить замену</Button>

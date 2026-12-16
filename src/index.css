@@ -232,6 +232,81 @@
 .field { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 
+/* One file target, with room for an optional link or clear action. */
+.file-zone {
+  position: relative;
+  --file-stroke: #c2cad8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 0 12px;
+  padding-inline-end: 12px;
+  border: 1px dashed var(--file-stroke);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 20px;
+}
+/* Keep the dash length and the corner radius independent of the field width. */
+@supports (mask-image: linear-gradient(black,black)) {
+  .file-zone { border-color: transparent; }
+  .file-zone::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect width='100%25' height='100%25' rx='12' fill='none' stroke='black' stroke-width='2' stroke-dasharray='5 4'/%3E%3C/svg%3E");
+    background: var(--file-stroke);
+  }
+}
+.file-target {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 12px;
+  padding: 12px 0 12px 14px;
+  overflow-wrap: anywhere;
+}
+.file-target:only-child { margin-inline-end: -12px; padding-inline-end: 14px; }
+.file-clip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--primary);
+  background: var(--accent);
+}
+.file-prompt span:first-child { font-weight: 600; color: var(--primary); }
+.file-target .truncate { color: var(--foreground); }
+.file-zone:has(input[type=file]:disabled) { opacity: .6; }
+.file-zone:has(input[type=file]:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (hover: hover) {
+  .file-zone:not([data-dragging]):has(.file-target:hover input:enabled) { background: #f8faff; --file-stroke: var(--ring); }
+}
+.file-zone[data-dragging=true], button[data-file-trigger][data-dragging=true] {
+  --file-stroke: var(--primary);
+  border-color: var(--primary);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.file-zone[data-dragging=true] .file-clip { background: var(--primary); color: white; }
+button[data-file-trigger] { border-style: dashed; border-color: #c2cad8; }
+.chat-attachment .file-zone { padding-inline-end: 4px; gap: 4px; }
+.chat-attachment .file-target { min-height: 34px; padding: 6px 10px; gap: 8px; margin-inline-end: 0; }
+.chat-attachment .file-clip { width: 18px; height: 18px; background: transparent; color: var(--primary); }
+@media (max-width: 1024px), (pointer: coarse) {
+  .chat-attachment .file-target { min-height: 42px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .file-zone, .file-zone::before, .file-clip { transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
+}
+
 /* Two rows of 16 on desktop. Fold only in groups of eight or four. */
 .fdi-grid { display: grid; min-width: 0; gap: 8px; --four: 156px; font-variant-numeric: proportional-nums; }
 .fdi-jaw, .fdi-quadrant { display: flex; flex-wrap: wrap; min-width: 0; }

@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from 'react'
-import { Download, Paperclip } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Download } from 'lucide-react'
+import { FilePicker } from '@/components/ui/file-picker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { readFdi } from './fdi'
@@ -249,7 +250,7 @@ export function OfficeAdjustment({rows,review,owner,value,change,disabled}) {
   </section>
 }
 
-export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,invalidLink,incompleteScans}) {
+export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,incompleteScans}) {
   const {problem,units,priced,total,reasons}=review
   const ready=review.ready&&!pairs.blocked&&!incompleteScans
   return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
@@ -268,7 +269,7 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
       </>)}
     </div>}
     {waitForLink&&<p role="status" className="basis-full text-sm text-amber-900">
-      {waitForLink} {!invalidLink&&(draft?'Можно отложить наряд и продолжить из «Моих черновиков».':'Выберите клинику для сохранения.')}
+      {waitForLink} Можно отложить наряд и вернуться к нему позже.
     </p>}
     <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:w-full">
       {draft?<Button type="button" variant={waitForLink?'default':'ghost'} disabled={busy||!draft.ready()||uploading}
@@ -280,8 +281,7 @@ export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasF
   </section>
 }
 
-export function EntryScans({files,change,busy,progress,children,onInvalid,officeIssues,setOfficeIssues}) {
-  const id=useId()
+export function EntryScans({files,change,busy,progress,onInvalid,officeIssues,setOfficeIssues}) {
   const [localIssues,setLocalIssues]=useState([])
   const issues=officeIssues??localIssues
   const [selected,select]=useState(null)
@@ -317,19 +317,9 @@ export function EntryScans({files,change,busy,progress,children,onInvalid,office
     report([...problems.values()])
     if (next.length!==files.length) change(next)
   }
-  return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]"
-    onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
-    onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();add(e.dataTransfer.files)}}}>
-    <div className="flex flex-wrap items-center gap-3">
-      <Button asChild size="sm" variant="outline" className="relative focus-within:ring-2 focus-within:ring-ring">
-        <span><Paperclip/>Прикрепить сканы
-          <input type="file" multiple accept=".stl,.ply,.obj" aria-label="Прикрепить сканы" aria-describedby={id} disabled={busy}
-            className="absolute -inset-px size-[calc(100%+2px)] cursor-pointer opacity-0" onChange={e=>{add(e.target.files);e.target.value=''}}/>
-        </span>
-      </Button>
-      {children}
-      <span className="text-muted-foreground" id={id}>Перетащите сюда STL, PLY или OBJ до 20 МБ каждый.</span>
-    </div>
+  return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+    <FilePicker multiple accept=".stl,.ply,.obj" aria-label="Прикрепить сканы" actionLabel="Прикрепите сканы"
+      hint="STL, PLY или OBJ · до 20 файлов по 20 МБ · всего до 200 МБ" disabled={busy} onAdd={add}/>
     {selected&&<ScanDialog files={stored.filter(file=>file.sha256)} selected={selected} select={select}/>}
     {!!files.length&&<ul aria-label="Прикреплённые сканы" className="divide-y border-y">{files.map(file=>{
       const saved=stored.find(s=>s.version_id===file.id)

@@ -94,7 +94,7 @@ export function ChatComposer({ send,pending,error,recipient,allowOrderLink=false
     <Textarea id={bodyId} name="body" maxLength={3000} required={images===0} aria-describedby={recipient?bodyId+'-to':undefined} />
     <div className="flex flex-wrap items-end gap-3">
       {allowOrderLink&&<Field label="Номер связанного заказа" name="order_number" inputMode="numeric" pattern="[1-9][0-9]{0,5}" />}
-      <Field className="min-w-0 max-w-full" label="Фото (до трёх)" name="photo" type="file" accept="image/jpeg,image/png" multiple clearable
+      <Field className="chat-attachment min-w-0 max-w-full flex-1 basis-72" label="Фото (до трёх)" name="photo" type="file" accept="image/jpeg,image/png" multiple clearable
         onChange={event=>{setImages(event.target.files.length);setProblem('')}} />
       <Button type="submit" disabled={pending||preparing}><Send />Отправить</Button>
     </div>
