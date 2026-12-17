@@ -167,6 +167,18 @@ CREATE TABLE IF NOT EXISTS order_events (
 );
 CREATE INDEX IF NOT EXISTS journal_order_closed ON order_events(lab_id,order_id,created_at DESC) WHERE status='closed';
 ALTER TABLE order_events ADD COLUMN IF NOT EXISTS cancellation_reason text;
+-- Edits are not status transitions. Keep their history internal to the laboratory.
+CREATE TABLE IF NOT EXISTS order_edit_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
+    changes jsonb NOT NULL CHECK (jsonb_typeof(changes)='array' AND jsonb_array_length(changes)>0),
+    FOREIGN KEY (lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS order_edits_by_order ON order_edit_events(lab_id,order_id,id DESC);
 CREATE TABLE IF NOT EXISTS messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     lab_id uuid NOT NULL,
@@ -1404,6 +1416,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_contract_step ON contract_jobs(lab_id,task
 CREATE INDEX IF NOT EXISTS contract_history ON contract_jobs(lab_id,order_id,task_id,placed_at);
 CREATE INDEX IF NOT EXISTS contract_due ON contract_jobs(lab_id,due_on) WHERE canceled_at IS NULL AND received_at IS NULL;
 
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
 CREATE OR REPLACE VIEW dental_production_demands AS
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,0 AS ordinal,
@@ -1412,12 +1425,17 @@ CREATE OR REPLACE VIEW dental_production_demands AS
         t.reserved_quantity,t.base_material_quantity,t.actual_quantity,
         CASE WHEN NOT t.outsourced THEN t.material_cost_unit END AS material_cost_unit,t.required_quantity AS authorized_quantity
     FROM production_tasks t
+    JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
+        AND (line.canceled_at IS NULL OR t.started_at IS NOT NULL OR t.finished_at IS NOT NULL)
     UNION ALL
     SELECT t.lab_id,t.order_id,t.id,t.item_id,t.position,t.technician_id,t.assignee,t.name,
         t.started_at,t.finished_at,t.agreed_due_on,t.material_revision,s.ordinal,s.material_id,
         s.required_quantity,s.reserved_quantity,s.base_material_quantity,s.actual_quantity,s.material_cost_unit,s.required_quantity
     FROM production_task_supplies s JOIN production_tasks t
-        ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id WHERE NOT t.outsourced;
+        ON t.lab_id=s.lab_id AND t.order_id=s.order_id AND t.id=s.task_id
+    JOIN order_items line ON line.lab_id=t.lab_id AND line.order_id=t.order_id AND line.id=t.item_id
+        AND (line.canceled_at IS NULL OR t.started_at IS NOT NULL OR t.finished_at IS NOT NULL)
+    WHERE NOT t.outsourced;
 ALTER TABLE production_reserve_requests ADD COLUMN IF NOT EXISTS material_id uuid REFERENCES materials(id);
 UPDATE production_reserve_requests r SET material_id=t.material_id FROM production_tasks t
     WHERE t.lab_id=r.lab_id AND t.id=r.task_id AND r.material_id IS NULL AND t.material_id IS NOT NULL;
@@ -1549,7 +1567,6 @@ CREATE OR REPLACE VIEW dental_reserve_authority AS
     FROM labs l LEFT JOIN LATERAL (SELECT * FROM production_reserve_rules WHERE lab_id=l.id ORDER BY revision DESC LIMIT 1) p ON true
     LEFT JOIN users t ON t.lab_id=l.id AND t.id=p.reviewer_id
     LEFT JOIN users root ON root.lab_id=l.id AND root.id=COALESCE(t.login_user_id,t.id);
-ALTER TABLE order_items ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
 -- BEGIN production_task_help
 CREATE TABLE IF NOT EXISTS production_task_help (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

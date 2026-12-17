@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   AlarmClock, ArrowLeftRight, ArrowRight, Bell, Boxes, CalendarDays, Check, ChevronLeft, ChevronRight,
   CircleCheck, CircleX, ClipboardList, Clock3, LifeBuoy, MailWarning, MapPin, MessageSquare, PackageCheck,
-  PackageMinus, Pause, ReceiptText, RotateCcw, Route, ScanLine, TriangleAlert, Truck, UserCheck, Wallet, Wrench
+  PackageMinus, Pause, Pencil, ReceiptText, RotateCcw, Route, ScanLine, TriangleAlert, Truck, UserCheck, Wallet, Wrench
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
@@ -25,7 +25,7 @@ const descriptions={
   fitting_location:'Изменилась точка примерки',
   fitting_conflict:'Срок примерки не укладывается в план',fitting_doctor:'Передано врачу на примерку',
   fitting_feedback:'Получен результат примерки',fitting_received:'Примерка завершена',
-  order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
+  order_edited:'В наряд внесены изменения',order_new:'Создан заказ',order_waiting:'Запрошены исходные данные',order_accepted:'Заказ принят',
   clarification_question:'Лаборатория просит уточнить данные',clarification_answer:'Врач ответил на запрос',
   order_ready:'Заказ готов',order_delivered:'Заказ доставлен',order_canceled:'Заказ отменён',
   order_paused:'Производство поставлено на паузу',order_resumed:'Производство возобновлено',
@@ -74,7 +74,7 @@ const noticeIcons={
   purchase_mail_failed:[MailWarning,red],purchase_mail_unknown:[MailWarning,amber],
   purchase_reply_review:[MessageSquare,amber],purchase_short_closed:[CircleCheck,teal],
   purchase_return:[RotateCcw,amber],purchase_return_closed:[RotateCcw,teal],
-  order:[ClipboardList,blue],order_lead:[UserCheck,blue],order_ready:[CircleCheck,teal],
+  order:[ClipboardList,blue],order_edited:[Pencil,amber],order_lead:[UserCheck,blue],order_ready:[CircleCheck,teal],
   order_delivered:[PackageCheck,teal],order_paused:[Pause,amber],order_canceled:[CircleX,red],
   due:[Clock3,amber],overdue:[AlarmClock,red],wait:[Clock3,amber],warranty:[TriangleAlert,red],
   fitting:[CalendarDays,blue],fitting_conflict:[CalendarDays,amber],fitting_canceled:[CalendarDays,red],

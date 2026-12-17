@@ -97,7 +97,7 @@ function portalAllocate(array &$lines): int {
 
 function portalExisting(PDO $db,array $scope): array {
     $rows=query($db,'SELECT id::text AS id,quantity,unit_price,price_adjustment,price_snapshot,teeth,no_charge,catalog_item_id
-        FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
+        FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY order_items.id',$scope)->fetchAll();
     foreach ($rows as &$row) {
         $row['rate']=json_decode($row['price_snapshot']??'null',true,32,JSON_THROW_ON_ERROR);
         $row['previous']=$row['price_adjustment'];

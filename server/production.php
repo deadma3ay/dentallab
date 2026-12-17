@@ -76,13 +76,14 @@ function saveProductionTemplate(PDO $db,array $user,array $data): array {
         WHERE lab_id=? AND id=? RETURNING id,production_revision',[json_encode($template,JSON_THROW_ON_ERROR),$checks,...$scope])->fetch();
 }
 
-function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[],array $extraChecks=[]): void {
+function buildProductionPlan(PDO $db,array $user,array $order,bool $required=false,?string $itemId=null,array $manualSteps=[],array $extraChecks=[],array $onlyItems=[]): void {
     $scope=[$user['lab_id'],$order['id']];
     $lines=query($db,'SELECT i.id,i.name,i.quantity,i.no_charge,c.production_template,c.quality_checks FROM order_items i
         LEFT JOIN catalog_items c ON c.lab_id=i.lab_id AND c.id=i.catalog_item_id
         WHERE i.lab_id=? AND i.order_id=? AND i.canceled_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM production_tasks t WHERE t.lab_id=i.lab_id AND t.order_id=i.order_id AND t.item_id=i.id)
         ORDER BY i.id',$scope)->fetchAll();
+    if ($onlyItems) $lines=array_values(array_filter($lines,static fn(array $line): bool=>in_array((string)$line['id'],$onlyItems,true)));
     if ($itemId!==null) {
         $lines=array_values(array_filter($lines,static fn(array $line): bool=>(string)$line['id']===$itemId));
         requireValue($lines!==[],'Позиция уже запланирована или недоступна.',409);
@@ -250,6 +251,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
     if ($queueOnly||$progressOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality')
         AND t.finished_at IS NULL AND i.canceled_at IS NULL";
+    else $where.=' AND (i.canceled_at IS NULL OR t.started_at IS NOT NULL OR t.finished_at IS NOT NULL)';
     if ($user['role']==='technician') {
         $where.=' AND (t.technician_id=?';
         $scope[]=$user['id'];
@@ -348,6 +350,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         COALESCE(dependencies.waiting,false) AS batch_waiting,
         CASE WHEN t.started_at IS NULL AND t.finished_at IS NULL AND (o.handover_mode IS NOT NULL OR t.technician_id IS NOT NULL) THEN
           encode(sha256(convert_to(jsonb_build_array(t.id,t.technician_id,t.assignment_revision,t.material_revision,dependencies.inputs,
+            i.name,i.teeth,i.quantity,i.shade,i.material,i.implant_system,i.work_content,
             CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN o.digital_source_ref END,
             CASE WHEN COALESCE(i.input_kind,'digital') IN ('digital','both') THEN (SELECT jsonb_agg(v ORDER BY v.id)
               FROM dental_item_cad_versions(t.lab_id,t.order_id,t.item_id) v) END,
@@ -386,7 +389,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
                 OR (COALESCE(j.input_kind,o.source) IN ('digital','both') AND
                     NOT dental_item_source_ready(j.lab_id,j.order_id,j.id,o.digital_source_ref))
             ) AS waiting,
-            jsonb_agg(jsonb_build_array(j.id,j.input_kind,
+            jsonb_agg(jsonb_build_array(j.id,j.input_kind,j.name,j.teeth,j.quantity,j.shade,j.material,j.implant_system,j.work_content,
                 CASE WHEN COALESCE(j.input_kind,o.source) IN ('digital','both') THEN o.digital_source_ref END,
                 CASE WHEN COALESCE(j.input_kind,o.source) IN ('digital','both') THEN
                     (SELECT jsonb_agg(v ORDER BY v.id) FROM dental_item_cad_versions(j.lab_id,j.order_id,j.id) v) END,
@@ -660,6 +663,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         if ($candidate['id']===$taskId) $task=$candidate;
     }
     requireValue($task!==null,'Задание не найдено.',404);
+    requireValue(!$task['item_canceled_at'],'Изделие отменено. Обновите наряд.',409);
     if (in_array($action,CONTRACT_COMMANDS,true)) return writeContractJob($db,$user,$order,$task,$action,$data);
     requireValue(!$task['outsourced'],'Внешний этап завершается при приёмке у подрядчика.',409);
     if ($action==='production-run') {
@@ -684,7 +688,6 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     if (in_array($action,['production-reserve-request','production-reserve-review'],true))
         return changeProductionReserve($db,$user,$order,$task,$action,$data);
     if ($action==='production-assign') {
-        requireValue(!$task['item_canceled_at'],'Изделие отменено. Обновите наряд.',409);
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
         if ($order['handover_mode']&&$task['work_code_id']&&journalPilot($db,$user)) {
             requireValue($task['work_dispatch']==='assign','Эту операцию техник берёт по бирке.',409);

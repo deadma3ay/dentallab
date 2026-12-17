@@ -98,7 +98,7 @@ function updateOrderPrices(PDO $db,array $user,array $order,array $data,bool $ov
     owner($user);
     requireValue(in_array($order['status'],['new','waiting'],true),'Цены фиксируются при приёмке.',409);
     $scope=[$user['lab_id'],$order['id']];
-    $lines=query($db,'SELECT id::text,quantity,unit_price,price_adjustment,catalog_item_id,no_charge FROM order_items WHERE lab_id=? AND order_id=? ORDER BY order_items.id',$scope)->fetchAll();
+    $lines=query($db,'SELECT id::text,quantity,unit_price,price_adjustment,catalog_item_id,no_charge FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL ORDER BY order_items.id',$scope)->fetchAll();
     if (!$hasIntake) {
         $event=query($db,'SELECT max(id)::text FROM order_price_events WHERE lab_id=? AND order_id=?',$scope)->fetchColumn();
         // Keep the first quote available to old clients. A subsequent correction

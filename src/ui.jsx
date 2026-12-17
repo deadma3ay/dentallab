@@ -11,6 +11,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Label } from '@/components/ui/label'
 import { Combobox } from '@/components/ui/combobox'
 import { CalendarField } from '@/components/ui/calendar'
+import { TimeField } from '@/components/ui/time-field'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -93,7 +94,8 @@ export function HistorySummary({ children, count }) {
 
 export function Field({ label, className, ...props }) {
   const id = useId()
-  const Control = props.type==='file' ? FilePicker : ['date','month','datetime-local'].includes(props.type) ? CalendarField : Input
+  const Control = props.type==='file' ? FilePicker : props.type==='time' ? TimeField :
+    ['date','month','datetime-local'].includes(props.type) ? CalendarField : Input
   return <div className={cn('field', className)}><Label htmlFor={id}>{label}</Label><Control {...props} id={id} /></div>
 }
 

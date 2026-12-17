@@ -237,7 +237,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (price_snapshot->>\'applied_bp\')::integer AS applied_bp,
             (SELECT fitting_id FROM dental_open_fitting_items f WHERE f.lab_id=order_items.lab_id AND f.item_id=order_items.id) AS fitting_id
             FROM order_items
-            WHERE lab_id=? AND order_id=? ORDER BY id',$scope)->fetchAll();
+            WHERE lab_id=? AND order_id=? '.($order['handover_mode']?'':'AND canceled_at IS NULL').' ORDER BY id',$scope)->fetchAll();
         attachOrderLabels($db,$user,$order);
         if (canManageClinic($user)&&officePhysicalOrder($order)) $order['office_samples']=officeSampleCard($db,$order);
         $reasonColumn=$clinic?'':'e.cancellation_reason,';
@@ -384,6 +384,10 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
         if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']||$order['intake']['tooth_conflict']))
             $order['next']=array_values(array_diff($order['next'],['accepted']));
+        if (canManageClinic($user)) {
+            require_once __DIR__.'/order-edit.php';
+            attachOrderEdits($db,$user,$order);
+        }
         $card=[$order];
         orderRemovalOptions($db,$user,$card);
         return $card[0];
@@ -1110,7 +1114,7 @@ function orderRemovalOptions(PDO $db,array $user,array &$rows): void {
     $checks=[];
     foreach (['production_tasks','operation_timers','operations','stock_reservations','stock_movements',
         'documents','payments','logistics_requests','cad_series','scan_messages','messages','clinic_messages',
-        'order_lab_notes','order_clarifications','portal_intake_decisions','order_price_events','order_charges',
+        'order_lab_notes','order_edit_events','order_clarifications','portal_intake_decisions','order_price_events','order_charges',
         'order_handoffs','order_fittings','order_pause_events','trial_work_transfers','dental_projects'] as $table) {
         $checks[]="NOT EXISTS (SELECT 1 FROM $table x WHERE x.lab_id=o.lab_id AND x.order_id=o.id)";
     }
@@ -1293,6 +1297,10 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action === 'document-revise') return reviseDocument($db,$user,$data);
     if ($action === 'period-document-issue') return issuePeriodDocuments($db,$user,$data);
     $order = visibleOrder($db,$user,$data['id'] ?? null);
+    if ($action==='order-edit') {
+        require_once __DIR__.'/order-edit.php';
+        return editOrder($db,$user,$order,$data);
+    }
     if ($action==='order-delete') return deleteMistakenOrder($db,$user,$order);
     $cancellationReason=null;
     if ($action==='order-cancel') {
@@ -1307,7 +1315,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
         requireValue(!$order['warranty'],'Позиции переделки берутся из рекламации.',409);
         requireValue(in_array($order['status'],['new','waiting'],true),'Позиции фиксируются при приёмке.',409);
         $items = $data['items'] ?? null;
-        $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=?',[$lab,$order['id']])->fetchColumn();
+        $count = (int)query($db,'SELECT count(*) FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL',[$lab,$order['id']])->fetchColumn();
         requireValue(is_array($items) && array_is_list($items) && count($items)>=1 && count($items)+$count<=20,
             'В заказе может быть до 20 позиций.');
         $sampleIds=officeAppendSamples($db,$user,$order,$data);

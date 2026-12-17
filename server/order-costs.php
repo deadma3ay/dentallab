@@ -43,7 +43,10 @@ function orderCosts(PDO $db,string $lab,array $order): array {
         count(*) FILTER (WHERE finished_at IS NOT NULL AND work_code_id IS NOT NULL AND pay.confirmed_fee IS NULL) AS awaiting_piecework,
         count(*) FILTER (WHERE labor_cost_hour IS NULL) AS labor_unpriced,
         count(*) FILTER (WHERE equipment_cost_hour IS NULL) AS equipment_unpriced
-        FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=? AND NOT outsourced",$scope)->fetch();
+        FROM ".ORDER_TASK_COST_SOURCE." WHERE lab_id=? AND order_id=? AND NOT outsourced
+        AND EXISTS(SELECT 1 FROM order_items line WHERE line.lab_id=production_tasks.lab_id
+            AND line.order_id=production_tasks.order_id AND line.id=production_tasks.item_id
+            AND (line.canceled_at IS NULL OR production_tasks.started_at IS NOT NULL OR production_tasks.finished_at IS NOT NULL))",$scope)->fetch();
     $manual=query($db,'SELECT e.id,e.category,e.name,e.planned,e.actual,e.created_at,e.voided_at,e.void_reason,
         j.id AS contract_job,j.received_at,u.name AS author,v.name AS void_author FROM order_cost_entries e
         LEFT JOIN contract_jobs j ON j.lab_id=e.lab_id AND j.cost_id=e.id

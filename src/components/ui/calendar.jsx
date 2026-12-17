@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { TimeField } from '@/components/ui/time-field'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import { labDay } from '../../lab-time'
@@ -127,7 +128,7 @@ function Calendar({value,monthOnly,timed,min,max,onPick}) {
       })}
     </div>}
     {timed&&<div className="mt-2 flex items-center gap-2">
-      <Input type="time" aria-label="Время готовности" value={time} onChange={e=>setTime(e.target.value)}/>
+      <TimeField aria-label="Время готовности" value={time} onChange={e=>setTime(e.target.value)}/>
       <Button type="button" disabled={!pending||!time||!inside(pending+'T'+time,min,max)}
         onClick={()=>onPick(pending+'T'+time)}>Выбрать</Button>
     </div>}

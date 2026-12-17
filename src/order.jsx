@@ -1,5 +1,6 @@
 import { RepeatWorks } from './repeat-works'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
+import { OrderEditDialog, OrderEditHistory } from './order-edit'
 import { OrderLabels } from './labels'
 import { OrderPrices } from './order-prices'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
@@ -13,7 +14,7 @@ import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './orde
 import { useEffect, useRef, useState } from 'react'
 import { Fittings } from './fittings'
 import { ArrowRight, Building2, CalendarDays, Check, ClipboardList, Copy, File, FileText, Flag,
-  MapPin, Paperclip, Pause, Play, Plus, Timer } from 'lucide-react'
+  MapPin, Paperclip, Pause, Pencil, Play, Plus, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -204,6 +205,7 @@ export function Order({ id, params, user, csrf }) {
     window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
   }
   const [removal,setRemoval]=useState(null)
+  const [editing,setEditing]=useState(null)
   const [showWait, setShowWait] = useState(false)
   const [showPause, setShowPause] = useState(false)
   const [timeEdit, setTimeEdit] = useState(null)
@@ -211,6 +213,8 @@ export function Order({ id, params, user, csrf }) {
   const [selectedPlaces,setSelectedPlaces]=useState([])
   const isOwner = user.role === 'owner'
   const canManage=managesClinics(user.role)
+  const canOpenEditor=canManage&&result.data?.status!=='canceled'&&
+    (result.data?.edit?.allowed||result.data?.edit?.reason)
   const from = params.get('from')
   const back = from === '#/' || (canManage && /^#\/analytics(?:\?|$)/.test(from ?? '')) || isClinicActivityPath(from) || /^#\/(?:orders|production|messages(?:\/clinic)?)(?:\?|$)/.test(from ?? '') ? from :
     user.journal?'#/journal/'+id:'#/orders'
@@ -236,8 +240,9 @@ export function Order({ id, params, user, csrf }) {
             disabled={update.pending} onClick={()=>save('production-resume',{})}><Play aria-hidden="true"/></Button>:
           <Button type="button" size="icon-sm" variant="outline" aria-label="Пауза" title="Пауза" aria-haspopup="dialog"
             disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause aria-hidden="true"/></Button>)}
-        {(order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
-          items={[...order.next.filter(value=>value!=='canceled').map(value => ({
+        {(canOpenEditor||order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
+          items={[...(canOpenEditor?[{text:'Редактировать наряд',icon:Pencil,onSelect:()=>setEditing(order)}]:[]),
+            ...order.next.filter(value=>value!=='canceled').map(value => ({
             text: transitionLabels[value], icon: ArrowRight,
             onSelect: () => value==='waiting' ? setShowWait(true) : value==='accepted'&&order.intake?.requires_handover?
               window.location.hash='#/journal/'+order.id:save('status',{status:value,intake_version:order.intake?.version,
@@ -398,6 +403,7 @@ export function Order({ id, params, user, csrf }) {
         <WarrantyPanel order={order} owner={isOwner} csrf={csrf} />
       </TabsContent>}
       <TabsContent value="history">
+        {canManage&&<OrderEditHistory events={order.edit_history}/>}
         <Table aria-label="История заказа">
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
           <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} />
@@ -474,6 +480,9 @@ export function Order({ id, params, user, csrf }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {editing?.id===id&&<OrderEditDialog order={editing} csrf={csrf} close={()=>setEditing(null)}
+      saved={()=>{setEditing(null);update.setError('');setSelectedPlaces([]);result.refresh()}}
+      openTab={value=>{setEditing(null);setTab(value)}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf}
       onDone={deleted=>{if(deleted)window.location.hash=back;else result.refresh()}}/>}
     <Dialog open={Boolean(timeEdit)} onOpenChange={open=>{if(!open)setTimeEdit(null)}}>
