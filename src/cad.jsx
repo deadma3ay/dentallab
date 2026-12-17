@@ -4,17 +4,42 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScanDialog } from './scan-dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { cadDownloadUrl, useMutation, useQuery } from './api'
 import { TransferStatus, useCadTransfer } from './cad-transfer'
 import { ProjectHistory } from './dental-projects'
-import { Choice, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
+import { Choice, DeleteButton, Empty, Field, Heading, Problem, Result, date, fields } from './ui'
 
 const stateLabels={pending:'На согласовании',approved:'Согласован',rejected:'Отклонён'}
 const fileSize=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
 
-function ScanRows({data,view,task=false}) {
+function RemoveScan({row,orderId,csrf,refresh,disabled}) {
+  const [open,setOpen]=useState(false)
+  const mutation=useMutation(csrf)
+  const name=row.title+'.'+row.format
+  return <Dialog open={open} onOpenChange={next=>{if(!mutation.pending){mutation.setError('');setOpen(next)}}}>
+    <DialogTrigger asChild>
+      <DeleteButton size="icon-sm" disabled={disabled} aria-label={'Удалить '+name}/>
+    </DialogTrigger>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Удалить файл?</DialogTitle>
+        <DialogDescription className="[overflow-wrap:anywhere]">{name} будет удалён из наряда.</DialogDescription>
+      </DialogHeader>
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter>
+        <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>setOpen(false)}>Отмена</Button>
+        <DeleteButton confirm disabled={mutation.pending} onClick={()=>mutation.send('cad-delete',{
+          order:orderId,id:row.version_id,confirmed:true,
+        },()=>{setOpen(false);refresh()})}>Удалить файл</DeleteButton>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
+
+function ScanRows({data,view,task=false,remove}) {
   return <ul className="divide-y border-y">
       {data.files.map(row=><li key={row.version_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
         <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
@@ -26,6 +51,7 @@ function ScanRows({data,view,task=false}) {
             onClick={()=>view(row.version_id)}>Открыть 3D</Button>}
           <Button size="sm" variant="outline" className="max-lg:min-h-11 max-sm:px-2" asChild><a aria-label={'Скачать '+row.title+'.'+row.format}
             href={cadDownloadUrl(row)}><Download/>Скачать</a></Button>
+          {row.can_delete&&remove&&<RemoveScan row={row} {...remove}/>}
         </div>
       </li>)}
     </ul>
@@ -64,7 +90,7 @@ function ScanSet({data,orderId,csrf,view,separate,refresh,uploading}) {
       <h3 className="font-semibold">На проверке · {label}</h3>
       <p className="mt-1 text-muted-foreground">Проверьте каждый файл. Если нужен другой скан, выберите «По отдельности» и укажите причину отказа.</p>
     </div>
-    <ScanRows data={data} view={view}/>
+    <ScanRows data={data} view={view} remove={{orderId,csrf,refresh,disabled:uploading||action.pending}}/>
     <Problem>{checking?'Не получили ответ. Проверьте, сохранилось ли решение.':action.error}</Problem>
     <div className="flex flex-wrap gap-2 max-lg:[&>button]:min-h-11 max-sm:[&>button]:w-full">
       {stale?<Button onClick={refresh}>Обновить список</Button>:<>
@@ -119,7 +145,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
         <div className={inline?'min-w-0 space-y-3':'form-grid'}>
           {current.length>0&&<Choice label="Исходник" disabled={uploading} name="series" defaultValue="new"
             options={[[ 'new','По имени файла' ],...current.map(row=>[row.id,'Версия · '+row.title+'.'+row.format])]} />}
-          <Field type="file" name="mesh" required className="min-w-0" label="Скан" hint="STL, PLY или OBJ до 20 МБ"
+          <Field type="file" name="mesh" required className="min-w-0" label="Скан" hint="STL, PLY или OBJ до 100 МБ"
             disabled={uploading} accept=".stl,.ply,.obj"/>
         </div>
         <Button type="submit" disabled={uploading}><Upload />{uploading?'Загрузка и проверка…':inline?'Загрузить скан':'Загрузить исходник'}</Button>
@@ -135,7 +161,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
           {data.can_upload&&<form className="space-y-3" onSubmit={upload}>
             <input type="hidden" name="series" value={row.id}/>
             <input type="hidden" name="replaces" value={row.version_id}/>
-            <Field type="file" name="mesh" required className="min-w-0" label="Исправленный скан" hint={row.format.toUpperCase()+' до 20 МБ'}
+            <Field type="file" name="mesh" required className="min-w-0" label="Исправленный скан" hint={row.format.toUpperCase()+' до 100 МБ'}
               disabled={uploading} accept={'.'+row.format}/>
             <p className="text-muted-foreground">Имя файла может отличаться. Версию {row.version+1} проверит владелец лаборатории.</p>
             <Button type="submit" disabled={uploading}><Upload/>Загрузить замену</Button>
@@ -177,6 +203,7 @@ export function CadFiles({ orderId,csrf,onChange,staff=false,inline=false }) {
                   {data.viewer&&<Button size="sm" variant="outline" onClick={()=>setSelected(row.version_id)}>Открыть 3D</Button>}
                   <Button asChild size="sm" variant="outline"><a href={'/api.php?action=cad-download&id='+row.version_id}>
                     <Download />Скачать</a></Button>
+                  {row.can_delete&&<RemoveScan row={row} orderId={orderId} csrf={csrf} refresh={refresh} disabled={uploading}/>}
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">{row.uploaded_by} · {date(row.uploaded_at,true)} · {fileSize.format(row.bytes/1024)} КБ</p>

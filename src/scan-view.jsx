@@ -18,7 +18,7 @@ async function readFile(row,signal) {
     'Скан больше не доступен в черновике. Возможно, файл убрали или наряд уже зарегистрирован.':
     'Версия недоступна. Проверьте подключение и права на файл.')
   const buffer=await response.arrayBuffer()
-  if (buffer.byteLength!==Number(row.bytes)||buffer.byteLength>20971520) throw new Error('Неверный размер файла.')
+  if (buffer.byteLength!==Number(row.bytes)||buffer.byteLength>104857600) throw new Error('Неверный размер файла.')
   const digest=await crypto.subtle.digest('SHA-256',buffer)
   if (Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==row.sha256)
     throw new Error('Файл не совпадает с сохранённой версией. Обновите список.')

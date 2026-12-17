@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScanDialog } from './scan-dialog'
+import { HeadingStatus } from './heading-status'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { RequestText } from './scan-request'
@@ -123,7 +124,7 @@ async function hashes(files) {
     throw Error('Комплект может содержать до 20 файлов общим размером до 200 МБ.')
   const list=[]
   for (const file of files) {
-    if (!/\.(stl|ply|obj)$/i.test(file.name)||!file.size||file.size>20971520) throw Error('Выберите файлы STL, PLY или OBJ до 20 МБ каждый.')
+    if (!/\.(stl|ply|obj)$/i.test(file.name)||!file.size||file.size>104857600) throw Error('Выберите файлы STL, PLY или OBJ до 100 МБ каждый.')
     const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
     list.push(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''))
   }
@@ -272,7 +273,7 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
           </div>}
         </>}
         {(!row?.expired||link)&&<Field type="file" label={row?.manifest.length?'Недостающие файлы':'Файлы сканов'} multiple accept=".stl,.ply,.obj"
-          className="min-w-0" hint="STL, PLY или OBJ · до 20 МБ каждый"
+          className="min-w-0" hint="STL, PLY или OBJ · до 100 МБ каждый"
           onAdd={direct?list=>setFiles([...files,...list]):undefined}
           onChange={e=>setFiles(Array.from(e.target.files))}/>}
         {direct&&files.length>0&&<div className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
@@ -299,16 +300,21 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
 
 function Existing({id,csrf,duplicate}) {
   const state=useQuery('journal-scans',{id})
-  return <Result state={state}>{row=><Receipt key={row.revision} row={row} refresh={state.refresh} csrf={csrf} duplicate={duplicate}/>}</Result>
+  return <>
+    <Heading title="Входящий комплект" back={inbox} description="Ручной перенос из переписки с врачом"
+      besideTitle={state.data&&<HeadingStatus tone={state.data.order_id?'done':state.data.expired?'cancel':state.data.assigned?'active':'wait'}>{status(state.data)}</HeadingStatus>}/>
+    <Result state={state}>{row=><Receipt key={row.revision} row={row} refresh={state.refresh} csrf={csrf} duplicate={duplicate}/>}</Result>
+  </>
 }
 
 export function IncomingScans({params,csrf,navigation}) {
   const id=params.get('scan')
   const page=Math.max(1,Number(params.get('page'))||1)
+  if (id&&id!=='new') return <Existing id={id} csrf={csrf} duplicate={params.has('duplicate')}/>
   return <>
-    <Heading title={id==='new'?'Новый комплект':id?'Входящий комплект':'Входящие сканы'} back={id?inbox:undefined}
+    <Heading title={id==='new'?'Новый комплект':'Входящие сканы'} back={id?inbox:undefined}
       description="Ручной перенос из переписки с врачом"/>
     {!id&&navigation}
-    {!id?<Queue page={page}/>:id==='new'?<Receipt csrf={csrf}/>:<Existing id={id} csrf={csrf} duplicate={params.has('duplicate')}/>}
+    {!id?<Queue page={page}/>:<Receipt csrf={csrf}/>}
   </>
 }

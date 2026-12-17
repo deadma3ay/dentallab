@@ -178,7 +178,7 @@ function officeRoute(array $user,string $method,string $action): void {
             'new-order','order-catalog','order-edit','status','order-delete','order-cancel','message','order-clarify','order-clarification-record','order-clarification-withdraw',
             'clinic-chat-send','clinic-chat-read','order-note','message-delete','order-note-delete','clinic-chat-delete',
             'logistics-new','shipment-incident','pickup-receipt-review',
-            'issue','document-revise','period-document-issue','cad-upload','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
+            'issue','document-revise','period-document-issue','cad-upload','cad-delete','journal-create','journal-handoff','journal-draft-save','journal-draft-clear','journal-repeat',
             'journal-sample-accept','journal-sample-review','journal-sample-replace','journal-sample-link','journal-sample-distribute','journal-lead',
             'order-sample-accept','order-sample-review','order-sample-replace','order-sample-link',
             'journal-scan-register','journal-scan-update','journal-scan-upload','journal-scan-match',

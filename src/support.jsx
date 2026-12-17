@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus, RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { HeadingStatus } from './heading-status'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery, useRegisterQuery } from './api'
@@ -103,8 +104,8 @@ function SupportThread({ id,desk,params,csrf,route,refreshCount }) {
     })
   }
   return <Result state={result}>{({ticket,messages,before:older})=><>
-    <Heading title={ticket.subject} description={desk?ticket.requester:undefined} back={back}>
-      <Badge variant="outline">{states[ticket.state]}</Badge>
+    <Heading title={ticket.subject} description={desk?ticket.requester:undefined} back={back}
+      besideTitle={<HeadingStatus tone={ticket.state==='closed'?'done':'active'}>{states[ticket.state]}</HeadingStatus>}>
       <Button variant="outline" aria-label="Обновить обращение" onClick={result.refresh}><RefreshCw /></Button>
       <Button variant="outline" disabled={mutation.pending} onClick={()=>{
         send('support-status',{state:ticket.state==='closed'?'open':'closed'})

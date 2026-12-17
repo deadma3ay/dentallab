@@ -87,7 +87,7 @@ try {
     $scanUpload=in_array($action,['cad-upload','journal-scan-upload','office-draft-upload','clinic-scan-upload'],true);
     if ($method==='POST'&&$scanUpload) {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE']??'','multipart/form-data;'),'Ожидается загрузка файла.',415);
-        requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 20 МБ.',413);
+        requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 100 МБ.',413);
     } elseif ($method === 'POST') {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json'),'Ожидается JSON.',415);
         $limit=match($action) {

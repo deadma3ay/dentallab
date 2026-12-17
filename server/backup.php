@@ -31,7 +31,7 @@ function backupCadEntry(array $row): string {
     if (!is_string($row['lab_id']??null)||!is_string($row['id']??null)||
         preg_match("~^$uuid/$uuid$~D",$row['lab_id'].'/'.$row['id'])!==1||
         !is_string($row['sha256']??null)||preg_match('/^[a-f0-9]{64}$/D',$row['sha256'])!==1||
-        !is_int($row['bytes']??null)||$row['bytes']<1||$row['bytes']>20971520) {
+        !is_int($row['bytes']??null)||$row['bytes']<1||$row['bytes']>104857600) {
         throw new RuntimeException('Invalid CAD file metadata.');
     }
     return 'cad/'.$row['lab_id'].'/'.$row['id'];

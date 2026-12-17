@@ -33,7 +33,7 @@ export function transferMesh(data,csrf,signal,progress,action='cad-upload') {
       const {status,response}=request
       if (status===200&&response?.id) return resolve(response)
       if ([401,403,409].includes(status)) window.dispatchEvent(new Event('dental:check-access'))
-      const fallback=status===413?'Максимальный размер файла — 20 МБ.':'Сервер не подтвердил загрузку.'
+      const fallback=status===413?'Максимальный размер файла — 100 МБ.':'Сервер не подтвердил загрузку.'
       reject(Object.assign(new Error(response?.error??fallback),{status:status===200?0:status}))
     }
     request.ontimeout=request.onerror=()=>reject(new Error('Связь прервалась. При повторе одинаковый файл не создаст новую версию.'))

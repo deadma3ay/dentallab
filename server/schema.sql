@@ -1768,13 +1768,20 @@ CREATE TABLE IF NOT EXISTS office_draft_scans (
     clinic_id uuid NOT NULL,
     title text NOT NULL,
     format text NOT NULL CHECK (format IN ('stl','ply','obj')),
-    bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 20971520),
+    bytes integer NOT NULL CONSTRAINT office_draft_scans_file_size CHECK (bytes BETWEEN 1 AND 104857600),
     sha256 text NOT NULL,
     uploaded_at timestamptz NOT NULL DEFAULT now(),
     payload bytea NOT NULL CHECK (octet_length(payload)=bytes),
     PRIMARY KEY (lab_id,author_id,draft_id,scan_key),
     FOREIGN KEY (lab_id,author_id,draft_id) REFERENCES office_drafts(lab_id,author_id,draft_id) ON DELETE CASCADE
 );
+ALTER TABLE office_draft_scans DROP CONSTRAINT IF EXISTS office_draft_scans_bytes_check;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='office_draft_scans'::regclass AND conname='office_draft_scans_file_size') THEN
+        ALTER TABLE office_draft_scans ADD CONSTRAINT office_draft_scans_file_size CHECK (bytes BETWEEN 1 AND 104857600);
+    END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS office_draft_scan_name ON office_draft_scans(lab_id,author_id,draft_id,lower(title),format);
 
 CREATE TABLE IF NOT EXISTS journal_drafts (
@@ -2524,7 +2531,7 @@ CREATE TABLE IF NOT EXISTS cad_versions (
     lab_id uuid NOT NULL,
     series_id uuid NOT NULL,
     version integer NOT NULL CHECK (version BETWEEN 1 AND 20),
-    bytes integer NOT NULL CHECK (bytes BETWEEN 1 AND 20971520),
+    bytes integer NOT NULL CONSTRAINT cad_versions_file_size CHECK (bytes BETWEEN 1 AND 104857600),
     sha256 text NOT NULL,
     decision text NOT NULL DEFAULT 'pending' CHECK (decision IN ('pending','approved','rejected')),
     decision_note text NOT NULL DEFAULT '',
@@ -2536,6 +2543,13 @@ CREATE TABLE IF NOT EXISTS cad_versions (
     UNIQUE (lab_id,series_id,version),
     UNIQUE (lab_id,series_id,sha256)
 );
+ALTER TABLE cad_versions DROP CONSTRAINT IF EXISTS cad_versions_bytes_check;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='cad_versions'::regclass AND conname='cad_versions_file_size') THEN
+        ALTER TABLE cad_versions ADD CONSTRAINT cad_versions_file_size CHECK (bytes BETWEEN 1 AND 104857600);
+    END IF;
+END $$;
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS source_snapshot jsonb;
 ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS applied_items jsonb;
 ALTER TABLE cad_versions ADD COLUMN IF NOT EXISTS review_items jsonb

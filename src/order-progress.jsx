@@ -5,17 +5,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { useQuery } from './api'
 import { orderStage, orderTimeline, orderTone } from './order-stage'
 import { Result, date, statusLabels } from './ui'
+import { headingStatusColors } from './heading-status'
 
 export const statusIcons={
   new:ClipboardList, waiting:Clock3, accepted:ClipboardCheck, modeling:PencilRuler,
   production:Wrench, quality:FileSearch, ready:CircleCheck, transferred:Truck,
   delivered:CircleCheck, closed:CircleCheck, canceled:Ban,
 }
-const green='border-[#9ccdbc] bg-[#eaf7f2] text-[#185c4a] hover:bg-[#dbf2ea]'
+const green=headingStatusColors.done+' hover:bg-[#dbf2ea]'
 const colors={
-  active:'border-[#adbfeb] bg-[#eff3fd] text-[#254a9a] hover:bg-[#e1e9fc]',
-  wait:'border-[#dec095] bg-[#fff4e2] text-[#81531d] hover:bg-[#faebd3]',
-  cancel:'border-[#e8b3b8] bg-[#fff1f2] text-[#923944] hover:bg-[#f9dfe1]',
+  active:headingStatusColors.active+' hover:bg-[#e1e9fc]',
+  wait:headingStatusColors.wait+' hover:bg-[#faebd3]',
+  cancel:headingStatusColors.cancel+' hover:bg-[#f9dfe1]',
   ready:green, done:green,
 }
 

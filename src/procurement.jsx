@@ -1,6 +1,7 @@
 import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { RegisterTools } from './register-tools'
 import { labDay } from './lab-time'
+import { HeadingStatus } from './heading-status'
 import { useEffect, useRef, useState } from 'react'
 import { Ban, Check, CreditCard, FileText, Mail, PackageCheck, Send, Building2, ClipboardCopy, ClipboardList, Download, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,9 @@ import { Actions, HistorySummary, Choice, Empty, Field, Heading, Problem, Result
 
 const stages={prepared:'Запрос готов',sent:'Запрос отправлен',invoiced:'Счёт получен',paid:'Оплачено',partial:'Недопоставка',
   received:'Приёмка завершена',canceled:'Отменён',short_closed:'Недопоставка закрыта'}
+const purchaseTone=({status,mail_state})=>status==='canceled'?'cancel':
+  status==='partial'||status==='prepared'&&mail_state==='failed'?'wait':
+    ['paid','received','short_closed'].includes(status)?'done':'active'
 const settlementMethods={refund:'Возврат денег',credit:'Зачёт поставщиком',no_compensation:'Без компенсации'}
 const mailStates={queued:'В очереди',sending:'Передаётся почте',submitted:'Передан почте',failed:'Запрос не отправлен'}
 const mailEvents={queued:'Поставлено в очередь',sending:'Передаётся почте',blocked:'Остановлено до отправки',
@@ -423,13 +427,13 @@ function requestAmount(batch) {
 }
 
 function PurchaseProgress({batch,small=false}) {
-  const {status,mail_state}=batch
+  const {status}=batch
   const exception=['partial','short_closed','canceled'].includes(status)
   const steps=[['prepared','Запрос',ClipboardList],['sent','Отправка',Send],['invoiced','Счёт',FileText],
     ['paid','Оплата',CreditCard],['received',exception?stages[status]:'Приёмка',PackageCheck]]
   const current=exception?4:steps.findIndex(([key])=>key===status)
   if (status==='canceled') return small ? <Badge variant="destructive">{stages[status]}</Badge> : null
-  const state=status==='partial'||status==='short_closed'||status==='prepared'&&mail_state==='failed'?'wait':status==='received'?'done':'active'
+  const state=purchaseTone(batch)
   if (small) return <div className="min-w-24">
     <span className="text-sm">{stages[status]}</span>
     <div className="mt-1 flex max-w-36 gap-0.5" aria-hidden="true">
@@ -546,8 +550,8 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
     catch { mutation.setError('Не удалось скопировать. Выделите текст письма вручную.') }
   }
   return <Result state={result}>{batch=><>
-    <Heading title={'Закупка № '+batch.number} description={batch.supplier_name} back={supplyRoute('#/purchases',params)}>
-      <Badge variant={batch.status==='canceled'?'destructive':'outline'}>{stages[batch.status]}</Badge>
+    <Heading title={'Закупка № '+batch.number} description={batch.supplier_name} back={supplyRoute('#/purchases',params)}
+      besideTitle={<HeadingStatus tone={purchaseTone(batch)}>{stages[batch.status]}</HeadingStatus>}>
       {!receiving&&<Button variant="outline" asChild><a href={'/api.php?action=purchase-pdf&id='+encodeURIComponent(id)}><Download />PDF</a></Button>}
       {canReceive(batch)&&<Button type="button" onClick={goToReceipt}><ClipboardList/>Перейти к приёмке</Button>}
     </Heading>
@@ -675,17 +679,30 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
         </CardContent>
       </Card>}
       {!receiving&&<PurchaseMailHistory batch={batch}/>}
-      {batch.invoice_number&&<Card className="shadow-none"><CardHeader><CardTitle>Входящий счёт и оплата</CardTitle></CardHeader>
-        <CardContent className="space-y-2 text-sm"><p>Счёт № {batch.invoice_number} от {date(batch.invoice_date)} · {rub(batch.invoice_amount)}</p>
-          {Number(batch.invoice_extra)>0&&<p>Дополнительные расходы · {rub(batch.invoice_extra)}</p>}
-          {batch.invoice_source&&<p>Источник · {batch.invoice_source}</p>}
-          {batch.paid_on&&<p>Оплата {date(batch.paid_on)} · {batch.payment_reference}</p>}
+      {batch.invoice_number&&<Card className="gap-3 py-4 shadow-none">
+        <CardHeader><CardTitle className="flex items-center gap-2"><FileText className="size-4 text-primary"/>Входящий счёт и оплата</CardTitle></CardHeader>
+        <CardContent className="grid gap-4 text-sm lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <dl className="grid min-w-0 grid-cols-2 gap-3 [overflow-wrap:anywhere]">
+            <div className="min-w-0 rounded-lg bg-muted/45 p-3">
+              <dt className="text-xs text-muted-foreground">Счёт № {batch.invoice_number} · {date(batch.invoice_date)}</dt>
+              <dd className="mt-1 text-lg font-semibold">{rub(batch.invoice_amount)}</dd>
+              {Number(batch.invoice_extra)>0&&<dd className="mt-1 text-xs text-muted-foreground">Доп. расходы {rub(batch.invoice_extra)}</dd>}
+            </div>
+            <div className="min-w-0 rounded-lg bg-muted/45 p-3">
+              <dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><CreditCard className="size-3.5 shrink-0"/>Оплата</dt>
+              <dd className="mt-1 font-semibold">{batch.paid_on?date(batch.paid_on):'Ожидает оплаты'}</dd>
+              {batch.paid_on&&batch.payment_reference&&<dd className="mt-1 text-xs text-muted-foreground">{batch.payment_reference}</dd>}
+            </div>
+            {batch.invoice_source&&<div className="col-span-full flex flex-wrap gap-x-2 gap-y-1">
+              <dt className="text-muted-foreground">Источник</dt><dd className="min-w-0">{batch.invoice_source}</dd>
+            </div>}
+          </dl>
           {batch.invoice_file?<div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" asChild><a href={'/api.php?action=supplier-invoice-pdf&id='+encodeURIComponent(id)}>
               <Download />Скачать оригинал PDF</a></Button>
             <span className="min-w-0 break-all text-muted-foreground">{batch.invoice_file.original_name}</span>
-          </div>:<form className="flex flex-wrap items-end gap-2" onSubmit={event=>submitInvoice('supplier-invoice-attachment',event)}>
-            <Field label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" required />
+          </div>:<form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={event=>submitInvoice('supplier-invoice-attachment',event)}>
+            <Field className="min-w-0 flex-1 basis-44" label="Оригинал счёта, PDF до 4 МБ" name="invoice_pdf" type="file" accept=".pdf,application/pdf" required />
             <Button type="submit" variant="outline" disabled={reading||mutation.pending}>Приложить PDF</Button>
           </form>}
         </CardContent></Card>}
@@ -741,24 +758,38 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
         </CardContent>
       </Card>}
       {role==='owner'&&batch.status==='partial'&&<SupplierSettlement batch={batch} csrf={csrf} refresh={result.refresh} />}
-      {batch.settlement&&<Card className="shadow-none">
-        <CardHeader><CardTitle>Итог сверки</CardTitle></CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <p>{settlementMethods[batch.settlement.method]}{Number(batch.settlement.amount)>0?' · '+rub(batch.settlement.amount):''}
-            {' · '}{date(batch.settlement.settled_on)}</p>
-          <p>{batch.settlement.reference}</p>
-          {batch.settlement.note&&<p className="whitespace-pre-wrap">{batch.settlement.note}</p>}
-          <p className="text-muted-foreground">{batch.settlement.author} · {date(batch.settlement.created_at,true)}</p>
+      {(batch.settlement||batch.receipts.length>0)&&<div className={'grid min-w-0 items-start gap-4 '+(batch.settlement&&batch.receipts.length?'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]':'')}>
+      {batch.settlement&&<Card className="min-w-0 gap-3 py-4 shadow-none">
+        <CardHeader><CardTitle className="flex items-center gap-2"><Check className="size-4 text-emerald-700"/>Итог сверки</CardTitle></CardHeader>
+        <CardContent className="space-y-2 text-sm [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-baseline justify-between gap-1.5 rounded-lg border border-emerald-100 bg-[#f1f8f5] p-3">
+            <div><p className="font-semibold">{settlementMethods[batch.settlement.method]}</p>
+              <p className="text-xs text-muted-foreground">{date(batch.settlement.settled_on)}</p></div>
+            {Number(batch.settlement.amount)>0&&<strong className="text-lg text-emerald-900">{rub(batch.settlement.amount)}</strong>}
+          </div>
+          {batch.settlement.reference&&<p>{batch.settlement.reference}</p>}
+          {batch.settlement.note&&<p className="whitespace-pre-wrap text-muted-foreground">{batch.settlement.note}</p>}
+          <p className="border-t pt-2 text-xs text-muted-foreground">{batch.settlement.author} · {date(batch.settlement.created_at,true)}</p>
         </CardContent>
       </Card>}
-      {batch.receipts.length>0&&<Card className="shadow-none"><CardHeader><CardTitle>История приёмки</CardTitle></CardHeader>
-        <CardContent className="space-y-3">{batch.receipts.map(receipt=><div key={receipt.id} className="rounded-lg border p-3 text-sm">
-          <p className="font-medium">{receipt.waybill_number?'Накладная № '+receipt.waybill_number+' от '+date(receipt.waybill_date):'Приёмка'}</p>
-          <p className="text-muted-foreground">{date(receipt.created_at,true)} · {receipt.author}</p>
-          {receipt.lines.map((line,index)=><div key={index} className="mt-1">
-            <p>{line.name} · Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
-              {line.lot&&' · '+line.lot}{line.expires_on&&' · Годен до '+date(line.expires_on)}
-              {line.unit_cost!=null&&' · '+rub(line.unit_cost)+' за '+line.unit}
+      {batch.receipts.length>0&&<Card className="min-w-0 gap-3 py-4 shadow-none">
+        <CardHeader><CardTitle className="flex items-center gap-2"><PackageCheck className="size-4 text-primary"/>История приёмки</CardTitle></CardHeader>
+        <CardContent className="space-y-3">{batch.receipts.map(receipt=><article key={receipt.id} className="rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+          <header className="flex flex-wrap items-baseline justify-between gap-1.5 border-b pb-2">
+            <p className="font-semibold">{receipt.waybill_number?'Накладная № '+receipt.waybill_number+' от '+date(receipt.waybill_date):'Приёмка'}</p>
+            <p className="text-xs text-muted-foreground">{date(receipt.created_at,true)} · {receipt.author}</p>
+          </header>
+          {receipt.lines.map((line,index)=><div key={index} className="border-b py-2 last:border-b-0 last:pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="min-w-0 font-medium">{line.name}</p>
+              <Badge variant="outline" className={Number(line.actual)<Number(line.expected)?
+                'border-amber-200 bg-amber-50 text-amber-900':'border-emerald-200 bg-emerald-50 text-emerald-900'}>
+                Принято {qty(line.actual)} из {qty(line.expected)} {line.unit}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {[line.lot,line.expires_on&&'Годен до '+date(line.expires_on),
+                line.unit_cost!=null&&rub(line.unit_cost)+' за '+line.unit].filter(Boolean).join(' · ')}
             </p>
             {line.parts&&<div className="my-2 space-y-1 border-l-2 pl-3">
               {line.parts.map(part=><p key={part.lot} className="break-words">
@@ -779,7 +810,8 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
           </div>)}
           {receipt.cost_review&&<p className="mt-2">Основание принятой цены · {receipt.cost_review}</p>}
           {receipt.note&&<p className="text-muted-foreground">{receipt.note}</p>}
-        </div>)}</CardContent></Card>}
+        </article>)}</CardContent></Card>}
+      </div>}
     </div>
   </>}</Result>
 }

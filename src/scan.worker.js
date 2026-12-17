@@ -12,7 +12,10 @@ export function readTriangles(format,buffer) {
   else if (format==='ply') surfaces.push(new PLYLoader().parse(buffer))
   else throw new Error('Unsupported file')
   const count=surfaces.reduce((n,g)=>n+(g.index||g.attributes.position).count,0)
-  if (!count||count%3!==0||count>1500000) throw new Error('Unexpected mesh size')
+  // A 100 MiB binary STL can contain 2,097,150 triangles. Keep a bound
+  // on the expanded geometry for compact indexed and textual formats.
+  const limit=format==='stl'?6300000:1500000
+  if (!count||count%3!==0||count>limit) throw new Error('Unexpected mesh size')
   const positions=new Float32Array(count*3)
   let offset=0
   for (const g of surfaces) {

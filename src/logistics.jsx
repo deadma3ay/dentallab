@@ -1,5 +1,6 @@
 import { Truck, Plus, Eye, MapPin, Clock3, Package, MessageSquarePlus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { HeadingStatus } from './heading-status'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -26,6 +27,9 @@ const states={...visitStates,rescheduled:'Перенесена',arrived:'При�
 const statusNames={scheduled:'Назначить курьера',on_way:'Отправить в путь',picked_up:'Подтвердить забор',
   completed:'Подтвердить передачу',failed:'Отметить проблему',canceled:'Отменить'}
 const showWindow = row => row.local_intake?'Принято без курьера':row.window_from.slice(0,5)+'–'+row.window_to.slice(0,5)
+const visitStatus = row => <HeadingStatus tone={row.status==='completed'?'done':row.status==='failed'||row.status==='canceled'?'cancel':'active'}>
+  {states[row.status]}
+</HeadingStatus>
 const pickupChannels={telegram:'Telegram',max:'MAX'}
 
 function PickupBotSettings({ csrf }) {
@@ -279,9 +283,8 @@ export function LogisticsItem({ id, csrf, user, routeDay }) {
     const returned=user.role==='owner'&&row.kind!=='pickup'&&held.length>0&&
       (['failed','canceled','scheduled'].includes(row.status)||(row.status==='on_way'&&row.order_status==='canceled'))
     return <>
-    <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back={back}>
+    <Heading title={row.local_intake?'Приём в лаборатории':visitTitle(row)} description={[row.clinic,row.branch?.name,date(row.visit_date)].filter(Boolean).join(' · ')} back={back} besideTitle={visitStatus(row)}>
       {row.fitting_id&&<Button asChild variant="outline"><a href={'#/orders/'+row.order_id}>К примерке</a></Button>}
-      <Badge variant="outline">{states[row.status]}</Badge>
       {row.status!=='canceled'&&(managesClinics(user.role)||user.clinic_id)&&<PrintLabels labels={row.shipments.map(s=>({
         code:placeTag(s.id), title:visitTitle(row)+' · место '+s.number,
         subtitle:'Заявка '+row.id.slice(0,8).toUpperCase()+' · '+s.id.slice(0,8).toUpperCase()
@@ -398,7 +401,7 @@ export function DispatchVisit({ id,csrf }) {
     const back='#/logistics/routes?date='+row.visit_date
     const route=row.courier_id?back+'&courier='+row.courier_id:null
     return <div key={row.dispatch_version}>
-      <Heading title={visitTitle(row)+' · '+row.clinic} description={date(row.visit_date)+' · '+showWindow(row)+' · '+row.id.slice(0,8).toUpperCase()} back={back}>
+      <Heading title={visitTitle(row)+' · '+row.clinic} description={date(row.visit_date)+' · '+showWindow(row)+' · '+row.id.slice(0,8).toUpperCase()} back={back} besideTitle={visitStatus(row)}>
         <Button type="button" variant="outline" onClick={result.refresh}>Обновить визит</Button>
         {route&&<Button asChild><a href={route}>Маршрут курьера</a></Button>}
       </Heading>
@@ -406,7 +409,7 @@ export function DispatchVisit({ id,csrf }) {
       <section className="panel space-y-4 p-5" aria-label="Данные визита">
         <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {[['Адрес',row.address],['Контакт',row.contact],['Комментарий для курьера',row.comment],
-            ['Статус',states[row.status]],['Мест',String(row.places)],['Курьер',row.courier||'Не назначен']]
+            ['Мест',String(row.places)],['Курьер',row.courier||'Не назначен']]
             .map(([label,value])=><div key={label} className="min-w-0 break-words">
               <p className="mb-1 text-muted-foreground">{label}</p><p>{value||'—'}</p></div>)}
         </div>

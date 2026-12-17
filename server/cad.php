@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/cad-status.php';
 
 const CAD_FORMATS=['stl','ply','obj'];
-const CAD_MAX_BYTES=20971520;
+const CAD_MAX_BYTES=104857600;
 const CAD_ORDER_BYTES=209715200;
 const CAD_LAB_BYTES=1073741824;
 
@@ -147,7 +147,7 @@ function scanCadMesh(string $path,array $settings): void {
     try {
         requireValue(flock($guard,LOCK_EX|LOCK_NB),'Антивирус проверяет другой файл. Повторите загрузку.',503);
         $command=['/usr/bin/timeout','--signal=KILL','45',$settings['binary'],'--database='.$settings['database'],
-            '--max-filesize=20M','--max-scansize=25M','--alert-exceeds-max=yes','--scan-archive=no','--no-summary','--infected','--',$path];
+            '--max-filesize=100M','--max-scansize=105M','--alert-exceeds-max=yes','--scan-archive=no','--no-summary','--infected','--',$path];
         $null=['file','/dev/null','w'];
         $process=proc_open($command,[0=>['file','/dev/null','r'],1=>$null,2=>$null],$pipes,null,
             ['PATH'=>'/usr/bin:/bin','LD_LIBRARY_PATH'=>$settings['library_path'],'CVD_CERTS_DIR'=>$settings['certs']]);
@@ -201,7 +201,7 @@ function readCadFiles(PDO $db,array $user,array $params): array {
         $scope[]='{'.implode(',',array_keys($uses)).'}';
     }
     $viewer=($staff||canManageClinic($user))&&(bool)query($db,'SELECT viewer_enabled FROM labs WHERE id=?',[$user['lab_id']])->fetchColumn();
-    $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,v.id AS version_id,v.version,v.bytes,v.sha256,
+    $rows=query($db,"SELECT s.id,s.title,s.format,s.current_version,s.incoming_id,v.id AS version_id,v.version,v.bytes,v.sha256,
         v.decision,v.uploaded_at,v.decided_at,v.decision_note,v.applied_items,author.name AS uploaded_by, reviewer.name AS decided_by,
         v.review_items,v.scoped_at,v.scope_note,scoper.name AS scoped_by,v.author_id AS set_author,
         EXISTS(SELECT 1 FROM cad_versions prev WHERE prev.lab_id=v.lab_id AND prev.series_id=v.series_id
@@ -222,6 +222,8 @@ function readCadFiles(PDO $db,array $user,array $params): array {
     $selectable=$started;
     foreach($rows as &$row) {
         $pending=$row['decision']==='pending'&&$row['current_version']===$row['version'];
+        $row['can_delete']=canManageClinic($user)&&$editable&&$pending&&$row['incoming_id']===null;
+        unset($row['incoming_id']);
         $row['can_scope']=$scopeAllowed&&$pending&&$row['has_previous']&&$row['review_items']===null;
         if ($canReview&&$pending&&($row['can_scope']||$row['review_items']!==null)) $selectable=true;
         if (canManageClinic($user)&&$row['review_items']!==null) {
@@ -247,10 +249,10 @@ function readCadFiles(PDO $db,array $user,array $params): array {
 function cadUploadInfo(array $files): array {
     $file=$files['mesh']??null;
     requireValue(is_array($file)&&($file['error']??null)===UPLOAD_ERR_OK&&is_string($file['tmp_name']??null)
-        &&is_uploaded_file($file['tmp_name']),'Выберите один файл до 20 МБ.',422);
+        &&is_uploaded_file($file['tmp_name']),'Выберите один файл до 100 МБ.',422);
     $path=$file['tmp_name'];
     $size=filesize($path);
-    requireValue($size>0&&$size<=CAD_MAX_BYTES,'Максимальный размер файла — 20 МБ.',413);
+    requireValue($size>0&&$size<=CAD_MAX_BYTES,'Максимальный размер файла — 100 МБ.',413);
     $name=basename(str_replace('\\','/',(string)$file['name']));
     requireValue(mb_check_encoding($name,'UTF-8')&&mb_strlen($name)<=160&&!preg_match('/[\x00-\x1F\x7F]/',$name),
         'Проверьте имя файла.');
@@ -393,6 +395,24 @@ function cadVersion(PDO $db,array $user,mixed $id,?string $task=null): array {
 
 // Narrow a replacement once. Approval may not silently change which units
 // continued on the preceding version while the replacement was pending.
+function deleteCadUpload(PDO $db,array $user,array $data): array {
+    manageClinic($user);
+    requireValue(($data['confirmed']??false)===true,'Подтвердите удаление файла.');
+    $order=cadOrder($db,$user,$data['order']??null);
+    $version=cadVersion($db,$user,$data['id']??null);
+    requireValue($version['order_id']===$order['id'],'Файл не найден в наряде.',404);
+    $scope=[$user['lab_id'],$version['series_id']];
+    $series=query($db,'SELECT incoming_id,current_version FROM cad_series WHERE lab_id=? AND id=? FOR UPDATE',$scope)->fetch();
+    requireValue($series&&$series['incoming_id']===null&&$version['decision']==='pending'
+        &&$version['version']===$series['current_version']&&cadMayChange($db,$order),
+        'Удалить можно только текущую версию на проверке, загруженную в наряд.',409);
+    query($db,'DELETE FROM cad_versions WHERE lab_id=? AND series_id=? AND id=?',[...$scope,$version['id']]);
+    $prior=query($db,'SELECT max(version) FROM cad_versions WHERE lab_id=? AND series_id=?',$scope)->fetchColumn();
+    if ($prior===null) query($db,'DELETE FROM cad_series WHERE lab_id=? AND id=?',$scope);
+    else query($db,'UPDATE cad_series SET current_version=? WHERE lab_id=? AND id=?',[$prior,...$scope]);
+    return ['id'=>$version['id']];
+}
+
 function scopeCadReview(PDO $db,array $user,array $data): array {
     owner($user);
     $v=cadVersion($db,$user,$data['id']??null);

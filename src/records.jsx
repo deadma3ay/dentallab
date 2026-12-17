@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DocumentPaper, documentScopeLabel } from './document-preview'
+import { InvoiceHeadingStatus } from './heading-status'
 import { LabMail } from './lab-mail'
 import { PartyEditor } from './party-editor'
 import { ClinicAccrualRule, ClinicBillingRule, accrualLabels } from './billing'
@@ -249,7 +250,8 @@ export function Document({ id, user, csrf, params }) {
     const canManagePayments=!doc.cancelled_at&&!doc.archived&&doc.kind==='invoice'&&['owner','accountant'].includes(user.role)
     const title = docLabels[doc.kind] + ' № ' + doc.number
     return <>
-      <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}>
+      <Heading title={title} description={documentScopeLabel(data) + ' · ' + data.client.name + (doc.revision>1||doc.archived?' · Редакция '+doc.revision:'')} back={back}
+        besideTitle={doc.kind==='invoice'?<InvoiceHeadingStatus doc={doc}/>:undefined}>
         <Button variant="outline" onClick={()=>window.print()}><Printer />Печать</Button>
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}

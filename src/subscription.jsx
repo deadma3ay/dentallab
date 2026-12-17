@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { HeadingStatus } from './heading-status'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
@@ -16,7 +17,8 @@ export function Subscription({ csrf, refreshSession }) {
   const mutation=useMutation(csrf)
   const [dialog,setDialog]=useState(false)
   return <>
-    <Heading title="Подписка лаборатории" back="#/settings">
+    <Heading title="Подписка лаборатории" back="#/settings"
+      besideTitle={result.data&&<HeadingStatus tone={{active:'done',grace:'wait',expired:'cancel'}[result.data.state]}>{states[result.data.state]}</HeadingStatus>}>
       <Button variant="outline" asChild><a href="/api.php?action=lab-export" download><Download />Скачать архив ZIP</a></Button>
       <Button variant="outline" asChild><a href="#/support">Обратиться в поддержку</a></Button>
     </Heading>
@@ -24,7 +26,6 @@ export function Subscription({ csrf, refreshSession }) {
       const deadline={trial:data.trial_until,active:data.paid_until,grace:data.grace_until}[data.state]
       return <>
         <Card className="mb-4 shadow-none">
-          <CardHeader><CardTitle>{states[data.state]}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
             {deadline&&<p>Доступ до {date(deadline,true)}</p>}
             {data.state==='expired'&&<p>Доступны история, документы, экспорт и завершение текущих передач.</p>}

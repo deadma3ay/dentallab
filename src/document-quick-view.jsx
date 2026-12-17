@@ -6,6 +6,7 @@ import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTit
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useQuery } from './api'
 import { DocumentKind } from './document-kind'
+import { InvoiceHeadingStatus } from './heading-status'
 import { documentScopeLabel } from './document-preview'
 import { operationAmount, operationQuantityLabel } from './operation-billing'
 import { WorkOrderPaper } from './work-order'
@@ -24,7 +25,10 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect }
     <DialogHeader className="flex-row items-center gap-3 pr-7 text-left">
       {result.data&&<DocumentKind kind={result.data.kind}/>}
       <div className="min-w-0 space-y-1">
-        <DialogTitle className="text-xl">{title}</DialogTitle>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <DialogTitle className="text-xl [overflow-wrap:anywhere]">{title}</DialogTitle>
+          <InvoiceHeadingStatus doc={result.data}/>
+        </div>
         <DialogDescription>{description}</DialogDescription>
       </div>
     </DialogHeader>
@@ -48,11 +52,9 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect }
       const otherOrders=orders.filter(order=>order.id&&order.id!==currentOrder)
       const showNumbers=!currentOrder||orders.length>1
       const positions=[...snapshot.items,...snapshot.operations]
-      const paid=Number(doc.applied_paid??doc.payments.reduce((sum,pay)=>sum+Number(pay.amount),0))
       const effective=Number(doc.effective_total??doc.total)
       return <>
         <div className="flex flex-wrap items-center gap-2"><strong className="text-2xl proportional-nums">{rub(doc.total)}</strong>
-          {doc.kind==='invoice'&&(doc.can_view_payments!==false||doc.cancelled_at)&&<Badge variant="outline">{doc.cancelled_at?'Отменён '+date(doc.cancelled_at):paid>effective?'Переплата':paid===effective?'Оплачен':paid>0?'Частично оплачен':'Не оплачен'}</Badge>}
           {doc.revision>1&&<Badge variant="secondary">Редакция {doc.revision}</Badge>}
         </div>
         {doc.corrections?.length>0&&<p className="text-sm text-muted-foreground">Начислено с корректировками {rub(effective)}</p>}

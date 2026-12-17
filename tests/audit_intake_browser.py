@@ -77,12 +77,12 @@ def run(pw,peer,folder):
         def file(name,buf):
             return dict(name=name,mimeType="application/octet-stream",buffer=buf)
         valid=file("upper.stl",mesh)
-        bad=file("lower.stl",bytes(21*1024*1024))
+        bad=file("lower.stl",bytes(101*1024*1024))
         picker.set_input_files(valid)
         expect(button(p,"Открыть 3D · upper.stl")).to_be_visible()
         expect(start).to_be_enabled()
         picker.set_input_files(bad)
-        expect(p.get_by_text(re.compile("lower.stl.*20 МБ")).first).to_be_visible()
+        expect(p.get_by_text(re.compile("lower.stl.*100 МБ")).first).to_be_visible()
         if before:
             print("BEFORE UX-18 start enabled with omitted scan:",start.is_enabled(),flush=True)
             return
