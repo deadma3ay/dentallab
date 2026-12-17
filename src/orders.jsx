@@ -594,6 +594,8 @@ function OrderForm({ user, csrf, params,initial }) {
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
   const [activeTooth,setActiveTooth]=useState(()=>entryLine(saved?.rows?.[0]??{}).teeth[0]??null)
+  const [batchTeeth,setBatchTeeth]=useState(null)
+  const [batchProblem,setBatchProblem]=useState('')
   const [editWithoutTooth,setEditWithoutTooth]=useState(false)
   const [bridgeKey,setBridgeKey]=useState(null)
   const [expandedKey,setExpandedKey]=useState(null)
@@ -656,6 +658,8 @@ function OrderForm({ user, csrf, params,initial }) {
     setBranch(null)
     setRows(works)
     setActiveTooth(null)
+    setBatchTeeth(null)
+    setBatchProblem('')
     setEditWithoutTooth(false)
     setBridgeKey(null)
     setExpandedKey(null)
@@ -698,20 +702,52 @@ function OrderForm({ user, csrf, params,initial }) {
   }
   function addCatalog(items) {
     const base=initialRowIsBlank()?[]:rows
-    if (base.length+items.length>20) return false
-    const added=items.map(catalog=>{
+    setBatchProblem('')
+    if (batchTeeth&&(batchTeeth.length===0||items.some(catalog=>catalog.journal_kind==='model'))) {
+      setBatchProblem(batchTeeth.length?'Модель добавьте через «Работа без номера зуба».':'Отметьте зубы на схеме.')
+      return false
+    }
+    if (batchTeeth) {
+      const byId=new Set(items.map(item=>item.id))
+      const duplicate=base.flatMap(row=>byId.has(row.catalog?.id)?entryLine(row).teeth.filter(tooth=>batchTeeth.includes(tooth)):[])
+      if (duplicate.length) {
+        setBatchProblem('Эта работа уже есть на зубах '+[...new Set(duplicate)].join(', ')+'. Снимите эти отметки и повторите.')
+        return false
+      }
+    }
+    const added=items.flatMap(catalog=>{
       const row=portalRow(catalog)
+      if (batchTeeth) {
+        if (catalog.journal_kind==='bridge') {
+          return {...row,teeth:batchTeeth.join(' ')}
+        }
+        return batchTeeth.map(tooth=>({...portalRow(catalog),teeth:tooth,
+          ...(catalog.journal_kind==='ask'&&{basis:'single'})}))
+      }
       return simple&&activeTooth&&catalog.journal_kind!=='model'?{...row,teeth:activeTooth}:row
     })
+    const next=[...base,...added]
+    const issued=batchTeeth?next.reduce((sum,row)=>{
+      const {kind,quantity}=entryLine(row)
+      return sum+(kind==='single'&&quantity>0?quantity:1)
+    },0):0
+    if (next.length>20||issued>20) {
+      if (batchTeeth) setBatchProblem('В наряде может быть до 20 выдаваемых изделий. Снимите лишние отметки.')
+      return false
+    }
     if (simple) {
       setExpandedKey(added[0]?.key??null)
       setBridgeKey(null)
+      if (batchTeeth) {
+        setActiveTooth(batchTeeth[0])
+        setBatchTeeth(null)
+      }
       if (added.length===1&&added[0].catalog.journal_kind==='model') {
         setActiveTooth(null)
         setEditWithoutTooth(true)
       }
     }
-    setRows([...base,...added])
+    setRows(next)
     return true
   }
   function addCustom() {
@@ -735,9 +771,21 @@ function OrderForm({ user, csrf, params,initial }) {
       setRows(rows.map(row=>row.key===bridgeRow.key?{...row,teeth:next.join(' '),manual_count:false}:row))
       return
     }
+    if (batchTeeth) {
+      setBatchProblem('')
+      setBatchTeeth(teeth=>teeth.includes(number)?teeth.filter(tooth=>tooth!==number):[...teeth,number])
+      return
+    }
     setExpandedKey(null)
     setEditWithoutTooth(false)
     setActiveTooth(number)
+  }
+  function toggleBatchTeeth() {
+    setBatchProblem('')
+    setBridgeKey(null)
+    setExpandedKey(null)
+    setEditWithoutTooth(false)
+    setBatchTeeth(batchTeeth?null:activeTooth?[activeTooth]:[])
   }
   function submit(event) {
     event.preventDefault()
@@ -895,25 +943,31 @@ function OrderForm({ user, csrf, params,initial }) {
               <p className="text-sm text-muted-foreground">{simple?'Нажмите на зуб и добавьте работу. Зелёным отмечены зубы с работами.':
                 isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
             </div>
+            {simple&&<Button type="button" size="sm" variant={batchTeeth?'secondary':'outline'}
+              aria-pressed={!!batchTeeth} onClick={toggleBatchTeeth}>Выбрать несколько зубов</Button>}
             {!simple&&<CatalogPicker showPlan={isLabStaff} triggerLabel="Каталог" owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={doctorId}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
               disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />}
           </CardHeader>
           <CardContent className="space-y-4">
             {simple&&<div className="space-y-3">
-              <ToothGrid teeth={bridgeRow?entryLine(bridgeRow).teeth:[]} assigned={assignedTeeth}
-                focused={activeTooth} focusOnly={!bridgeRow} toggle={chooseWorkTooth}
+              <ToothGrid teeth={bridgeRow?entryLine(bridgeRow).teeth:batchTeeth??[]} assigned={assignedTeeth}
+                focused={batchTeeth?null:activeTooth} focusOnly={!bridgeRow&&!batchTeeth} toggle={chooseWorkTooth}
                 conflicts={[...new Set(pairs.issues.flatMap(issue=>[...issue.teeth]))]}/>
               {bridgeRow?<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-accent/40 p-3 text-sm">
                 <span>Отметьте все зубы моста на схеме.</span>
                 <Button type="button" size="sm" variant="outline" onClick={()=>setBridgeKey(null)}>Готово</Button>
-              </div>:(activeTooth||editWithoutTooth)&&<div className="space-y-2 rounded-lg border bg-muted/25 p-3">
-                <h3 id="order-work-target" tabIndex={-1} className="font-semibold">{activeTooth?'Зуб '+activeTooth:'Работы без номера зуба'}</h3>
-                <div className="min-w-0" aria-label="Добавить работу">
+              </div>:(activeTooth||editWithoutTooth||batchTeeth)&&<div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+                <h3 id="order-work-target" tabIndex={-1} className="font-semibold [overflow-wrap:anywhere]" aria-live="polite">
+                  {batchTeeth?(batchTeeth.length?'Выбрано зубов '+batchTeeth.length+' · '+batchTeeth.join(', '):'Отметьте зубы на схеме'):
+                    activeTooth?'Зуб '+activeTooth:'Работы без номера зуба'}
+                </h3>
+                {(!batchTeeth||batchTeeth.length>0)&&<div className="min-w-0" aria-label="Добавить работу">
                     {clinic&&rows.length<20&&<QuickWork key={activeTooth||'no-tooth'} clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
                     {!clinic&&<p className="text-sm text-muted-foreground">Выберите клинику, чтобы открыть её прайс.</p>}
                     {clinic&&rows.length>=20&&<p className="text-sm text-muted-foreground">В наряде уже 20 позиций.</p>}
-                </div>
+                </div>}
+                <Problem>{batchProblem}</Problem>
               </div>}
             </div>}
             {digital&&linkSkipped&&<p role="status" className="text-sm text-muted-foreground">
@@ -936,7 +990,7 @@ function OrderForm({ user, csrf, params,initial }) {
               remove={()=>{if(bridgeKey===key)setBridgeKey(null);setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}}/>
               if (!simple) return details
               const {kind,teeth}=workLines[index]
-              const selected=key===expandedKey||!!activeTooth&&teeth.includes(activeTooth)||editWithoutTooth&&!teeth.length
+              const selected=!batchTeeth&&(key===expandedKey||!!activeTooth&&teeth.includes(activeTooth)||editWithoutTooth&&!teeth.length)
               return <details key={key} data-order-work="" open={selected} className="rounded-lg border bg-card"
                 onInvalidCapture={event=>{event.currentTarget.open=true}}
                 onFocusCapture={event=>{if(event.target.tagName!=='SUMMARY')setExpandedKey(key)}}>
@@ -948,6 +1002,8 @@ function OrderForm({ user, csrf, params,initial }) {
                   {kind==='bridge'&&<Button type="button" size="sm" variant="outline" aria-pressed={bridgeKey===key}
                     onClick={()=>{
                       setExpandedKey(key)
+                      setBatchTeeth(null)
+                      setBatchProblem('')
                       setBridgeKey(bridgeKey===key?null:key)
                       if (bridgeKey!==key) formElement.current?.querySelector('.fdi-grid')?.scrollIntoView({block:'nearest'})
                     }}>{bridgeKey===key?'Закончить выбор звеньев':'Выбрать звенья на схеме'}</Button>}
@@ -964,9 +1020,10 @@ function OrderForm({ user, csrf, params,initial }) {
             <div className="flex flex-wrap items-start gap-2 p-3 [&>section:has(textarea)]:min-w-0 [&>section:has(textarea)]:basis-full">
               {!editWithoutTooth&&<Button type="button" size="sm" variant="outline" onClick={()=>{
                 setActiveTooth(null);setBridgeKey(null);setExpandedKey(null);setEditWithoutTooth(true)
+                setBatchTeeth(null);setBatchProblem('')
                 requestAnimationFrame(()=>document.getElementById('order-work-target')?.focus())
               }}>Работа без номера зуба</Button>}
-              <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20} onClick={addCustom}>
+              <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20||!!batchTeeth} onClick={addCustom}>
                 <Plus/>Добавить работу вне прайса
               </Button>
               {clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
@@ -976,6 +1033,8 @@ function OrderForm({ user, csrf, params,initial }) {
                   setRows(items)
                   setExpandedKey(items[0]?.key??null)
                   setActiveTooth(entryLine(items[0]??{}).teeth[0]??null)
+                  setBatchTeeth(null)
+                  setBatchProblem('')
                   setBridgeKey(null)
                   mutation.setError('')
                 }}/>}
