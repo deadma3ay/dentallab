@@ -1,3 +1,4 @@
+import { MAX_SCAN_BYTES, MAX_SCAN_SET_BYTES } from './scan-limits'
 import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import { FilePicker } from '@/components/ui/file-picker'
@@ -304,8 +305,8 @@ export function EntryScans({files,change,busy,progress,onInvalid,officeIssues,se
     for (const file of list) {
       const key=file.name.trim().toLowerCase()
       const reason=next.length>=20?'К наряду можно приложить до 20 сканов.':
-        !/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>100*1024*1024?'Нужен непустой STL, PLY или OBJ до 100 МБ.':
-        total+file.size>200*1024*1024?'Общий размер сканов для одного наряда не должен превышать 200 МБ.':
+        !/^.+\.(stl|obj|ply)$/i.test(file.name)||!file.size||file.size>MAX_SCAN_BYTES?'Нужен непустой STL, PLY или OBJ до 100 МБ.':
+        total+file.size>MAX_SCAN_SET_BYTES?'Общий размер сканов для одного наряда не должен превышать 300 МБ.':
         next.some(row=>row.name.trim().toLowerCase()===key)?'В списке уже есть файл с таким именем. Для разных сканов укажите разные имена.':''
       if (reason) problems.set(key,{key,name:file.name,reason})
       else {
@@ -319,7 +320,7 @@ export function EntryScans({files,change,busy,progress,onInvalid,officeIssues,se
   }
   return <div className="col-span-full min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
     <FilePicker multiple accept=".stl,.ply,.obj" aria-label="Прикрепить сканы" actionLabel="Прикрепите сканы"
-      hint="STL, PLY или OBJ · до 20 файлов по 100 МБ · всего до 200 МБ" disabled={busy} onAdd={add}/>
+      hint="STL, PLY или OBJ · до 20 файлов по 100 МБ · всего до 300 МБ" disabled={busy} onAdd={add}/>
     {selected&&<ScanDialog files={stored.filter(file=>file.sha256)} selected={selected} select={select}/>}
     {!!files.length&&<ul aria-label="Прикреплённые сканы" className="divide-y border-y">{files.map(file=>{
       const saved=stored.find(s=>s.version_id===file.id)

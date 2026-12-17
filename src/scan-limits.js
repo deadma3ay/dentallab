@@ -1,0 +1,2 @@
+export const MAX_SCAN_BYTES=100*1024*1024
+export const MAX_SCAN_SET_BYTES=300*1024*1024

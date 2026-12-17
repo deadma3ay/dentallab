@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Choice, Loading, Problem } from './ui'
 import { cadDownloadUrl } from './api'
+import { MAX_SCAN_BYTES } from './scan-limits'
 
 const name=row=>row.title+'.'+row.format+(row.officeDraft?' · черновик':' · версия '+row.version)
 const views=[['front','Спереди'],['top','Сверху'],['side','Сбоку']]
@@ -17,11 +18,21 @@ async function readFile(row,signal) {
   if (!response.ok) throw new Error(row.officeDraft&&response.status===404?
     'Скан больше не доступен в черновике. Возможно, файл убрали или наряд уже зарегистрирован.':
     'Версия недоступна. Проверьте подключение и права на файл.')
-  const buffer=await response.arrayBuffer()
-  if (buffer.byteLength!==Number(row.bytes)||buffer.byteLength>104857600) throw new Error('Неверный размер файла.')
+  const tooLarge='Файл больше 100 МБ. Откройте скачанный оригинал в CAD.'
+  if (Number(response.headers.get('Content-Length'))>MAX_SCAN_BYTES) throw new Error(tooLarge)
+  let buffer
+  try { buffer=await response.arrayBuffer() }
+  catch (error) {
+    signal.throwIfAborted()
+    throw new Error('Скан загрузился не полностью. Проверьте подключение и повторите.',{cause:error})
+  }
+  if (buffer.byteLength>MAX_SCAN_BYTES) throw new Error(tooLarge)
   const digest=await crypto.subtle.digest('SHA-256',buffer)
-  if (Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==row.sha256)
+  // The hash confirms the bytes even if an open card still has old size metadata.
+  if (!buffer.byteLength||Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==row.sha256) {
+    if (buffer.byteLength!==Number(row.bytes)) throw new Error('Полученный скан неполный или повреждён. Повторите загрузку или прикрепите оригинал заново.')
     throw new Error('Файл не совпадает с сохранённой версией. Обновите список.')
+  }
   signal.throwIfAborted()
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./scan.worker.js',import.meta.url),{type:'module'})

@@ -4,7 +4,7 @@ require_once __DIR__.'/cad-status.php';
 
 const CAD_FORMATS=['stl','ply','obj'];
 const CAD_MAX_BYTES=104857600;
-const CAD_ORDER_BYTES=209715200;
+const CAD_ORDER_BYTES=314572800;
 const CAD_LAB_BYTES=1073741824;
 
 function cadOrder(PDO $db,array $user,mixed $id): array {
@@ -360,9 +360,10 @@ function cadCheckCapacity(PDO $db,string $lab,string $order,int $size): void {
         JOIN cad_series s ON s.lab_id=v.lab_id AND s.id=v.series_id WHERE v.lab_id=?',[$order,$lab])->fetch();
     $drafts=query($db,'SELECT COALESCE(sum(bytes),0) AS lab_bytes,COALESCE(sum(bytes) FILTER(WHERE draft_id=?),0) AS order_bytes
         FROM office_draft_scans WHERE lab_id=?',[$order,$lab])->fetch();
-    requireValue((int)$volume['order_bytes']+(int)$drafts['order_bytes']+$size<=CAD_ORDER_BYTES&&
-        (int)$volume['lab_bytes']+(int)$drafts['lab_bytes']+$size<=CAD_LAB_BYTES,
-        'В хранилище исходников достигнут лимит объёма.',413);
+    requireValue((int)$volume['order_bytes']+(int)$drafts['order_bytes']+$size<=CAD_ORDER_BYTES,
+        'В этот комплект можно загрузить до 300 МБ сканов.',413);
+    requireValue((int)$volume['lab_bytes']+(int)$drafts['lab_bytes']+$size<=CAD_LAB_BYTES,
+        'В хранилище исходников лаборатории достигнут лимит объёма.',413);
 }
 
 function cadSeries(PDO $db,string $lab,string $order,string $requested,string $title,string $format): array|false {

@@ -3,6 +3,7 @@ import { Download, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScanDialog } from './scan-dialog'
 import { HeadingStatus } from './heading-status'
+import { MAX_SCAN_BYTES, MAX_SCAN_SET_BYTES } from './scan-limits'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { RequestText } from './scan-request'
@@ -120,11 +121,11 @@ function Recipient({clinic,branch,setBranch,doctor,setDoctor,fixed}) {
 }
 
 async function hashes(files) {
-  if (files.length>20||files.reduce((total,file)=>total+file.size,0)>209715200)
-    throw Error('Комплект может содержать до 20 файлов общим размером до 200 МБ.')
+  if (files.length>20||files.reduce((total,file)=>total+file.size,0)>MAX_SCAN_SET_BYTES)
+    throw Error('Комплект может содержать до 20 файлов общим размером до 300 МБ.')
   const list=[]
   for (const file of files) {
-    if (!/\.(stl|ply|obj)$/i.test(file.name)||!file.size||file.size>104857600) throw Error('Выберите файлы STL, PLY или OBJ до 100 МБ каждый.')
+    if (!/\.(stl|ply|obj)$/i.test(file.name)||!file.size||file.size>MAX_SCAN_BYTES) throw Error('Выберите файлы STL, PLY или OBJ до 100 МБ каждый.')
     const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
     list.push(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''))
   }
@@ -280,7 +281,7 @@ export function Receipt({csrf,row,refresh,duplicate,direct}) {
           {files.map((f,i)=><p key={i}>{f.name}</p>)}
           <DeleteButton size="sm" onClick={()=>setFiles([])}>Убрать файлы</DeleteButton>
         </div>}
-        <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов общим размером до 200 МБ. Используйте обезличенные имена.</p>
+        <p className="text-sm text-muted-foreground">{(!direct||link)&&'Скачайте файлы по ссылке самостоятельно. '}До 20 файлов общим размером до 300 МБ. Используйте обезличенные имена.</p>
         {!!row?.manifest.length&&!row.expired&&<Button type="button" variant="outline" onClick={()=>setReplace(!replace)}>
           {replace?'Сохранить прежний состав':'Исправить состав комплекта'}</Button>}
         {replace&&<p className="text-sm">Выберите все недостающие файлы заново. Полученные файлы останутся в комплекте.</p>}
