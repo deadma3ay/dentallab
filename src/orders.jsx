@@ -421,7 +421,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
   </>
 }
 
-function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,previous,issue}) {
+function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,previous,issue,sharedGrid=false}) {
   const hint=useId()
   const conflicts=[...issue.teeth]
   const {catalog,teeth:text='',count='1',basis='',price='0'}=row
@@ -433,7 +433,7 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
   const editor=canPrice&&catalog?officePriceWork(row):null
   const setText=value=>update({teeth:value})
   const change=n=>setText((teeth.includes(n)?teeth.filter(t=>t!==n):[...teeth,n]).join(' '))
-  return <section aria-label={'Работа '+(index+1)} className="@container space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
+  return <section aria-label={'Работа '+(index+1)} className={'@container space-y-3 '+(sharedGrid?'':'border-t pt-4 first:border-t-0 first:pt-0')}>
     <div className="flex items-center justify-between gap-3">
       <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">{index+1}. {catalog?catalog.name+' · '+catalog.sku:'Работа вне прайса'}
         {isLabStaff&&catalog&&<PlanHint steps={catalog.template_steps}/>}
@@ -465,13 +465,13 @@ function OrderLine({index,row,update,isLabStaff,canPrice,remove,line,repricing,p
     {kind!=='model'&&<div className="space-y-3">
       <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
         <FdiField name={'teeth'+index} value={text} error={error} change={setText}/>
-        <p className="pb-2 text-sm text-muted-foreground">Выберите зубы на схеме или введите номера.{teeth.length>0&&' Выбрано '+teeth.length}</p>
+        <p className="pb-2 text-sm text-muted-foreground">{sharedGrid?'Здесь можно уточнить номера зубов.':'Выберите зубы на схеме или введите номера.'}{teeth.length>0&&' Выбрано '+teeth.length}</p>
       </div>
       {valid&&(partial||excess)&&<QuantityMismatch kind={kind} quantity={quantity} selected={teeth.length} index={index} update={update}/>}
-      <ToothGrid teeth={teeth} disabled={!!error} toggle={change} conflicts={conflicts} conflictId={hint}/>
+      {!sharedGrid&&<ToothGrid teeth={teeth} disabled={!!error} toggle={change} conflicts={conflicts} conflictId={hint}/>}
       {conflicts.length>0&&<p id={hint} className="text-sm font-medium text-destructive">
         {conflicts.length===1?'Зуб ':'Зубы '}{conflicts.join(', ')} · также в {issue.others.size===1?'работе':'работах'} № {[...issue.others].join(', ')}.
-        Нажмите на лишний номер, чтобы снять отметку.
+        {sharedGrid?' Проверьте номера в поле «Зубы FDI».':' Нажмите на лишний номер, чтобы снять отметку.'}
       </p>}
       {!kind&&teeth.length>0&&<p className="text-sm text-amber-900">Выберите единицу расчёта. От неё зависят количество и сумма.</p>}
       {!!kind&&teeth.length>0&&!byTeeth&&<p className="text-sm text-muted-foreground">Количество для расчёта укажите отдельно.</p>}
@@ -593,6 +593,10 @@ function OrderForm({ user, csrf, params,initial }) {
   const simple=isLabStaff&&!portal
   const initialRows=()=>simple?[]:[{key:crypto.randomUUID()}]
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
+  const [activeTooth,setActiveTooth]=useState(()=>entryLine(saved?.rows?.[0]??{}).teeth[0]??null)
+  const [editWithoutTooth,setEditWithoutTooth]=useState(false)
+  const [bridgeKey,setBridgeKey]=useState(null)
+  const [expandedKey,setExpandedKey]=useState(null)
   const [adjustment,setAdjustment]=useState(saved?.adjustment??null)
   const review=portal?null:officeReview(rows,adjustment)
   const pairs=useToothReview(rows,portal)
@@ -651,6 +655,10 @@ function OrderForm({ user, csrf, params,initial }) {
     setNextClinic(null)
     setBranch(null)
     setRows(works)
+    setActiveTooth(null)
+    setEditWithoutTooth(false)
+    setBridgeKey(null)
+    setExpandedKey(null)
     setAssignment('')
     setLinkSkipped(false)
     setScanLink({url:''})
@@ -691,7 +699,19 @@ function OrderForm({ user, csrf, params,initial }) {
   function addCatalog(items) {
     const base=initialRowIsBlank()?[]:rows
     if (base.length+items.length>20) return false
-    setRows([...base,...items.map(portalRow)])
+    const added=items.map(catalog=>{
+      const row=portalRow(catalog)
+      return simple&&activeTooth&&catalog.journal_kind!=='model'?{...row,teeth:activeTooth}:row
+    })
+    if (simple) {
+      setExpandedKey(added[0]?.key??null)
+      setBridgeKey(null)
+      if (added.length===1&&added[0].catalog.journal_kind==='model') {
+        setActiveTooth(null)
+        setEditWithoutTooth(true)
+      }
+    }
+    setRows([...base,...added])
     return true
   }
   function addCustom() {
@@ -700,8 +720,24 @@ function OrderForm({ user, csrf, params,initial }) {
       return
     }
     const index=rows.length
-    setRows([...rows,{key:crypto.randomUUID()}])
+    const key=crypto.randomUUID()
+    setRows([...rows,simple&&activeTooth?{key,teeth:activeTooth,basis:'single'}:{key}])
+    if (simple) setExpandedKey(key)
     requestAnimationFrame(()=>formElement.current?.elements.namedItem('name'+index)?.focus())
+  }
+  const workLines=simple?rows.map(entryLine):[]
+  const assignedTeeth=[...new Set(workLines.flatMap(line=>line.teeth))]
+  const bridgeRow=bridgeKey&&rows.find(row=>row.key===bridgeKey)
+  function chooseWorkTooth(number) {
+    if (bridgeRow) {
+      const {teeth}=entryLine(bridgeRow)
+      const next=teeth.includes(number)?teeth.filter(tooth=>tooth!==number):[...teeth,number]
+      setRows(rows.map(row=>row.key===bridgeRow.key?{...row,teeth:next.join(' '),manual_count:false}:row))
+      return
+    }
+    setExpandedKey(null)
+    setEditWithoutTooth(false)
+    setActiveTooth(number)
   }
   function submit(event) {
     event.preventDefault()
@@ -856,38 +892,92 @@ function OrderForm({ user, csrf, params,initial }) {
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <CardTitle>Работы</CardTitle>
-              <p className="text-sm text-muted-foreground">{isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
+              <p className="text-sm text-muted-foreground">{simple?'Нажмите на зуб и добавьте работу. Зелёным отмечены зубы с работами.':
+                isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
             </div>
-            <CatalogPicker showPlan={isLabStaff} triggerLabel={isLabStaff&&!portal?'Выбрать из прайса':'Каталог'} owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={doctorId}
+            {!simple&&<CatalogPicker showPlan={isLabStaff} triggerLabel="Каталог" owner={user.role==='owner'} csrf={csrf} clinic={pickupId?visit.clinic_id:selectedClinic} doctor={doctorId}
               remaining={()=>20-rows.length+(initialRowIsBlank()?1:0)} onAdd={addCatalog}
-              disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />
+              disabled={rows.length>=20||(isLabStaff&&!pickupId&&!selectedClinic)} />}
           </CardHeader>
           <CardContent className="space-y-4">
+            {simple&&<div className="space-y-3">
+              <ToothGrid teeth={bridgeRow?entryLine(bridgeRow).teeth:[]} assigned={assignedTeeth}
+                focused={activeTooth} focusOnly={!bridgeRow} toggle={chooseWorkTooth}
+                conflicts={[...new Set(pairs.issues.flatMap(issue=>[...issue.teeth]))]}/>
+              {bridgeRow?<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-accent/40 p-3 text-sm">
+                <span>Отметьте все зубы моста на схеме.</span>
+                <Button type="button" size="sm" variant="outline" onClick={()=>setBridgeKey(null)}>Готово</Button>
+              </div>:<div className="space-y-3 rounded-lg border bg-muted/25 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">{activeTooth?'Зуб '+activeTooth:editWithoutTooth?'Работы без номера зуба':'Выберите зуб'}</h3>
+                  {!editWithoutTooth&&<Button type="button" size="sm" variant="outline" onClick={()=>{
+                    setActiveTooth(null);setBridgeKey(null);setExpandedKey(null);setEditWithoutTooth(true)
+                  }}>Работа без номера зуба</Button>}
+                </div>
+                {(activeTooth||editWithoutTooth)&&<div className="space-y-2" aria-label="Добавить работу">
+                  {clinic&&rows.length<20&&<QuickWork key={activeTooth||'no-tooth'} clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
+                  {!clinic&&<p className="text-sm text-muted-foreground">Выберите клинику, чтобы открыть её прайс.</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <CatalogPicker key={activeTooth||'no-tooth'} showPlan triggerLabel="Выбрать из прайса"
+                      owner={user.role==='owner'} csrf={csrf} clinic={clinic} doctor={doctorId}
+                      remaining={()=>20-rows.length} onAdd={addCatalog} disabled={!clinic||rows.length>=20}/>
+                    <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20} onClick={addCustom}><Plus/>Добавить работу вне прайса</Button>
+                  </div>
+                </div>}
+              </div>}
+            </div>}
             {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
               hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
                 if (rows.length||mutation.pending) return
                 if (!due&&proposedDue) setDue(proposedDue)
                 setRows(items)
+                setExpandedKey(items[0]?.key??null)
+                setActiveTooth(entryLine(items[0]??{}).teeth[0]??null)
+                setBridgeKey(null)
                 mutation.setError('')
               }}/>}
             {digital&&linkSkipped&&<p role="status" className="text-sm text-muted-foreground">
               Ссылка исключена из задания. Прикрепите сами файлы сканов в разделе «Основное».
             </p>}
-            {simple&&!rows.length&&clinic&&<QuickWork clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
-            {rows.map(({key,catalog},index) => portal&&catalog?
-            <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
-              <PortalLine row={rows[index]} index={index} quote={quote}
-                update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
-                remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
-            </div>:<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+            {rows.map(({key,catalog},index) => {
+              if (portal&&catalog) return (
+                <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
+                  <PortalLine row={rows[index]} index={index} quote={quote}
+                    update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
+                    remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
+                </div>
+              )
+              const details=<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+              sharedGrid={simple}
               canPrice={simple&&user.role==='owner'}
               issue={pairs.issues[index]}
               line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
               update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
-              remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>)}
+              remove={()=>{if(bridgeKey===key)setBridgeKey(null);setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}}/>
+              if (!simple) return details
+              const {kind,teeth}=workLines[index]
+              const selected=key===expandedKey||!!activeTooth&&teeth.includes(activeTooth)||editWithoutTooth&&!teeth.length
+              return <details key={key} data-order-work="" open={selected} className="rounded-lg border bg-card"
+                onInvalidCapture={event=>{event.currentTarget.open=true}}
+                onFocusCapture={event=>{if(event.target.tagName!=='SUMMARY')setExpandedKey(key)}}>
+                <summary className="cursor-pointer rounded-lg bg-muted/50 px-3 py-2.5 text-sm font-medium [overflow-wrap:anywhere]">
+                  {catalog?.name||rows[index].name||'Работа вне прайса'}
+                  <span className="ml-2 font-normal text-muted-foreground">{teeth.length?'· '+(teeth.length===1?'Зуб ':'Зубы ')+teeth.join(', '):'· Без номера зуба'}</span>
+                </summary>
+                <div className="space-y-3 p-3">
+                  {kind==='bridge'&&<Button type="button" size="sm" variant="outline" aria-pressed={bridgeKey===key}
+                    onClick={()=>{
+                      setExpandedKey(key)
+                      setBridgeKey(bridgeKey===key?null:key)
+                      if (bridgeKey!==key) formElement.current?.querySelector('.fdi-grid')?.scrollIntoView({block:'nearest'})
+                    }}>{bridgeKey===key?'Закончить выбор звеньев':'Выбрать звенья на схеме'}</Button>}
+                  {details}
+                </div>
+              </details>
+            })}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
-          <Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>
+          {!simple&&<Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>}
           {simple&&<OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
             disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
             change={next=>{setAdjustment(next);mutation.setError('')}}/>}

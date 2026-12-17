@@ -319,6 +319,11 @@ button[data-file-trigger] { border-style: dashed; border-color: #c2cad8; }
 }
 .fdi-grid .fdi-tooth[aria-pressed=false] svg { color: #536e94; }
 .fdi-grid .fdi-tooth[aria-pressed=false]:hover svg { color: var(--primary); }
+.fdi-grid .fdi-tooth[data-assigned=true][aria-pressed=false]:not([aria-invalid]) {
+  border-color: #9ccdbc; background: #eaf7f2; color: #185c4a;
+}
+.fdi-grid .fdi-tooth[data-assigned=true][aria-pressed=false]:not([aria-invalid]) svg { color: inherit; }
+.fdi-grid .fdi-tooth[data-focused=true] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 @media (max-width: 1024px), (pointer: coarse) {
   .fdi-grid { --four: 188px; }
 }

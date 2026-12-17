@@ -111,18 +111,19 @@ function ToothIcon({number,lower}) {
   </svg>
 }
 
-export function ToothGrid({teeth,toggle,disabled=false,conflicts=[],conflictId}) {
+export function ToothGrid({teeth,toggle,disabled=false,conflicts=[],conflictId,focused,assigned=[],focusOnly=false}) {
   const [active,setActive]=useState(null)
   const current=active||teeth[0]||'11'
   const hint=useId()
   return <div className="fdi-grid" role="group" aria-label="Зубная формула" aria-describedby={hint} onKeyDown={moveFocus}>
-    <span id={hint} className="sr-only">Вид спереди. Стрелки для перемещения, пробел для выбора или снятия отметки.</span>
+    <span id={hint} className="sr-only">{focusOnly?'Стрелки для перемещения, пробел открывает работы выбранного зуба.':'Вид спереди. Стрелки для перемещения, пробел для выбора или снятия отметки.'}</span>
     {arches.map((arch,lower)=><div className="fdi-jaw" key={arch} role="group" aria-label={lower?'Нижняя челюсть':'Верхняя челюсть'}>
       {[0,8].map(side=><div className="fdi-quadrant" key={side}>
         {[side,side+4].map(start=><div className="fdi-four" key={start}>
           {arch.split(' ').slice(start,start+4).map(n=><Button type="button" className={'fdi-tooth '+(lower?'flex-col-reverse':'flex-col')} key={n}
             title={(lower?'Нижняя':'Верхняя')+' челюсть · '+(side?'слева':'справа')+' у пациента · зуб '+n}
-            disabled={disabled} tabIndex={current===n?0:-1} onFocus={()=>setActive(n)} aria-pressed={teeth.includes(n)}
+            disabled={disabled} tabIndex={current===n?0:-1} onFocus={()=>setActive(n)} aria-pressed={focusOnly?focused===n:teeth.includes(n)}
+            data-assigned={assigned.includes(n)||undefined} data-focused={focused===n||undefined}
             aria-invalid={conflicts.includes(n)||undefined} aria-describedby={conflicts.includes(n)?conflictId:undefined}
             variant={conflicts.includes(n)?'destructive':teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}><ToothIcon number={n} lower={lower}/>{n}</Button>)}
         </div>)}
