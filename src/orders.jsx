@@ -907,35 +907,15 @@ function OrderForm({ user, csrf, params,initial }) {
               {bridgeRow?<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-accent/40 p-3 text-sm">
                 <span>Отметьте все зубы моста на схеме.</span>
                 <Button type="button" size="sm" variant="outline" onClick={()=>setBridgeKey(null)}>Готово</Button>
-              </div>:<div className="space-y-3 rounded-lg border bg-muted/25 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold">{activeTooth?'Зуб '+activeTooth:editWithoutTooth?'Работы без номера зуба':'Выберите зуб'}</h3>
-                  {!editWithoutTooth&&<Button type="button" size="sm" variant="outline" onClick={()=>{
-                    setActiveTooth(null);setBridgeKey(null);setExpandedKey(null);setEditWithoutTooth(true)
-                  }}>Работа без номера зуба</Button>}
+              </div>:(activeTooth||editWithoutTooth)&&<div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+                <h3 id="order-work-target" tabIndex={-1} className="font-semibold">{activeTooth?'Зуб '+activeTooth:'Работы без номера зуба'}</h3>
+                <div className="min-w-0" aria-label="Добавить работу">
+                    {clinic&&rows.length<20&&<QuickWork key={activeTooth||'no-tooth'} clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
+                    {!clinic&&<p className="text-sm text-muted-foreground">Выберите клинику, чтобы открыть её прайс.</p>}
+                    {clinic&&rows.length>=20&&<p className="text-sm text-muted-foreground">В наряде уже 20 позиций.</p>}
                 </div>
-                {(activeTooth||editWithoutTooth)&&<div className="space-y-2" aria-label="Добавить работу">
-                  {clinic&&rows.length<20&&<QuickWork key={activeTooth||'no-tooth'} clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
-                  {!clinic&&<p className="text-sm text-muted-foreground">Выберите клинику, чтобы открыть её прайс.</p>}
-                  <div className="flex flex-wrap gap-2">
-                    <CatalogPicker key={activeTooth||'no-tooth'} showPlan triggerLabel="Выбрать из прайса"
-                      owner={user.role==='owner'} csrf={csrf} clinic={clinic} doctor={doctorId}
-                      remaining={()=>20-rows.length} onAdd={addCatalog} disabled={!clinic||rows.length>=20}/>
-                    <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20} onClick={addCustom}><Plus/>Добавить работу вне прайса</Button>
-                  </div>
-                </div>}
               </div>}
             </div>}
-            {simple&&clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
-              hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
-                if (rows.length||mutation.pending) return
-                if (!due&&proposedDue) setDue(proposedDue)
-                setRows(items)
-                setExpandedKey(items[0]?.key??null)
-                setActiveTooth(entryLine(items[0]??{}).teeth[0]??null)
-                setBridgeKey(null)
-                mutation.setError('')
-              }}/>}
             {digital&&linkSkipped&&<p role="status" className="text-sm text-muted-foreground">
               Ссылка исключена из задания. Прикрепите сами файлы сканов в разделе «Основное».
             </p>}
@@ -978,14 +958,37 @@ function OrderForm({ user, csrf, params,initial }) {
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
           {!simple&&<Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>}
-          {simple&&<OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
-            disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
-            change={next=>{setAdjustment(next);mutation.setError('')}}/>}
-          {simple&&clinic&&rows.length>0&&<OfficeReadiness
-            key={[clinic,branch?.id,pickupId?'physical':sourceKind].join('/')} owner={user.role==='owner'} csrf={csrf}
-            clinic={clinic} branch={branch?.id||pickup.data?.branch?.id} plan={samples}
-            source={pickupId?'physical':sourceKind} due={due} setDue={setDue}
-            lines={rows.map(row=>({...entryLine(row),catalog:row.catalog}))}/>}
+          {simple&&<details className="rounded-lg border bg-card" data-order-work-actions=""
+            onInvalidCapture={event=>{event.currentTarget.open=true}}>
+            <summary className="cursor-pointer rounded-lg bg-muted/50 px-3 py-2.5 text-sm font-medium">Дополнительные действия</summary>
+            <div className="flex flex-wrap items-start gap-2 p-3 [&>section:has(textarea)]:min-w-0 [&>section:has(textarea)]:basis-full">
+              {!editWithoutTooth&&<Button type="button" size="sm" variant="outline" onClick={()=>{
+                setActiveTooth(null);setBridgeKey(null);setExpandedKey(null);setEditWithoutTooth(true)
+                requestAnimationFrame(()=>document.getElementById('order-work-target')?.focus())
+              }}>Работа без номера зуба</Button>}
+              <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20} onClick={addCustom}>
+                <Plus/>Добавить работу вне прайса
+              </Button>
+              {clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
+                hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
+                  if (rows.length||mutation.pending) return
+                  if (!due&&proposedDue) setDue(proposedDue)
+                  setRows(items)
+                  setExpandedKey(items[0]?.key??null)
+                  setActiveTooth(entryLine(items[0]??{}).teeth[0]??null)
+                  setBridgeKey(null)
+                  mutation.setError('')
+                }}/>}
+              <OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
+                disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
+                change={next=>{setAdjustment(next);mutation.setError('')}}/>
+              {clinic&&rows.length>0&&<OfficeReadiness
+                key={[clinic,branch?.id,pickupId?'physical':sourceKind].join('/')} owner={user.role==='owner'} csrf={csrf}
+                clinic={clinic} branch={branch?.id||pickup.data?.branch?.id} plan={samples}
+                source={pickupId?'physical':sourceKind} due={due} setDue={setDue}
+                lines={rows.map(row=>({...entryLine(row),catalog:row.catalog}))}/>}
+            </div>
+          </details>}
           </CardContent>
         </Card>
         </fieldset>
