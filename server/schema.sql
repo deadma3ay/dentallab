@@ -3367,3 +3367,35 @@ CREATE TABLE IF NOT EXISTS purchase_mailboxes (
     tested_at timestamptz,
     test_state text NOT NULL DEFAULT ''
 );
+
+-- Technician compensation is independent of the customer catalogue.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS technician_grade text
+    CHECK (technician_grade IN ('jun','mid','senior'));
+CREATE TABLE IF NOT EXISTS piecework_grade_rates (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    work_code_id uuid NOT NULL,
+    grade text NOT NULL CHECK (grade IN ('jun','mid','senior')),
+    amount bigint NOT NULL CHECK (amount BETWEEN 0 AND 1000000000),
+    valid_from date NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    FOREIGN KEY(lab_id,work_code_id) REFERENCES piecework_codes(lab_id,id)
+);
+CREATE INDEX IF NOT EXISTS piecework_grade_lookup
+    ON piecework_grade_rates(lab_id,work_code_id,grade,valid_from DESC,id DESC);
+ALTER TABLE piecework_rates ADD COLUMN IF NOT EXISTS grade_rate_id bigint REFERENCES piecework_grade_rates(id);
+CREATE UNIQUE INDEX IF NOT EXISTS piecework_grade_snapshot
+    ON piecework_rates(lab_id,technician_id,grade_rate_id) WHERE grade_rate_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS order_constructions (
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    design uuid NOT NULL,
+    parts jsonb NOT NULL CHECK (jsonb_typeof(parts)='array'),
+    author_id uuid NOT NULL REFERENCES users(id),
+    imported_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(lab_id,order_id,design),
+    FOREIGN KEY(lab_id,order_id) REFERENCES orders(lab_id,id)
+);
+
+ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS untimed boolean NOT NULL DEFAULT false;

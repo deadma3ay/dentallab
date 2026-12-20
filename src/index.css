@@ -1143,8 +1143,6 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   }
   [data-column-grid] th[data-column-drop="before"]::after { left: 0; }
   [data-column-grid] th[data-column-drop="after"]::after { right: 0; }
-  .column-control { position: absolute; z-index: 3; right: 7px; top: 4px; }
-  .column-control .column-trigger { width: 30px; height: 30px; min-height: 0; color: var(--table-heading); }
   @media (max-width: 767px) {
     [data-slot="dropdown-menu-content"] [data-slot="dropdown-menu-item"] { min-height: 44px; }
   }

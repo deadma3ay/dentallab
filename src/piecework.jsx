@@ -10,7 +10,8 @@ import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
 
 const bases={item:'Изделие',link:'Звено',set:'Комплект',order:'Наряд'}
-const dispatch={assign:'По назначению',scan:'По бирке'}
+
+const grades=[['jun','Jun'],['mid','Mid'],['senior','Senior']]
 const periods={completed:'По выполнению',closed:'По закрытию в цехе',included:'По включению в ведомость'}
 const stages={pending:'Ожидает закрытия в цехе',review:'Нужно решение владельца',included:'В ведомости',paid:'Выплачено',
   canceled:'Отменено',rejected:'Без начисления'}
@@ -26,7 +27,7 @@ export function Piecework({ owner,csrf,id }) {
   const [sheet,setSheet]=useState(null)
   const settings=owner&&id==='settings'
   return <>
-    <Heading title={settings?'Операции и ставки':owner?'Выработка':'Моя выработка'}
+    <Heading title={settings?'Операции и ставки':owner?'ФОТ техников':'Моя выработка'}
       description={settings?'Допуск и оплата работы техника':'Работа за день и месяц, ведомости и выплаты'}
       back={settings?'#/piecework':'#/production'}>
       {owner&&!settings&&<Button asChild variant="outline"><a href="#/piecework/settings">Операции и ставки</a></Button>}
@@ -49,9 +50,10 @@ function Settings({ csrf }) {
   const data=useQuery('piecework-settings')
   const mutation=useMutation(csrf)
   const [edit,setEdit]=useState(null)
+  const [gradeCode,setGradeCode]=useState(null)
   function save(e,action,extra={}) {
     e.preventDefault()
-    mutation.send(action,{...fields(e.currentTarget),...extra},()=>{setEdit(null);data.refresh()})
+    mutation.send(action,{...fields(e.currentTarget),...extra},()=>{setEdit(null);setGradeCode(null);data.refresh()})
   }
   return <Result state={data}>{config=><div className="space-y-4">
     <Card className="shadow-none" data-register="">
@@ -63,7 +65,7 @@ function Settings({ csrf }) {
           <Field label="Код операции" name="code" maxLength={32} placeholder="CAD" required/>
           <Field label="Название операции" name="title" maxLength={100} required/>
           <Choice label="За что начислять" options={Object.entries(bases)} name="basis" defaultValue="item"/>
-          <Choice label="Как брать задание" options={Object.entries(dispatch)} name="dispatch" defaultValue="assign"/>
+          <input type="hidden" name="dispatch" value="assign"/>
           <p className="self-center text-sm text-muted-foreground">Изделие и комплект считаются один раз на позицию. Звенья считаются по количеству. Общая подготовка выполняется один раз на наряд.</p>
           <div className="flex flex-wrap items-center justify-end gap-2 self-end">
             <span data-register-columns="" className="empty:hidden"/>
@@ -73,16 +75,30 @@ function Settings({ csrf }) {
         {!edit&&<Problem>{mutation.error}</Problem>}
       </CardContent>
       {config.codes.length>0&&<Table className="register-table" aria-label="Операции для выработки">
-        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Единица</TableHead><TableHead>Назначение</TableHead>
+        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead>Единица</TableHead><TableHead>Jun</TableHead><TableHead>Mid</TableHead><TableHead>Senior</TableHead>
           <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{config.codes.map(c=><TableRow key={c.id}>
-          <TableCell>{c.code} · {c.title}</TableCell><TableCell>{bases[c.basis]}</TableCell><TableCell>{dispatch[c.dispatch]}</TableCell>
-          <TableCell className="text-right"><Actions label={'Действия · '+c.code+' · '+c.title} disabled={!config.staff.length}
-            items={[{text:'Задать ставку',icon:Coins,onSelect:()=>{mutation.setError('');setEdit(c)}}]}/></TableCell>
+          <TableCell>{c.code} · {c.title}</TableCell><TableCell>{bases[c.basis]}</TableCell>{grades.map(([grade])=>{
+            const rate=config.grade_rates.find(r=>r.work_code_id===c.id&&r.grade===grade&&r.valid_from<=config.today)
+            return <TableCell key={grade}>{rate?rub(rate.amount):'—'}</TableCell>
+          })}
+          <TableCell className="text-right"><Actions label={'Действия · '+c.code+' · '+c.title} items={[{text:'Ставка грейда',icon:Coins,onSelect:()=>{mutation.setError('');setGradeCode(c)}},
+              ...(config.staff.length?[{text:'Индивидуальная ставка',icon:Coins,onSelect:()=>{mutation.setError('');setEdit(c)}}]:[])]}/></TableCell>
         </TableRow>)}</TableBody>
       </Table>}
       {!config.staff.length&&<p className="px-5 text-sm">Сначала пригласите техника в разделе «Сотрудники».</p>}
     </Card>
+    <section className="panel space-y-3 p-5">
+      <h2 className="font-semibold">Грейды техников</h2>
+      {config.staff.map(tech=><form key={tech.id+':'+tech.technician_grade} className="flex flex-wrap items-end gap-3"
+        onSubmit={event=>save(event,'piecework-grade',{technician_id:tech.id})}>
+        <Choice label={tech.name} name="grade" defaultValue={tech.technician_grade||'none'} options={[['none','Без грейда'],...grades]}/>
+        <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить грейд</Button>
+      </form>)}
+    </section>
+    <Dialog open={Boolean(gradeCode)} onOpenChange={open=>{if(!open)setGradeCode(null)}}>
+      {gradeCode&&<GradeRateEditor config={config} code={gradeCode} mutation={mutation} save={save}/>}
+    </Dialog>
     <section className="panel">
       <h2 className="p-5 font-semibold">Допуски и история ставок</h2>
       {config.rates.length?<Table aria-label="История ставок">
@@ -101,6 +117,23 @@ function Settings({ csrf }) {
       {edit&&<RateEditor config={config} code={edit} mutation={mutation} save={save}/>}
     </Dialog>
   </div>}</Result>
+}
+
+function GradeRateEditor({config,code,mutation,save}) {
+  const [grade,setGrade]=useState('jun')
+  const history=config.grade_rates.filter(r=>r.work_code_id===code.id&&r.grade===grade)
+  const latest=history.reduce((max,r)=>Math.max(max,Number(r.id)),0)
+  const current=history.find(r=>r.valid_from<=config.today)
+  return <DialogContent>
+    <DialogHeader><DialogTitle>Ставка грейда</DialogTitle><DialogDescription>{code.title} · {bases[code.basis]}</DialogDescription></DialogHeader>
+    <form className="space-y-4" onSubmit={event=>save(event,'piecework-grade-rate',{work_code_id:code.id,grade,revision:latest})}>
+      <Choice label="Грейд" value={grade} onValueChange={setGrade} options={grades}/>
+      <Field key={grade} label="Вознаграждение, ₽" name="amount" required inputMode="decimal" defaultValue={current?(current.amount/100).toFixed(2):''}/>
+      <Field label="Действует с" type="date" name="valid_from" defaultValue={config.today} min={config.today} required/>
+      <Problem>{mutation.error}</Problem>
+      <DialogFooter><Button type="submit" disabled={mutation.pending}>Сохранить ставку</Button></DialogFooter>
+    </form>
+  </DialogContent>
 }
 
 function RateEditor({ config,code,mutation,save }) {

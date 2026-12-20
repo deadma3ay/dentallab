@@ -18,7 +18,7 @@ import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, date,
 
 export function documentScopeLabel(snapshot) {
   return snapshot.period?'За период '+snapshot.period+' · заказов '+snapshot.orders.length:
-    'Заказ № '+snapshot.order_number+' · '+snapshot.title
+    'Наряд № '+snapshot.order_number+' · '+snapshot.title
 }
 
 export function DocumentPaper({ snapshot, total, kind, title }) {
@@ -27,7 +27,7 @@ export function DocumentPaper({ snapshot, total, kind, title }) {
   const discount=items.reduce((sum,i)=>sum-Math.min(i.price_adjustment||0,0),0)
   const markup=items.reduce((sum,i)=>sum+Math.max(i.price_adjustment||0,0),0)
   const doctors=new Map(kind==='detail'?(snapshot.orders??[]).map(order=>[String(order.number),order.doctor]):[])
-  const orderLabel=number=>['Заказ № '+number,doctors.get(String(number))].filter(Boolean).join(' · ')
+  const orderLabel=number=>['Наряд № '+number,doctors.get(String(number))].filter(Boolean).join(' · ')
   return <Card className="print-document w-full shadow-none">
     <CardHeader className="border-b">
       <CardTitle className="text-xl">{title}</CardTitle>
@@ -121,27 +121,29 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
   const search=useBillingSearch('document-orders',{clinic,target:params?.get('order')??'',...(workOrder&&{kind:'work_order'}),
     ...(!workOrder&&!invoiceOnly&&{with_handoffs:'1'})})
   return <>
-    <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите заказ и проверьте предпросмотр перед выпуском" back={back} />
+    <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите наряд и проверьте предпросмотр перед выпуском" back={back}>
+      {!invoiceOnly&&!workOrder&&<Button variant="outline" asChild><a href={'#/documents/new?mode=package'+(clinic?'&clinic='+encodeURIComponent(clinic):'')}>Комплект по нескольким нарядам</a></Button>}
+    </Heading>
     <div className="mb-4 max-w-3xl"><BillingSearch search={search} invoiceOnly={invoiceOnly} onEdit={()=>setId('')} /></div>
     <Result state={search.result}>{({rows})=>{
       const selected=rows.find(row=>row.id===id)
       const form=fields=><Card className="min-w-0 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <Choice label="Заказ" options={rows.map(row=>[row.id,['№ '+row.number,row.clinic_reference,row.title,row.clinic].filter(Boolean).join(' · ')])}
+        <Choice label="Наряд" options={rows.map(row=>[row.id,['№ '+row.number,row.clinic_reference,row.title,row.clinic].filter(Boolean).join(' · ')])}
           value={selected?id:''} onValueChange={setId} />
         {fields}
       </CardContent>
       </Card>
       if (!rows.length) return <Card className="shadow-none"><Empty icon={FileText}
-        title={search.query?'По вашему запросу заказы не найдены':workOrder?'Нет принятых заказов':'Нет готовых заказов'}>
-        <Button variant="outline" asChild><a href={invoiceOnly?'#/finance':clinic?clinicPath(clinic,'orders'):'#/orders'}>{invoiceOnly?'К финансам':'Перейти к заказам'}</a></Button>
+        title={search.query?'По вашему запросу заказы не найдены':workOrder?'Нет принятых нарядов':'Нет готовых нарядов'}>
+        <Button variant="outline" asChild><a href={invoiceOnly?'#/finance':clinic?clinicPath(clinic,'orders'):'#/orders'}>{invoiceOnly?'К финансам':'Перейти к нарядам'}</a></Button>
       </Empty></Card>
       if (!selected) return form(null)
       if (workOrder) return form(<IssueWorkOrder key={id} orderId={id} csrf={csrf} from={back} />)
       if (selected.by_handoff) return <HandoffPapers key={id} orderId={id} csrf={csrf} from={back} wrapForm={form}
         prepared={params?.get('prepared')==='1'}/>
-      return <IssueDocuments invoiceOnly={invoiceOnly} actOnly={selected.act_only} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly&&params?.get('prepared')==='1'} wrapForm={form} />
+      return <IssueDocuments invoiceOnly={invoiceOnly} actOnly={selected.act_only} key={id} orderId={id} csrf={csrf} from={back} separateAct={selected.separate_act} prepared={!invoiceOnly} wrapForm={form} />
     }}</Result>
   </>
 }

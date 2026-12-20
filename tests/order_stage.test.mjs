@@ -22,7 +22,7 @@ test('timeline shows actual dates, optional steps, rework and cancellation',()=>
 })
 
 const assigned={state:'assigned',step:'CAD',assignee:'Техник'}
-const accepted={status:'accepted',source:'digital',team:[assigned]}
+const accepted={status:'accepted',source:'digital',handover_mode:'self',team:[assigned]}
 const hint=row=>orderStage(row,true)?.text
 
 test('accepted orders wait for the missing scan for both office roles',()=>{
@@ -39,19 +39,19 @@ test('only an actual running task can be in progress',()=>{
   const active={...assigned,state:'started'}
   assert.equal(hint(accepted),'Назначено · CAD')
   assert.equal(hint({...accepted,team:[assigned,{...active,step:'Фрезеровка'}]}),'В работе · Фрезеровка')
-  assert.equal(hint({...accepted,team:[{...active,state:'paused'}]}),'Задание на паузе')
-  assert.equal(hint({...accepted,team:[{...assigned,supply_gaps:[{}]}]}),'Не хватает материала')
+  assert.equal(hint({...accepted,team:[{...active,state:'paused'}]}),'В работе · CAD')
+  assert.equal(hint({...accepted,team:[{...assigned,supply_gaps:[{}]}]}),'Назначено · CAD')
   assert.equal(hint({...accepted,team:[{...assigned,state:'done'},{...assigned,prior_open:true}]}),undefined)
-  assert.equal(hint({...accepted,team:[active],production_paused_at:'2026-12-15'}),'На паузе')
+  assert.equal(hint({...accepted,team:[active],production_paused_at:'2026-12-15'}),'В работе · CAD')
   assert.equal(hint({...accepted,status:'canceled',team:[active]}),undefined)
 })
 
 test('inspection and handoff remain visible even if another piece is blocked',()=>{
   const order={...accepted,status:'production',scan_state:'missing'}
   assert.equal(hint({...order,office_action:'check'}),'Контроль качества')
-  assert.equal(hint({...order,office_action:'delivery',office_ready:{partial:true,teeth:'21'}}),'К доставке · зуб 21')
+  assert.equal(hint({...order,office_action:'delivery',office_ready:{partial:true,teeth:'21'}}),'К выдаче · зуб 21')
   assert.equal(hint({...order,office_action:'handoff',office_ready:{partial:true,count:2}}),'К выдаче · позиций 2')
-  assert.equal(hint({status:'ready',office_action:'delivery'}),'К доставке')
+  assert.equal(hint({status:'ready',office_action:'delivery'}),'К выдаче')
   assert.equal(hint({status:'ready'}),undefined)
 })
 
@@ -74,7 +74,7 @@ test('card follows newest-first events, skips and revisits without extra chevron
   assert.equal(rows.filter(row=>row.state==='current').length,1)
   assert.ok(cardStages({status:'canceled',history:[{status:'accepted'}]}).every(row=>row.state!=='future'))
   assert.equal(orderTone({...accepted,scan_state:'missing'}),'active')
-  assert.equal(orderTone({...accepted,production_paused_at:'now'}),'wait')
+  assert.equal(orderTone({...accepted,production_paused_at:'now'}),'active')
   assert.equal(orderTone({status:'ready'}),'ready')
   assert.equal(orderTone({status:'canceled'}),'cancel')
 })

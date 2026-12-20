@@ -1,4 +1,5 @@
-import { Button } from '@/components/ui/button'
+import { Building2, ClipboardList, FileText, LayoutDashboard, Tags, Stethoscope } from 'lucide-react'
+import { RegisterSwitch } from './register-switch'
 
 export const clinicPath = (id,mode='overview') => '#/clinics/'+id+(mode==='overview'?'':'?mode='+mode)
 
@@ -8,11 +9,12 @@ export function isClinicActivityPath(path) {
 }
 
 export function ClinicSections({ id,current,owner=true }) {
-  const sections=[['overview','Обзор'],['orders','Заказы'],['doctors','Врачи'],['branches','Филиалы'],
-    ...(owner?[['pricing','Прайс']]:[]),['messages','Сообщения'],['documents','Документы'],...(owner?[['finance','Финансы']]:[])]
-  return <nav className="mb-4 flex flex-wrap gap-2" aria-label="Карточка клиники">
-    {sections.map(([key,label])=><Button key={key} asChild variant={current===key?'secondary':'outline'}>
-      <a aria-current={current===key?'page':undefined} href={clinicPath(id,key)}>{label}</a>
-    </Button>)}
-  </nav>
+  const sections=[
+    ['overview','Обзор',LayoutDashboard],['orders','Наряды',ClipboardList],['doctors','Врачи',Stethoscope],
+    ['branches','Филиалы',Building2],...(owner?[['pricing','Прайс',Tags]]:[]),['documents','Документы',FileText],
+  ]
+  const routes=Object.fromEntries(sections.map(([key])=>[key,clinicPath(id,key)]))
+  return <div className="mb-4 overflow-x-auto">
+    <RegisterSwitch label="Карточка клиники" sections={sections} routes={routes} active={current}/>
+  </div>
 }

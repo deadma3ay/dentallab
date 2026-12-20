@@ -4,7 +4,7 @@ export function orderFlow(order) {
   const items=order.items.filter(item=>!item.canceled_at)
   const progress=Object.values(order.team_progress??{}).filter(task=>!task.prior_open)
   const physical=source==='physical'||items.some(item=>['physical','both'].includes(item.input_kind))
-  const digital=source==='digital'||items.some(item=>['digital','both'].includes(item.input_kind))
+  const digital=!!order.handover_mode&&(source==='digital'||items.some(item=>['digital','both'].includes(item.input_kind)))
   const needInput=physical||digital
   const intake=['new','waiting'].includes(status)
   const step=(key,label,tone='active')=>({key,label,tone})
@@ -16,7 +16,7 @@ export function orderFlow(order) {
     if (order.clarification_pending) return step('intake','Ждём ответ','wait')
     if (status==='new') return step('intake','Новый')
     if (scan==='verified') return step('intake','Ждёт приёмки','wait')
-    if (!needInput) return step('intake','Ожидает данных','wait')
+    if (!needInput) return step('intake','Ожидает приёмки','wait')
   }
   const inWork=(order.team??[]).some(t=>t.state==='started')||items.some(item=>item.production_state==='active')
   const delivery=items.filter(item=>['transferred','delivered','delivery_scheduled','delivery_failed','ready'].includes(item.production_state))
@@ -27,8 +27,7 @@ export function orderFlow(order) {
   const missingSample=physical&&(progress.some(t=>t.samples_ready===false)||order.office_samples?.unassigned_samples)
   const blocked=missingScan||missingSample
   const phase=blocked&&!mixed?'input':checking?'quality':'work'
-  if (order.production_paused_at) return step(phase,'На паузе','wait')
-  if (intake||blocked&&!mixed) {
+  if (blocked&&!mixed) {
     if (scan==='review') return step('input','Скан на проверке','wait')
     if (scan==='replace') return step('input','Нужна замена скана','wait')
     if (missingSample&&missingScan) return step('input','Ждём исходники','wait')
@@ -40,7 +39,6 @@ export function orderFlow(order) {
   if (delivery.some(i=>i.production_state==='delivered')) return step('work','Выдан частично')
   if (status==='modeling') return step('work','Моделирование')
   if (!inWork&&pending.some(item=>item.production_state==='unplanned')) return step('work','Нужен план','wait')
-  if (!inWork&&progress.some(t=>t.material_short)) return step('work','Ждём материал','wait')
   if (status==='accepted'&&!inWork) return step('work',order.planned_production?'В очереди':'Принят')
   return step('work','В производстве')
 }

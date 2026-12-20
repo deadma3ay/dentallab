@@ -171,6 +171,20 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
         'preview_hash'=>documentVersion([$snapshot,$apply],$total)];
 }
 
+const PACKAGE_ELIGIBLE="o.handover_mode IS NULL AND NOT o.warranty AND o.status<>'canceled' AND o.total>0
+    AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
+        AND i.canceled_at IS NULL AND i.unit_price=0 AND NOT i.no_charge)
+    AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
+    AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
+
+function packageOrders(PDO $db,array $user,array $params): array {
+    manageClinic($user);
+    $scope=clinicScope($db,$user,$params['clinic']??null);
+    return billingSearch($db,"SELECT o.id,o.number,o.total,o.title,o.doctor,o.case_code,o.clinic_reference,c.name AS clinic
+        FROM orders o JOIN clinics c ON c.lab_id=o.lab_id AND c.id=o.clinic_id
+        WHERE o.lab_id=? AND o.clinic_id=? AND ".PACKAGE_ELIGIBLE,$scope,$params,false);
+}
+
 function periodBillingDraft(PDO $db,array $user,array $params): array {
     invoiceReadAccess($db,$user,($params['mode']??'')==='handoff');
     $lab=$user['lab_id'];
@@ -183,7 +197,10 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
     if (($params['mode']??'')==='handoff')
         return handoffInvoiceDraft($db,$user,$clinic,$period,$ids,($params['use_credit']??'')==='1');
     $in=implode(',',array_fill(0,count($ids),'?'));
-    $orders=query($db,"SELECT o.id,o.number,o.title,o.total,o.doctor,p.ready_on FROM orders o
+    $selected=($params['mode']??'')==='selection';
+    $orders=$selected?query($db,"SELECT o.id,o.number,o.title,o.total,o.doctor
+        FROM orders o WHERE o.lab_id=? AND o.clinic_id=? AND o.id IN ($in) AND ".PACKAGE_ELIGIBLE." ORDER BY o.number",
+        [$lab,$clinic,...$ids])->fetchAll():query($db,"SELECT o.id,o.number,o.title,o.total,o.doctor,p.ready_on FROM orders o
         JOIN billing_preparations p ON p.lab_id=o.lab_id AND p.order_id=o.id
         WHERE o.lab_id=? AND o.clinic_id=? AND o.handover_mode IS NULL AND p.mode='monthly' AND p.ready_on>=?::date
         AND p.ready_on<?::date+interval '1 month' AND o.status IN ('ready','transferred','delivered','closed')
@@ -193,12 +210,12 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
         AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,$first,$first,...$ids])->fetchAll();
-    requireValue(count($orders)===count($ids),'Заказы должны быть готовы, относиться к одной клинике и месяцу и не иметь выпущенных документов.',409);
+    requireValue(count($orders)===count($ids),$selected?'Выберите наряды одной клиники без выпущенных документов.':'Наряды должны быть готовы, относиться к одной клинике и месяцу и не иметь выпущенных документов.',409);
     $items=query($db,"SELECT concat_ws(' · ',i.name,CASE WHEN i.catalog_item_id IS NOT NULL AND i.teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN i.teeth END) AS name,
         i.quantity,i.unit_price,i.sku,i.unit,o.number AS order_number,
         i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,i.no_charge
         FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
-        WHERE i.lab_id=? AND i.order_id IN ($in) ORDER BY o.number,i.id",[$lab,...$ids])->fetchAll();
+        WHERE i.lab_id=? AND i.order_id IN ($in) AND i.canceled_at IS NULL ORDER BY o.number,i.id",[$lab,...$ids])->fetchAll();
     $operations=query($db,"SELECT w.name,w.minutes,w.rate,w.included,w.billing_unit,w.billing_quantity,w.billing_amount,o.number AS order_number
         FROM operations w JOIN orders o ON o.lab_id=w.lab_id AND o.id=w.order_id
         WHERE w.lab_id=? AND w.order_id IN ($in) ORDER BY o.number,w.id",[$lab,...$ids])->fetchAll();
@@ -212,6 +229,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         'seller'=>query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT '.partyColumns('clinic').' FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetch(),
         'items'=>$items,'operations'=>$operations];
+    if ($selected) $snapshot['paid_before_issue']=(int)query($db,"SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND order_id IN ($in) AND document_id IS NULL",[$lab,...$ids])->fetchColumn();
     return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
 }
 
@@ -233,7 +251,7 @@ function issuePeriodDocuments(PDO $db,array $user,array $data,bool $preparedOnly
     $byHandoff=!empty($snapshot['by_handoff']);
     foreach($byHandoff?['invoice']:['invoice','act','detail'] as $kind)
         $issued[$kind]=insertIssuedDocument($db,$lab,$anchor,$kind,$snapshot,$draft['total'],$kind==='invoice'?$due:null,null,$preparedOnly);
-    if ($byHandoff) query($db,'UPDATE payments p SET document_id=? FROM dental_current_coverage b
+    if ($byHandoff||($data['mode']??'')==='selection') query($db,'UPDATE payments p SET document_id=? FROM dental_current_coverage b
         WHERE b.lab_id=? AND b.anchor_order_id=? AND p.lab_id=b.lab_id AND p.order_id=b.order_id AND p.document_id IS NULL',
         [$issued['invoice'],$lab,$anchor]);
     foreach ($draft['apply']??[] as $credit) {

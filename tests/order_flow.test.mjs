@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { orderFlow } from '../src/order-flow.js'
 
-const flow=change=>orderFlow({status:'accepted',source:'digital',scan_state:'verified',items:[],...change})
+const flow=change=>orderFlow({status:'accepted',source:'digital',handover_mode:'self',scan_state:'verified',items:[],...change})
 const key=change=>flow(change).key
 
 test('a pending scan is distinct from a new order and a confirmed file',()=>{
@@ -12,7 +12,8 @@ test('a pending scan is distinct from a new order and a confirmed file',()=>{
   assert.equal(key({}),'work')
   assert.equal(key({source:'physical',team_progress:{t:{samples_ready:false}}}),'input')
   assert.equal(key({source:'none'}),'work')
-  assert.equal(flow({production_paused_at:'now'}).label,'На паузе')
+  assert.equal(flow({production_paused_at:'now'}).label,'Принят')
+  assert.equal(key({handover_mode:null,scan_state:'missing'}),'work')
 })
 
 test('multi-item jobs, repeated controls, pickup, delivery and cancellation',()=>{

@@ -1,7 +1,7 @@
 import { useQuery } from './api'
 import { Choice, FilterGroup, Result } from './ui'
 
-export const assignments=[['all','Все'],['assigned','Назначено'],['started','Выполняется'],['paused','На паузе'],['free','Без исполнителя'],['scan','По бирке']]
+export const assignments=[['all','Все'],['assigned','Назначено'],['started','Выполняется'],['free','Без исполнителя']]
 const withoutWorker=value=>value==='free'||value==='scan'
 export const scanLabels={missing:'Ждём скан',review:'На проверке',replace:'Нужна замена',verified:'Проверен'}
 const scanStates=[['all','Все'],...Object.entries(scanLabels)]
@@ -24,7 +24,7 @@ export function assignmentSummary(value,name) {
     value.sample_state&&'Слепок · '+sampleLabels[value.sample_state]].filter(Boolean).join(' · ')
 }
 
-export function AssignmentFilter({value,change,samples=false}) {
+export function AssignmentFilter({value,change,samples=false,hideScans=false}) {
   const result=useQuery('orders',{worker_options:'1'})
   return <div className="space-y-4">
     <Result state={result}>{workers=>{
@@ -36,8 +36,8 @@ export function AssignmentFilter({value,change,samples=false}) {
     <p className="text-xs text-muted-foreground">В скобках указано число нарядов с незавершёнными заданиями в лаборатории.</p>
     <FilterGroup label="Открытые задания" values={assignments} value={value.assignment||'all'}
       onChange={v=>change({...value,worker:withoutWorker(v)?'':value.worker,assignment:v==='all'?'':v})}/>
-    <FilterGroup label="Скан" values={scanStates} value={value.scan_state||'all'}
-      onChange={v=>change({...value,scan_state:v==='all'?'':v,...(samples&&v!=='all'?{sample_state:''}:{})})}/>
+    {!hideScans&&<FilterGroup label="Скан" values={scanStates} value={value.scan_state||'all'}
+      onChange={v=>change({...value,scan_state:v==='all'?'':v,...(samples&&v!=='all'?{sample_state:''}:{})})}/>}
     {samples&&<Choice label="Слепок или модель" value={value.sample_state||'all'}
       options={[[ 'all','Все состояния' ],...Object.entries(sampleLabels)]}
       onValueChange={v=>change({...value,sample_state:v==='all'?'':v,...(v!=='all'?{scan_state:''}:{})})}/>}

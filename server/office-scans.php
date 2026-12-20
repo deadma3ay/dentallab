@@ -142,7 +142,9 @@ function officeRegistrationScans(PDO $db,array $user,array $data): array {
                 'Черновик содержит другие разовые цены. Обновите страницу.',409);
         }
     }
-    requireValue($body['clinic']===($data['clinic']??null)&&$body['source']===($data['source']??null)
+    $withoutInput=($data['source']??null)==='none'&&empty($body['pickup'])&&empty($body['file_count'])
+        &&empty($body['scan_keys'])&&empty($body['source_url'])&&($body['samples']['mode']??'pending')==='pending';
+    requireValue($body['clinic']===($data['clinic']??null)&&($withoutInput||$body['source']===($data['source']??null))
         &&($body['pickup']??'')===($data['pickup']??''),'Проверьте клинику и способ получения исходников.',409);
     // A private sender link is not a checked scan. Never consume a link-only
     // draft silently. Only the files, not the URL, can travel with the order.

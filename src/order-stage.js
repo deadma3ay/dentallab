@@ -2,11 +2,11 @@ import { taskBlocker } from './task-status.js'
 
 const route=['new','waiting','accepted','modeling','production','quality','ready','transferred','delivered','closed']
 
-export function orderTone({status,production_paused_at}) {
+export function orderTone({status}) {
   if (status==='canceled') return 'cancel'
   if (status==='delivered'||status==='closed') return 'done'
   if (status==='ready') return 'ready'
-  if (production_paused_at||status==='waiting') return 'wait'
+  if (status==='waiting') return 'wait'
   return 'active'
 }
 
@@ -47,18 +47,17 @@ const actions={
 
 function taskStage(row) {
   const pending=(row.team||[]).filter(t=>t.state!=='done'&&!t.prior_open)
-  const current=pending.find(t=>t.state==='started')
+  const current=pending.find(t=>t.state==='started'||t.state==='paused')
   if (current) return progress(['В работе',current.step].filter(Boolean).join(' · '))
-  const task=pending.find(t=>t.state==='paused')||pending.find(t=>t.supply_gaps?.length)||pending[0]
+  const task=pending[0]
   if (!task) return null
   // The list has only a subset of production fields. An absent scan
   // state does not establish a missing input (e.g. a legacy order).
   const reason=taskBlocker({
-    task_paused_at:task.state==='paused',material_short:!!task.supply_gaps?.length,
-    source_ready:row.scan_state!=='missing',assignee:task.assignee,work_dispatch:task.state,
+    source_ready:!row.handover_mode||row.scan_state!=='missing',assignee:task.assignee,work_dispatch:task.state,
   })
   if (reason) return waiting(reason)
-  if (task.state==='scan') return progress('По бирке')
+  if (task.state==='scan') return waiting('Нужен техник')
   return progress(['Назначено',task.step].filter(Boolean).join(' · '))
 }
 
@@ -71,12 +70,11 @@ export function orderStage(row,office) {
     if (row.reply_requested) return waiting('Лаборатория ждёт ответ')
     if (scan==='review') return {...progress('Скан на проверке'),link:'files'}
     if (scan==='replace') return waiting('Нужна замена скана')
-    return row.production_paused_at?waiting('На паузе'):null
+    return null
   }
-  if (row.production_paused_at) return waiting('На паузе')
   if (row.waiting_since) return {...waiting('Ждём ответ врача'),link:'order'}
   if (action==='delivery'||action==='handoff') {
-    const label=action==='delivery'?'К доставке':'К выдаче'
+    const label='К выдаче'
     if (!batch?.partial) return ready(label)
     const pieces=batch.teeth?(/^[1-4][1-8]$/.test(batch.teeth)?'зуб ':'')+batch.teeth:'позиций '+batch.count
     return ready(label+' · '+pieces)
@@ -90,7 +88,7 @@ export function orderStage(row,office) {
   if (row.needs_plan) return waiting('Нужен план')
   if (scan==='replace') return waiting('Нужна замена скана')
   if (scan==='review') return waiting('Нужна проверка скана')
-  if (scan==='missing'||action==='source') return waiting('Ждём скан')
+  if (row.handover_mode&&(scan==='missing'||action==='source')) return waiting('Ждём скан')
   if (samples.some(s=>['pickup','legacy_pickup','link'].includes(s))) return waiting('Ждём слепок')
   if (status==='new'||status==='waiting') return waiting('Ждёт приёмки')
   if (status==='quality') return progress('Ждёт проверки')

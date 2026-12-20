@@ -11,34 +11,47 @@ function workCode(PDO $db,string $lab,mixed $id): array {
     return $row;
 }
 
+const TECHNICIAN_GRADES=['jun'=>'Jun','mid'=>'Mid','senior'=>'Senior'];
+
 function productionRate(PDO $db,string $lab,string $code,?string $tech,string $day): array {
     requireValue($tech!==null,'Для сдельной работы нужен техник с действующим допуском.',409);
     $rate=query($db,"SELECT r.id,r.amount,r.allowed FROM piecework_rates r
         JOIN users u ON u.lab_id=r.lab_id AND u.id=r.technician_id AND u.role='technician' AND u.disabled_at IS NULL
-        WHERE r.lab_id=? AND r.work_code_id=? AND r.technician_id=? AND r.valid_from<=?
+        WHERE r.lab_id=? AND r.work_code_id=? AND r.technician_id=? AND r.valid_from<=? AND r.grade_rate_id IS NULL
         ORDER BY r.valid_from DESC,r.id DESC LIMIT 1",[$lab,$code,$tech,$day])->fetch();
-    requireValue($rate&&$rate['allowed'],'Нет действующего допуска и ставки на эту операцию. Обратитесь к владельцу.',409);
-    return $rate;
+    if ($rate) {
+        requireValue($rate['allowed'],'Нет действующего допуска к этой операции. Обратитесь к владельцу.',409);
+        return $rate;
+    }
+    $base=query($db,"SELECT r.* FROM users u JOIN piecework_grade_rates r ON r.lab_id=u.lab_id AND r.grade=u.technician_grade
+        WHERE u.lab_id=? AND u.id=? AND u.role='technician' AND u.disabled_at IS NULL AND r.work_code_id=? AND r.valid_from<=?
+        ORDER BY r.valid_from DESC,r.id DESC LIMIT 1",[$lab,$tech,$code,$day])->fetch();
+    requireValue($base!==false,'Для этого этапа не задана ставка грейда или техника.',409);
+    $saved=query($db,'INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,category,allowed,amount,valid_from,author_id,grade_rate_id)
+        VALUES (?,?,?,?,true,?,?,?,?) ON CONFLICT(lab_id,technician_id,grade_rate_id) WHERE grade_rate_id IS NOT NULL
+        DO NOTHING RETURNING id',[$lab,$code,$tech,TECHNICIAN_GRADES[$base['grade']],$base['amount'],$base['valid_from'],$base['author_id'],$base['id']])->fetchColumn();
+    $snapshot=$saved?:query($db,'SELECT id FROM piecework_rates WHERE lab_id=? AND technician_id=? AND grade_rate_id=?',
+        [$lab,$tech,$base['id']])->fetchColumn();
+    return ['id'=>$snapshot,'amount'=>$base['amount'],'allowed'=>true];
 }
 
 function pieceworkSettings(PDO $db,array $user): array {
     owner($user);
     $args=[$user['lab_id']];
-    if (!journalPilot($db,$user)) return ['enabled'=>false,'codes'=>[]];
     return ['enabled'=>true,'today'=>pieceworkDay(),
         'codes'=>query($db,'SELECT id,code,title,basis,dispatch FROM piecework_codes WHERE lab_id=? ORDER BY code',$args)->fetchAll(),
-        'staff'=>query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL ORDER BY name,id",$args)->fetchAll(),
+        'staff'=>query($db,"SELECT id,name,technician_grade FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL ORDER BY name,id",$args)->fetchAll(),
+        'grade_rates'=>query($db,'SELECT id,work_code_id,grade,amount,valid_from FROM piecework_grade_rates WHERE lab_id=? ORDER BY valid_from DESC,id DESC',$args)->fetchAll(),
         'rates'=>query($db,"SELECT r.id,r.work_code_id,r.technician_id,u.name,c.code,r.category,r.allowed,r.valid_from,r.amount,
             a.name AS author,r.created_at FROM piecework_rates r JOIN users u ON u.id=r.technician_id AND u.lab_id=r.lab_id
             JOIN piecework_codes c ON c.lab_id=r.lab_id AND c.id=r.work_code_id JOIN users a ON a.id=r.author_id
-            WHERE r.lab_id=? ORDER BY r.id DESC",$args)->fetchAll()];
+            WHERE r.lab_id=? AND r.grade_rate_id IS NULL ORDER BY r.id DESC",$args)->fetchAll()];
 }
 
 // One basis per code. A batch operation heads the route and is physically
 // created once. Its dependent items are blocked until it has been performed.
 function normalizePiecework(PDO $db,array $user,array $step,int $position,int $count): array {
     if (empty($step['work_code_id'])) return [];
-    requireValue(journalPilot($db,$user),'Выработка доступна в пилотной лаборатории.',403);
     $code=workCode($db,$user['lab_id'],$step['work_code_id']);
     if ($code['basis']==='order') {
         requireValue($position===0&&$count>1,'Подготовку на весь наряд поставьте первой, перед операциями по изделиям.');
@@ -60,14 +73,16 @@ function attachWorkCrew(PDO $db,array $user,array &$tasks): void {
     }
     if (!$codes) return;
     $staff=[];
-    $rows=query($db,"SELECT a.work_code_id,a.technician_id AS id,u.name FROM (
-        SELECT DISTINCT ON(work_code_id,technician_id) work_code_id,technician_id,allowed
-        FROM piecework_rates WHERE lab_id=? AND valid_from<=?
-          AND work_code_id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))
-        ORDER BY work_code_id,technician_id,valid_from DESC,id DESC
-        ) a JOIN users u ON u.id=a.technician_id AND u.lab_id=?
-        WHERE a.allowed AND u.role='technician' AND u.disabled_at IS NULL ORDER BY u.name,u.id",
-        [$user['lab_id'],pieceworkDay(),json_encode(array_keys($codes),JSON_THROW_ON_ERROR),$user['lab_id']]);
+    $rows=query($db,"SELECT c.id AS work_code_id,u.id,u.name
+        FROM piecework_codes c JOIN users u ON u.lab_id=c.lab_id AND u.role='technician' AND u.disabled_at IS NULL
+        LEFT JOIN LATERAL (
+          SELECT r.allowed FROM piecework_rates r WHERE r.lab_id=u.lab_id AND r.technician_id=u.id AND r.work_code_id=c.id
+            AND r.grade_rate_id IS NULL AND r.valid_from<=? ORDER BY r.valid_from DESC,r.id DESC LIMIT 1
+        ) personal ON true
+        WHERE c.lab_id=? AND c.id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))
+        AND COALESCE(personal.allowed,EXISTS(SELECT 1 FROM piecework_grade_rates g WHERE g.lab_id=c.lab_id
+            AND g.work_code_id=c.id AND g.grade=u.technician_grade AND g.valid_from<=?))
+        ORDER BY u.name,u.id",[pieceworkDay(),$user['lab_id'],json_encode(array_keys($codes),JSON_THROW_ON_ERROR),pieceworkDay()]);
     foreach ($rows as $row) $staff[$row['work_code_id']][$row['id']]=['id'=>$row['id'],'name'=>$row['name']];
     foreach ($tasks as &$task) {
         if (!$task['work_code_id']||!$task['technician_id']||$task['finished_at']) continue;
@@ -179,7 +194,7 @@ function includePiecework(PDO $db,array $scope): void {
 
 function pieceworkReport(PDO $db,array $user,array $params): array {
     $owner=$user['role']==='owner';
-    requireValue(($owner||$user['role']==='technician')&&journalPilot($db,$user),'Выработка недоступна.',403);
+    requireValue($owner||$user['role']==='technician','Выработка недоступна.',403);
     $day=optionalDate($params,'day','Дата')??pieceworkDay();
     $basis=text($params,'basis','Дата отбора',12)?:'completed';
     $dateField=match($basis) {
@@ -232,7 +247,28 @@ function pieceworkReport(PDO $db,array $user,array $params): array {
 function pieceworkWrite(PDO $db,array $user,string $action,array $data): array {
     owner($user);
     $lab=$user['lab_id'];
-    requireValue(journalPilot($db,$user),'Выработка недоступна.',403);
+    if ($action==='piecework-grade') {
+        $tech=id($data['technician_id']??null);
+        $grade=text($data,'grade','Грейд',10);
+        if ($grade==='none') $grade='';
+        requireValue($grade===''||isset(TECHNICIAN_GRADES[$grade]),'Укажите грейд техника.');
+        $saved=query($db,"UPDATE users SET technician_grade=? WHERE lab_id=? AND id=? AND role='technician'
+            AND disabled_at IS NULL RETURNING id",[$grade===''?null:$grade,$lab,$tech])->fetchColumn();
+        requireValue((bool)$saved,'Техник недоступен.',404);
+        return ['id'=>$saved];
+    }
+    if ($action==='piecework-grade-rate') {
+        $code=workCode($db,$lab,$data['work_code_id']??null);
+        $grade=text($data,'grade','Грейд',10,true);
+        requireValue(isset(TECHNICIAN_GRADES[$grade]),'Укажите грейд.');
+        $day=optionalDate($data,'valid_from','Действует с');
+        requireValue($day&&$day>=pieceworkDay(),'Задним числом менять ставку нельзя.');
+        $scope=[$lab,$code['id'],$grade];
+        $last=query($db,'SELECT COALESCE(max(id),0) FROM piecework_grade_rates WHERE lab_id=? AND work_code_id=? AND grade=?',$scope)->fetchColumn();
+        requireValue((string)$last===(string)($data['revision']??0),'Ставка изменилась. Обновите список.',409);
+        return ['id'=>query($db,'INSERT INTO piecework_grade_rates(lab_id,work_code_id,grade,amount,valid_from,author_id)
+            VALUES (?,?,?,?,?,?) RETURNING id',[...$scope,money($data['amount']??null),$day,$user['id']])->fetchColumn()];
+    }
     if ($action==='piecework-code') {
         $code=mb_strtoupper(text($data,'code','Код операции',32,true));
         $name=text($data,'title','Название',100,true);
@@ -256,7 +292,7 @@ function pieceworkWrite(PDO $db,array $user,string $action,array $data): array {
         requireValue(is_bool($allowed)&&$date&&$date>=pieceworkDay(),'Проверьте допуск и дату. Задним числом менять ставку нельзя.');
         requireValue((bool)query($db,"SELECT 1 FROM users WHERE lab_id=? AND id=? AND role='technician' AND disabled_at IS NULL",
             [$lab,$tech])->fetchColumn(),'Техник недоступен.',404);
-        $last=query($db,'SELECT COALESCE(max(id),0) FROM piecework_rates WHERE lab_id=? AND work_code_id=? AND technician_id=?',$args)->fetchColumn();
+        $last=query($db,'SELECT COALESCE(max(id),0) FROM piecework_rates WHERE lab_id=? AND work_code_id=? AND technician_id=? AND grade_rate_id IS NULL',$args)->fetchColumn();
         requireValue((string)$last===(string)($data['revision']??0),'Ставка изменилась. Обновите список.',409);
         $id=query($db,'INSERT INTO piecework_rates(lab_id,work_code_id,technician_id,amount,allowed,category,valid_from,author_id)
             VALUES (?,?,?,?,?,?,?,?) RETURNING id',[...$args,$amount,$allowed?'true':'false',$category,$date,$user['id']])->fetchColumn();

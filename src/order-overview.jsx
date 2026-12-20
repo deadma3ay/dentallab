@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { ArrowRightLeft, Ban, Building2, Check, CircleCheck, ClipboardCheck,
-  Clock3, FileCheck2, FileSearch, Minus, Package, Paperclip, Pause, ScanLine, ShieldCheck, UserRound, Wrench } from 'lucide-react'
+import { ArrowRightLeft, Ban, Building2, Check, CircleCheck, ClipboardCheck, Clock3, FileCheck2, FileSearch, Minus, Package, Paperclip, ScanLine, ShieldCheck, UserRound, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
@@ -15,7 +14,7 @@ const icons={intake:ClipboardCheck,input:ScanLine,work:Wrench,quality:ShieldChec
 
 export function CardStatus({order,office}) {
   const {label,tone,key}=orderFlow(order)
-  const Icon=order.production_paused_at?Pause:tone==='wait'?Clock3:tone==='cancel'?Ban:
+  const Icon=tone==='wait'?Clock3:tone==='cancel'?Ban:
     tone==='ready'||tone==='done'?CircleCheck:icons[key]
   return <OrderProgress row={order} office={office} label={label} icon={Icon}/>
 }
@@ -39,7 +38,7 @@ export function CardDescription({order}) {
 const compactStages={waiting:'Исходные данные',production:'Производство',quality:'Контроль'}
 
 export function CardTimeline({order}) {
-  const steps=cardStages(order)
+  const steps=cardStages(order).filter(step=>!['waiting','transferred','delivered'].includes(step.status)||step.state==='current')
   const index=steps.findIndex(s=>s.state==='current')
   const tone=orderTone(order)
   return <div className="order-flow no-print">
@@ -47,7 +46,7 @@ export function CardTimeline({order}) {
       {steps.map(({status,state,created_at})=>{
         const current=state==='current'
         const Icon=state==='past'?Check:state==='skipped'?Minus:
-          current&&order.production_paused_at?Pause:statusIcons[status]
+          statusIcons[status]
         const label=statusLabels[status]
         const detail=created_at?date(created_at,true):state==='skipped'?'Без отметки':
           state==='future'&&['waiting','modeling'].includes(status)?'При необходимости':''
@@ -160,8 +159,8 @@ function TeamCard({order,owner,csrf,refresh}) {
   </section>
 }
 
-export function OrderOverview({order,owner,office,main,open,csrf,refresh}) {
-  const scan=main&&order.scan_state&&(order.scan_state!=='verified'||order.status==='waiting')&&
+export function OrderOverview({hideScan,order,owner,office,main,open,csrf,refresh}) {
+  const scan=!hideScan&&main&&order.scan_state&&(order.scan_state!=='verified'||order.status==='waiting')&&
     !(office&&['waiting','new'].includes(order.status)&&order.scan_state==='missing')
   const team=office&&!!order.team?.length
   if (!scan&&!team) return null

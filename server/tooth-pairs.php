@@ -70,9 +70,7 @@ function toothConflict(PDO $db,string $lab,array $positions): ?string {
             foreach ($seen[$tooth]??[] as [$other,$previous]) {
                 if ($other===$catalog||!$catalog||!$other)
                     return "Зуб $tooth выбран дважды. Проверьте позиции № $previous и № $position.";
-                $pairs??=toothPairs($db,$lab,array_column($positions,'catalog_item_id'));
-                if (!in_array($other,$pairs[$catalog]??[],true))
-                    return "Зуб $tooth выбран в двух работах. Для позиций № $previous и № $position нет разрешения в каталоге.";
+
             }
             $seen[$tooth][]=[$catalog,$position];
         }

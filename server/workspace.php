@@ -4,6 +4,7 @@ require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
 require_once __DIR__.'/order-actions.php';
+require_once __DIR__.'/order-constructions.php';
 require_once __DIR__.'/order-search.php';
 require_once __DIR__.'/order-balances.php';
 require_once __DIR__.'/office-draft.php';
@@ -140,13 +141,20 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='clinic-branches') return clinicBranches($db,$user,$params);
     if ($action==='clinic-doctors') return clinicDoctors($db,$user,$params);
     if ($action==='clinic-doctor-review') return clinicDoctorReview($db,$user,$params);
+    if ($action==='order-constructions') return readOrderConstructions($db,$user,$params);
+    if ($action==='order-filter-doctors') {
+        manageClinic($user);
+        return query($db,'SELECT d.id,d.name,d.clinic_id,c.name AS clinic FROM clinic_doctors d
+            JOIN clinics c ON c.lab_id=d.lab_id AND c.id=d.clinic_id
+            WHERE d.lab_id=? ORDER BY d.name,c.name,d.id',[$lab])->fetchAll();
+    }
     if ($action==='order-chat'||$action==='order-notes') return orderThread($db,$user,$params,$action==='order-notes');
     if ($action==='clinic-chat') return readClinicChat($db,$user,$params);
     if ($action==='clinic-chat-threads') return clinicChatThreads($db,$user,$params);
     if ($action==='clinic-pricing') return clinicPricing($db,$user,$action,$params);
     if ($action==='clinic-workspace-members') return readClinicMemberships($db,$user,$params);
     if ($action==='technicians') {
-        owner($user);
+        manageClinic($user);
         return query($db,"SELECT id,name FROM users WHERE lab_id=? AND role='technician' AND disabled_at IS NULL
             ORDER BY name,id",[$lab])->fetchAll();
     }
@@ -306,12 +314,19 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $positions=$order['items'];
         if ($order['planned_production']) {
             $order['next']=array_values(array_diff($order['next'],['modeling','production','quality','ready','transferred','delivered']));
-            if ($user['role']==='owner') $order['tasks']=productionTasks($db,$user,$order['id']);
+            if (canManageClinic($user)) {
+                $order['tasks']=productionTasks($db,$user,$order['id']);
+                if ($user['role']==='administrator') {
+                    $fields=array_flip(['id','order_id','item_id','name','item_name','item_teeth','started_at','finished_at',
+                        'outsourced','technician_id','assignee','prior_open','item_canceled_at']);
+                    $order['tasks']=array_map(static fn(array $task): array=>array_intersect_key($task,$fields),$order['tasks']);
+                }
+            }
             if (canManageClinic($user)&&in_array($order['status'],['accepted','modeling','production','quality'],true)) {
-                $order['team_progress']=isset($order['tasks'])?productionProgress($order['tasks']):
+                $order['team_progress']=$user['role']==='owner'?productionProgress($order['tasks']):
                     productionTasks($db,$user,$order['id'],progressOnly:true);
             }
-            if ($user['role']==='owner') attachQualityReviews($db,$scope,$order['items']);
+            if (canManageClinic($user)) attachQualityReviews($db,$scope,$order['items']);
             $positions=orderPositionDelivery($db,$order);
             $delivering=array_column($positions,'delivery_status','id');
             $cadHolds=array_column($positions,'cad_blocked','id');
@@ -380,6 +395,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order['clarifications']=($clinic||canManageClinic($user))?clarificationHistory($db,$scope,$clinic?$user['id']:null):[];
         $order['clarification_pending']=$order['status']==='waiting'&&(bool)openClarification($db,$scope);
         if ($order['intake']) $order['next']=array_values(array_diff($order['next'],['waiting']));
+        if (canManageClinic($user)&&!$order['handover_mode']&&$order['status']==='ready') $order['next']=['closed'];
+        if (canManageClinic($user)) $order['comment']=query($db,'SELECT body FROM order_lab_notes WHERE lab_id=? AND order_id=? ORDER BY id DESC LIMIT 1',
+            [$lab,$order['id']])->fetchColumn()?:'';
         $order['unpriced']=!$order['warranty']&&in_array($order['status'],['new','waiting'],true)&&
             (bool)array_filter($order['items'],fn($i)=>!$i['unit_price']&&!$i['no_charge']&&!$i['canceled_at']);
         if ($order['intake']&&(!$order['intake']['priced']||$order['intake']['pending']||$order['intake']['missing']||$order['intake']['tooth_conflict']))
@@ -470,7 +488,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         requireValue(!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
         requireValue(billableAfterAcceptance($db,$order),
             'Для частичной выдачи откройте акт в журнале. Счёт доступен после полного начисления.',409);
-        requireValue(in_array($order['status'],['ready','transferred','delivered','closed'],true),'Предпросмотр доступен после готовности заказа.',409);
+        requireValue(regularDocumentStage($db,$order),'Проверьте состав и цены наряда перед выпуском.',409);
         if ($order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
         $snapshot = documentDraftSnapshot($db,$order,$params['kind']??'invoice',$newInvoice);
         $total=documentTotalForOrder($db,$order);
@@ -481,6 +499,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         return ['snapshot'=>$grant?accountantInvoice($snapshot):$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total),
             'multiple_handoffs'=>$multiple,'act'=>$act]+$bank+$grant;
     }
+    if ($action==='document-package-orders') return packageOrders($db,$user,$params);
     if ($action==='document-orders') {
         $grant=invoiceReadAccess($db,$user,($params['kind']??'invoice')==='invoice');
         $scope=[$lab];
@@ -491,7 +510,9 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         }
         $eligible=($params['kind']??'')==='work_order'
             ? "o.status IN ('".implode("','",WORK_ORDER_STATUSES)."')"
-            : "NOT o.warranty AND (o.handover_mode IS NULL OR o.total>0) AND o.status IN ('ready','transferred','delivered','closed')
+            : "NOT o.warranty AND (o.handover_mode IS NULL OR o.total>0) AND (o.status IN ('ready','transferred','delivered','closed') OR
+                (o.handover_mode IS NULL AND o.status<>'canceled' AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id
+                    AND i.order_id=o.id AND i.canceled_at IS NULL AND i.unit_price=0 AND NOT i.no_charge)))
                 AND (o.handover_mode IS NULL OR o.status IN ('delivered','closed') OR
                     (o.accrual_basis='ready' AND EXISTS (SELECT 1 FROM order_charges rc WHERE rc.lab_id=o.lab_id AND rc.order_id=o.id AND rc.ready_at IS NOT NULL)))
                 AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
@@ -1270,6 +1291,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='office-draft-clear') return clearOfficeDraft($db,$user,$data);
     if ($action==='clinic-scan-prepare') return prepareClinicScans($db,$user,$data);
     if ($action==='clinic-scan-clear') return clearClinicScans($db,$user,$data);
+    if ($action==='order-construction-import') return importOrderConstruction($db,$user,$data);
     if ($action === 'new-order') {
         if (array_key_exists('clinic_scans',$data)) return registerClinicOrder($db,$user,$data,$written);
         // Consume once in the same transaction. A rejected registration leaves the draft intact.
@@ -1379,10 +1401,11 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
                 withdrawClarification($db,$user,$order,$open['id'],'Заказ отменён');
             }
         }
-        if ($user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
+        $directClose=$next==='closed'&&$order['status']==='ready'&&!$order['handover_mode'];
+        if (!$directClose&&$user['role']==='administrator') requireValue(in_array($next,ADMIN_ORDER_STAGES[$order['status']]??[],true),
             'Этот переход доступен ответственному за этап.',403);
-        requireValue(in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
-        if ($next!=='canceled') requireActiveProduction($order);
+        requireValue($directClose||in_array($next,STAGES[$order['status']],true),'Этот переход статуса недоступен.',409);
+        if ($next!=='canceled'&&!$directClose) requireActiveProduction($order);
         elseif ($order['handover_mode']) noOpenFitting($db,[$lab,$order['id']]);
         if ($next==='canceled') ensureNoPendingContract($db,[$lab,$order['id']]);
         if ($next==='canceled' && $order['handover_mode']) requireValue(!hasReadyAccrual($db,$order)
@@ -1552,7 +1575,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
     requireValue(empty($pickup['requested_doctor_id'])||$pickup['requested_doctor_id']===$doctorId,
         'Заявка на забор относится к другому врачу.',409);
     $priority = text($data,'priority','Приоритет',20,true);
-    requireValue((in_array($source,['digital','physical'],true)||($source==='none'&&!empty($acceptance['handover_mode']))) && in_array($priority,['normal','urgent'],true),
+    requireValue((in_array($source,['digital','physical'],true)||($source==='none'&&(!empty($acceptance['handover_mode'])||canManageClinic($user)))) && in_array($priority,['normal','urgent'],true),
         'Выберите источник и приоритет.');
     $due = text($data,'due_on','Срок',10,true);
     $parsed = DateTimeImmutable::createFromFormat('!Y-m-d',$due);
@@ -1641,7 +1664,7 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         ($data['expected_changes']??null)===array_column($pricedLines,'price_adjustment'),
         'Изменился расчёт по изделиям. Проверьте скидку или надбавку.',409);
     if ($overrides) requireValue(($data['expected_total']??null)===$total,'Сумма изменилась. Сверьте разовые цены.',409);
-    if (!$acceptance&&!$basket) {
+    if (!$acceptance&&!$basket&&!canManageClinic($user)) {
         // Check the original rows after validation, so a group of separate
         // crowns does not shift the numbers in the message shown to the user.
         $positions=array_map(static fn($row)=>['teeth'=>text($row,'teeth','Зубы FDI',100),
@@ -1675,6 +1698,10 @@ function createOrder(PDO $db, array $user, array $data, ?array $acceptance=null)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',[$lab,$clinic,$number,text($data,'title','Название',160,true),$due,
             $doctorId,$doctor,$code,$reference,$previous,$source,$priority,$total,
             $branch?json_encode($branch,JSON_THROW_ON_ERROR):null])->fetchColumn();
+    if (!$acceptance&&canManageClinic($user)&&($comment=text($data,'comment','Комментарий к наряду',3000))!=='') {
+        query($db,'INSERT INTO order_lab_notes(lab_id,order_id,author_id,body) VALUES (?,?,?,?)',
+            [$lab,$order,$user['id'],$comment]);
+    }
     if ($pickup) query($db,'UPDATE logistics_requests SET order_id=? WHERE lab_id=? AND id=?',[$order,$lab,$pickup['id']]);
     if ($basket) insertPortalItems($db,$lab,$order,$basket['lines']);
     foreach ($lines as $index=>$line) {
@@ -1777,6 +1804,12 @@ function handoffDrafts(PDO $db,string $lab,string $clinic,array $pairs): array {
     return $drafts;
 }
 
+function regularDocumentStage(PDO $db,array $order): bool {
+    if ($order['handover_mode']) return in_array($order['status'],['ready','transferred','delivered','closed'],true);
+    return $order['status']!=='canceled'&&!query($db,'SELECT 1 FROM order_items WHERE lab_id=? AND order_id=? AND canceled_at IS NULL
+        AND unit_price=0 AND NOT no_charge LIMIT 1',[$order['lab_id'],$order['id']])->fetchColumn();
+}
+
 function issueDocument(PDO $db, array $order, array $data): array {
     $lab = $order['lab_id'];
     $kind = text($data,'kind','Тип документа',20,true);
@@ -1789,7 +1822,7 @@ function issueDocument(PDO $db, array $order, array $data): array {
     requireValue(!$order['warranty'],'Гарантийная переделка не выставляется к оплате.',409);
     requireValue($byReceipt||!periodBilled($db,$order),'Заказ уже включён в комплект за период.',409);
     requireValue(in_array($kind,['invoice','act','detail'],true),'Выберите тип документа.');
-    requireValue($byReceipt||in_array($order['status'],['ready','transferred','delivered','closed'],true),'Выпуск доступен после готовности заказа.',409);
+    requireValue($byReceipt||regularDocumentStage($db,$order),'Проверьте состав и цены наряда перед выпуском.',409);
     if (!$byReceipt&&$order['status']==='ready'&&$order['source']==='digital') requireReviewedCad($db,$order);
     $kinds = [$kind];
     if ($kind==='invoice') {

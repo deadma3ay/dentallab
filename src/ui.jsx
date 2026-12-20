@@ -25,7 +25,7 @@ export const statusLabels = {
 export const sourceLabels = { digital: 'Цифровой', physical: 'Физический' }
 export const sourceName=value=>value==='none'?'Без исходника':sourceLabels[value]
 export const billingDocLabels = { invoice: 'Счёт', act: 'Акт', detail: 'Детализация' }
-export const docLabels = { ...billingDocLabels, work_order: 'Заказ-наряд' }
+export const docLabels = { ...billingDocLabels, work_order: 'Технический наряд' }
 export const managesClinics = role => ['owner','administrator'].includes(role)
 export const financial = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
 export const rub = cents => financial.format(Number(cents) / 100)
@@ -122,7 +122,7 @@ export function Result({ state, children }) {
   return <>{state.stale&&<p role="status" className="px-4 py-2 text-sm text-amber-900">Не удалось обновить список. Показываем последние данные и повторим попытку автоматически.</p>}{children(state.data)}</>
 }
 
-export function SearchBox({ value, onChange, placeholder, maxLength, label='Поиск заказов', inputRef, onKeyDown, children }) {
+export function SearchBox({ value, onChange, placeholder, maxLength, label='Поиск нарядов', inputRef, onKeyDown, children }) {
   return <InputGroup className="min-w-52 flex-1">
     <InputGroupAddon><Search /></InputGroupAddon>
     <InputGroupInput ref={inputRef} type="search" onKeyDown={onKeyDown} aria-label={label} value={value} onChange={onChange} placeholder={placeholder} maxLength={maxLength} />

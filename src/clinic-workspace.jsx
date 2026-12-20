@@ -25,8 +25,6 @@ export function ClinicWorkspace({ id,mode,params,user,csrf,refreshCount }) {
   const newPath='/new?'+new URLSearchParams({clinic:id,from:back})
   return <Result state={info}>{data=><>
     <Heading title={(data.party??data).name} description={sectionTitles[section]} back="#/clinics">
-      {section==='finance'&&<Button variant="outline" asChild><a href={'#/finance/reconciliation?'+new URLSearchParams({clinic:id})}>Сверка расчётов</a></Button>}
-      {section==='finance'&&<Button variant="outline" asChild><a href={'#/finance/advances?'+new URLSearchParams({clinic:id})}>Платежи и авансы</a></Button>}
       {section==='messages'&&ordersChat&&<Button variant="outline" onClick={()=>setInboxVersion(value=>value+1)}><RefreshCw />Обновить</Button>}
     </Heading>
     <ClinicSections id={id} current={section} owner={owner} />

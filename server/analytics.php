@@ -56,7 +56,7 @@ function analyticsCash(PDO $db,array $scope): array {
 const ANALYTICS_PEOPLE="(
                 SELECT jsonb_agg(jsonb_build_object('user',COALESCE(pc.technician_id,t.technician_id),
                     'name',COALESCE(u.name,NULLIF(trim(t.assignee),'')),'external',t.outsourced,
-                    'weight',t.planned_minutes::bigint*COALESCE(pc.share_bp,10000)) ORDER BY t.id,pc.technician_id)
+                    'weight',CASE WHEN t.untimed THEN 1 ELSE t.planned_minutes END::bigint*COALESCE(pc.share_bp,10000)) ORDER BY t.id,pc.technician_id)
                 FROM production_tasks t
                 LEFT JOIN piecework_credits pc ON pc.lab_id=t.lab_id AND pc.order_id=t.order_id AND pc.task_id=t.id
                 LEFT JOIN users u ON u.lab_id=t.lab_id AND u.id=COALESCE(pc.technician_id,t.technician_id)

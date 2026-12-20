@@ -242,10 +242,6 @@ function editOrder(PDO $db,array $user,array $order,array $data): array {
         $financial=$composition=true;
     }
     requireValue(count($planned)<=20,'В наряде может быть до 20 выдаваемых изделий.');
-    if ($composition) {
-        $conflict=toothConflict($db,$scope[0],$planned);
-        requireValue(!$conflict,$conflict??'');
-    }
     requireValue($changes!==[],'Измените хотя бы одно поле.');
     if ($financial) {
         $oldItems=array_sum(array_map(static fn(array $i)=>$i['quantity']*$i['unit_price']+$i['price_adjustment'],$before));

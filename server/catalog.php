@@ -189,7 +189,6 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
     }
     if ($action==='catalog-active') {
         $active = ($data['active'] ?? null) === true;
-        if (!$active) requireUnpaired($db,$lab,id($data['id']??null));
         $item = query($db,'UPDATE catalog_items SET active=?,tariff_revision=tariff_revision+1 WHERE lab_id=? AND id=? RETURNING id',
             [$active?'true':'false',$lab,id($data['id'] ?? null)])->fetchColumn();
         requireValue(is_string($item),'Позиция каталога не найдена.',404);
@@ -225,8 +224,6 @@ function catalogWrite(PDO $db, array $user, string $action, array $data): array 
         $fixed,money($data['price'] ?? null),$kind,$implant,$hidden,$shade,$material,$reason,$lab];
     try {
         if (isset($data['id'])) {
-            if ($kind!==null&&$kind!==query($db,'SELECT journal_kind FROM catalog_items WHERE lab_id=? AND id=?',
-                [$lab,$data['id']])->fetchColumn()) requireUnpaired($db,$lab,$data['id']);
             $item = query($db,'UPDATE catalog_items SET tariff_revision=tariff_revision+1,name=?,sku=?,unit=?,material=?,price=?,journal_kind=COALESCE(?,journal_kind),
                 implant_required=COALESCE(?,implant_required),implant_hidden=COALESCE(?,implant_hidden),
                 shade_rule=COALESCE(?,shade_rule),material_rule=COALESCE(?,material_rule),no_input_reason=COALESCE(?,no_input_reason) WHERE lab_id=? AND id=? RETURNING id',

@@ -88,9 +88,20 @@ function buildProductionPlan(PDO $db,array $user,array $order,bool $required=fal
         $lines=array_values(array_filter($lines,static fn(array $line): bool=>(string)$line['id']===$itemId));
         requireValue($lines!==[],'Позиция уже запланирована или недоступна.',409);
     }
+    $simple=$order['source']==='none'&&!$order['handover_mode']&&!$order['warranty'];
     $stepsByLine=[];
     foreach($lines as $line) {
         $steps=$itemId===null?json_decode($line['production_template']??'[]',true,8,JSON_THROW_ON_ERROR):$manualSteps;
+        if (!$steps&&$simple) $steps=[['name'=>'Изготовление','assignee'=>'','minutes'=>1]];
+        if ($simple) foreach ($steps as &$step) {
+            $step['material_id']=null;
+            $step['quantity']=0;
+            $step['extra_materials']=[];
+            $step['billing_included']=true;
+            $step['billing_rate']=0;
+            $step['labor_cost_hour']=$step['equipment_cost_hour']=null;
+        }
+        unset($step);
         if ($steps!==[]) $stepsByLine[$line['id']]=$steps;
     }
     if ($stepsByLine===[]) {
@@ -246,7 +257,9 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     bool $progressOnly=false,string $worker='',string $search=''): array {
     if ($progressOnly) {
         requireValue($order!==null&&!$queueOnly&&$tag===''&&canManageClinic($user),'Карточка недоступна.',403);
-    } else requireValue(in_array($user['role'],['owner','technician'],true),'Раздел доступен сотрудникам лаборатории.',403);
+    } else requireValue(in_array($user['role'],['owner','technician'],true)||
+        ($user['role']==='administrator'&&$order!==null&&!$queueOnly&&$tag===''),
+        'Раздел доступен сотрудникам лаборатории.',403);
     $where=$order?'AND o.id=?':'';
     $scope=$order ? [$user['lab_id'],$order] : [$user['lab_id']];
     if ($queueOnly||$progressOnly) $where.=" AND o.status IN ('accepted','modeling','production','quality')
@@ -343,6 +356,7 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
     $tasks=query($db,"SELECT t.*,i.name AS item_name,i.quantity AS item_quantity,i.teeth AS item_teeth,i.canceled_at AS item_canceled_at,
         $lead
         $history
+        (SELECT n.body FROM order_lab_notes n WHERE n.lab_id=t.lab_id AND n.order_id=t.order_id ORDER BY n.id DESC LIMIT 1) AS order_comment,
         CASE WHEN estimate.revision IS NOT NULL THEN jsonb_build_object('revision',estimate.revision,
             'minutes',estimate.minutes,'elapsed_seconds',estimate.elapsed_seconds,'recorded_at',estimate.recorded_at,
             'reason',estimate.reason,'author',estimator.name) END AS time_estimate,
@@ -362,8 +376,8 @@ function productionTasks(PDO $db,array $user,?string $order=null,bool $queueOnly
         ft.finish_by AT TIME ZONE dental_zone(t.lab_id) AS finish_by,
         o.production_paused_at IS NOT NULL AS order_paused,p.paused_at AS task_paused_at,p.history AS pauses,
         (SELECT journal_enabled FROM labs WHERE id=t.lab_id) AS can_pause_task,o.handover_mode IS NOT NULL AS journal_order,
-        CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN floor($elapsed)::bigint END AS elapsed_seconds,
-        CASE WHEN t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
+        CASE WHEN NOT t.untimed AND t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN floor($elapsed)::bigint END AS elapsed_seconds,
+        CASE WHEN NOT t.untimed AND t.started_at IS NOT NULL AND t.finished_at IS NULL AND o.status<>'canceled' THEN ceil($elapsed/60)::bigint END AS elapsed_minutes,
         m.name AS material,m.sku AS material_sku,m.unit,reserve.request AS reserve_request,
         COALESCE(m.stock-".STOCK_UNAVAILABLE_QUANTITY."<t.required_quantity-t.run_quantity,false) AS expired_short,
         o.source='digital' AND COALESCE(i.input_kind,'digital') IN ('digital','both') AS uses_scan,
@@ -584,7 +598,7 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
         requireValue($order['status']==='quality','Сначала завершите все операции.',409);
     }
     if ($order['handover_mode']) noOpenFitting($db,$scope,$itemScope[0]??null);
-    if ($order['source']==='digital') requireReviewedCadForItems($db,$order,$itemScope);
+    if ($order['source']==='digital'&&$order['handover_mode']) requireReviewedCadForItems($db,$order,$itemScope);
     requireValue(!query($db,"SELECT 1 FROM order_items i WHERE i.lab_id=? AND i.order_id=? $itemFilter
         AND i.input_kind IN ('physical','both') AND NOT dental_samples_ready(i.lab_id,i.order_id,i.id) LIMIT 1",
         [...$scope,...$itemScope])->fetchColumn(),'Примите и проверьте все требуемые образцы.',409);
@@ -608,12 +622,13 @@ function confirmProductionQuality(PDO $db,array $user,array $order,array $data):
         includePiecework($db,$scope);
         prepareBilling($db,$order);
     }
-    syncPositionDeliveryDraft($db,$order);
+    if ($order['handover_mode']) syncPositionDeliveryDraft($db,$order);
     return ['id'=>$order['id']];
 }
 
 function productionWrite(PDO $db,array $user,string $action,array $data): array {
     if ($user['role']==='controller') checkControllerDecision($db,$user,$action,$data);
+    elseif (in_array($action,['production-assign','production-quality'],true)) manageClinic($user);
     elseif (!in_array($action,TECH_TASK_COMMANDS,true)||$user['role']!=='technician') owner($user);
     $lab=$user['lab_id'];
     $order=visibleOrder($db,$user,$data['order_id']??null);
@@ -652,7 +667,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     requireValue($order['planned_production']&&in_array($order['status'],['accepted','production','quality'],true),
         'У заказа нет активного производственного плана.',409);
     if ($action==='production-quality') {
-        requireActiveProduction($order);
+        if ($order['handover_mode']) requireActiveProduction($order);
         return confirmProductionQuality($db,$user,$order,$data);
     }
     $taskId=id($data['id']??null);
@@ -671,6 +686,11 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         if ($prior=priorManufacturingRun($db,$user,$task,$report)) return $prior;
     }
     requireValue(!$task['finished_at'],'Задание уже завершено.',409);
+    if (in_array($action,['production-take-work','production-complete-work'],true))
+        return untimedProduction($db,$user,$order,$task,$action);
+    if ($task['untimed']&&in_array($action,['production-start','production-finish','production-task-pause','production-task-resume',
+        'production-time-estimate','production-equipment','production-shift'],true))
+        throw new RequestError('Откройте актуальный список заданий и завершите работу.',409);
     if ($task['cad_blocked']&&(in_array($action,['production-start','production-finish','production-task-resume','production-run','production-output'],true)
         ||($action==='production-equipment'&&($data['decision']??null)==='take')))
         throw new RequestError('Для этого изделия ещё не согласован исходник CAD.',409);
@@ -700,7 +720,7 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
                 [$lab,id($data['technician_id'])])->fetch();
             requireValue((bool)$technician,'Техник не найден.',404);
         }
-        if ($task['work_code_id']) productionRate($db,$lab,$task['work_code_id'],$technician['id']??null,pieceworkDay());
+        if ($task['work_code_id']&&$technician) productionRate($db,$lab,$task['work_code_id'],$technician['id'],pieceworkDay());
         $free=($data['only_if_free']??false)===true?" AND technician_id IS NULL AND assignee=''":'';
         $changed=($technician['id']??null)!==$task['technician_id'];
         $revision=(int)$task['assignment_revision']+(int)$changed;
@@ -818,6 +838,50 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
     applyExtraTaskUsage($db,$user,$task,$supplies);
     advanceAfterOperation($db,$user,$order);
     return ['id'=>$taskId]+($credit?['work'=>$credit]:[]);
+}
+
+// Opening an assignment records acceptance. Completing it records the
+// technician and piecework while leaving all duration fields unset.
+function untimedProduction(PDO $db,array $user,array $order,array $task,string $action): array {
+    requireValue($user['role']==='technician'&&$task['technician_id']===$user['id'],
+        'Принять или завершить задание может назначенный техник.',403);
+    $scope=[$user['lab_id'],$order['id'],$task['id']];
+    $take=$action==='production-take-work';
+    requireValue(!$task['prior_open'],'Сначала завершите предыдущий этап.',409);
+    requireValue(!$task['fitting_blocked']&&empty($task['shift_pending']),'Сначала завершите передачу изделия.',409);
+    requireValue($task['equipment_name']===null&&empty($task['outputs'])&&empty($task['runs']),
+        'В задании есть незавершённый учёт оборудования или выпуска.',409);
+    requireValue($task['billing_included']||(int)$task['billing_rate']===0,
+        'Сначала согласуйте стоимость этапа с владельцем.',409);
+    if ($take) {
+        if ($task['work_code_id']) productionRate($db,$scope[0],$task['work_code_id'],$user['id'],pieceworkDay());
+        $changed=query($db,'UPDATE production_tasks SET started_at=statement_timestamp(),untimed=true
+            WHERE lab_id=? AND order_id=? AND id=? AND technician_id=? AND started_at IS NULL AND finished_at IS NULL',
+            [...$scope,$user['id']])->rowCount();
+        requireValue($changed===1,'Задание уже принято или изменилось.',409);
+        if ($order['status']==='accepted') productionStatus($db,$user,$order,'production');
+        return ['id'=>$task['id']];
+    }
+    requireValue((bool)$task['started_at'],'Сначала примите задание.',409);
+    $credit=$task['work_code_id']?pieceworkShares($db,$user,$order,$task,[]):null;
+    $finished=query($db,'UPDATE production_tasks SET finished_at=statement_timestamp(),reserved_quantity=0,untimed=true
+        WHERE lab_id=? AND order_id=? AND id=? AND technician_id=? AND started_at IS NOT NULL AND finished_at IS NULL',
+        [...$scope,$user['id']])->rowCount();
+    requireValue($finished===1,'Задание уже завершено или изменилось.',409);
+    // Previous workflows could reserve stock before the task. Release any
+    // old reservation here. Actual consumption is a separate accounting event.
+    if ($task['material_id']&&$task['reserved_quantity']>0)
+        stockMovement($db,$user,$task['material_id'],$order['id'],'release',(int)$task['reserved_quantity'],'Завершение этапа без списания',null,$task['id']);
+    $supplies=$task['extra_materials'];
+    if ($supplies) {
+        foreach ($supplies as $s) if ($s['reserved_quantity']>0)
+            stockMovement($db,$user,$s['material_id'],$order['id'],'release',(int)$s['reserved_quantity'],'Завершение этапа без списания',null,$task['id']);
+        query($db,'UPDATE production_task_supplies SET reserved_quantity=0 WHERE lab_id=? AND order_id=? AND task_id=?',$scope);
+    }
+    cancelPendingProductionReserve($db,$user,$order['id'],$task['id'],'Этап завершён.');
+    $work=$credit?savePiecework($db,$user,$task,$credit):null;
+    advanceAfterOperation($db,$user,$order);
+    return ['id'=>$task['id']]+($work?['work'=>true]:[]);
 }
 
 function advanceAfterOperation(PDO $db,array $user,array $order): void {

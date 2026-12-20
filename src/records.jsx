@@ -168,7 +168,7 @@ export function Settings({ csrf, refreshSession, journal, scanner }) {
     </Card>}
     <Card className="mt-4 max-w-3xl shadow-none">
       <CardHeader><CardTitle>Выгрузка данных</CardTitle>
-        <CardDescription>Заказы, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>
+        <CardDescription>Наряды, документы с редакциями, оплаты, склад, закупки, переписка и исходные вложения.</CardDescription>
       </CardHeader>
       <CardContent><Button variant="outline" asChild><a href="/api.php?action=lab-export" download><Download />Скачать архив ZIP</a></Button></CardContent>
     </Card>
@@ -265,7 +265,7 @@ export function Document({ id, user, csrf, params }) {
         <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           {(data.orders??[{id:doc.order_id,number:data.order_number}]).map(order=><Button size="sm" variant="outline" asChild key={order.id}>
-            <a href={'#/orders/'+order.id}>Заказ № {order.number}</a></Button>)}
+            <a href={'#/orders/'+order.id}>Наряд № {order.number}</a></Button>)}
           {doc.related.map(related=><Button size="sm" variant="outline" asChild key={related.id}>
             <a href={'#/documents/'+related.id+'?from='+encodeURIComponent(back)}><FileText />{docLabels[related.kind]} № {related.number} от {date(related.issued_on??related.created_at)}</a>
           </Button>)}

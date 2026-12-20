@@ -125,7 +125,7 @@ export function ToothGrid({teeth,toggle,disabled=false,conflicts=[],conflictId,f
             disabled={disabled} tabIndex={current===n?0:-1} onFocus={()=>setActive(n)} aria-pressed={focusOnly?focused===n:teeth.includes(n)}
             data-assigned={assigned.includes(n)||undefined} data-focused={focused===n||undefined}
             aria-invalid={conflicts.includes(n)||undefined} aria-describedby={conflicts.includes(n)?conflictId:undefined}
-            variant={conflicts.includes(n)?'destructive':teeth.includes(n)?'default':'outline'} onClick={()=>toggle(n)}><ToothIcon number={n} lower={lower}/>{n}</Button>)}
+            variant={conflicts.includes(n)?'destructive':teeth.includes(n)?'default':'outline'} onClick={event=>toggle(n,event)}><ToothIcon number={n} lower={lower}/>{n}</Button>)}
         </div>)}
       </div>)}
     </div>)}

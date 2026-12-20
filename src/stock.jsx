@@ -13,9 +13,7 @@ import { HistorySummary, Actions, Choice, Empty, Field, FilterGroup, SearchBox, 
 import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog, SupplierRegister, usePurchaseRegister } from './procurement'
 import { blankLot, receiptLine, ReceiptLots, StockLotFields, WaybillFields } from './stock-lot-fields'
 import { PrintLabels, lotTag } from './labels'
-import { asMaterialLine, ProductionMaterialForm } from './material-options'
-import { deficit, outstanding, supplies } from './task-status'
-import { supplyTiming } from './order-team'
+
 import { SupplySwitch } from './supply-switch'
 import { StockPurchase, useStockCart } from './stock-purchase'
 import { StockCountFields, StockCountInfo, StockCountTools, countedRow, useStockCount } from './stock-count'
@@ -520,76 +518,12 @@ function LotAuditDialog({ material,operation,csrf,close,refresh }) {
   </Dialog>
 }
 
-function ManualReserve({order,csrf,refresh}) {
-  const stock=useQuery('stock')
-  const mutation=useMutation(csrf)
-  const [kind,setKind]=useState('stock-reserve')
-  return <><Result state={stock}>{rows=>rows.length?<form className="flex flex-wrap items-end gap-3" onSubmit={event=>{
-      event.preventDefault()
-      mutation.send(kind,{id:order.id,...fields(event.currentTarget)},()=>refresh())
-    }}>
-      <Choice label="Действие" options={[['stock-reserve','Зарезервировать'],['stock-release','Снять резерв']]} value={kind} onValueChange={setKind} />
-      <Choice required label="Материал" name="material" options={rows.map(row=>[row.id,row.name+' · '+row.unit])} />
-      <Field label="Количество" name="quantity" required inputMode="decimal" />
-      <Button type="submit" disabled={mutation.pending}>Применить</Button>
-    </form>:<Button asChild variant="outline"><a href="#/stock">Перейти на склад</a></Button>}</Result>
-    <Problem>{mutation.error}</Problem>
-  </>
-}
-
-function TaskReserves({order,csrf,refresh}) {
-  const [editing,edit]=useState(null)
-  const steps=new Map(order.team.map(t=>[t.task_id,t]))
-  const lines=order.tasks.filter(t=>!t.finished_at&&!t.item_canceled_at&&!t.outsourced)
-    .flatMap(task=>supplies(task).map(line=>({task,line,gap:steps.get(task.id)?.supply_gaps?.find(g=>g.material_id===line.material_id)})))
-    .filter(({line})=>outstanding(line)>0)
-    .sort((a,b)=>Number(deficit(b.line)>0)-Number(deficit(a.line)>0))
-  if (!lines.length) return <p className="text-sm text-muted-foreground">Для открытых заданий материалы не требуются.</p>
-  return <section aria-label="Резерв по заданиям" className="space-y-3 text-sm [overflow-wrap:anywhere]">
-    <p className="text-muted-foreground">После приёмки на складе Dental сам распределит материал по очереди нарядов.</p>
-    <ul className="divide-y rounded-lg border">
-      {lines.map(({task,line,gap})=>{
-        const missing=deficit(line)
-        const canChange=missing>0&&!task.started_at&&!order.production_paused_at
-        return <li key={task.id+':'+line.material_id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div className="min-w-0 flex-1 basis-64 space-y-1">
-            <p className="font-semibold">{[task.item_name,task.item_teeth,task.name].filter(Boolean).join(' · ')}</p>
-            <a className="table-link" href={'#/stock/'+line.material_id}>{line.material} · {line.material_sku}</a>
-            <p>В резерве {quantity(line.reserved_quantity)} из {quantity(outstanding(line))} {line.unit}</p>
-            {missing>0?<p className="font-medium text-amber-800">Не хватает {quantity(missing)} {line.unit}
-              {gap&&' · '+supplyTiming(gap)}</p>:(line.primary_expired_short??line.expired_short)&&!task.started_at?
-              <p className="text-amber-800">Проверьте срок годности и карантин партий.</p>:
-              <p className="text-emerald-800">Весь объём в резерве</p>}
-            {gap?.deliveries?.map(d=><a key={d.id} href={'#/purchases/'+d.id} className="table-link block">
-              Закупка № {d.number} · {quantity(d.amount)} {line.unit} · {date(d.expected_on)}
-            </a>)}
-          </div>
-          {missing>0&&<div className="flex flex-wrap gap-2">
-            {gap&&!gap.expected_on&&<Button size="sm" variant="outline" asChild><a href="#/purchases">Проверить закупки</a></Button>}
-            {canChange&&<Button size="sm" variant="outline" onClick={()=>edit(asMaterialLine(task,line))}>
-              {line.material_options?.length===1?'Уточнить норму':'Проверить замену'}
-            </Button>}
-          </div>}
-        </li>
-      })}
-    </ul>
-    <Dialog open={!!editing} onOpenChange={open=>{if (!open) edit(null)}}>
-      {editing&&<ProductionMaterialForm orderId={order.id} task={editing} csrf={csrf}
-        onSaved={()=>{edit(null);refresh()}}/>}
-    </Dialog>
-  </section>
-}
-
-export function Reserve({order,csrf,refresh}) {
-  const active=['accepted','modeling','production','quality'].includes(order.status)
+export function Reserve({order}) {
   return <div className="space-y-4 p-5">
-    <h2 className="font-[650]">Резерв заказа</h2>
-    {order.planned_production&&active?<TaskReserves order={order} csrf={csrf} refresh={refresh}/>:<>
-      {order.reserves.length ? <ul className="divide-y rounded-lg border">
-        {order.reserves.map(row=><li className="flex justify-between gap-3 px-3 py-2 text-sm" key={row.id}><span>{row.name}</span><strong>{quantity(row.quantity)} {row.unit}</strong></li>)}
-      </ul>:<p className="text-sm text-muted-foreground">Материалы пока не зарезервированы.</p>}
-      {active&&<ManualReserve order={order} csrf={csrf} refresh={refresh}/>}
-    </>}
+    {order.material_costs.length===0&&<div className="space-y-1">
+      <h2 className="font-semibold">Фактический расход</h2>
+      <p className="text-sm text-muted-foreground">Расход появится после учёта материалов по готовой конструкции.</p>
+    </div>}
     {order.material_costs.length>0&&<section>
       <h2 className="mb-2 font-[650]">Себестоимость списанных материалов</h2>
       <Table aria-label="Себестоимость материалов">

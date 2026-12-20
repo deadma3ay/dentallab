@@ -67,9 +67,8 @@ function resetFields(work,next) {
   ].filter(Boolean)
 }
 
-export function toothWarning(value,id,other,allowed) {
-  if (!id||!other||id===other) return 'Зуб '+value+' выбран дважды. Проверьте состав работ.'
-  return allowed?.includes(other)?'':'Зуб '+value+' выбран дважды. Для этой пары нет разрешения в каталоге.'
+export function toothWarning(value,id,other) {
+  return id===other?'Зуб '+value+' повторяется в одной работе.':''
 }
 
 export function checkWorks(works,rates) {

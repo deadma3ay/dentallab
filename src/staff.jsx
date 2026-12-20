@@ -68,7 +68,6 @@ export function Staff({ csrf }) {
   return <>
     <Heading title="Сотрудники" description="Приглашения и доступ к кабинету лаборатории">
       <Button variant="outline" asChild><a href="#/technicians">Техники</a></Button>
-      <Button variant="outline" asChild><a href="#/logistics/couriers">Курьеры</a></Button>
     </Heading>
     <section className="panel mb-4 space-y-3 p-5">
       <h2 className="font-semibold">Пригласить сотрудника</h2>

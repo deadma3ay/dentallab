@@ -64,10 +64,9 @@ const QualityQueue = lazyPage(() => import('./quality-queue'), 'QualityQueue')
 const Piecework = lazyPage(() => import('./piecework'), 'Piecework')
 const Technicians = lazyPage(production, 'Technicians')
 const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
-const MonthlyDocuments = lazyPage(() => import('./month-documents'), 'MonthlyDocuments')
+const NewDocumentPackage = lazyPage(() => import('./billing'), 'NewDocumentPackage')
 const Reconciliation = lazyPage(() => import('./reconciliation'), 'Reconciliation')
 const ClinicAdvances = lazyPage(() => import('./clinic-advances'), 'ClinicAdvances')
-const Profitability = lazyPage(() => import('./profitability'), 'Profitability')
 const Support = lazyPage(() => import('./support'), 'Support')
 const SupportOperations = lazyPage(() => import('./support-operations'), 'SupportOperations')
 const Staff = lazyPage(() => import('./staff'), 'Staff')
@@ -80,7 +79,6 @@ const NewLogistics = lazyPage(logistics, 'NewLogistics')
 const stock = () => import('./stock')
 const Material = lazyPage(stock, 'Material')
 const SupplyRegisters = lazyPage(stock, 'SupplyRegisters')
-const MessagesWorkspace = lazyPage(() => import('./inbox'), 'MessagesWorkspace')
 
 const navigation = [
   ['','Главная',House],
@@ -89,7 +87,7 @@ const navigation = [
   ['catalog','Каталог',Package,true],
   ['messages','Сообщения',MessageSquare],
   ['production','Производство',Wrench,true],
-  ['piecework','Выработка',Wallet,true],
+  ['piecework','ФОТ',Wallet,true],
   ['stock','Склад',Boxes,true],
   ['suppliers','Контрагенты лаборатории',Building2,true],
   ['purchases','Закупки',ShoppingCart,true],
@@ -161,12 +159,13 @@ function Access({ session, route, refresh }) {
 }
 
 const officeGroups=[
-  ['orders','Заказы',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
-  ['lab','Лаборатория',[['production','Производство',Wrench],['stock','Склад',Boxes,true],['logistics','Логистика',Truck]]],
-  ['finance','Финансы',[['catalog','Прайс',Tags],['finance','Расчёты',Wallet],['analytics','Аналитика',ChartNoAxesCombined,true]]],
+  ['orders','Наряды и клиники',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
+  ['lab','Лаборатория',[['production','Производство',Wrench],['stock','Склад',Boxes,true]]],
+  ['finance','Финансы',[['catalog','Прайс',Tags],['documents','Документы',FileText],['analytics','Аналитика',ChartNoAxesCombined,true]]],
 ]
-const parents={journal:'',orders:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',documents:'finance'}
-const officeTitles={analytics:'Аналитика',catalog:'Прайс',finance:'Расчёты',suppliers:'Поставщики',technicians:'Техники'}
+const logisticsEnabled=false
+const parents={journal:'',orders:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',finance:'documents'}
+const officeTitles={analytics:'Аналитика',catalog:'Прайс',finance:'Документы',documents:'Документы',suppliers:'Поставщики',technicians:'Техники'}
 const defaultGroups={orders:true,lab:false,finance:true}
 
 function OfficeMenu({user,route,close}) {
@@ -205,8 +204,6 @@ function OfficeMenu({user,route,close}) {
 
 function OfficeTools({owner,section,notifications}) {
   return <div className="ml-auto flex shrink-0 items-center gap-1">
-    <Button asChild size="icon-sm" variant="ghost"><a href="#/messages" title="Сообщения" aria-label="Сообщения"
-      aria-current={section==='messages'?'page':undefined}><MessageSquare/></a></Button>
     {notifications}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -233,10 +230,11 @@ function Navigation({ user,route,workspaces,staffWorkspaces,onWorkspace,onLogout
   return <Sidebar>
     <SidebarHeader><a href="#/" onClick={()=>setOpenMobile(false)} className="w-fit rounded-lg"><Brand /></a></SidebarHeader>
     <SidebarContent>{office?<OfficeMenu key={[user.lab_id,user.id,user.role].join(':')} user={user} route={route} close={()=>setOpenMobile(false)} />:<SidebarMenu aria-label="Разделы">
-      {links.filter(([key,,,restricted])=>key==='piecework'?user.piecework:key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
+      {links.filter(([key,,,restricted])=>{if (key==='logistics'&&!logisticsEnabled) return false
+        return key==='piecework'?user.piecework:key==='support'||(key==='support-desk'?user.support_operator:user.role==='technician'?key==='production':
         user.role==='courier'?key==='logistics':user.role==='accountant'?key==='finance':
           user.role==='storekeeper'?['stock','purchases'].includes(key):user.role==='purchaser'?['stock','purchases','suppliers'].includes(key):
-          (!restricted||user.role==='owner'))).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
+          (!restricted||user.role==='owner'))}).map(([key,label,Icon]) => <SidebarMenuItem key={key}>
         <SidebarMenuButton asChild isActive={key===active}>
           <a href={'#/'+key} aria-current={key===active?'page':undefined} onClick={()=>setOpenMobile(false)}><Icon /><span>{user.role==='courier'&&key==='logistics'?'Мой маршрут':label}</span></a>
         </SidebarMenuButton>
@@ -290,7 +288,7 @@ function Workspace({ session, route, refresh }) {
   const standard=clinical&&!user.journal
   const standardList=standard&&!id&&['','journal','orders'].includes(section)
   const crumbs = journal||standardList||standard&&section==='journal'?'Наряды':clinical&&Object.hasOwn(officeTitles,section)?officeTitles[section]:operations?'Кабинет оператора':supportSection?(section==='support'?'Поддержка':'Очередь поддержки'):
-    section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'Выработка':courier?'Мой маршрут':technician?'Мои задания':user.role==='controller'?'На проверке':
+    section==='notifications'?'Уведомления':section==='piecework'&&user.piecework?'ФОТ':courier?'Мой маршрут':technician?'Мои задания':user.role==='controller'?'На проверке':
     user.role==='dispatcher'?'Рейсы':accountant?'Финансы':navigation.find(([key])=>key===section)?.[1] ?? (supply?'Закупки':'Главная')
   let page
   if (journal) {
@@ -306,13 +304,15 @@ function Workspace({ session, route, refresh }) {
       csrf={csrf} refreshCount={summary.refresh} />
   } else if (user.role==='controller') {
     page=<QualityQueue csrf={csrf} />
+  } else if (!logisticsEnabled&&(section==='logistics'||courier||user.role==='dispatcher')) {
+    page=<Heading title="Раздел временно скрыт" back={clinical?'#/orders':undefined}/>
   } else if (user.role==='dispatcher') {
     page=section==='logistics'&&id&&/^[a-f0-9-]{36}$/.test(id)?<DispatchVisit key={id} id={id} csrf={csrf}/>:
       <CourierPlanner dispatcher key={params.toString()} csrf={csrf} initialDay={params.get('date')}
         initialCourier={params.get('courier')} showInputs />
   } else if (technician) {
     page=section==='production'&&id==='files'&&params.get('order')?<CadFiles staff csrf={csrf} orderId={params.get('order')} />:
-      <ProductionQueue technician coordination={user.piecework} csrf={csrf} orderId={section==='production'?params.get('order'):null}
+      <ProductionQueue technician coordination={false} csrf={csrf} orderId={section==='production'?params.get('order'):null}
         project={section==='production'?params.get('project'):null} />
   } else if (courier) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
@@ -366,21 +366,17 @@ function Workspace({ session, route, refresh }) {
     page=id?<CatalogEditor id={id==='new'?undefined:id} csrf={csrf} request={user.journal&&params.get('request')}
       order={!user.journal&&params.get('order')}/>:<Catalog csrf={csrf} />
   } else if (section==='messages') {
-    page=<MessagesWorkspace id={id} params={params} user={user} csrf={csrf} refreshCount={summary.refresh} />
+    page=<Heading title="Переписка временно скрыта" back={clinical?'#/orders':undefined}/>
   } else if (section==='documents') {
-    page=id==='preparation'&&clinical&&user.journal&&params.get('mode')==='month'?<MonthlyDocuments csrf={csrf} owner={owner} params={params} />
-      : id==='preparation'&&clinical?<BillingPreparations csrf={csrf} journal={user.journal} />
+    page=id==='new'&&clinical&&params.get('mode')==='package'?<NewDocumentPackage csrf={csrf} params={params} />
+      : id==='preparation'?<Documents user={user} params={params} />
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
       : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
   } else if (section==='analytics'&&owner&&!id) {
     page=<Analytics key={params.toString()} params={params} />
-  } else if (section==='finance'&&clinical&&!owner) {
-    page=<Documents user={user} params={params} reception />
-  } else if (section==='finance' && owner) {
-    page=id==='reconciliation'?<Reconciliation csrf={csrf} key={params.toString()} params={params} />:
-      id==='advances'?<ClinicAdvances key={params.toString()} params={params} csrf={csrf} />:
-      id==='profitability'?<Profitability key={params.toString()} params={params} />:<Documents finance user={user} params={params} />
+  } else if (section==='finance'&&clinical) {
+    page=<Documents user={user} params={params} />
   } else if (section==='logistics') {
     page=id==='routes'?(owner?<CourierPlanner key={params.toString()} csrf={csrf} initialDay={params.get('date')}
       initialCourier={params.get('courier')} showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):

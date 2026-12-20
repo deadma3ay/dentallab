@@ -106,7 +106,6 @@ function Settings({table,layout,id,setOrder}) {
   const selector='[data-column-grid="'+id+'"]'
   const head=c=>selector+' > thead > tr > th:nth-child('+(columns.indexOf(c)+1)+')'
   const last=visible.at(-1)
-  const useHeader=!cards&&!slot
   const rules=[]
   for (const [i,c] of columns.entries()) {
     const cells=selector+' > :is(thead,tbody,tfoot) > tr > :nth-child('+(i+1)+'):not([colspan])'
@@ -116,17 +115,10 @@ function Settings({table,layout,id,setOrder}) {
     if (right) rules.push(cells+'{text-align:right;font-variant-numeric:proportional-nums}')
     if (i!==0&&c===visible[0]) rules.push(cells+'{padding-left:20px}')
     if (c===last&&i!==columns.length-1) rules.push(cells+'{padding-right:20px}')
-    if (c===last&&useHeader) {
-      rules.push(head(c)+'{padding-right:46px!important;white-space:normal;overflow-wrap:anywhere}')
-      if (right&&c.heading>0) {
-        rules.push(cells+'{padding-right:46px}')
-        if (table.classList.contains('order-lines')&&c.label==='Сумма')
-          rules.push('[data-slot="table-container"]:has(> '+selector+') + .order-totals{padding-right:46px}')
-      }
-    }
+
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
-    const {size,widths}=fitColumns(visible,available,width,useHeader)
+    const {size,widths}=fitColumns(visible,available,width,false)
     rules.push(selector+'{table-layout:fixed!important;width:'+size+'px!important;min-width:0!important}')
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
     if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
@@ -181,9 +173,9 @@ function Settings({table,layout,id,setOrder}) {
   }
   const menu=<Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" size={slot?'default':'icon-sm'} variant={slot?'outline':'ghost'} className="column-trigger no-print"
+      <Button type="button" variant="outline" className="column-trigger no-print"
         title="Настроить столбцы" aria-label="Столбцы">
-        <Columns3/>{slot&&<span className="hidden xl:inline">Столбцы</span>}
+        <Columns3/><span className="hidden xl:inline">Столбцы</span>
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" aria-label="Столбцы таблицы" collisionPadding={12}
@@ -222,7 +214,7 @@ function Settings({table,layout,id,setOrder}) {
   </Popover>
   return <>
     <style media="screen">{rules.join('\n')}</style>
-    {slot?createPortal(menu,slot):<div className={cards?'flex justify-end px-3 py-1 no-print':'column-control no-print'}>{menu}</div>}
+    {slot?createPortal(menu,slot):<div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
     {!cards&&visible.map(c=>createPortal(<span role="separator" aria-orientation="vertical" aria-label={'Ширина · '+c.label}
       className="column-grip no-print" title="Потяните за границу. Двойной щелчок вернёт исходную ширину."
       onClick={e=>{e.preventDefault();e.stopPropagation()}}

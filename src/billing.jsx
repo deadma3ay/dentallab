@@ -1,3 +1,4 @@
+import { labDay } from './lab-time'
 import { useState } from 'react'
 import { Eye, FilePlus2, Files } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -126,6 +127,57 @@ function MatchingOrders({ clinic,period,doctor,selection,add,basis }) {
   }}</Result>
 }
 
+export function NewDocumentPackage({csrf,params}) {
+  const clinics=useQuery('clinics')
+  const [clinic,setClinic]=useState(params.get('clinic')||'')
+  const [period,setPeriod]=useState(labDay(new Date()).slice(0,7))
+  const [selection,setSelection]=useState(new Map())
+  const [open,setOpen]=useState(false)
+  const search=useBillingSearch(clinic?'document-package-orders':null,{clinic})
+  const request={clinic,period,mode:'selection',orders:[...selection.keys()].sort().join(',')}
+  function select(order,checked) {
+    setSelection(previous=>{
+      const next=new Map(previous)
+      if (checked&&next.size<50) next.set(order.id,order)
+      if (!checked) next.delete(order.id)
+      return next
+    })
+  }
+  return <>
+    <Heading title="Комплект по нескольким нарядам" description="Один счёт, один акт и детализация для выбранных нарядов" back="#/documents/new"/>
+    <section className="panel space-y-4 p-5" data-register="">
+      <div className="flex flex-wrap items-end gap-3">
+        <Choice label="Клиника" options={(clinics.data||[]).map(row=>[row.id,row.name])} value={clinic}
+          onValueChange={value=>{setClinic(value);setSelection(new Map())}}/>
+        <Field type="month" label="Расчётный месяц" value={period} min="2000-01" max="2099-12" onChange={event=>setPeriod(event.target.value)}/>
+      </div>
+      {clinic&&<>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1"><BillingSearch search={search}/></div>
+          <span data-register-columns="" className="empty:hidden"/>
+        </div>
+        <Result state={search.result}>{data=><Table className="register-table" aria-label="Наряды для комплекта">
+          <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Врач</TableHead><TableHead>Сумма</TableHead></TableRow></TableHeader>
+          <TableBody>{data.rows.map(order=><TableRow key={order.id}>
+            <TableCell><Label className="flex items-center gap-3">
+              <Checkbox checked={selection.has(order.id)} disabled={!selection.has(order.id)&&selection.size>=50}
+                onCheckedChange={value=>select(order,value===true)}/>
+              № {order.number} · {order.title}
+            </Label></TableCell>
+            <TableCell>{order.doctor||'—'}</TableCell><TableCell>{rub(order.total)}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>}</Result>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="mr-auto text-sm">Выбрано {selection.size} · {rub([...selection.values()].reduce((sum,r)=>sum+Number(r.total),0))}</span>
+          {selection.size>0&&<Button type="button" variant="outline" onClick={()=>setSelection(new Map())}>Снять выделение</Button>}
+          <Button type="button" disabled={!selection.size||!period} onClick={()=>setOpen(true)}><Eye/>Предпросмотр комплекта</Button>
+        </div>
+      </>}
+    </section>
+    <Dialog open={open} onOpenChange={setOpen}>{open&&<PeriodPreview csrf={csrf} params={request}/>}</Dialog>
+  </>
+}
+
 function PeriodPreview({ csrf,params,invoiceOnly }) {
   const handoff=params.mode==='handoff'
   const [credit,setCredit]=useState(!invoiceOnly)
@@ -135,7 +187,7 @@ function PeriodPreview({ csrf,params,invoiceOnly }) {
   const [due,setDue]=useState('')
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[940px]">
     <DialogHeader><DialogTitle>{handoff?'Общий счёт':'Комплект'} за {params.period}</DialogTitle>
-      <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт, акт и детализация для выбранных заказов.'}</DialogDescription></DialogHeader>
+      <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт, акт и детализация для выбранных нарядов.'}</DialogDescription></DialogHeader>
     <Result state={result}>{draft=><>
       <InvoiceBank check={draft.bank_check} seller={draft.snapshot.seller} csrf={csrf}
         refresh={()=>{mutation.setError('');result.refresh()}}/>

@@ -62,14 +62,11 @@ export function WorkOrderPaper({ snapshot, title }) {
           <TableCell>{item.shade||'—'}</TableCell><TableCell className="text-right">{item.quantity} {item.unit}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
-      {operations.length>0&&<Table aria-label="Операции заказ-наряда">
-        <TableHeader><TableRow><TableHead>Операция</TableHead><TableHead className="text-right">План</TableHead>
-          <TableHead className="text-right">Факт</TableHead></TableRow></TableHeader>
+      {operations.length>0&&<Table aria-label="Операции технического наряда">
+        <TableHeader><TableRow><TableHead>Операция</TableHead></TableRow></TableHeader>
         <TableBody>{operations.map((task,index)=><TableRow key={index}>
           <TableCell className="whitespace-normal">{task.name}{task.item_name&&<small className="block text-muted-foreground">
             {[task.item_name,task.teeth,task.assignee].filter(Boolean).join(' · ')}</small>}</TableCell>
-          <TableCell className="text-right">{task.planned_minutes==null?'—':task.planned_minutes+' мин.'}</TableCell>
-          <TableCell className="text-right">{task.actual_minutes==null?'—':task.actual_minutes+' мин.'}</TableCell>
         </TableRow>)}</TableBody>
       </Table>}
     </CardContent>
@@ -142,7 +139,7 @@ function WorkOrderNote({ value,onChange }) {
 export function IssueWorkOrder({ orderId,csrf,from }) {
   const [open,setOpen]=useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="outline"><Eye />Предпросмотр заказ-наряда</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="outline"><Eye />Предпросмотр технический наряда</Button></DialogTrigger>
     {open&&<WorkOrderDialog orderId={orderId} csrf={csrf} from={from} />}
   </Dialog>
 }
@@ -152,11 +149,11 @@ function WorkOrderDialog({ orderId,csrf,from }) {
   const mutation=useMutation(csrf)
   const [instructions,setInstructions]=useState('')
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[896px]">
-    <DialogHeader><DialogTitle>Перед выпуском заказ-наряда</DialogTitle>
+    <DialogHeader><DialogTitle>Перед выпуском технический наряда</DialogTitle>
       <DialogDescription>Проверьте конструкции, срок и операции из заказа.</DialogDescription></DialogHeader>
     <Result state={preview}>{data=><>
       <WorkOrderNote value={instructions} onChange={setInstructions} />
-      <WorkOrderPaper snapshot={{...data.snapshot,instructions}} title="Заказ-наряд" />
+      <WorkOrderPaper snapshot={{...data.snapshot,instructions}} title="Технический наряд" />
       <Problem>{mutation.error}</Problem>
       <DialogFooter>
         <DialogClose asChild><Button type="button" variant="outline">Закрыть</Button></DialogClose>
@@ -164,7 +161,7 @@ function WorkOrderDialog({ orderId,csrf,from }) {
         <Button type="button" disabled={mutation.pending} onClick={()=>mutation.send(
           'issue',{id:orderId,kind:'work_order',preview_hash:data.preview_hash,instructions},response=>{
             window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
-          })}>Выпустить заказ-наряд</Button>
+          })}>Выпустить технический наряд</Button>
       </DialogFooter>
     </>}</Result>
   </DialogContent>
@@ -177,7 +174,7 @@ export function WorkOrderEditor({ current,csrf,back }) {
   const [issued,setIssued]=useState(current.issued_on??labDay(new Date(current.created_at)))
   const full='#/documents/'+current.id+'?from='+encodeURIComponent(back)
   return <>
-    <Heading title={'Редактирование заказ-наряда № '+current.number}
+    <Heading title={'Редактирование технический наряда № '+current.number}
       description="Новая редакция сохранит актуальные данные заказа и ваше примечание." back={full} />
     <Result state={preview}>{data=><div className="document-editor-layout">
       <Card className="shadow-none"><CardContent><form className="space-y-4" onSubmit={event=>{
@@ -194,7 +191,7 @@ export function WorkOrderEditor({ current,csrf,back }) {
         </div>
       </form></CardContent></Card>
       <aside className="document-preview-panel" aria-label="Предпросмотр">
-        <WorkOrderPaper title={'Заказ-наряд № '+current.number+' от '+date(issued)} snapshot={{...data.snapshot,instructions}} />
+        <WorkOrderPaper title={'Технический наряд № '+current.number+' от '+date(issued)} snapshot={{...data.snapshot,instructions}} />
       </aside>
     </div>}</Result>
   </>

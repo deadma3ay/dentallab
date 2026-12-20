@@ -21,7 +21,7 @@ const TASK_PAUSE_JOIN="LEFT JOIN LATERAL (
     LEFT JOIN users v ON v.lab_id=a.lab_id AND v.id=a.ended_by
     WHERE a.lab_id=t.lab_id AND a.order_id=t.order_id AND a.task_id=t.id
 ) p ON true";
-const TECH_TASK_COMMANDS=['production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift','production-equipment','production-time-estimate',
+const TECH_TASK_COMMANDS=['production-take-work','production-complete-work','production-start','production-finish','production-reserve-request','production-task-pause','production-task-resume','production-shift','production-equipment','production-time-estimate',
     'production-output','production-run','production-help','production-help-dismiss'];
 
 // The target is expressed on the active timer, so neither kind of pause

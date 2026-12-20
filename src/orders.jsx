@@ -1,3 +1,5 @@
+import { Fragment } from 'react'
+import { Textarea } from '@/components/ui/textarea'
 import { OrderSummary } from './order-summary'
 import { FilterPopover } from './ui'
 import { Paperclip } from 'lucide-react'
@@ -8,17 +10,15 @@ import { canPrint, SinglePrint } from './work-order'
 import { RegisterTeam } from './order-team'
 import { InspectItem } from './quality-review'
 import { OrderDoctor, OrderLookup, OrderWork, PreviousOrder, useOrderReturn, useRegisterWidth } from './order-lookup'
-import { ScanTag } from './labels'
 import { WorkerSuggestions } from './team-load'
 import { PresetField } from './dental-presets'
 import { ReferenceField, useClinicReference } from './clinic-reference'
 import { EntryScans, OfficeAdjustment, OfficeSubmit, entryLine, officePriceWork, officeReview, ToothReview, useToothReview } from './office-intake'
 import { useClinicScans } from './clinic-scans'
 import { OneTimePrice } from './one-time-price'
-import { OfficeReadiness } from './readiness'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
 import { canPayOrder, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
-import { OfficeClinic, OfficeAssignment } from './office-input'
+import { OfficeClinic } from './office-input'
 import { stripScanLinks, linkWait, SavedScanLink } from './office-scan-link'
 import { RequestText } from './scan-request'
 import { OfficeDraftBar, OfficeDraftList, OfficeResume, PriceReview, officeRevision, useOfficeDraft, useOfficeRates } from './office-draft'
@@ -30,7 +30,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Plus, Printer } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, PackageCheck, Pencil, Plus, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -50,14 +50,14 @@ const newOrder = '#/orders/new'
 export function OrdersHome() {
   const orders = useQuery('orders')
   return <>
-    <Heading title="Главная" description="Заказы и сроки вашей лаборатории" />
+    <Heading title="Главная" description="Наряды и сроки вашей лаборатории" />
     <OrderSummary/>
     <section className="panel" aria-labelledby="latest-orders">
       <div className="flex flex-wrap items-center gap-2 px-5 py-3">
         <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
         <Button className="ml-auto" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
         <span data-order-columns="" className="empty:hidden"/>
-        <Button asChild className="register-create"><a href={newOrder}><Plus />Создать заказ</a></Button>
+        <Button asChild className="register-create"><a href={newOrder}><Plus />Создать наряд</a></Button>
       </div>
       <Result state={orders}>{data => <OrdersTable rows={data.rows.slice(0, 5)} from="#/" />}</Result>
     </section>
@@ -122,10 +122,9 @@ function officeAction({row,from,owner,filter,csrf}) {
     review:['Проверить слепок',card+'&sample=review'],
     link:['Указать, где слепок',card+'&sample=link'],
     replace:['Заменить слепок',card+'&sample=replace'],
-    incident:['Проверить передачу',card+'&tab=logistics'],
-    reschedule:['Уточнить забор',card+'&tab=logistics'],
-    delivery:['Оформить доставку',row.office_ready?.partial?
-      '#/logistics/new?'+new URLSearchParams({kind:'delivery',order:row.id,from}):card+'&tab=logistics'],
+    incident:['Проверить передачу',card],
+    reschedule:['Уточнить забор',card],
+    delivery:['Открыть наряд',card],
     handoff:['Сдать','#/journal/'+row.id+'?focus=action&from='+encodeURIComponent(from)],
     act:['Оформить акт',card+'&tab=docs'],
     close:['Завершить наряд',card]
@@ -190,7 +189,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
   const separateWork=office&&width>=1060&&rows.some(r=>r.work)
   const separateDoctor=width>=980
   return <><div ref={panel} className="min-w-0">
-    <Table aria-label="Заказы" className="office-orders">
+    <Table aria-label="Наряды" className="office-orders">
     <TableHeader><TableRow>
       <TableHead className={separateWork?'w-[8%]':'w-[22%]'}>{office?'Наряд':'Заказ'}</TableHead>
       {separateWork&&<TableHead className="w-[18%]">Работа</TableHead>}
@@ -238,7 +237,6 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
         {!showTeam&&row.scan_state==='review'&&<a href={route(row.id,from)+(from?'&':'?')+'tab=files'}
           className="mt-1 block text-xs font-medium text-primary hover:underline">Скан на проверке</a>}
         {!showTeam&&row.scan_state==='replace'&&<small className="block text-muted-foreground">Нужна замена скана</small>}
-        {row.production_paused_at&&<small className="block text-muted-foreground">На паузе</small>}
       </TableCell>
       <TableCell className="office-created text-xs text-muted-foreground">
         <time dateTime={row.created_at} className="whitespace-nowrap" title={date(row.created_at,true)}>{date(row.created_at)}</time>
@@ -268,6 +266,19 @@ const ownerTabs=[...officeTabs.slice(0,-1),['debt','С долгом'],officeTabs
 const officeChoices=[['unplanned','Нужен план'],['work','На производстве'],...filters.filter(([v])=>v!=='all'&&v!=='work'),
   ...extraFilters.filter(([v])=>v!=='active')]
 
+function ClinicOrderFilters({clinic,value,change}) {
+  const clinics=useQuery(clinic?null:'clinics')
+  const doctors=useQuery('order-filter-doctors')
+  const current=clinic||value.clinic_filter
+  const options=(doctors.data||[]).filter(row=>!current||row.clinic_id===current)
+  return <>
+    {!clinic&&<Choice label="Клиника" value={current||'all'} onValueChange={id=>change({...value,clinic_filter:id==='all'?'':id,doctor_id:''})}
+      options={[[ 'all','Все клиники' ],...(clinics.data||[]).map(row=>[row.id,row.name])]}/>}
+    <Choice label="Врач" value={value.doctor_id||'all'} onValueChange={id=>change({...value,doctor_id:id==='all'?'':id})}
+      options={[[ 'all','Все врачи' ],...options.map(row=>[row.id,current?row.name:row.name+' · '+row.clinic])]}/>
+  </>
+}
+
 export function Orders({ params, production=false,clinic,createHref,office=false,owner=false,drafts=false,csrf,position }) {
   const searchInput=useRef(null)
   const mobile=useIsMobile()
@@ -280,6 +291,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
   const sort = params.get('sort') ?? 'number'
   const page = Math.max(1, Number(params.get('page')) || 1)
   const doctorId = params.get('doctor_id')??''
+  const clinicFilter=office&&!clinic?params.get('clinic_filter')||'':''
   const [query, setQuery] = useState(initialQuery)
   const [payment,setPayment]=useState(null)
   const [removal,setRemoval]=useState(null)
@@ -289,12 +301,12 @@ export function Orders({ params, production=false,clinic,createHref,office=false
   const [filterSort, setFilterSort] = useState(sort)
   const worker=office?params.get('worker')||'':''
   const assignment=office?params.get('assignment')||'':''
-  const scan_state=office?params.get('scan_state')||'':''
-  const sample_state=office?params.get('sample_state')||'':''
-  const activeFilters={worker,assignment,scan_state,sample_state}
+  const scan_state=''
+  const sample_state=''
+  const activeFilters={worker,assignment,scan_state,sample_state,clinic_filter:clinicFilter,doctor_id:doctorId}
   const filtered=worker||assignment||scan_state||sample_state
   const [teamFilter,setTeamFilter]=useState(activeFilters)
-  const filtersForPage={ q: initialQuery, status, sort, page, doctor_id:doctorId,clinic,
+  const filtersForPage={ q: initialQuery, status, sort, page, doctor_id:doctorId,clinic:clinic||clinicFilter||undefined,
     worker:worker||undefined,assignment:assignment||undefined,scan_state:scan_state||undefined,sample_state:sample_state||undefined }
   const result = useRegisterQuery('orders',filtersForPage,30000)
   const current=result.dataKey===JSON.stringify(filtersForPage)?result.data:null
@@ -331,13 +343,13 @@ export function Orders({ params, production=false,clinic,createHref,office=false
     else change({...(showingDrafts&&{tab:''}),status:value,page:value===status?page:1})
   }
   const createOrder=!production&&(!clinic||createHref)&&<Button asChild className="register-create ml-auto">
-    <a href={createHref||newOrder}><Plus />{office?'Новый наряд':'Создать заказ'}</a>
+    <a href={createHref||newOrder}><Plus />{office?'Новый наряд':'Создать наряд'}</a>
   </Button>
   const choices=office?officeChoices:extraFilters
   const primary=office?(owner?ownerTabs:officeTabs):filters
   const tabs = primary.some(([key]) => key === status) ? primary : [...primary, [status, choices.find(([v]) => v === status)?.[1] ?? status]]
   return <>
-    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Заказы'} description={production?'Заказы и производственные операции':null} />}
+    {!clinic&&<Heading title={office?'Наряды':production?'Производство':'Наряды'} description={production?'Наряды и производственные операции':null} />}
     {office&&!clinic&&!showingDrafts&&<OrderSummary/>}
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
@@ -346,17 +358,18 @@ export function Orders({ params, production=false,clinic,createHref,office=false
       {showingDrafts?<div className="toolbar">{createOrder}</div>:<>
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
-          {office&&!clinic&&<ScanTag compact manualRef={searchInput} onRead={q=>{setQuery(q);change({q,page:1},true)}}/>}
+
         </SearchBox>
         <FilterPopover open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
           <>
             <div className="filters-body">
-              {office&&<AssignmentFilter samples value={teamFilter} change={setTeamFilter}/>}
+              {office&&<ClinicOrderFilters clinic={clinic} value={teamFilter} change={setTeamFilter}/>}
+              {office&&<AssignmentFilter hideScans value={teamFilter} change={setTeamFilter}/>}
               <FilterGroup label="Статус" values={[...primary, ...choices]} value={filterStatus} onChange={setFilterStatus} />
               <FilterGroup label="Сортировка" values={[[ 'number', 'Новые сверху' ],[ 'due', 'По сроку' ]]} value={filterSort} onChange={setFilterSort} />
             </div>
             <div className="filter-buttons">
-              <Button type="button" variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(defaultStatus);setTeamFilter(officeFilters) }}>Сбросить</Button>
+              <Button type="button" variant="outline" onClick={() => { setFilterSort('number'); setFilterStatus(defaultStatus);setTeamFilter({...officeFilters,clinic_filter:'',doctor_id:''} ) }}>Сбросить</Button>
               <Button type="button" onClick={() => { change({ status: filterStatus, sort: filterSort, page: 1,...teamFilter }); setFilterOpen(false) }}>Применить</Button>
             </div>
           </>
@@ -390,10 +403,11 @@ export function Orders({ params, production=false,clinic,createHref,office=false
           <span className="break-words">{assignmentSummary(activeFilters,data.worker_name)} · Найдено {data.count}</span>
           <Button size="sm" variant="link" onClick={()=>change({...officeFilters,page:1})}>{sample_state?'Сбросить фильтры':scan_state?'Сбросить фильтры по заданиям и сканам':'Сбросить фильтр по заданиям'}</Button>
         </div>}
+        {clinicFilter&&<Button size="sm" variant="link" onClick={()=>change({clinic_filter:'',doctor_id:'',page:1})}>Сбросить фильтр по клинике</Button>}
         {data.doctor&&<div className="flex items-center gap-3 border-b px-5 py-2 text-sm">
           <span>{data.doctor}</span><Button variant="ghost" size="sm" onClick={()=>change({doctor_id:'',page:1})}>Сбросить фильтр по врачу</Button>
         </div>}
-        {!data.rows.length&&(filtered||initialQuery||doctorId)?<Empty icon={ClipboardList} title="Подходящих нарядов нет"
+        {!data.rows.length&&(filtered||initialQuery||doctorId||clinicFilter)?<Empty icon={ClipboardList} title="Подходящих нарядов нет"
           message="Проверьте выбранные фильтры и текст поиска."/>:
           !data.rows.length&&office&&status==='attention'?<Empty icon={ClipboardList} title="Сейчас от вас ничего не требуется"/>:
           !data.rows.length&&office&&status==='today'?<Empty icon={CalendarClock} title="На сегодня нет сроков, визитов и выдач"/>:
@@ -601,10 +615,11 @@ function OrderForm({ user, csrf, params,initial }) {
   const [expandedKey,setExpandedKey]=useState(null)
   const [adjustment,setAdjustment]=useState(saved?.adjustment??null)
   const review=portal?null:officeReview(rows,adjustment)
-  const pairs=useToothReview(rows,portal)
+  const reviewedPairs=useToothReview(simple?[]:rows,portal)
+  const pairs=simple?{...reviewedPairs,issues:rows.map(()=>({teeth:new Set(),others:new Set()}))}:reviewedPairs
   const [samples,setSamples]=useState(saved?.samples||{mode:'pending'})
-  const physical=simple&&!pickupId&&sourceKind==='physical'
-  const digital=simple&&!pickupId&&sourceKind==='digital'
+  const physical=simple&&!pickupId&&saved?.source==='physical'&&samples.mode!=='pending'
+  const digital=simple&&!pickupId&&Boolean(saved?.file_count||saved?.source_url||saved?.scan_issue)
   const clinicDigital=user.role==='clinic'&&!pickupId&&sourceKind==='digital'
   const scans=useClinicScans(csrf,mutation)
   const busy=mutation.pending||!!scans.upload||!!scans.uncertain
@@ -715,18 +730,26 @@ function OrderForm({ user, csrf, params,initial }) {
         return false
       }
     }
-    const added=items.flatMap(catalog=>{
+    const added=items.map(catalog=>{
       const row=portalRow(catalog)
-      if (batchTeeth) {
-        if (catalog.journal_kind==='bridge') {
-          return {...row,teeth:batchTeeth.join(' ')}
-        }
-        return batchTeeth.map(tooth=>({...portalRow(catalog),teeth:tooth,
-          ...(catalog.journal_kind==='ask'&&{basis:'single'})}))
-      }
-      return simple&&activeTooth&&catalog.journal_kind!=='model'?{...row,teeth:activeTooth}:row
+      const selected=batchTeeth??(activeTooth?[activeTooth]:[])
+      return simple&&selected.length&&catalog.journal_kind!=='model'
+        ?{...row,teeth:selected.join(' '),...(catalog.journal_kind==='ask'&&selected.length>1&&{basis:'single'})}
+        :row
     })
-    const next=[...base,...added]
+    const next=[...base]
+    for (const row of added) {
+      const entry=entryLine(row)
+      const same=simple&&entry.kind==='single'&&entry.teeth.length&&next.findIndex(previous=>
+        previous.catalog?.id===row.catalog?.id&&entryLine(previous).kind==='single'&&entryLine(previous).automatic&&
+        !previous.shade&&!previous.material&&!previous.implant_system&&!previous.work_content&&!previous.one_time?.length&&
+        !entry.teeth.some(tooth=>entryLine(previous).teeth.includes(tooth)))
+      if (typeof same==='number'&&same>=0) {
+        const previous=next[same]
+        row.key=previous.key
+        next[same]={...previous,teeth:[...entryLine(previous).teeth,...entry.teeth].join(' ')}
+      } else next.push(row)
+    }
     const issued=batchTeeth?next.reduce((sum,row)=>{
       const {kind,quantity}=entryLine(row)
       return sum+(kind==='single'&&quantity>0?quantity:1)
@@ -738,10 +761,6 @@ function OrderForm({ user, csrf, params,initial }) {
     if (simple) {
       setExpandedKey(added[0]?.key??null)
       setBridgeKey(null)
-      if (batchTeeth) {
-        setActiveTooth(batchTeeth[0])
-        setBatchTeeth(null)
-      }
       if (added.length===1&&added[0].catalog.journal_kind==='model') {
         setActiveTooth(null)
         setEditWithoutTooth(true)
@@ -764,21 +783,23 @@ function OrderForm({ user, csrf, params,initial }) {
   const workLines=simple?rows.map(entryLine):[]
   const assignedTeeth=[...new Set(workLines.flatMap(line=>line.teeth))]
   const bridgeRow=bridgeKey&&rows.find(row=>row.key===bridgeKey)
-  function chooseWorkTooth(number) {
+  function chooseWorkTooth(number,event) {
     if (bridgeRow) {
       const {teeth}=entryLine(bridgeRow)
       const next=teeth.includes(number)?teeth.filter(tooth=>tooth!==number):[...teeth,number]
       setRows(rows.map(row=>row.key===bridgeRow.key?{...row,teeth:next.join(' '),manual_count:false}:row))
       return
     }
-    if (batchTeeth) {
+    if (batchTeeth||event.ctrlKey||event.metaKey||event.shiftKey) {
       setBatchProblem('')
-      setBatchTeeth(teeth=>teeth.includes(number)?teeth.filter(tooth=>tooth!==number):[...teeth,number])
+      setEditWithoutTooth(false)
+      const selected=batchTeeth??(activeTooth?[activeTooth]:[])
+      setBatchTeeth(selected.includes(number)?selected.filter(tooth=>tooth!==number):[...selected,number])
       return
     }
     setExpandedKey(null)
-    setEditWithoutTooth(false)
-    setActiveTooth(number)
+    setEditWithoutTooth(activeTooth===number)
+    setActiveTooth(activeTooth===number?null:number)
   }
   function toggleBatchTeeth() {
     setBatchProblem('')
@@ -832,9 +853,9 @@ function OrderForm({ user, csrf, params,initial }) {
     const name=title.trim()||first+(rows.length>1?' и ещё '+(rows.length-1):'')
     if (simple) draft.lock(true)
     const data={ clinic:simple?clinic:selectedClinic, branch:branch?.id, pickup:pickupId??'', title:name,entry_units:true,
-      ...(simple?{draft_id:draft.id,draft_revision:draft.revision}:{}),
-      ...(simple&&!pickupId&&source==='digital'&&files.length?{office_scans:files.map(file=>file.id)}:{}),
-      source:pickupId?'physical':source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
+      ...(simple?{draft_id:draft.id,draft_revision:draft.revision,comment:assignment.trim()}:{}),
+      ...(simple&&!pickupId&&files.length?{office_scans:files.map(file=>file.id)}:{}),
+      source:pickupId?'physical':simple?(files.length?'digital':physical?'physical':'none'):source, priority, due_on, doctor, doctor_id:simple?doctorId:doctor_id, case_code, items,
       ...(check.confirmed?{reference_confirmation:check.payload.reference_confirmation}:{}),
       ...(accept?{accept_now:true}:{}),
       ...(accept||adjustment||items.some(item=>item.one_time)?{expected_total:review.total}:{}),
@@ -888,8 +909,7 @@ function OrderForm({ user, csrf, params,initial }) {
                   setDoctor(value);if(samples.mode==='existing')setSamples({mode:'pending'})
                 }} />}
               <Field label="Срок" name="due_on" type="date" required value={due} onChange={e=>setDue(e.target.value)}/>
-              {pickupId?<p className="text-sm">Клиника передаёт слепок или модель</p>:
-                <Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
+              {!simple&&!pickupId&&<Choice label="Что передаёт клиника" name="source" value={sourceKind} onValueChange={value=>{
                   if (digital&&value==='physical'&&(scanLink.url||files.length||missing||scanIssues.length)) return askSwitch(true)
                   if (clinicDigital&&value==='physical') {
                     if (scans.files.length) return askSwitch(true)
@@ -926,7 +946,7 @@ function OrderForm({ user, csrf, params,initial }) {
             <details className="col-span-full" open={user.role!=='clinic'&&(!simple||!!(saved?.title||saved?.reference||saved?.priority==='urgent')&&formVersion===0)}>
             <summary className="cursor-pointer text-sm font-medium text-primary">{user.role==='clinic'?'Название, срочность и номер работы':'Дополнительно'}</summary>
             <div className="entry-basics">
-            <Field label="Название заказа" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
+            <Field label="Название наряда" name="title" placeholder="По названию работы" maxLength={160} value={titleText} onChange={e=>setTitleText(e.target.value)}/>
             <Choice label="Приоритет" name="priority" value={urgency} onValueChange={setUrgency} options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]} />
             <ReferenceField check={check}/>
             </div>
@@ -973,7 +993,48 @@ function OrderForm({ user, csrf, params,initial }) {
             {digital&&linkSkipped&&<p role="status" className="text-sm text-muted-foreground">
               Ссылка исключена из задания. Прикрепите сами файлы сканов в разделе «Основное».
             </p>}
-            {rows.map(({key,catalog},index) => {
+            {simple&&rows.length>0&&<div data-register="" className="rounded-lg border">
+              <div className="toolbar"><h3 className="mr-auto font-semibold">Позиции наряда</h3><span data-register-columns="" className="empty:hidden"/></div>
+              <Table className="register-table" aria-label="Позиции наряда">
+                <TableHeader><TableRow>{['Работа','Зубы','Количество','Цена за ед.','Сумма','Действия'].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+                <TableBody>{rows.map((row,index)=>{
+                  const {key,catalog}=row
+                  const {kind,teeth,quantity,unitPrice}=workLines[index]
+                  const selected=key===expandedKey
+                  const remove=()=>{
+                    if(bridgeKey===key)setBridgeKey(null)
+                    if(selected)setExpandedKey(null)
+                    setRows(values=>values.filter(item=>item.key!==key))
+                  }
+                  return <Fragment key={key}>
+                    <TableRow data-order-work="">
+                      <TableCell className="font-medium">{catalog?.name||row.name||'Работа вне прайса'}</TableCell>
+                      <TableCell>{teeth.join(', ')||'—'}</TableCell>
+                      <TableCell>{quantity||'—'}</TableCell>
+                      <TableCell>{unitPrice==null?'—':rub(unitPrice)}</TableCell>
+                      <TableCell>{review?.lines[index]?.amount==null?'—':rub(review.lines[index].amount)}</TableCell>
+                      <TableCell><div className="flex justify-end gap-2">
+                        <Button type="button" variant="outline" size="icon-sm" aria-label={'Редактировать позицию '+(index+1)}
+                          aria-expanded={selected} onClick={()=>{setBridgeKey(null);setExpandedKey(selected?null:key)}}><Pencil/></Button>
+                        <DeleteButton size="icon-sm" aria-label={'Удалить позицию '+(index+1)} onClick={remove}/>
+                      </div></TableCell>
+                    </TableRow>
+                    <TableRow className={selected?undefined:'!hidden'} onInvalidCapture={()=>setExpandedKey(key)}>
+                      <TableCell colSpan={6}>
+                        {kind==='bridge'&&<Button type="button" size="sm" variant="outline" aria-pressed={bridgeKey===key}
+                          onClick={()=>{setBridgeKey(bridgeKey===key?null:key);if(bridgeKey!==key)formElement.current?.querySelector('.fdi-grid')?.scrollIntoView({block:'nearest'})}}>
+                          {bridgeKey===key?'Закончить выбор звеньев':'Выбрать звенья на схеме'}
+                        </Button>}
+                        <OrderLine index={index} row={row} isLabStaff={isLabStaff} sharedGrid canPrice={user.role==='owner'}
+                          issue={pairs.issues[index]} line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
+                          update={patch=>setRows(values=>values.map(item=>item.key===key?{...item,...patch}:item))} remove={remove}/>
+                      </TableCell>
+                    </TableRow>
+                  </Fragment>
+                })}</TableBody>
+              </Table>
+            </div>}
+            {!simple&&rows.map(({key,catalog},index) => {
               if (portal&&catalog) return (
                 <div key={key} className="border-t pt-4 first:border-t-0 first:pt-0">
                   <PortalLine row={rows[index]} index={index} quote={quote}
@@ -981,36 +1042,15 @@ function OrderForm({ user, csrf, params,initial }) {
                     remove={()=>setRows(rows.length===1?[{key:crypto.randomUUID()}]:rows.filter(v=>v.key!==key))}/>
                 </div>
               )
-              const details=<OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
-              sharedGrid={simple}
-              canPrice={simple&&user.role==='owner'}
-              issue={pairs.issues[index]}
-              line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
-              update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
-              remove={()=>{if(bridgeKey===key)setBridgeKey(null);setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}}/>
-              if (!simple) return details
-              const {kind,teeth}=workLines[index]
-              const selected=!batchTeeth&&(key===expandedKey||!!activeTooth&&teeth.includes(activeTooth)||editWithoutTooth&&!teeth.length)
-              return <details key={key} data-order-work="" open={selected} className="rounded-lg border bg-card"
-                onInvalidCapture={event=>{event.currentTarget.open=true}}
-                onFocusCapture={event=>{if(event.target.tagName!=='SUMMARY')setExpandedKey(key)}}>
-                <summary className="cursor-pointer rounded-lg bg-muted/50 px-3 py-2.5 text-sm font-medium [overflow-wrap:anywhere]">
-                  {catalog?.name||rows[index].name||'Работа вне прайса'}
-                  <span className="ml-2 font-normal text-muted-foreground">{teeth.length?'· '+(teeth.length===1?'Зуб ':'Зубы ')+teeth.join(', '):'· Без номера зуба'}</span>
-                </summary>
-                <div className="space-y-3 p-3">
-                  {kind==='bridge'&&<Button type="button" size="sm" variant="outline" aria-pressed={bridgeKey===key}
-                    onClick={()=>{
-                      setExpandedKey(key)
-                      setBatchTeeth(null)
-                      setBatchProblem('')
-                      setBridgeKey(bridgeKey===key?null:key)
-                      if (bridgeKey!==key) formElement.current?.querySelector('.fdi-grid')?.scrollIntoView({block:'nearest'})
-                    }}>{bridgeKey===key?'Закончить выбор звеньев':'Выбрать звенья на схеме'}</Button>}
-                  {details}
-                </div>
-              </details>
+              return <OrderLine key={key} index={index} row={rows[index]} isLabStaff={isLabStaff}
+                issue={pairs.issues[index]} line={review?.lines[index]} repricing={rates.blocked} previous={rates.previous?.get(key)}
+                update={patch=>setRows(values=>values.map(v=>v.key===key?{...v,...patch}:v))}
+                remove={()=>setRows(rows.length===1?initialRows():rows.filter(row=>row.key!==key))}/>
             })}
+          {simple&&<label className="block space-y-2 text-sm font-medium">
+            <span>Комментарий к наряду</span>
+            <Textarea value={assignment} maxLength={3000} onChange={event=>setAssignment(event.target.value)}/>
+          </label>}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
           {!simple&&<Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>}
@@ -1026,26 +1066,9 @@ function OrderForm({ user, csrf, params,initial }) {
               <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20||!!batchTeeth} onClick={addCustom}>
                 <Plus/>Добавить работу вне прайса
               </Button>
-              {clinic&&<OfficeAssignment key={clinic} clinic={clinic} doctor={doctorId} csrf={csrf} value={assignment} onChange={readAssignment}
-                hasRows={!!rows.length} due={due} apply={(items,proposedDue)=>{
-                  if (rows.length||mutation.pending) return
-                  if (!due&&proposedDue) setDue(proposedDue)
-                  setRows(items)
-                  setExpandedKey(items[0]?.key??null)
-                  setActiveTooth(entryLine(items[0]??{}).teeth[0]??null)
-                  setBatchTeeth(null)
-                  setBatchProblem('')
-                  setBridgeKey(null)
-                  mutation.setError('')
-                }}/>}
               <OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
                 disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
                 change={next=>{setAdjustment(next);mutation.setError('')}}/>
-              {clinic&&rows.length>0&&<OfficeReadiness
-                key={[clinic,branch?.id,pickupId?'physical':sourceKind].join('/')} owner={user.role==='owner'} csrf={csrf}
-                clinic={clinic} branch={branch?.id||pickup.data?.branch?.id} plan={samples}
-                source={pickupId?'physical':sourceKind} due={due} setDue={setDue}
-                lines={rows.map(row=>({...entryLine(row),catalog:row.catalog}))}/>}
             </div>
           </details>}
           </CardContent>
@@ -1072,7 +1095,7 @@ function OrderForm({ user, csrf, params,initial }) {
           {scans.uncertain?<Button type="button" disabled={mutation.pending} onClick={scans.uncertain}>
             {mutation.pending?'Проверяем…':'Проверить отправку'}</Button>:
             <Button type="submit" disabled={busy||blocked||checkCollection||quote.blocked||!rows.length||clinicDigital&&scans.invalid}>
-              {scans.upload?'Отправляем сканы…':mutation.pending?'Сохраняю…':scans.failed?'Повторить отправку':'Создать заказ'}</Button>}
+              {scans.upload?'Отправляем сканы…':mutation.pending?'Сохраняю…':scans.failed?'Повторить отправку':'Создать наряд'}</Button>}
         </div>}
       </form>}
     </Result>}</Result>

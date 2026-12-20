@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Plus, Save, Undo2 } from 'lucide-react'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { ArrowRight, Pencil, Plus, Save, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -11,7 +12,7 @@ import { FdiField, ToothGrid, readFdi } from './fdi'
 import { oneTimeCents } from './journal-amounts'
 import { workFields } from './work-fields'
 import { contentLabel, explicitQuantity } from './work-kinds'
-import { Choice, DeleteButton, Field, Problem, date, rub, statusLabels } from './ui'
+import { Choice, DeleteButton, Field, Heading, Problem, date, rub, statusLabels } from './ui'
 
 const money=value=>(Number(value)/100).toFixed(2)
 const units=[['single','Отдельные изделия'],['bridge','Звенья моста']]
@@ -51,6 +52,25 @@ function payload({title,due_on,priority,doctorId,doctor,rows}) {
         implant_system:r.implant_system.trim(),work_content:r.work_content.trim(),
         quantity:r.quantity,price:amount===null?r.price:money(amount)}
     })}
+}
+
+function editGroups(rows) {
+  const groups=[]
+  const positions=new Map()
+  rows.forEach((row,index)=>{
+    const original=row.item
+    const key=!row.removed&&original?.construction==='single'&&original.sku&&original.teeth?
+      JSON.stringify([original.sku,original.name,original.material,original.shade,original.unit_price,
+        original.implant_system,original.work_content]):row.key
+    const entry={row,index}
+    const group=positions.get(key)
+    if (group) group.push(entry)
+    else {
+      positions.set(key,[entry])
+      groups.push(positions.get(key))
+    }
+  })
+  return groups
 }
 
 function Doctor({order,draft,change}) {
@@ -138,13 +158,15 @@ function EditLine({row,index,edit,change,remove}) {
   </section>
 }
 
-function EditForm({order,csrf,close,saved}) {
+export function OrderEditPage({order,csrf,close,saved}) {
   const {edit}=order
   const [draft,setDraft]=useState(()=>initial(order))
   const [original]=useState(()=>JSON.stringify(payload(draft)))
   const [reason,setReason]=useState('')
   const [confirmed,setConfirmed]=useState(false)
   const [discard,setDiscard]=useState(false)
+  const [selected,setSelected]=useState([])
+  const [expanded,setExpanded]=useState(null)
   const update=useMutation(csrf)
   const form=useRef(null)
   const next=payload(draft)
@@ -173,9 +195,12 @@ function EditForm({order,csrf,close,saved}) {
   }
   function add(lines) {
     if (count+lines.length>20) return false
-    const index=draft.rows.length
-    change({rows:[...draft.rows,...lines]})
-    requestAnimationFrame(()=>form.current?.querySelectorAll('[data-edit-line]')[index]?.scrollIntoView({block:'nearest'}))
+    const added=lines.map(row=>selected.length&&row.kind!=='model'
+      ?{...row,kind:row.kind||'single',teeth:selected.join(' '),
+        quantity:['','single','bridge'].includes(row.kind)?String(selected.length):row.quantity}
+      :row)
+    setExpanded(added[0]?.key??null)
+    change({rows:[...draft.rows,...added]})
     return true
   }
   function submit(event) {
@@ -189,23 +214,23 @@ function EditForm({order,csrf,close,saved}) {
     }
     update.send('order-edit',{id:order.id,version:edit.version,...next,reason:reason.trim(),confirmed},saved)
   }
-  return <Dialog open onOpenChange={open=>{if(!open)cancel()}}>
-    <DialogContent className="order-entry max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto p-4 sm:max-w-6xl sm:p-6"
-      onOpenAutoFocus={event=>{event.preventDefault();form.current?.focus({preventScroll:true})}}>
-      <DialogHeader className="pr-8 text-left">
-        <DialogTitle>Редактировать наряд № {order.number}</DialogTitle>
-        <DialogDescription className="[overflow-wrap:anywhere]">{order.clinic} · {statusLabels[order.status]}</DialogDescription>
-      </DialogHeader>
+  return <div className="order-entry space-y-4">
+      <Heading title={'Редактировать наряд № '+order.number} description={order.clinic+' · '+statusLabels[order.status]}/>
+      <Button type="button" variant="outline" disabled={update.pending} onClick={cancel}>Назад</Button>
       <form ref={form} tabIndex={-1} className="min-w-0 space-y-4 outline-none" onSubmit={submit}>
         <fieldset disabled={update.pending} className="@container min-w-0 space-y-4 [&_input[readonly]]:bg-muted/50 [&_input[readonly]]:text-muted-foreground">
-          <div className="entry-basics">
+          <section className="panel space-y-4 p-5"><h2 className="font-semibold">Основное</h2><div className="entry-basics">
             <Field label="Название заказа" value={draft.title} required maxLength={160} onChange={e=>change({title:e.target.value})}/>
             <Doctor order={order} draft={draft} change={change}/>
             <Field label="Срок" type="date" value={draft.due_on} required onChange={e=>change({due_on:e.target.value})}/>
             <Choice label="Приоритет" value={draft.priority} onValueChange={priority=>change({priority})}
               options={[[ 'normal','Обычный' ],[ 'urgent','Срочный' ]]}/>
           </div>
-          {edit.doctor_reason&&<p className="text-sm text-muted-foreground">{edit.doctor_reason}</p>}
+          {edit.doctor_reason&&<p className="text-sm text-muted-foreground">{edit.doctor_reason}</p>}</section>
+          <section className="panel space-y-4 p-5">
+            {edit.can_add&&<ToothGrid teeth={selected} toggle={(tooth,event)=>setSelected(previous=>
+              event.ctrlKey||event.metaKey||event.shiftKey?previous.includes(tooth)?previous.filter(item=>item!==tooth):[...previous,tooth]:
+                previous.length===1&&previous[0]===tooth?[]:[tooth])}/>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-[650]">Работы · {count}</h3>
             {edit.can_add&&<div className="flex max-w-full flex-wrap gap-2">
@@ -217,9 +242,41 @@ function EditForm({order,csrf,close,saved}) {
             </div>}
           </div>
           {edit.add_reason&&<p className="text-sm text-muted-foreground">{edit.add_reason}</p>}
-          {draft.rows.map((row,index)=><EditLine key={row.key} row={row} index={draft.rows.slice(0,index).filter(r=>!r.removed).length} edit={edit}
-            change={patch=>changeLine(index,patch)}
-            remove={()=>row.item?changeLine(index,{removed:true}):change({rows:draft.rows.filter(r=>r!==row)})}/>)}
+          <div data-register="" className="rounded-lg border">
+            <div className="toolbar justify-end"><span data-register-columns="" className="empty:hidden"/></div>
+            <Table className="register-table" aria-label="Позиции наряда">
+              <TableHeader><TableRow>{['Работа','Зубы','Количество','Цена за ед.','Действия'].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+              <TableBody>{editGroups(draft.rows).map(group=>{
+                const {row,index}=group[0]
+                const shown=group.some(item=>item.row.key===expanded)||row.removed
+                const keys=new Set(group.map(item=>item.row.key))
+                const canRemove=group.every(item=>!edit.items[item.row.item?.id]?.remove_reason)
+                const removeGroup=()=>change({rows:draft.rows.flatMap(item=>keys.has(item.key)?item.item?[{...item,removed:true}]:[]:[item])})
+                const total=group.reduce((sum,item)=>sum+Number(item.row.quantity||0),0)
+                const prices=new Set(group.map(item=>oneTimeCents(item.row.price)))
+                const price=prices.size===1?[...prices][0]:null
+                return <Fragment key={row.key}>
+                  {!row.removed&&<TableRow>
+                    <TableCell>{row.name||'Работа вне прайса'}</TableCell>
+                    <TableCell>{group.map(item=>item.row.teeth).filter(Boolean).join(', ')||'—'}</TableCell>
+                    <TableCell>{total}</TableCell><TableCell>{price==null?'—':rub(price)}</TableCell>
+                    <TableCell><div className="flex justify-end gap-2">
+                      <Button type="button" variant="outline" size="icon-sm" aria-label={'Редактировать позицию '+(index+1)}
+                        aria-expanded={shown} onClick={()=>setExpanded(shown?null:row.key)}><Pencil/></Button>
+                      {canRemove&&<DeleteButton size="icon-sm" aria-label={'Удалить позицию '+(index+1)} onClick={removeGroup}/>}
+                    </div></TableCell>
+                  </TableRow>}
+                  <TableRow className={shown?undefined:'!hidden'} onInvalidCapture={()=>setExpanded(row.key)}>
+                    <TableCell colSpan={5}><div className="space-y-2">{group.map(({row:line,index:position})=>
+                      <EditLine key={line.key} row={line} index={position} edit={edit} change={patch=>changeLine(position,patch)}
+                        remove={()=>line.item?changeLine(position,{removed:true}):change({rows:draft.rows.filter(item=>item!==line)})}/>
+                    )}</div></TableCell>
+                  </TableRow>
+                </Fragment>
+              })}</TableBody>
+            </Table>
+          </div>
+          </section>
           {!count&&<Problem>В наряде должна остаться хотя бы одна работа.</Problem>}
           {count>20&&<Problem>В наряде может быть не более 20 позиций.</Problem>}
           {edit.financial_note&&<p className="text-sm text-muted-foreground">{edit.financial_note}</p>}
@@ -249,12 +306,10 @@ function EditForm({order,csrf,close,saved}) {
           </DialogFooter>
         </DialogContent>
       </Dialog>}
-    </DialogContent>
-  </Dialog>
+  </div>
 }
 
 export function OrderEditDialog({order,close,openTab,...props}) {
-  if (order.edit.allowed) return <EditForm {...props} order={order} close={close}/>
   return <Dialog open onOpenChange={open=>{if(!open)close()}}>
     <DialogContent>
       <DialogHeader>

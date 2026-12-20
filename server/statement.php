@@ -205,8 +205,7 @@ function workOrderPdfSource(array $document): array {
     foreach($snapshot['operations'] as $task) {
         $name=$task['name'].(isset($task['item_name'])?' · '.$task['item_name'].($task['teeth']?' · '.$task['teeth']:''):'');
         if (!empty($task['assignee'])) $name.=' · '.$task['assignee'];
-        $operations.=$lines([$name,isset($task['planned_minutes'])?$task['planned_minutes'].' мин.':'—',
-            isset($task['actual_minutes'])?$task['actual_minutes'].' мин.':'—']);
+        $operations.=$lines([$name]);
     }
     $instructions=empty($snapshot['instructions'])?'':'<h2>Примечание</h2><p>'.nl2br($escape($snapshot['instructions']),false).'</p>';
     $html='<!doctype html><html lang="ru"><meta charset="UTF-8"><title>'.$escape($title).'</title><style>
@@ -220,7 +219,7 @@ function workOrderPdfSource(array $document): array {
         th, td { padding: 6pt; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4f0; }
         th { background: #f2f5fa; color: #42516b; }
         .metadata th { width: 25%; }
-        </style><body>'.$qr.'<h1>'.$escape($title).'</h1><p>'.$escape('Заказ № '.$snapshot['order_number'].' · '.$snapshot['title'].$revision).'</p>
+        </style><body>'.$qr.'<h1>'.$escape($title).'</h1><p>'.$escape('Наряд № '.$snapshot['order_number'].' · '.$snapshot['title'].$revision).'</p>
         <table class="metadata" style="clear:both">'.$details.'</table>'.$instructions.$arches.'
         <h2>Конструкции</h2><table><thead><tr><th style="width:35%">Наименование</th><th style="width:12%">Зубы FDI</th>
         <th style="width:21%">Материал</th><th style="width:15%">Оттенок</th><th style="width:17%">Количество</th>
@@ -232,8 +231,7 @@ function workOrderPdfSource(array $document): array {
             $fit['contents'],$fit['handoff'],$fit['result']]);
         $html.='</tbody></table>';
     }
-    if ($operations!=='') $html.='<h2>Операции</h2><table><thead><tr><th style="width:64%">Операция</th>
-        <th style="width:18%">План</th><th style="width:18%">Факт</th></tr></thead><tbody>'.$operations.'</tbody></table>';
+    if ($operations!=='') $html.='<h2>Операции</h2><table><thead><tr><th>Операция</th></tr></thead><tbody>'.$operations.'</tbody></table>';
     $suffix=$revision!==''?'-rev-'.$document['revision']:'';
     return [$html.'</body></html>','dental-work-order-'.$document['number'].'-'.$when->format('Y-m-d').$suffix.'.pdf'];
 }

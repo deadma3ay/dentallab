@@ -1,7 +1,8 @@
+import { ConstructionMaterials } from './construction-materials'
 import { RepeatWorks } from './repeat-works'
 import { OrderRemoval, orderRemovalItems } from './order-removal'
-import { OrderEditDialog, OrderEditHistory } from './order-edit'
-import { OrderLabels } from './labels'
+import { OrderEditDialog, OrderEditHistory, OrderEditPage } from './order-edit'
+
 import { OrderPrices } from './order-prices'
 import { OrderPaymentButton, OrderPaymentDialog, RecordedPayment } from './invoice-payment'
 import { OrderSamples } from './samples'
@@ -13,18 +14,17 @@ import { itemExecution } from './order-team'
 import { CardDescription, CardStatus, CardTimeline, OrderOverview } from './order-overview'
 import { useEffect, useRef, useState } from 'react'
 import { Fittings } from './fittings'
-import { ArrowRight, Building2, CalendarDays, Check, ClipboardList, Copy, File, FileText, Flag,
-  MapPin, Paperclip, Pause, Pencil, Play, Plus, Timer } from 'lucide-react'
+import { ArrowRight, Building2, CalendarDays, Check, Copy, File, FileText, Flag, MapPin, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
-import { Logistics } from './logistics'
+
 import { Reserve, quantity } from './stock'
 import { PlanHint } from './catalog'
 import { AppendWorks } from './portal-basket'
@@ -32,14 +32,14 @@ import { HandoffPapers, IssueDocuments } from './document-preview'
 import { Documents } from './document-register'
 import { IssueWorkOrder } from './work-order'
 import { OrderProduction } from './production'
-import { ProductionTimer } from './production-timer'
+
 import { OrderCosts } from './order-costs'
-import { operationAmount, operationQuantityLabel, operationRateUnit, operationUnitOptions } from './operation-billing'
+
 import { WarrantyPanel, WarrantySourceForm } from './warranty'
 import { CadFiles } from './cad'
 import { isClinicActivityPath } from './clinic-sections'
-import { OrderChat } from './order-chat'
-import { Actions, Choice, Empty, Field, Heading, Problem, Result, Status, date, fields, managesClinics, rub, sourceName, statusLabels } from './ui'
+
+import { Actions, Empty, Heading, Problem, Result, Status, date, managesClinics, rub, sourceName } from './ui'
 
 function ReferenceNumber({value,label}) {
   const [notice,setNotice]=useState('')
@@ -116,10 +116,9 @@ function OrderFacts({order,canManage}) {
 const transitionLabels = {
   waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
   production: 'Передать в производство', quality: 'Передать на контроль', ready: 'Отметить готовым',
-  transferred: 'Отметить передачу', delivered: 'Отметить доставку', closed: 'Завершить заказ', canceled: 'Отменить заказ',
+  transferred: 'Отметить передачу', delivered: 'Отметить доставку', closed: 'Завершить наряд', canceled: 'Отменить наряд',
 }
 const activeWork = ['accepted','modeling','production','quality']
-const canIssue = ['ready','transferred','delivered','closed']
 const positionState = {unplanned:'Нужен план',queued:'В очереди',blocked:'Ожидает материал',active:'В работе',finished:'Ожидает контроль',
   ready:'Готова',delivery_scheduled:'Доставка назначена',transferred:'Передана в доставку',delivery_failed:'Проблема при доставке',
   delivered:'Доставлена',canceled:'Отменена'}
@@ -185,6 +184,32 @@ function OfficeRequest({order,owner,busy,accept,price,refresh}) {
   </section>
 }
 
+function displayOrderLines(order) {
+  if (order.handover_mode) return order.items
+  const lines=[]
+  const repeated=new Map()
+  for (const item of order.items) {
+    if (item.construction!=='single'||item.canceled_at||item.fitting_id||!item.teeth||!item.sku||
+      (order.team?.some(task=>String(task.item_id)===String(item.id))&&order.status!=='new')) {
+      lines.push(item)
+      continue
+    }
+    const key=JSON.stringify([item.name,item.sku,item.material,item.shade,item.implant_system,
+      item.work_content,item.unit,item.unit_price,item.no_charge,item.production_state,item.applied_bp,item.no_input_reason])
+    const previous=repeated.get(key)
+    if (previous) {
+      previous.quantity=Number(previous.quantity)+Number(item.quantity)
+      previous.price_adjustment=Number(previous.price_adjustment||0)+Number(item.price_adjustment||0)
+      previous.teeth+=', '+item.teeth
+    } else {
+      const row={...item}
+      repeated.set(key,row)
+      lines.push(row)
+    }
+  }
+  return lines
+}
+
 export function Order({ id, params, user, csrf }) {
   const [recorded,setRecorded]=useState(null)
   const result = useQuery('order', { id },user.role==='owner'&&params.get('tab')==='stock'?30000:0)
@@ -192,8 +217,9 @@ export function Order({ id, params, user, csrf }) {
   const canViewWarranty=user.role!=='administrator'
   const sections=[
     ['main','Основное'],['work','Работы'],
-    ...(user.role==='owner'?[['stock','Материалы'],['costs','Себестоимость']]:[]),
-    ['files','Файлы'],['chat','Переписка'],['logistics','Логистика'],['docs','Документы'],['history','История'],
+    ...(managesClinics(user.role)?[['stock','Материалы']]:[]),
+    ...(user.role==='owner'?[['costs','Себестоимость']]:[]),
+    ['files','Файлы'],['docs','Документы'],['history','История'],
     ...(canViewWarranty&&result.data?.warranty_item_ids?.length?[['warranty','Рекламации']]:[])
   ]
   const tab=sections.find(([key])=>key===params.get('tab'))?.[0]??'main'
@@ -207,8 +233,6 @@ export function Order({ id, params, user, csrf }) {
   const [removal,setRemoval]=useState(null)
   const [editing,setEditing]=useState(null)
   const [showWait, setShowWait] = useState(false)
-  const [showPause, setShowPause] = useState(false)
-  const [timeEdit, setTimeEdit] = useState(null)
   const [showPricing, setShowPricing] = useState(false)
   const [selectedPlaces,setSelectedPlaces]=useState([])
   const isOwner = user.role === 'owner'
@@ -226,22 +250,23 @@ export function Order({ id, params, user, csrf }) {
     await after?.(response)
     if (action !== 'issue') result.refresh()
   })
-  function correctTime(work) {
-    update.setError('')
-    setTimeEdit(work)
+  function openEditor(nextValue) {
+    const next=new URLSearchParams(params)
+    if (nextValue) next.set('mode','edit')
+    else next.delete('mode')
+    window.location.hash='#/orders/'+id+(next.size?'?'+next:'')
   }
+  const editingPage=params.get('mode')==='edit'
 
-  return <Result state={result}>{order => <>
-    <Heading title={'Заказ № ' + order.number} description={<CardDescription order={order}/>} back={back}
+  return <Result state={result}>{order => editingPage&&canManage&&order.edit?.allowed
+    ? <OrderEditPage key={order.id} order={order} csrf={csrf} close={()=>openEditor(false)}
+      saved={()=>{openEditor(false);update.setError('');setSelectedPlaces([]);result.refresh()}}/>
+    : <>
+    <Heading title={'Наряд № ' + order.number} description={<CardDescription order={order}/>} back={back}
       besideTitle={<div className="order-status-actions inline-flex min-w-0 max-w-full items-center gap-2">
         <CardStatus order={order} office={canManage}/>
-        {isOwner&&activeWork.includes(order.status)&&(order.production_paused_at?
-          <Button type="button" size="icon-sm" variant="outline" aria-label="Возобновить" title="Возобновить производство"
-            disabled={update.pending} onClick={()=>save('production-resume',{})}><Play aria-hidden="true"/></Button>:
-          <Button type="button" size="icon-sm" variant="outline" aria-label="Пауза" title="Пауза" aria-haspopup="dialog"
-            disabled={update.pending} onClick={()=>{update.setError('');setShowPause(true)}}><Pause aria-hidden="true"/></Button>)}
         {(canOpenEditor||order.next.length>0||order.can_delete)&&<Actions label="Действия с нарядом" disabled={update.pending}
-          items={[...(canOpenEditor?[{text:'Редактировать наряд',icon:Pencil,onSelect:()=>setEditing(order)}]:[]),
+          items={[...(canOpenEditor?[{text:'Редактировать наряд',icon:Pencil,onSelect:()=>order.edit.allowed?openEditor(true):setEditing(order)}]:[]),
             ...order.next.filter(value=>value!=='canceled').map(value => ({
             text: transitionLabels[value], icon: ArrowRight,
             onSelect: () => value==='waiting' ? setShowWait(true) : value==='accepted'&&order.intake?.requires_handover?
@@ -262,14 +287,7 @@ export function Order({ id, params, user, csrf }) {
       {canManage&&tab==='main'&&order.office_samples&&<div className="mb-4">
         <OrderSamples key={order.office_samples.version} order={order.office_samples} target={params.get('sample')} csrf={csrf} refresh={result.refresh}/>
       </div>}
-      {canManage&&!order.office_samples?.samples.length&&order.status==='waiting'&&!order.clarification_pending&&!order.inquiry?.missing.length&&
-        (!order.scan_state||order.scan_state==='missing')&&<div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
-        <p>Ждём {order.source==='digital'?'скан или файл':'слепок или модель'} от клиники.</p>
-        {!!order.inquiry?.recipients.length&&<Button size="sm" onClick={()=>setShowWait(true)}>Уточнить у врача</Button>}
-        {order.scan_state==='missing'&&tab!=='files'&&<Button size="sm" variant="outline" onClick={()=>setTab('files')}><Paperclip/>Загрузить скан</Button>}
-        <Button size="sm" variant="outline" onClick={()=>setTab('chat')}>Открыть переписку</Button>
-      </div>}
-      <OrderOverview order={order} owner={isOwner} office={canManage} main={tab==='main'} open={()=>setTab('files')}
+      <OrderOverview hideScan order={order} owner={isOwner} office={canManage} main={tab==='main'} open={()=>setTab('files')}
         csrf={csrf} refresh={result.refresh}/>
       {(order.intake||order.inquiry)&&update.error&&<Button size="sm" variant="outline" onClick={()=>{update.setError('');result.refresh()}}>Обновить заявку</Button>}
     </div>
@@ -281,11 +299,13 @@ export function Order({ id, params, user, csrf }) {
             <SelectContent>{sections.map(([key,title])=><SelectItem key={key} value={key}>{title}</SelectItem>)}</SelectContent>
           </Select>
         </div>
-        <TabsList className="line-tabs" aria-label="Разделы заказа">
+        <TabsList className="line-tabs" aria-label="Разделы наряда">
           {sections.map(([key,title])=><TabsTrigger key={key} value={key}>{title}</TabsTrigger>)}
         </TabsList>
       </div>
       <TabsContent value="main">
+        {order.comment&&<div className="border-b px-5 py-3 text-sm"><p className="font-medium">Комментарий к наряду</p>
+          <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{order.comment}</p></div>}
         <OrderQuestions order={order} csrf={csrf} refresh={result.refresh} office={canManage} ask={()=>setShowWait(true)}/>
         {order.intake?.tooth_conflict&&<div className="mx-5 mt-4"><Problem>{order.intake.tooth_conflict}</Problem></div>}
         {order.intake&&(!order.intake.priced||order.intake.missing_plans>0)&&<div className="mx-5 mt-4 space-y-1 rounded-lg border p-3 text-sm">
@@ -301,7 +321,6 @@ export function Order({ id, params, user, csrf }) {
           <h2 className="font-[650]">Позиции</h2>
           <div className="flex flex-wrap gap-2">
             {canManage&&!user.journal&&!user.portal_pricing&&<RepeatWorks key={order.id} office order={order} csrf={csrf}/>}
-            {canManage&&<OrderLabels order={order}/>}
             {!order.warranty&&['new','waiting'].includes(order.status)&&<>
               {!order.handover_mode&&<AppendWorks order={order} owner={isOwner} csrf={csrf} showPlan={canManage}
                 disabled={update.pending||order.items.length>=20||order.clarification_pending||!!places.length&&!placeIds.length} save={save} error={update.error} onRefresh={()=>update.setError('')}/>}
@@ -320,10 +339,10 @@ export function Order({ id, params, user, csrf }) {
         {canManage&&!order.handover_mode&&['new','waiting'].includes(order.status)&&order.items.some(i=>i.template_steps!=null&&!i.canceled_at)&&<p className="px-5 pb-4 text-sm text-muted-foreground">
           При приёмке Dental создаст задания по шаблонам. Для остальных позиций владелец может составить план на вкладке «Работы».
         </p>}
-        <Table aria-label="Позиции заказа" className="order-lines min-w-[590px]">
+        <Table aria-label="Позиции наряда" className="order-lines min-w-[590px]">
           <TableHeader><TableRow><TableHead>Конструкция</TableHead><TableHead>Зубы FDI</TableHead><TableHead>Материал</TableHead><TableHead>Оттенок</TableHead><TableHead>Количество</TableHead>
             {order.planned_production&&<TableHead>Состояние</TableHead>}<TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
-          <TableBody>{order.items.map(item => <TableRow key={item.id}>
+          <TableBody>{displayOrderLines(order).map(item => <TableRow key={item.id}>
             <TableCell className="order-item-name font-medium">{item.name}{item.sku&&<div className="text-xs text-muted-foreground">{item.sku}</div>}
               {!order.handover_mode&&item.construction&&<div className="text-xs text-muted-foreground">
                 {{single:'Отдельное изделие',bridge:'Мост',model:'Модель без зубов'}[item.construction]}</div>}
@@ -352,49 +371,11 @@ export function Order({ id, params, user, csrf }) {
       <TabsContent value="work" data-register="">
         {isOwner&&order.warranty&&!order.has_cad_files&&!order.planned_production&&activeWork.includes(order.status)&&!order.warranty_source_ready&&
           <WarrantySourceForm order={order} csrf={csrf} onSave={result.refresh} />}
-        {isOwner&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} onCorrectTime={correctTime} />}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-          <h2 className="font-[650]">Операции</h2>
-          {isOwner && !order.planned_production && activeWork.includes(order.status) && <div className="flex flex-wrap items-center gap-2">
-            {order.timer ? <>
-              <ProductionTimer seconds={order.timer.seconds} paused={order.timer.paused} />
-              {!order.production_paused_at&&<Button variant="ghost" size="sm" disabled={update.pending}
-                onClick={()=>save('timer-cancel',{})}>Сбросить</Button>}
-            </> : !order.production_paused_at&&<Button variant="outline" disabled={update.pending}
-              onClick={()=>save('timer-start',{})}><Timer />Запустить таймер</Button>}
-            <span data-register-columns="" className="empty:hidden"/>
-            {!order.production_paused_at&&<OperationForm pending={update.pending} error={update.error} timer={order.timer}
-              reserved={order.reserves} onSave={data=>save('operation',data)} />}
-          </div>}
-        </div>
-        {order.operations.length ? <Table className="register-table" aria-label="Операции">
-          <TableHeader><TableRow><TableHead>Название</TableHead><TableHead>Количество</TableHead><TableHead>Тариф</TableHead><TableHead className="text-right">К начислению</TableHead>
-            {isOwner&&!order.planned_production&&<TableHead className="text-right">Действия</TableHead>}</TableRow></TableHeader>
-          <TableBody>{order.operations.map((work,index) => <TableRow key={work.id??index}>
-            <TableCell>{work.name}</TableCell><TableCell>{operationQuantityLabel(work)}</TableCell>
-            <TableCell>{rub(work.rate)} / {operationRateUnit(work)}</TableCell>
-            <TableCell className="text-right">{work.included ? 'Включено' : rub(operationAmount(work))}</TableCell>
-            {isOwner&&!order.planned_production&&<TableCell className="text-right">
-              <Actions label={'Действия операции '+work.name} items={[
-                {text:'Исправить время',icon:Timer,onSelect:()=>correctTime({operation_id:work.id,minutes:work.minutes,name:work.name})},
-              ]}/>
-            </TableCell>}
-          </TableRow>)}</TableBody>
-        </Table> : !order.planned_production&&<Empty icon={ClipboardList} title="Работы ещё не добавлены" />}
+        {canManage&&<OrderProduction order={order} csrf={csrf} refresh={result.refresh} />}
       </TabsContent>
-      {isOwner&&<TabsContent value="stock"><Reserve order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
+      {canManage&&<TabsContent value="stock"><ConstructionMaterials order={order} csrf={csrf}/>{isOwner&&<Reserve order={order}/>}</TabsContent>}
       {isOwner&&<TabsContent value="costs"><OrderCosts order={order} csrf={csrf} refresh={result.refresh} /></TabsContent>}
       <TabsContent value="files"><CadFiles orderId={id} csrf={csrf} onChange={result.refresh} /></TabsContent>
-      <TabsContent forceMount value="chat" className="min-w-0 data-[state=inactive]:hidden">
-        <OrderChat key={id} order={order} user={user} csrf={csrf} active={tab==='chat'} />
-      </TabsContent>
-      <TabsContent value="logistics" className="p-5">
-        {canManage&&order.return_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=return&order='+id}>
-          Оформить возврат забранных материалов</a></Button>}
-        {canManage&&order.delivery_draft&&<Button asChild className="mb-4"><a href={'#/logistics/new?kind=delivery&order='+id}>
-          {order.planned_production&&activeWork.includes(order.status)?'Отправить готовые позиции':'Открыть черновик доставки'}</a></Button>}
-        <Logistics inline user={user} params={new URLSearchParams({order:id})} />
-      </TabsContent>
       <TabsContent value="docs" className="p-5">
         {order.warranty&&<p className="mb-4 text-sm text-muted-foreground">Работы выполняются по гарантии. Сумма к оплате {rub(0)}.</p>}
         <OrderDocuments key={order.id} user={user} order={order} canIssueDocuments={canManage} csrf={csrf} />
@@ -404,22 +385,13 @@ export function Order({ id, params, user, csrf }) {
       </TabsContent>}
       <TabsContent value="history">
         {canManage&&<OrderEditHistory events={order.edit_history}/>}
-        <Table aria-label="История заказа">
+        <Table aria-label="История наряда">
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
           <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} />
             {entry.cancellation_reason&&<p className="mt-1 whitespace-normal break-words text-sm">{entry.cancellation_reason}</p>}
           </TableCell><TableCell>{entry.author}</TableCell><TableCell>{date(entry.created_at,true)}</TableCell></TableRow>)}</TableBody>
         </Table>
-        {Boolean(order.pause_history?.length)&&<section className="border-t" aria-label="Паузы производства">
-          <h2 className="px-5 py-3 font-semibold">Паузы производства</h2>
-          <Table><TableHeader><TableRow><TableHead>Действие</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
-            <TableBody>{order.pause_history.map(event=><TableRow key={event.id}>
-              <TableCell>{({paused:'Пауза',resumed:'Возобновлено',canceled:'Заказ отменён'})[event.action]}
-                {event.reason&&<small className="block whitespace-normal text-muted-foreground">{event.reason}</small>}</TableCell>
-              <TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell>
-            </TableRow>)}</TableBody>
-          </Table>
-        </section>}
+
         {Boolean(order.operation_time_history?.length)&&<section className="border-t" aria-label="Исправления времени операций">
           <h2 className="px-5 py-3 font-semibold">Исправления времени операций</h2>
           <Table><TableHeader><TableRow><TableHead>Операция и причина</TableHead><TableHead>Время</TableHead>
@@ -485,36 +457,6 @@ export function Order({ id, params, user, csrf }) {
       openTab={value=>{setEditing(null);setTab(value)}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf}
       onDone={deleted=>{if(deleted)window.location.hash=back;else result.refresh()}}/>}
-    <Dialog open={Boolean(timeEdit)} onOpenChange={open=>{if(!open)setTimeEdit(null)}}>
-      {timeEdit&&<DialogContent>
-        <DialogHeader><DialogTitle>Исправить фактическое время</DialogTitle><DialogDescription>{timeEdit.name}</DialogDescription></DialogHeader>
-        <form className="space-y-4" onSubmit={event=>{
-          event.preventDefault()
-          save('operation-time-correct',{task_id:timeEdit.task_id,operation_id:timeEdit.operation_id,
-            previous_minutes:timeEdit.minutes,...fields(event.currentTarget)},()=>setTimeEdit(null))
-        }}>
-          {order.invoice_id&&<p className="text-sm text-muted-foreground">Сумма выпущенного счёта сохранится.</p>}
-          <Field label="Фактическое время, мин." name="minutes" type="number" min={1} max={1440} required defaultValue={timeEdit.minutes} />
-          <Field label="Причина изменения времени" name="reason" maxLength={300} required />
-          <Problem>{update.error}</Problem>
-          <DialogFooter><Button type="submit" disabled={update.pending}>Сохранить исправление</Button></DialogFooter>
-        </form>
-      </DialogContent>}
-    </Dialog>
-    <Dialog open={showPause} onOpenChange={setShowPause}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Пауза производства</DialogTitle>
-          <DialogDescription>Таймеры остановятся. Материалы останутся в резерве.</DialogDescription></DialogHeader>
-        <form className="space-y-4" onSubmit={event=>{
-          event.preventDefault()
-          save('production-pause',fields(event.currentTarget),()=>setShowPause(false))
-        }}>
-          <Field label="Причина паузы" name="reason" maxLength={300} required />
-          <Problem>{update.error}</Problem>
-          <DialogFooter><Button type="submit" disabled={update.pending}>Поставить на паузу</Button></DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
     {showPricing&&<OrderPrices key={order.id} order={order} csrf={csrf} onClose={refresh=>{
       setShowPricing(false)
       if (refresh) result.refresh()
@@ -568,41 +510,10 @@ function OrderTotals({ order,csrf,refresh,onRecorded }) {
   </div>
 }
 
-function OperationForm({ onSave, pending, error, reserved, timer }) {
-  const [open, setOpen] = useState(false)
-  const [included, setIncluded] = useState(false)
-  const [material,setMaterial] = useState('none')
-  const [unit,setUnit] = useState('minute')
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="outline" className="register-create"><Plus />{timer?'Завершить работу':'Добавить работу'}</Button></DialogTrigger>
-    <DialogContent>
-      <DialogHeader><DialogTitle>Производственная операция</DialogTitle><DialogDescription>Укажите фактическое время и коммерческий тариф.</DialogDescription></DialogHeader>
-      <form className="space-y-4" onSubmit={async event => {
-        event.preventDefault()
-        if (await onSave({ ...fields(event.currentTarget),included,use_timer:Boolean(timer) })) setOpen(false)
-      }}>
-        <Field label="Название работы" name="name" required maxLength={120} />
-        <div className="form-grid">{timer ? <div className="field"><Label>Фактическое время</Label>
-          <ProductionTimer seconds={timer.seconds} paused={timer.paused} /></div>
-          : <Field label="Длительность, мин" name="minutes" type="number" min="1" max="1440" required />}
-          <Choice label="Единица тарифа" name="billing_unit" value={unit} onValueChange={setUnit} options={operationUnitOptions} />
-          {['piece','gram','ml'].includes(unit)&&<Field label="Количество для начисления" name="billing_quantity" inputMode="decimal" required />}
-          <Field label="Тариф, ₽" name="rate" inputMode="decimal" defaultValue="0" required /></div>
-        <div className="flex items-center gap-2"><Checkbox id="included" checked={included} onCheckedChange={value=>setIncluded(value===true)} /><Label htmlFor="included">Включено в цену заказа</Label></div>
-        {reserved.length>0&&<Choice label="Списать из резерва" name="material" value={material} onValueChange={setMaterial}
-          options={[[ 'none','Без списания' ],...reserved.map(row=>[row.id,row.name+' · '+quantity(row.quantity)+' '+row.unit])]} />}
-        {material!=='none'&&<Field name="quantity" label="Количество к списанию" inputMode="decimal" required />}
-        <Problem>{error}</Problem>
-        <DialogFooter><Button type="submit" disabled={pending}>Сохранить работу</Button></DialogFooter>
-      </form>
-    </DialogContent>
-  </Dialog>
-}
-
 function OrderDocuments({ order, user, canIssueDocuments, csrf }) {
   const from=location.hash
   const register=<div className="mb-4"><Documents user={user} order={order.id}/></div>
-  const canIssueWorkOrder=activeWork.includes(order.status)||canIssue.includes(order.status)
+  const canIssueWorkOrder=order.status!=='canceled'&&order.items.some(item=>!item.canceled_at)
   if (canIssueDocuments&&order.handover_mode&&!order.warranty) {
     return <HandoffPapers key={order.id} orderId={order.id} csrf={csrf} from={from} register={register}
       workOrder={canIssueWorkOrder&&<IssueWorkOrder orderId={order.id} csrf={csrf} from={from}/>}/>
@@ -619,8 +530,8 @@ function OrderDocumentList({order,canIssueDocuments,csrf,from,canIssueWorkOrder,
     <div className="space-y-4">
       {canIssueDocuments&&canIssueWorkOrder&&result.data&&!result.data.some(doc=>doc.kind==='work_order')&&
         <IssueWorkOrder orderId={order.id} csrf={csrf} from={from} />}
-      {canIssueDocuments&&!order.warranty&&!order.period_billed&&canIssue.includes(order.status)&&
-        <IssueDocuments orderId={order.id} csrf={csrf} from={from} actOnly={!order.total&&order.items.some(i=>i.no_charge&&!i.canceled_at)} />}
+      {canIssueDocuments&&!order.warranty&&!order.period_billed&&!order.unpriced&&order.status!=='canceled'&&
+        <IssueDocuments orderId={order.id} csrf={csrf} from={from} prepared actOnly={!order.total&&order.items.some(i=>i.no_charge&&!i.canceled_at)} />}
     </div>
   </>
 }

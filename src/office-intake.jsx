@@ -24,70 +24,32 @@ export function entryLine({catalog,teeth:text='',basis='',count='1',manual_count
   return {...selection,kind,teeth,error,quantity,unitPrice,valid}
 }
 
-// Compare the original rows, before a row of individual crowns is split up.
-// Only send catalogue IDs for overlapping work. No tooth numbers or draft text.
 export function useToothReview(rows,portal=false) {
-  const [revision,reload]=useState(0)
-  const [result,setResult]=useState(null)
-  const seen=new Map(),overlaps=[],ids=new Set()
+  const seen=new Map()
+  const issues=rows.map(()=>({teeth:new Set(),others:new Set()}))
+  let message=''
   rows.forEach((row,index)=>{
     const {teeth,error,kind}=entryLine(row)
     if (error||kind==='model') return
     const id=row.catalog?.id
     for (const tooth of teeth) {
-      const previous=seen.get(tooth)||[]
-      for (const peer of previous) {
-        // The portal quote already validates all catalogue rows together.
-        if (portal&&peer.id&&id) continue
-        const distinct=!!(id&&peer.id&&id!==peer.id)
-        if (distinct) {ids.add(id);ids.add(peer.id)}
-        overlaps.push({tooth,index,id,peer,distinct})
+      const key=(id||'manual')+':'+tooth
+      const previous=seen.get(key)
+      if (previous!==undefined&&(!portal||!id)) {
+        issues[index].teeth.add(tooth)
+        issues[index].others.add(previous+1)
+        issues[previous].teeth.add(tooth)
+        issues[previous].others.add(index+1)
+        message||='Зуб '+tooth+' повторяется в одной работе. Проверьте позиции № '+(previous+1)+' и № '+(index+1)+'.'
       }
-      previous.push({index,id})
-      seen.set(tooth,previous)
+      seen.set(key,index)
     }
   })
-  const list=[...ids].sort().join(',')
-  const key=list&&list+'/'+revision
-  useEffect(()=>{
-    if (!key) {setResult(null);return}
-    const ctrl=new AbortController()
-    api('catalog',{pair_ids:list},{signal:ctrl.signal}).then(data=>{
-      if (!ctrl.signal.aborted) setResult({key,together:data.together})
-    }).catch(error=>{
-      if (!ctrl.signal.aborted) setResult({key,error:error.message})
-    })
-    return ()=>ctrl.abort()
-  },[key,list])
-  const active=key&&result?.key===key?result:null
-  const pending=!!key&&!active
-  const issues=rows.map(()=>({teeth:new Set(),others:new Set()}))
-  let first=null
-  for (const pair of overlaps) {
-    const {index,peer,tooth,id,distinct}=pair
-    if (distinct&&(!active?.together||active.together[id]?.includes(peer.id))) continue
-    first??=pair
-    for (const [i,j] of [[index,peer.index],[peer.index,index]]) {
-      issues[i].teeth.add(tooth)
-      issues[i].others.add(j+1)
-    }
-  }
-  const message=first?'Зуб '+first.tooth+' выбран в работах № '+(first.peer.index+1)+' и № '+(first.index+1)+'. '+
-    (first.distinct?'В прайсе нет разрешения на это сочетание.':'Проверьте повтор и уберите лишнюю отметку.'):''
-  return {pending,issues,message,error:active?.error,blocked:pending||!!message||!!active?.error,
-    canRetry:!!list&&!pending,refresh:()=>reload(n=>n+1)}
+  return {issues,message,blocked:!!message}
 }
 
-export function ToothReview({check,onRefresh}) {
-  if (check.pending) return <p role="status" className="text-sm text-muted-foreground">Проверяем работы на одном зубе…</p>
-  if (!check.blocked&&!check.canRetry) return null
-  return <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
-    {check.blocked?<div className="min-w-0 flex-1 basis-64"><Problem>{check.message||check.error}</Problem></div>:
-      <p className="text-muted-foreground">Работы на одном зубе разрешены в прайсе.</p>}
-    {check.canRetry&&<Button type="button" size="sm" variant="outline" onClick={()=>{onRefresh?.();check.refresh()}}>
-      Проверить сочетание ещё раз
-    </Button>}
-  </div>
+export function ToothReview({check}) {
+  return check.message?<Problem>{check.message}</Problem>:null
 }
 
 export function officePriceWork(row) {

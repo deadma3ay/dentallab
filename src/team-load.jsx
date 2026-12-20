@@ -9,9 +9,8 @@ import { foldName as fold, workerMatch } from './worker-search'
 import { Empty, Result, date } from './ui'
 
 const pools={free:'Без исполнителя',scan:'По бирке'}
-const counts=[['orders','Нарядов'],['tasks','Заданий'],['assigned','Назначено'],['started','В работе'],['paused','На паузе']]
+const counts=[['orders','Нарядов'],['tasks','Заданий'],['assigned','Назначено'],['started','В работе']]
 const nameOf=row=>pools[row.pool]||row.name
-const minutes=n=>[n>=60&&Math.floor(n/60)+' ч',n%60>0&&n%60+' мин'].filter(Boolean).join(' ')
 
 // Mount the request once per text search. Numbers and FDI codes stay local.
 export function WorkerSuggestions({value,select}) {
@@ -71,10 +70,6 @@ function LoadRow({row,title,select,active}) {
     {counts.map(([key,label])=><TableCell key={key} data-label={label}>
       {row.pool&&key!=='orders'&&key!=='tasks'?'—':row[key]||0}
     </TableCell>)}
-    <TableCell data-label="Осталось по плану">
-      {row.remaining>0?<span className="whitespace-nowrap font-medium">{minutes(row.remaining)}</span>:!row.unknown&&'—'}
-      {row.unknown>0&&<small className="block text-muted-foreground">Без оценки · {row.unknown}</small>}
-    </TableCell>
     <TableCell data-label="Сейчас">{row.current_step?<><JobLink id={row.current_id}>{row.current_step}</JobLink>
       {row.started>1&&' и ещё '+(row.started-1)}</>:'—'}</TableCell>
     <TableCell data-label="Ближайший срок">{row.due?<div className="flex flex-wrap items-center gap-x-2">
@@ -90,7 +85,7 @@ export function TeamLoad({data,selected,select,children}) {
     <RegisterTools label="Найти исполнителя" query={query} onSearch={search}
       values={filters} onApply={setFilters} groups={[
         {key:'work',label:'Загрузка',options:[['all','Все'],['busy','Есть задания'],['idle','Без заданий'],
-          ['assigned','Назначено'],['started','В работе'],['paused','На паузе'],['unknown','Без оценки']]},
+          ['assigned','Назначено'],['started','В работе']]},
         {key:'deadline',label:'Ближайший срок',options:[['all','Все'],['overdue','Просрочен'],['planned','В срок']]},
       ]}>
       <span data-production-columns="" className="empty:hidden"/>
@@ -108,7 +103,7 @@ export function TeamLoad({data,selected,select,children}) {
         <TableHeader><TableRow>
           <TableHead>Техник</TableHead>
           {counts.map(([key,label])=><TableHead key={key} className="text-right">{label}</TableHead>)}
-          <TableHead>Осталось по плану</TableHead><TableHead>Сейчас</TableHead><TableHead>Ближайший срок</TableHead>
+          <TableHead>Сейчас</TableHead><TableHead>Ближайший срок</TableHead>
         </TableRow></TableHeader>
         <TableBody>{matches.map(row=><LoadRow key={row.worker||row.pool} row={row} title={names.get(row.worker)||nameOf(row)}
           active={selected===(row.worker||row.pool)} select={select}/>)}</TableBody>

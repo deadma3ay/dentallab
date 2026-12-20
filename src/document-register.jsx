@@ -13,7 +13,7 @@ import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, managesClinics, rub } from './ui'
 
-const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация'],['work_order','Заказ-наряды']]
+const types=[['all','Все'],['invoice','Счета'],['act','Акты'],['detail','Детализация'],['work_order','Технические наряды']]
 const payments=[['all','Все статусы'],['unpaid','Не оплачен'],['partial','Частично оплачен'],
   ['paid','Оплачен'],['overpaid','Переплата'],['overdue','Просрочен'],['cancelled','Отменён'],['none','Статус не указан']]
 const periods=[['all','За всё время'],['quarter','Текущий квартал'],['year','Этот год']]
@@ -107,15 +107,7 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
   const activeTab=finance?'invoice':applied.kind
   const newDocument=!order&&!finance&&managesClinics(user.role)&&(clinic?createHref:'#/documents/new')
   return <>
-    {!order&&!clinic&&<Heading title={reception||finance&&managesClinics(user.role)?'Расчёты':finance?'Финансы':'Документы'} description={finance?'Долг за работы, счета и авансы всех клиник':'Счета, акты, детализация и заказ-наряды'}>
-      {(reception||finance&&managesClinics(user.role))&&<Button variant="outline" asChild><a href="#/documents">Документы</a></Button>}
-      {finance&&<Button variant="outline" asChild><a href="#/finance/reconciliation">Сверка расчётов</a></Button>}
-      {finance&&<Button variant="outline" asChild><a href="#/finance/advances">Платежи и авансы</a></Button>}
-      {finance&&user.role==='owner'&&<Button variant="outline" asChild><a href="#/finance/profitability">Рентабельность</a></Button>}
-      {!finance&&managesClinics(user.role)&&<>
-        <Button size="lg" variant="outline" asChild><a href="#/documents/preparation">Подготовка</a></Button>
-      </>}
-    </Heading>}
+    {!order&&!clinic&&<Heading title="Документы" description="Счета, акты, детализация и наряды" />}
     {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} works={result.data.work_totals}
       clinic={clinic} filtered={filtersActive}/>}
     <section className="panel doc-register" data-register="" aria-label="Реестр документов">
@@ -131,12 +123,8 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
             <span data-register-columns="" className="empty:hidden"/>
-            {newDocument&&!clinic&&<Button variant="outline" className="register-shortcut" asChild>
-              <a href="#/documents/new?kind=work_order"><FileText/>Подготовить бланк наряда</a>
-            </Button>}
             {newDocument&&<Button className="register-create" asChild><a href={newDocument}><Plus />Создать документ</a></Button>}
-            {!order&&!clinic&&finance&&result.data?.finance_access?.issue&&
-              <Button className="register-create" asChild><a href="#/documents/preparation">Подготовить счёт</a></Button>}
+
           </div>
         </div>
         <TabsContent value={activeTab}>
@@ -211,7 +199,7 @@ function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
             <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
               <div className="mt-1 text-xs text-muted-foreground">
                 {doc.kind==='invoice'&&doc.payment_state?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
-                  :doc.cancelled_at?'Отменён':doc.kind!=='invoice'&&doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Заказ № '+doc.order_number}
+                  :doc.cancelled_at?'Отменён':doc.kind!=='invoice'&&doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Наряд № '+doc.order_number}
               </div>
               {doc.billing_period&&<div className="mt-1 text-xs text-muted-foreground">Период {doc.billing_period}</div>}
             </div>

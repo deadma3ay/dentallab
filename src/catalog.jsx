@@ -170,71 +170,8 @@ export function CatalogEditor({ id, csrf, request, order }) {
       </CardHeader>
       <CardContent><CatalogForm item={id ? item : undefined} csrf={csrf} onSave={()=>{window.location.hash=back||'/catalog'}} /></CardContent>
     </Card>
-    {id&&item.tooth_pairs&&<ToothPairs key={id+'-pairs'} item={item} csrf={csrf}/>}
     {id&&!back&&<ProductionTemplate key={id} item={item} csrf={csrf} />}</>}</Result>
   </>
-}
-
-const definedShape=row=>['single','bridge'].includes(row.journal_kind)
-
-function ToothPairs({item,csrf}) {
-  const [settings,setSettings]=useState(item)
-  const [candidate,select]=useState(null)
-  const [notice,setNotice]=useState('')
-  const mutation=useMutation(csrf)
-  const pairs=settings.tooth_pairs
-  const available=item.active&&definedShape(item)
-  const reason=row=>row.id===item.id?'Текущая работа':pairs.some(p=>p.id===row.id)?'Уже разрешено':
-    !definedShape(row)?'Нужна заданная конструкция с зубами':''
-  function choose(peer,allow) {
-    setNotice('')
-    mutation.setError('')
-    select(peer?{peer,allow}:null)
-  }
-  function confirm() {
-    const {peer,allow}=candidate
-    mutation.send('journal-tooth-pair',{id:item.id,peer:peer.id,allow,tariff_revision:item.tariff_revision,
-      peer_revision:peer.tariff_revision,tooth_revision:settings.tooth_revision},data=>{
-        setSettings(data)
-        select(null)
-        setNotice((allow?'Разрешено сочетание с работой «':'Удалено разрешение для работы «')+peer.name+'».')
-      },async error=>{
-        if (error.status!==409) return
-        try {
-          const current=await api('catalog',{id:item.id})
-          if (current.tariff_revision===item.tariff_revision) {
-            setSettings(current)
-            select(null)
-            mutation.setError('Каталог изменился. Текущие разрешения загружены. Проверьте их и повторите выбор.')
-          }
-        } catch (failure) { mutation.setError(failure.message) }
-      })
-  }
-  return <Card className="mt-4 max-w-3xl shadow-none">
-    <CardHeader><CardTitle>Работы на одном зубе</CardTitle></CardHeader>
-    <CardContent className="space-y-3 text-sm">
-      <p className="text-muted-foreground">{available?
-        'Разрешите сочетание для каждой пары отдельно. Обе работы сохранят свои цены и задания. Повтор одной работы останется запрещён.':
-        'Доступно для активных позиций. Выберите «Отдельные изделия» или «Мост по звеньям» и сохраните позицию.'}</p>
-      {pairs.length>0&&<ul className="divide-y rounded-lg border px-3" aria-label="Разрешённые сочетания">
-        {pairs.map(peer=><li key={peer.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-          <span className="min-w-0 break-words">{peer.name} · {peer.sku}</span>
-          <Button size="sm" variant="ghost" disabled={mutation.pending} onClick={()=>choose(peer,false)}>Запретить</Button>
-        </li>)}
-      </ul>}
-      {candidate?<div className="space-y-2 rounded-lg border bg-muted/30 p-3">
-        <p className="break-words font-medium">{item.name} · {item.sku} + {candidate.peer.name} · {candidate.peer.sku}</p>
-        <p>Правило действует для обоих артикулов и заявок до приёмки. Принятые наряды сохранят прежний состав.</p>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={mutation.pending} onClick={confirm}>{candidate.allow?'Разрешить сочетание':'Запретить сочетание'}</Button>
-          <Button size="sm" variant="outline" disabled={mutation.pending} onClick={()=>choose(null)}>Отмена</Button>
-        </div>
-      </div>:available&&<CatalogPicker clinic="" remaining={()=>1} addLabel="Выбрать работу" blockedReason={reason}
-        onAdd={rows=>choose(rows[0],true)}/>}
-      <Problem>{mutation.error}</Problem>
-      {notice&&<p role="status">{notice}</p>}
-    </CardContent>
-  </Card>
 }
 
 const modeOptions=[['optional','По желанию'],['required','Обязательно'],['hidden','Не показывать']]
