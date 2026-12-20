@@ -203,7 +203,7 @@ function OfficeMenu({user,route,close}) {
 }
 
 function OfficeTools({owner,section,notifications}) {
-  return <div className="ml-auto flex shrink-0 items-center gap-1">
+  return <div className="topline-tools ml-auto flex shrink-0 items-center gap-1">
     {notifications}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -322,7 +322,7 @@ function Workspace({ session, route, refresh }) {
       section==='documents'&&id==='preparation'?<BillingPreparations invoiceOnly csrf={csrf} />:
       section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly csrf={csrf} key={params.toString()} params={params} />:
       section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
-        <Documents finance user={user} params={section==='finance'?params:new URLSearchParams()} />
+        <Documents finance csrf={csrf} user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply||owner&&supplySection) {
     const active=supplySection&&(section!=='suppliers'||user.role!=='storekeeper')?section:'purchases'
     if (section==='stock'&&id) page=<Material params={params} id={id} csrf={csrf} role={user.role} />
@@ -369,14 +369,14 @@ function Workspace({ session, route, refresh }) {
     page=<Heading title="Переписка временно скрыта" back={clinical?'#/orders':undefined}/>
   } else if (section==='documents') {
     page=id==='new'&&clinical&&params.get('mode')==='package'?<NewDocumentPackage csrf={csrf} params={params} />
-      : id==='preparation'?<Documents user={user} params={params} />
+      : id==='preparation'?<Documents csrf={csrf} user={user} params={params} />
       : id==='new'&&clinical?<NewDocument csrf={csrf} params={params} />
       : id&&clinical&&params.get('mode')==='edit'?<DocumentEditor id={id} params={params} csrf={csrf} owner={owner} />
-      : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents user={user} params={params} />
+      : id?<Document id={id} user={user} csrf={csrf} params={params} />:<Documents csrf={csrf} user={user} params={params} />
   } else if (section==='analytics'&&owner&&!id) {
     page=<Analytics key={params.toString()} params={params} />
   } else if (section==='finance'&&clinical) {
-    page=<Documents user={user} params={params} />
+    page=<Documents csrf={csrf} user={user} params={params} />
   } else if (section==='logistics') {
     page=id==='routes'?(owner?<CourierPlanner key={params.toString()} csrf={csrf} initialDay={params.get('date')}
       initialCourier={params.get('courier')} showInputs={params.get('inputs')==='1'} />:<Logistics user={user} params={params} csrf={csrf} />):
@@ -409,7 +409,7 @@ function Workspace({ session, route, refresh }) {
       <header className="topline no-print"><SidebarTrigger className="md:hidden" aria-label="Открыть меню" />
         <WorkspaceTitle session={session} onWorkspace={onWorkspace}/>
         <span className="max-sm:hidden" aria-hidden="true">/</span><span className="truncate text-foreground max-sm:hidden">{crumbs}</span>
-        {clinical?<OfficeTools owner={owner} section={section} notifications={notifications}/>:notifications}</header>
+        {clinical?<OfficeTools owner={owner} section={section} notifications={notifications}/>:<div className="topline-tools ml-auto flex shrink-0">{notifications}</div>}</header>
       <div className="workspace-content" onClick={openListRecord} key={page?.type===SupplyRegisters?'supply-registers':journal&&id!=='new'?'journal-list':section+'/'+(id ?? '')+'/'+(params.get('mode')??'')+'/'+(params.get('date')??'')+'/'+(section==='production'?params.get('order')??'':'')}>
         <Problem>{logout.error}</Problem>
         <TransferNotice route={route} />

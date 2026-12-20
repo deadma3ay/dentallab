@@ -1,4 +1,3 @@
-import { OrderSummary } from './order-summary'
 import { FilterPopover } from './ui'
 import { ColumnView } from './column-settings'
 import { DeliveryChoice, useDelivery, pointLabel } from './delivery-point'
@@ -141,7 +140,6 @@ function Registry({id,route,user,csrf,storage}) {
   },[current])
   return <>
     <Heading title="Наряды"/>
-    {owner&&!showingDrafts&&<OrderSummary/>}
     {!!current?.incoming&&<div className="mb-3">
       <Button asChild variant="outline"><a href="#/messages/incoming">Входящие сканы · {current.incoming}</a></Button>
     </div>}

@@ -24,7 +24,7 @@ export function ClinicWorkspace({ id,mode,params,user,csrf }) {
     <ClinicSections id={id} current={section} owner={owner} />
     {section==='overview'&&<Overview data={data} csrf={csrf} refresh={info.refresh} />}
     {section==='orders'&&<Orders createHref={'#/orders'+newPath} clinic={id} params={params} office owner={owner} csrf={csrf}/>}
-    {section==='documents'&&<Documents user={user} clinic={id} params={params}/>}
+    {section==='documents'&&<Documents csrf={csrf} user={user} clinic={id} params={params}/>}
   </>}</Result>
 }
 

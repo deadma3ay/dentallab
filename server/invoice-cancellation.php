@@ -140,3 +140,54 @@ function cancelInvoice(PDO $db,array $user,array $data): array {
     notify($db,$lab,'invoice_cancel','invoice-cancel:'.$id,'document',$id,'accountants');
     return ['id'=>$id];
 }
+
+function documentWithdrawalPreview(PDO $db,array $user,array $params): array {
+    owner($user);
+    $lab=$user['lab_id'];
+    $id=id($params['id']??null);
+    $document=query($db,"SELECT d.id,d.order_id,d.kind,d.handoff_id,d.snapshot->>'period' AS period,o.handover_mode
+        FROM dental_current_documents d JOIN orders o ON o.lab_id=d.lab_id AND o.id=d.order_id
+        WHERE d.lab_id=? AND d.id=?",[$lab,$id])->fetch();
+    requireValue((bool)$document,'Действующий документ не найден.',404);
+    requireValue(!$document['handover_mode']&&!$document['handoff_id'],
+        'Документ по выданным изделиям нужно исправлять из журнала.',409);
+    $rows=query($db,"SELECT d.id,d.kind,d.number,d.revision,
+        CASE WHEN d.kind='invoice' THEN (
+            EXISTS(SELECT 1 FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id)
+            OR EXISTS(SELECT 1 FROM payment_transfers t WHERE t.lab_id=d.lab_id AND (t.source_id=d.id OR t.target_id=d.id))
+            OR EXISTS(SELECT 1 FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id)
+            OR EXISTS(SELECT 1 FROM dental_open_allocations a WHERE a.lab_id=d.lab_id AND
+                (a.order_id=d.order_id OR EXISTS (SELECT 1 FROM dental_current_coverage b
+                    WHERE b.lab_id=d.lab_id AND b.anchor_order_id=d.order_id AND b.order_id=a.order_id)))
+            OR EXISTS(SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id)
+            OR EXISTS(SELECT 1 FROM monthly_document_files f WHERE f.lab_id=d.lab_id AND f.source_invoice_id=d.id)
+        ) ELSE false END AS blocked
+        FROM dental_current_documents d
+        WHERE d.lab_id=? AND d.order_id=? AND (d.id=? OR
+            (? <> 'work_order' AND d.handoff_id IS NULL AND d.kind IN ('invoice','act','detail')
+            AND d.snapshot->>'period' IS NOT DISTINCT FROM ?::text))
+        ORDER BY CASE d.kind WHEN 'invoice' THEN 0 WHEN 'act' THEN 1 ELSE 2 END,d.id",
+        [$lab,$document['order_id'],$id,$document['kind'],$document['period']])->fetchAll();
+    return ['current'=>$id,'rows'=>$rows,'version'=>documentVersion($rows,0)];
+}
+
+function withdrawDocument(PDO $db,array $user,array $data): array {
+    $preview=documentWithdrawalPreview($db,$user,$data);
+    $version=text($data,'version','Проверка комплекта',64,true);
+    requireValue(hash_equals($preview['version'],$version),'Комплект изменился. Откройте подтверждение заново.',409);
+    $reason=text($data,'reason','Причина удаления',400,true);
+    $whole=($data['whole']??false)===true;
+    $rows=array_filter($preview['rows'],fn($row)=>$whole||$row['id']===$preview['current']);
+    foreach ($rows as $row) requireValue(!$row['blocked'],'По счёту есть оплаты, корректировки или связанные документы. Разберите их перед удалением.',409);
+    foreach ($rows as $row) {
+        $scope=[$user['lab_id'],$row['id']];
+        $order=query($db,'UPDATE documents SET cancelled_at=now() WHERE lab_id=? AND id=? AND cancelled_at IS NULL
+            RETURNING order_id',$scope)->fetchColumn();
+        requireValue((bool)$order,'Документ уже удалён.',409);
+        query($db,'INSERT INTO document_withdrawals(lab_id,document_id,author_id,reason) VALUES (?,?,?,?)',
+            [...$scope,$user['id'],$reason]);
+        if ($row['kind']==='invoice') query($db,'UPDATE period_invoice_orders SET retired_by=?
+            WHERE lab_id=? AND anchor_order_id=? AND retired_by IS NULL',[$row['id'],$user['lab_id'],$order]);
+    }
+    return ['ids'=>array_values(array_column($rows,'id'))];
+}

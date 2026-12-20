@@ -229,7 +229,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               </small>}
               {task.rework_of&&<p className="max-w-60 whitespace-normal break-words text-sm text-amber-800">Доработка · {task.rework_reason}</p>}
               {task.work_content&&task.work_content!==task.name&&<small className="block">{task.work_content}</small>}
-              {technician?lead:<TaskDigitalSource task={task} />}</TableCell>
+              {technician&&lead}</TableCell>
             <TableCell data-label="Конструкция">{whole?'На весь наряд':task.item_name||'—'}
               {task.implant_system&&<small className="block">Система импланта · {task.implant_system}</small>}
               {!whole&&task.no_input_reason&&<small className="block">Без исходника · {task.no_input_reason}</small>}

@@ -170,10 +170,10 @@ export function NotificationLink({unread,csrf,journal,refreshCount,onCount}) {
   const close=()=>setOpen(false)
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" size="icon-sm" variant="ghost" className="ml-auto w-auto min-w-8 gap-0 px-1 data-[state=open]:bg-accent"
+      <Button type="button" size="icon-sm" variant="ghost" className="notification-trigger relative size-8 shrink-0 gap-0 data-[state=open]:bg-accent"
         aria-label={unread?'Уведомления, непрочитанных '+unread:'Уведомления'}>
         <Bell />{unread>0&&<span data-notification-count="" aria-hidden="true"
-          className="-ml-1 inline-flex h-4 min-w-4 -translate-y-2 items-center justify-center rounded-full bg-destructive px-1 text-[11px] leading-none font-semibold text-white tabular-nums ring-1 ring-card">
+          className="notification-count absolute right-0 top-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-0.5 text-[9px] leading-none font-semibold text-white tabular-nums ring-2 ring-background">
           {unread>99?'99+':unread}
         </span>}
       </Button>

@@ -1,3 +1,4 @@
+import { Calculator } from 'lucide-react'
 import { MAX_SCAN_BYTES, MAX_SCAN_SET_BYTES } from './scan-limits'
 import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
@@ -179,9 +180,9 @@ export function OfficeAdjustment({rows,review,owner,value,change,disabled}) {
   const calc=editing&&!issue?officeReview(rows,preview):null
   return <section aria-label="Условия наряда" className="flex flex-wrap items-center gap-3 text-sm">
     {value&&<span className="font-medium">{review.stale?'Нужно проверить условия':ruleText(review.bp)+' только в этом наряде'}</span>}
-    {allowed&&<Button type="button" variant="outline" disabled={disabled}
+    {allowed&&<Button type="button" variant="outline" size="sm" disabled={disabled}
       onClick={()=>edit(value||{direction:'discount',percent:'',reason:''})}>
-      {value?'Проверить и изменить':owner?'Скидка или надбавка':'Изменить скидку'}
+      <Calculator/>{value?'Проверить и изменить':owner?'Скидка или надбавка':'Изменить скидку'}
     </Button>}
     {value&&<Button type="button" variant="ghost" onClick={()=>change(null)}>Вернуть по прайсу</Button>}
     <Dialog open={!!editing} onOpenChange={open=>{if(!open)edit(null)}}>

@@ -116,10 +116,10 @@ function InvoiceOrderPaymentDialog({row,csrf,close,refresh,onRecorded}) {
   </Dialog>
 }
 
-function PaymentFields({amount,onAmount,method,setMethod,today}) {
+function PaymentFields({amount,onAmount,method,setMethod,today,fixed=false}) {
   return <>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount}
+          <Field label="Сумма оплаты, ₽" name="amount" required inputMode="decimal" value={amount} readOnly={fixed}
             onFocus={e=>e.target.select()} onChange={e=>onAmount(e.target.value)}/>
           <Field label="Дата оплаты" type="date" name="received_on" defaultValue={today} max={today} required/>
           <Choice label="Способ оплаты" value={method} options={Object.entries(paymentMethods)} onValueChange={setMethod}/>
@@ -132,19 +132,22 @@ function PaymentFields({amount,onAmount,method,setMethod,today}) {
   </>
 }
 
-export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
+export function InvoicePayment({ id, balance, revision, csrf, refresh, statusChange, onClose }) {
   const mutation=useMutation(csrf)
-  const [open,setOpen]=useState(false)
+  const [open,setOpen]=useState(Boolean(statusChange))
   const [amount,setAmount]=useState('')
-  const [method,setMethod]=useState('bank')
+  const [method,setMethod]=useState(statusChange?'cash':'bank')
   const [bill,setBill]=useState({balance,revision})
   const [previous,setPrevious]=useState(null)
   const [confirmed,setConfirmed]=useState(false)
   const [retry,setRetry]=useState(null)
-  const paid=paymentCents(amount)
+  const full=statusChange==='paid'
+  const partial=statusChange==='partial'
+  const displayed=full&&bill.balance>0?(bill.balance/100).toFixed(2).replace('.',','):amount
+  const paid=paymentCents(displayed)
   const excess=remaining=>Math.max(0,paid-Math.max(0,remaining))
   const overpayment=excess(bill.balance)
-  const valid=!!paid&&(!overpayment||confirmed)
+  const valid=!!paid&&(!overpayment||confirmed)&&(!partial||paid<bill.balance)
   function changeOpen(next) {
     if (mutation.pending) return
     setOpen(next)
@@ -156,7 +159,10 @@ export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
       setPrevious(null)
       setConfirmed(false)
       setRetry(null)
-    } else if (previous||retry) refresh()
+    } else {
+      onClose?.()
+      if (previous||retry) refresh()
+    }
   }
   function submit(event) {
     event.preventDefault()
@@ -165,6 +171,7 @@ export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
       invoice_revision:bill.revision,confirmed_excess:overpayment,overpayment_confirmed:confirmed}
     mutation.send('payment',body,()=>{
       setOpen(false)
+      onClose?.()
       refresh()
     },failure=>{
       if (!failure.status||failure.status>=500) {
@@ -182,14 +189,14 @@ export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
     })
   }
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>
+    {!statusChange&&<DialogTrigger asChild><Button><Plus />Учесть оплату</Button></DialogTrigger>}
     <DialogContent className="max-h-[92dvh] overflow-y-auto">
-      <DialogHeader><DialogTitle>Оплата счёта</DialogTitle>
+      <DialogHeader><DialogTitle>{full?'Полная оплата счёта':partial?'Частичная оплата счёта':'Оплата счёта'}</DialogTitle>
         <DialogDescription>{bill.balance<0?'Текущая переплата':'Остаток к оплате'} {rub(Math.abs(bill.balance))}.</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={submit}>
         <fieldset className="min-w-0 space-y-4" disabled={mutation.pending||!!retry}>
-          <PaymentFields amount={amount} method={method} setMethod={setMethod} today={labDay(new Date())}
+          <PaymentFields amount={displayed} fixed={full} method={method} setMethod={setMethod} today={labDay(new Date())}
             onAmount={value=>{setAmount(value);setConfirmed(false);mutation.setError('')}}/>
           {previous&&<div role="alert" className="space-y-1 rounded-lg border p-3 text-sm">
             <p className="font-semibold">Счёт изменился. Платёж не записан.</p>
@@ -198,7 +205,8 @@ export function InvoicePayment({ id, balance, revision, csrf, refresh }) {
             {previous.revision!==bill.revision&&<p>Редакция счёта изменилась с № {previous.revision} на № {bill.revision}.</p>}
           </div>}
           {!!amount&&!paid&&<Problem>Укажите положительную сумму с точностью до копейки.</Problem>}
-          {overpayment>0&&<label className="flex items-center gap-2 text-sm">
+          {partial&&!!paid&&paid>=bill.balance&&<Problem>Для частичной оплаты введите сумму меньше остатка.</Problem>}
+          {!partial&&overpayment>0&&<label className="flex items-center gap-2 text-sm">
             <Checkbox required checked={confirmed} onCheckedChange={value=>setConfirmed(value===true)} />
             Учесть {rub(overpayment)} как переплату
           </label>}
@@ -222,19 +230,21 @@ export function RecordedPayment({payment,clear}) {
   </div>
 }
 
-export function PaymentRefund({ id, financeVersion, limit, balance, csrf, refresh }) {
+export function PaymentRefund({ id, financeVersion, limit, balance, csrf, refresh, onClose }) {
   const mutation=useMutation(csrf)
-  const [open,setOpen]=useState(false)
+  const [open,setOpen]=useState(Boolean(onClose))
   const [amount,setAmount]=useState('')
   const afterRefund=balance+Math.round(Number(amount.trim().replace(',','.'))*100)
   return <Dialog open={open} onOpenChange={next=>{
+    if (mutation.pending) return
     setOpen(next)
+    if (!next) onClose?.()
     if (next) {
       mutation.setError('')
       setAmount('')
     }
   }}>
-    <DialogTrigger asChild><Button variant="outline">Учесть возврат</Button></DialogTrigger>
+    {!onClose&&<DialogTrigger asChild><Button variant="outline">Учесть возврат</Button></DialogTrigger>}
     <DialogContent>
       <DialogHeader><DialogTitle>Возврат оплаты по счёту</DialogTitle>
         <DialogDescription>Укажите уже проведённый возврат. Доступно {rub(limit)}.</DialogDescription>
@@ -243,6 +253,7 @@ export function PaymentRefund({ id, financeVersion, limit, balance, csrf, refres
         event.preventDefault()
         mutation.send('payment-refund',{id,finance_version:financeVersion,...fields(event.currentTarget)},()=>{
           setOpen(false)
+          onClose?.()
           refresh()
         })
       }}>
@@ -253,7 +264,7 @@ export function PaymentRefund({ id, financeVersion, limit, balance, csrf, refres
           {afterRefund<0?'Переплата после возврата':'Остаток к оплате после возврата'} {rub(Math.abs(afterRefund))}
         </p>}
         <Problem>{mutation.error}</Problem>
-        <DialogFooter><Button type="submit" disabled={mutation.pending}>Учесть возврат</Button></DialogFooter>
+        <DialogFooter>{onClose&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={onClose}>Отмена</Button>}<Button type="submit" disabled={mutation.pending}>Учесть возврат</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>

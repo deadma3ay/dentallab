@@ -1,5 +1,5 @@
 import { workTotal, ruleText } from './journal-amounts'
-import { Download, FileText, Pencil } from 'lucide-react'
+import { Download, FileText, Pencil, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,7 +12,7 @@ import { operationAmount, operationQuantityLabel } from './operation-billing'
 import { WorkOrderPaper } from './work-order'
 import { Actions, Result, date, docLabels, managesClinics, rub } from './ui'
 
-export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect }) {
+export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect, onWithdraw }) {
   const result=useQuery('document',{id})
   const full='#/documents/'+id+'?from='+encodeURIComponent(returnTo)
   const edit=full+'&mode=edit'
@@ -44,6 +44,7 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect }
           <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
           {doc.editable&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
           <Button variant="outline" asChild><a href={full}>Открыть документ</a></Button>
+          {doc.can_withdraw&&onWithdraw&&<Button variant="outline" onClick={()=>onWithdraw(id)}><Trash2/>Удалить документ</Button>}
         </DialogFooter>
       </>
       const billing=snapshot.billing
@@ -112,7 +113,8 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect }
         <DialogFooter className="flex-row flex-wrap items-center border-t pt-4 sm:justify-start">
           <Button asChild><a href={'/api.php?action=pdf&id='+doc.id}><Download />Скачать PDF</a></Button>
           {doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={edit}><Pencil />Изменить</a></Button>}
-          <Actions label="Действия документа" items={[{text:'Открыть документ',href:full,icon:FileText}]} />
+          <Actions label="Действия документа" items={[{text:'Открыть документ',href:full,icon:FileText},
+            ...(doc.can_withdraw&&onWithdraw?[{text:'Удалить документ',icon:Trash2,danger:true,onSelect:()=>onWithdraw(id)}]:[])]} />
         </DialogFooter>
       </>
     }}</Result>

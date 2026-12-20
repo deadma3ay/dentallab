@@ -122,6 +122,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='clinic-advances') return clinicAdvances($db,$user,$params)+
         ($user['role']==='accountant'?['finance_access'=>accountantAccess($db,$user)]:[]);
     if ($action==='receipt-targets') return receiptTargets($db,$user,$params);
+    if ($action==='document-withdrawal-preview') return documentWithdrawalPreview($db,$user,$params);
     if ($action==='invoice-cancellation-preview') return invoiceCancellationPreview($db,$user,$params);
     if ($action==='advance-moves') return advanceMoves($db,$user,$params);
     if ($action==='advance-options') return advanceOptions($db,$user,$params);
@@ -422,6 +423,8 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
         $order=visibleOrder($db,$user,$doc['order_id']);
         $doc = archivedDocument($db,$lab,$doc,$params);
         $doc['clinic_id']=$order['clinic_id'];
+        $doc['can_withdraw']=$user['role']==='owner'&&!$order['handover_mode']&&!$doc['handoff_id']
+            &&!$doc['cancelled_at']&&empty($doc['archived']);
         if ($order['handover_mode']&&$doc['kind']!=='work_order') {
             $doc['edit_scope']='details';
             $doc['editable']=canManageClinic($user)&&!$doc['cancelled_at']&&empty($doc['archived']);
@@ -452,8 +455,15 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
             &&!$doc['cancelled_at']&&empty($doc['archived']);
         if ($doc['cancelled_at']) {
             $doc['editable']=false;
-            $doc['cancellation']=invoiceCancellationRecord($db,$user,$doc['id']);
-            $doc['applied_paid']=$doc['cancellation']['paid'];
+            $withdrawal=query($db,'SELECT w.reason,u.name AS author FROM document_withdrawals w JOIN users u ON u.id=w.author_id
+                WHERE w.lab_id=? AND w.document_id=?',[$lab,$doc['id']])->fetch();
+            if ($withdrawal) {
+                $doc['withdrawn']=true;
+                if ($user['role']==='owner') $doc['withdrawal']=$withdrawal;
+            } else {
+                $doc['cancellation']=invoiceCancellationRecord($db,$user,$doc['id']);
+                $doc['applied_paid']=$doc['cancellation']['paid'];
+            }
         } elseif ($doc['kind']==='invoice'&&empty($doc['archived'])) {
             $doc['payment_transfers']=invoicePaymentTransfers($db,$lab,$doc['id']);
             $doc['payment_refunds']=query($db,'SELECT amount,reference,reason,created_at FROM payment_refunds
@@ -960,7 +970,9 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
     $effective=EFFECTIVE_DOCUMENT_TOTAL;
     $payState = "CASE WHEN d.cancelled_at IS NOT NULL THEN 'cancelled' WHEN d.kind<>'invoice' THEN 'none' WHEN $paid>$effective THEN 'overpaid' WHEN $paid=$effective THEN 'paid'
         WHEN d.pay_due_on<$today THEN 'overdue' WHEN $paid>0 THEN 'partial' ELSE 'unpaid' END";
-    $base = documentScopeSql($filter,!$finance);
+    $showWithdrawn=($params['payment']??'')==='cancelled';
+    $filter.=$showWithdrawn?' AND d.cancelled_at IS NOT NULL':' AND d.cancelled_at IS NULL';
+    $base = documentScopeSql($filter,true);
     $all = (int)query($db,"SELECT count(*) $base",$scope)->fetchColumn();
     $where = '';
     $kind = text($params,'kind','Тип документа',12);
@@ -1011,6 +1023,8 @@ function documentRegister(PDO $db,array $user,array $params,array $scope,string 
         'rows'=>query($db,"SELECT d.id,d.kind,d.number,d.total,$effective AS effective_total,d.created_at,d.issued_on,d.revision,o.number AS order_number,
             d.snapshot->>'period' AS billing_period,o.status='canceled' AS order_canceled,d.cancelled_at,
             d.cancelled_at IS NULL AND ".(canManageClinic($user)?'true':'false')." AS editable,
+            d.cancelled_at IS NULL AND o.handover_mode IS NULL AND d.handoff_id IS NULL
+                AND ".($user['role']==='owner'?'true':'false')." AS can_withdraw,
             d.snapshot->'client'->>'name' AS clinic,d.snapshot->'client'->>'inn' AS clinic_inn,
             (SELECT parent.number FROM dental_current_documents parent WHERE parent.lab_id=d.lab_id AND parent.order_id=COALESCE(
                 (SELECT anchor_order_id FROM dental_current_coverage b WHERE b.lab_id=d.lab_id AND b.order_id=d.order_id),d.order_id)
@@ -1293,6 +1307,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action==='office-draft-clear') return clearOfficeDraft($db,$user,$data);
     if ($action==='clinic-scan-prepare') return prepareClinicScans($db,$user,$data);
     if ($action==='clinic-scan-clear') return clearClinicScans($db,$user,$data);
+    if ($action==='order-construction-remove') return removeOrderConstruction($db,$user,$data);
     if ($action==='order-construction-import') return importOrderConstruction($db,$user,$data);
     if ($action === 'new-order') {
         if (array_key_exists('clinic_scans',$data)) return registerClinicOrder($db,$user,$data,$written);
@@ -1313,6 +1328,7 @@ function applyChange(PDO $db, array $user, string $action, array $data,array &$w
     if ($action === 'payment') return addPayment($db,$user,$data);
     if ($action==='payment-transfer') return transferInvoicePayment($db,$user,$data);
     if ($action==='payment-transfer-reverse') return reverseInvoiceTransfer($db,$user,$data);
+    if ($action==='document-withdraw') return withdrawDocument($db,$user,$data);
     if ($action==='invoice-cancel') return cancelInvoice($db,$user,$data);
     if ($action==='payment-refund') return registerInvoiceRefund($db,$user,$data);
     if ($action==='advance-receive') return receiveClinicAdvance($db,$user,$data);

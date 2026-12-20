@@ -37,3 +37,14 @@ function importOrderConstruction(PDO $db,array $user,array $data): array {
         [...$scope,$json])->fetchColumn(),'Эта версия конструкции уже сохранена с другим составом.',409);
     return ['id'=>$design];
 }
+
+function removeOrderConstruction(PDO $db,array $user,array $data): array {
+    manageClinic($user);
+    $order=visibleOrder($db,$user,$data['id']??null);
+    $design=id($data['design']??null);
+    $imported=text($data,'imported_at','Дата импорта',64,true);
+    $result=query($db,'DELETE FROM order_constructions WHERE lab_id=? AND order_id=? AND design=?
+        AND imported_at::text=? RETURNING design',[$user['lab_id'],$order['id'],$design,$imported])->fetchColumn();
+    requireValue((bool)$result,'Конструкция изменилась или уже удалена. Обновите список.',409);
+    return ['id'=>$design];
+}

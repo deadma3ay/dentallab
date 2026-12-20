@@ -28,7 +28,7 @@ function headings(table) {
       (index===cells.length-1?'Действия':'Столбец '+(index+1))
     const count=(names.get(label)??0)+1
     names.set(label,count)
-    return {cell,index,required:cell.hasAttribute('data-required'),label:count===1?label:label+' ('+count+')',key:label+'#'+count}
+    return {cell,index,required:cell.hasAttribute('data-required'),fixedWidth:Number(cell.dataset.fixedWidth)||0,label:count===1?label:label+' ('+count+')',key:label+'#'+count}
   })
 }
 
@@ -60,7 +60,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.matches('.tech-queue,.team-workload')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
       setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
-        columns.every((c,i)=>['cell','key','heading','content','controls','required'].every(k=>c[k]===prev.columns[i][k]))?
+        columns.every((c,i)=>['cell','key','heading','content','controls','required','fixedWidth'].every(k=>c[k]===prev.columns[i][k]))?
         prev:{columns,key,cards,slot,available})
     }
     resize()
@@ -78,7 +78,11 @@ const noDrag=[]
 function Settings({table,layout,id,setOrder}) {
   const {columns:source,cards,key,slot,available}=layout
   const [settings,setSettings]=useState(()=>readSettings(key))
-  const order=useMemo(()=>mergeOrder(settings.order,source.map(c=>c.key)),[settings.order,source])
+  const order=useMemo(()=>{
+    const fixed=source.filter(c=>c.fixedWidth).map(c=>c.key)
+    const movable=source.filter(c=>!c.fixedWidth).map(c=>c.key)
+    return [...fixed,...mergeOrder(settings.order.filter(key=>!fixed.includes(key)),movable)]
+  },[settings.order,source])
   const columns=useMemo(()=>{
     if (cards) return source
     const byKey=new Map(source.map(c=>[c.key,c]))
@@ -88,10 +92,10 @@ function Settings({table,layout,id,setOrder}) {
   const view=useContext(ColumnView)
   // The journal can also show optional columns. Show only options granted to this role.
   const optional=view?.optional??[]
-  const choices=optional.length?[
+  const choices=(optional.length?[
     ...columns.filter(c=>!optional.includes(c.label)),
     ...optional.map(label=>columns.find(c=>c.label===label)??{label,key:label+'#1'}),
-  ]:columns
+  ]:columns).filter(c=>!c.fixedWidth)
   const [open,setOpen]=useState(false)
   const [lost,setLost]=useState(false)
   const drag=useRef(null)
@@ -101,8 +105,8 @@ function Settings({table,layout,id,setOrder}) {
     return shown.length?shown:[columns[0]]
   },[columns,settings.hidden])
   const visibleKeys=new Set(visible.map(c=>c.key))
-  const width=c=>Number.isFinite(settings.widths[c.key])?Math.max(c.required?128:64,clamp(settings.widths[c.key])):null
-  const custom=visible.filter(width)
+  const width=c=>c.fixedWidth||(Number.isFinite(settings.widths[c.key])?Math.max(c.required?128:64,clamp(settings.widths[c.key])):null)
+  const custom=visible.filter(c=>!c.fixedWidth&&width(c))
   const selector='[data-column-grid="'+id+'"]'
   const head=c=>selector+' > thead > tr > th:nth-child('+(columns.indexOf(c)+1)+')'
   const last=visible.at(-1)
@@ -118,7 +122,7 @@ function Settings({table,layout,id,setOrder}) {
 
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
-    const {size,widths}=fitColumns(visible,available,width,false)
+    const {size,widths}=fitColumns(visible,available,width,true)
     rules.push(selector+'{table-layout:fixed!important;width:'+size+'px!important;min-width:0!important}')
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
     if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
@@ -141,7 +145,8 @@ function Settings({table,layout,id,setOrder}) {
     const standard=next.length===source.length&&source.every((c,i)=>c.key===next[i])
     save({...latest.current,order:standard?[]:next})
   },[order,source,visible,save])
-  useColumnDrag(table,cards?noDrag:visible,move,drag)
+  const draggable=useMemo(()=>visible.filter(c=>!c.fixedWidth),[visible])
+  useColumnDrag(table,cards?noDrag:draggable,move,drag)
   function toggle(c) {
     if (optional.includes(c.label)) {
       if (visibleKeys.has(c.key)&&visible.length===1) return
@@ -173,9 +178,10 @@ function Settings({table,layout,id,setOrder}) {
   }
   const menu=<Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" variant="outline" className="column-trigger no-print"
+      <Button type="button" size="icon-sm" variant="ghost" className="column-trigger no-print"
+        onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}
         title="Настроить столбцы" aria-label="Столбцы">
-        <Columns3/><span className="hidden xl:inline">Столбцы</span>
+        <Columns3/>
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" aria-label="Столбцы таблицы" collisionPadding={12}
@@ -214,7 +220,8 @@ function Settings({table,layout,id,setOrder}) {
   </Popover>
   return <>
     <style media="screen">{rules.join('\n')}</style>
-    {slot?createPortal(menu,slot):<div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
+    {!cards&&last?createPortal(menu,last.cell):slot?createPortal(menu,slot):
+      <div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
     {!cards&&visible.map(c=>createPortal(<span role="separator" aria-orientation="vertical" aria-label={'Ширина · '+c.label}
       className="column-grip no-print" title="Потяните за границу. Двойной щелчок вернёт исходную ширину."
       onClick={e=>{e.preventDefault();e.stopPropagation()}}

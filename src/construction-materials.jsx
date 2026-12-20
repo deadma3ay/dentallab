@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { FilePicker } from '@/components/ui/file-picker'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { readConstructionInfo } from './construction-info'
-import { Problem, Result, date } from './ui'
+import { DeleteButton, Problem, Result, date } from './ui'
 
 const maxBytes=8*1024*1024
 
@@ -29,6 +30,7 @@ export function ConstructionMaterials({order,csrf}) {
   const result=useQuery('order-constructions',{id:order.id})
   const mutation=useMutation(csrf)
   const [preview,setPreview]=useState(null)
+  const [removing,setRemoving]=useState(null)
   const [error,setError]=useState('')
   async function pick(files) {
     const file=files[0]
@@ -53,7 +55,7 @@ export function ConstructionMaterials({order,csrf}) {
     {inWork&&<FilePicker accept=".constructionInfo,.constructioninfo" onAdd={pick} actionLabel="Прикрепить .constructionInfo"
       disabled={mutation.pending}/>}
     {!inWork&&<p className="text-sm text-muted-foreground">Приложите экспорт, когда техник подготовит конструкцию.</p>}
-    <Problem>{error||mutation.error}</Problem>
+    <Problem>{error||!removing&&mutation.error}</Problem>
     {preview&&<div className="space-y-3 rounded-lg border p-3">
       <Parts parts={preview.parts}/>
       <div className="flex flex-wrap gap-2">
@@ -64,7 +66,27 @@ export function ConstructionMaterials({order,csrf}) {
       </div>
     </div>}
     <Result state={result}>{rows=>rows.map((entry,index)=><details key={entry.design} className="rounded-lg border" open={index===0}>
-      <summary>Конструкция · {date(entry.imported_at,true)}</summary><Parts parts={entry.parts}/>
+      <summary>Конструкция · {date(entry.imported_at,true)}</summary>
+      <div className="space-y-3">
+        <div className="flex justify-end"><DeleteButton onClick={()=>{mutation.setError('');setRemoving(entry)}}>Удалить конструкцию</DeleteButton></div>
+        <Parts parts={entry.parts}/>
+      </div>
     </details>)}</Result>
+    <Dialog open={Boolean(removing)} onOpenChange={open=>{if(!open&&!mutation.pending)setRemoving(null)}}>
+      {removing&&<DialogContent>
+        <DialogHeader>
+          <DialogTitle>Удалить конструкцию из наряда?</DialogTitle>
+          <DialogDescription>Будут удалены материалы, детали и зубы, импортированные {date(removing.imported_at,true)}.</DialogDescription>
+        </DialogHeader>
+        <Problem>{mutation.error}</Problem>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>setRemoving(null)}>Отмена</Button>
+          <DeleteButton confirm disabled={mutation.pending} onClick={()=>mutation.send('order-construction-remove',
+            {id:order.id,design:removing.design,imported_at:removing.imported_at},()=>{setRemoving(null);result.refresh()})}>
+            Удалить конструкцию
+          </DeleteButton>
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>
   </section>
 }

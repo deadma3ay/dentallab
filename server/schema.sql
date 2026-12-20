@@ -2970,7 +2970,7 @@ CREATE OR REPLACE VIEW dental_open_allocations AS
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='documents'::regclass
             AND attname='cancelled_at' AND NOT attisdropped) THEN
-        ALTER TABLE documents ADD COLUMN cancelled_at timestamptz CHECK (cancelled_at IS NULL OR kind='invoice');
+        ALTER TABLE documents ADD COLUMN cancelled_at timestamptz;
         CREATE UNIQUE INDEX documents_active_kind ON documents(lab_id,order_id,kind)
             WHERE handoff_id IS NULL AND cancelled_at IS NULL;
         DROP INDEX documents_order_kind;
@@ -2995,6 +2995,25 @@ CREATE TABLE IF NOT EXISTS invoice_cancellations (
     snapshot jsonb NOT NULL,
     PRIMARY KEY (lab_id,invoice_id),
     FOREIGN KEY (lab_id,invoice_id) REFERENCES documents(lab_id,id)
+);
+DO $$
+DECLARE old_check text;
+BEGIN
+    SELECT conname INTO old_check FROM pg_constraint
+    WHERE conrelid='documents'::regclass AND contype='c'
+        AND pg_get_constraintdef(oid)='CHECK (((cancelled_at IS NULL) OR (kind = ''invoice''::text)))';
+    IF old_check IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE documents DROP CONSTRAINT %I',old_check);
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS document_withdrawals (
+    lab_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 400),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (lab_id,document_id),
+    FOREIGN KEY (lab_id,document_id) REFERENCES documents(lab_id,id)
 );
 CREATE OR REPLACE VIEW dental_current_documents AS SELECT * FROM documents WHERE cancelled_at IS NULL;
 CREATE TABLE IF NOT EXISTS document_pdf_files (

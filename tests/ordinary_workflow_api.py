@@ -45,15 +45,34 @@ def run(pw, peer, folder):
     preview=owner.request("period-document-preview",**package)
     assert preview["total"] == 450000
     register=visit("email","orders?status=all")
-    button(register,"Выбрать для счёта").click()
+    expect(button(register,"Выбрать для счёта")).to_have_count(0)
+    expect(register.get_by_role("region",name="Сводка по нарядам")).to_have_count(0)
+    register.set_viewport_size(dict(width=1536,height=950))
+    headers=register.locator("table.office-orders thead th:visible")
+    expect(button(headers.last,"Столбцы")).to_be_visible()
+    button(headers.last,"Столбцы").click()
+    expect(register.get_by_role("dialog",name="Столбцы таблицы")).to_be_visible()
+    button(register,"Готово").click()
     numbers = {row["id"]: row["number"] for row in owner.request("orders",status="all")["rows"]}
 
     def option(order_id):
         return register.get_by_role("checkbox", name=f"Включить в счёт наряд № {numbers[order_id]}", exact=True)
 
-    option(job).check()
+    select_page = register.get_by_role("checkbox", name="Выбрать доступные наряды на странице", exact=True)
+    expect(select_page).to_be_disabled()
+    url = register.url
+    option(job).locator("..").click(position={"x": 3, "y": 3})
+    assert register.url == url
+    expect(option(job)).to_be_checked()
     expect(option(outside)).to_be_disabled()
-    option(second).check()
+    expect(option(outside).locator("xpath=ancestor::tr")).to_have_attribute("data-other-clinic", "")
+    select_page.click()
+    expect(option(second)).to_be_checked()
+    select_page.click()
+    expect(option(job)).not_to_be_checked()
+    expect(option(outside)).to_be_enabled()
+    option(job).check()
+    select_page.click()
     button(register,"Выставить общий счёт").click()
     dialog=register.get_by_role("dialog")
     expect(dialog.get_by_role("tab",name="Детализация",exact=True)).to_be_visible()
@@ -64,9 +83,81 @@ def run(pw, peer, folder):
     assert set(issued) == {"invoice","act","detail"}
     owner.request("period-document-preview",expect=409,**package)
     assert {doc["id"] for doc in owner.request("order-documents",id=second)} == set(issued.values())
-    owner.request("payment", dict(id=issued["invoice"],amount="4500",received_on=today,method="cash",reference="QA наличные",expected_balance=450000,invoice_revision=1,confirmed_excess=0))
     invoice=owner.request("document", id=issued["invoice"])
-    assert int(invoice["applied_paid"]) == 450000 and invoice["payments"][0]["office_method"] == "cash"
+    status_page=visit("email","documents")
+    status_page.set_viewport_size(dict(width=1536,height=950))
+    status_url=status_page.url
+    invoice_no=invoice["number"]
+    state=lambda name: button(status_page,f"Статус счёта № {invoice_no} · {name}")
+    try:
+        expect(status_page.locator("table.doc-table thead th").filter(has_text="Статус")).to_be_visible()
+    except Exception:
+        print("Document register",errors,status_page.locator("body").inner_text()[:750],flush=True)
+        raise
+    state("Не оплачен").click()
+    status_page.get_by_role("menuitem",name="Частично оплачен",exact=True).click()
+    payment=status_page.get_by_role("dialog")
+    payment.get_by_label("Сумма оплаты, ₽").fill("1000")
+    payment.get_by_label("Номер или основание").fill("QA наличные, часть")
+    with status_page.expect_response(lambda response:"action=payment" in response.url) as reply:
+        button(payment,"Подтвердить оплату").click()
+    assert reply.value.ok,reply.value.text()
+    state("Частично оплачен").click()
+    status_page.get_by_role("menuitem",name="Оплачен",exact=True).click()
+    expect(payment.get_by_label("Сумма оплаты, ₽")).to_have_value("3500,00")
+    payment.get_by_label("Номер или основание").fill("QA наличные, остаток")
+    with status_page.expect_response(lambda response:"action=payment" in response.url) as reply:
+        button(payment,"Подтвердить оплату").click()
+    assert reply.value.ok,reply.value.text()
+    expect(state("Оплачен")).to_be_visible()
+    assert status_page.url==status_url
+    invoice=owner.request("document", id=issued["invoice"])
+    assert int(invoice["applied_paid"]) == 450000 and all(row["office_method"]=="cash" for row in invoice["payments"])
+    state("Оплачен").click()
+    status_page.get_by_role("menuitem",name="Учесть возврат",exact=True).click()
+    expect(payment.get_by_label("Сумма, ₽")).to_be_visible()
+    button(payment,"Отмена").click()
+    assert status_page.url==status_url
+    status_page.context.unroute_all(behavior="wait")
+
+    paid_edit=owner.request("document-withdrawal-preview",id=issued["act"])
+    assert next(row for row in paid_edit["rows"] if row["kind"]=="invoice")["blocked"]
+    owner.request("document-withdraw",dict(id=issued["act"],whole=True,reason="Тест оплаты",version=paid_edit["version"]),expect=409)
+    assert len(owner.request("order-documents",id=second))==3
+
+    separate=dict(mode="selection",clinic=other,period=today[:7],orders=outside)
+    separate_preview=owner.request("period-document-preview",**separate)
+    wrong=owner.request("period-document-issue",dict(separate,preview_hash=separate_preview["preview_hash"]))["documents"]
+    admin.request("document-withdrawal-preview",id=wrong["act"],expect=403)
+    act_page=visit("email","documents/"+wrong["act"])
+    button(act_page,"Удалить документ").click()
+    warning=act_page.get_by_role("dialog")
+    expect(warning.get_by_text("Счёт №",exact=False)).to_be_visible()
+    expect(warning.get_by_text("Детализация №",exact=False)).to_be_visible()
+    button(warning,"Отмена").click()
+    assert len(owner.request("order-documents",id=outside))==3
+    button(act_page,"Удалить документ").click()
+    warning.get_by_role("textbox",name="Причина удаления").fill("Тест ошибочного выпуска")
+    with act_page.expect_response(lambda response:"action=document-withdraw" in response.url) as reply:
+        button(warning,"Удалить весь комплект").click()
+    assert reply.value.ok,reply.value.text()
+    assert set(reply.value.json()["ids"])==set(wrong.values())
+    assert owner.request("order-documents",id=outside)==[]
+    for document_id in wrong.values():
+        archived=owner.request("document",id=document_id)
+        assert archived["withdrawn"] and archived["withdrawal"]["reason"]=="Тест ошибочного выпуска"
+    active_documents=owner.request("documents",clinic=other)["rows"]
+    assert not {doc["id"] for doc in active_documents}.intersection(wrong.values())
+    archived_documents=owner.request("documents",clinic=other,payment="cancelled")["rows"]
+    assert {doc["id"] for doc in archived_documents}==set(wrong.values())
+    fresh=owner.request("period-document-preview",**separate)
+    regenerated=owner.request("period-document-issue",dict(separate,preview_hash=fresh["preview_hash"]))["documents"]
+    assert set(regenerated.values()).isdisjoint(wrong.values())
+    withdraw=owner.request("document-withdrawal-preview",id=regenerated["act"])
+    removed=owner.request("document-withdraw",dict(id=regenerated["act"],whole=False,reason="Тест одного акта",version=withdraw["version"]))
+    assert removed["ids"]==[regenerated["act"]]
+    assert {doc["id"] for doc in owner.request("order-documents",id=outside)}=={regenerated["invoice"],regenerated["detail"]}
+    act_page.context.unroute_all(behavior="wait")
 
     admin.request("status",dict(id=job,status="accepted"))
     tasks=owner.request("order",id=job)["tasks"]
@@ -77,6 +168,17 @@ def run(pw, peer, folder):
     main,following=[task for task in tasks if task["item_id"]==first_item]
     technician.request("production-take-work",dict(id=following["id"],order_id=job),expect=409)
     technician.request("production-complete-work",dict(id=main["id"],order_id=job),expect=409)
+    production=visit("email","production")
+    table=production.get_by_role("table",name="Производственные задания")
+    expect(table.get_by_text("CAD",exact=True).first).to_be_visible()
+    button(production,"Загрузка техников").click()
+    expect(production.get_by_role("table",name="Загрузка техников")).to_be_visible()
+    button(production,"Задания").click()
+    expect(table.get_by_text("CAD",exact=True).first).to_be_visible()
+    production.context.unroute_all(behavior="wait")
+    overview=visit("administrator","production")
+    expect(overview.get_by_role("heading",name="Производство",exact=True)).to_be_visible()
+    overview.context.unroute_all(behavior="wait")
     page=visit("technician","production?order="+job)
     expect(button(page,"Принять в работу").first).to_be_visible()
     assert not page.get_by_text("Запустить таймер",exact=True).count()
@@ -107,7 +209,21 @@ def run(pw, peer, folder):
     assert reply.value.ok,reply.value.text()
     admin.request("order-construction-import",info)
     technician.request("order-constructions",expect=403,id=job)
-    assert len(admin.request("order-constructions",id=job)) == 1
+    construction,=admin.request("order-constructions",id=job)
+    technician.request("order-construction-remove",dict(id=job,design=design,imported_at=construction["imported_at"]),expect=403)
+    button(materials,"Удалить конструкцию").click()
+    confirm=materials.get_by_role("dialog")
+    button(confirm,"Отмена").click()
+    assert len(admin.request("order-constructions",id=job))==1
+    button(materials,"Удалить конструкцию").click()
+    with materials.expect_response(lambda response:"action=order-construction-remove" in response.url) as reply:
+        button(confirm,"Удалить конструкцию").click()
+    assert reply.value.ok,reply.value.text()
+    expect(materials.get_by_role("table",name="Состав по данным exocad")).to_have_count(0)
+    assert admin.request("order-constructions",id=job)==[]
+    admin.request("order-construction-import",info)
+    admin.request("order-construction-remove",dict(id=job,design=design,imported_at=construction["imported_at"]),expect=409)
+    assert len(admin.request("order-constructions",id=job))==1
     admin.request("production-quality",dict(order_id=job,checked=True))
     admin.request("status",dict(id=job,status="closed"))
     assert owner.request("order",id=job)["status"]=="closed"
@@ -120,7 +236,7 @@ def run(pw, peer, folder):
     register.context.unroute_all(behavior="wait")
     assert not errors,errors
     browser.close()
-    print("PASS assignment without time, grade and override, construction import, package and cash payment")
+    print("PASS package selection, paid protection, single and full withdrawal, reissue, untimed payroll and construction removal")
 
 
 if __name__ == "__main__":

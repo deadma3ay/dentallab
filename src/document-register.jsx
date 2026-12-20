@@ -1,14 +1,17 @@
 import { FilterPopover } from './ui'
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, FileText, Pencil } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock3, Download, Eye, FileText, Pencil, Receipt, RotateCcw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Dialog } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { headingStatusColors } from './heading-status'
+import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useRegisterQuery, useQuery } from './api'
 import { DocumentKind } from './document-kind'
+import { DocumentWithdrawal } from './document-withdrawal'
 import { DocumentQuickView } from './document-quick-view'
 import { clinicPath } from './clinic-sections'
 import { Actions, Empty, Field, FilterGroup, Heading, Problem, Result, SearchBox, date, docLabels, managesClinics, rub } from './ui'
@@ -73,9 +76,11 @@ export function InvoiceTotals({ totals,works,clinic,filtered=false }) {
   </CardContent></Card>
 }
 
-export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order }) {
+export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order,csrf }) {
   // A nested register has its own search. It must not replace the order tab,
   // the source list's filters, or the return address stored in the URL.
+  const [withdraw,setWithdraw]=useState(null)
+  const [payment,setPayment]=useState(null)
   const [localParams,setLocalParams]=useState(()=>new URLSearchParams())
   const params=order?localParams:routeParams
   const section=clinic?clinicPath(clinic):finance||reception?'#/finance':'#/documents'
@@ -137,7 +142,8 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
               <Button variant="ghost" size="sm" onClick={()=>{setQuery('');change({...defaultFilters,q:'',page:1})}}>Сбросить фильтры</Button>
             </div>}
             <div className="border-t">
-              {data.rows.length?<DocumentTable currentOrder={order} rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} />
+              {data.rows.length?<DocumentTable currentOrder={order} rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} onWithdraw={csrf?setWithdraw:undefined}
+                onPayment={csrf&&['owner','accountant'].includes(user.role)?setPayment:undefined} />
                 :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
                   message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
             </div>
@@ -152,6 +158,10 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
         </TabsContent>
       </Tabs>
     </section>
+    {payment&&<RegisterInvoicePayment key={payment.row.id+payment.action} payment={payment} csrf={csrf}
+      owner={user.role==='owner'} onClose={()=>setPayment(null)} refresh={result.refresh}/>}
+    {withdraw&&<DocumentWithdrawal key={withdraw} id={withdraw} csrf={csrf} onClose={()=>setWithdraw(null)}
+      onDone={()=>{setWithdraw(null);result.refresh()}}/>}
   </>
 }
 
@@ -186,23 +196,21 @@ function DocumentFilters({ applied,finance,query,clinic,order,onApply,showPaymen
   </>
 }
 
-function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
+function DocumentTable({ currentOrder,rows,balances,returnTo,user,onWithdraw,onPayment }) {
   const [selected,setSelected]=useState(null)
   return <><Table aria-label="Выпущенные документы" className="register-table doc-table min-w-[740px]">
-    <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead>
+    <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Контрагент</TableHead><TableHead>Дата создания</TableHead><TableHead>Статус</TableHead>
       <TableHead className="text-right">Сумма</TableHead>{balances&&<TableHead className="text-right">Остаток</TableHead>}<TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(doc=>{
       const href='#/documents/'+doc.id+'?from='+encodeURIComponent(returnTo)
       const title=docLabels[doc.kind]+' № '+doc.number+' от '+date(doc.issued_on??doc.created_at)
-      const tone=doc.cancelled_at?'bg-muted text-muted-foreground':['paid','overpaid'].includes(doc.payment_state)?'doc-paid':doc.payment_state==='overdue'?'doc-overdue':'doc-unpaid'
       return <TableRow key={doc.id}>
         <TableCell className="whitespace-normal">
           <div className="flex items-center gap-3">
             <DocumentKind kind={doc.kind}/>
             <div><button type="button" className="table-link" onClick={()=>setSelected(doc.id)}>{title}</button>
               <div className="mt-1 text-xs text-muted-foreground">
-                {doc.kind==='invoice'&&doc.payment_state?<Badge className={'rounded-full '+tone} variant="outline"><span className="size-1.5 rounded-full bg-current" />{payNames[doc.payment_state]}</Badge>
-                  :doc.cancelled_at?'Отменён':doc.kind!=='invoice'&&doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Наряд № '+doc.order_number}
+                {doc.kind!=='invoice'&&doc.invoice_number&&doc.kind!=='work_order'?'К счёту № '+doc.invoice_number:'Наряд № '+doc.order_number}
               </div>
               {doc.billing_period&&<div className="mt-1 text-xs text-muted-foreground">Период {doc.billing_period}</div>}
             </div>
@@ -210,6 +218,7 @@ function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
         </TableCell>
         <TableCell data-label="Контрагент" className="whitespace-normal">{doc.clinic}{doc.clinic_inn&&<div className="mt-1 text-xs text-muted-foreground">ИНН {doc.clinic_inn}</div>}</TableCell>
         <TableCell data-label="Дата создания" className="text-xs text-muted-foreground">{date(doc.created_at)}</TableCell>
+        <TableCell data-label="Статус"><InvoiceTableStatus doc={doc} onPayment={onPayment}/></TableCell>
         <TableCell data-label="Сумма" className="fin-value text-right">{doc.kind==='work_order'?'—':rub(balances&&doc.kind==='invoice'?doc.effective_total:doc.total)}</TableCell>
         {balances&&<TableCell data-label="Остаток" className="fin-value text-right">
           {doc.kind==='invoice'&&doc.paid!=null&&!doc.cancelled_at?rub(doc.effective_total-doc.paid):'—'}
@@ -220,13 +229,62 @@ function DocumentTable({ currentOrder,rows,balances,returnTo,user }) {
             {text:'Скачать PDF',icon:Download,href:'/api.php?action=pdf&id='+doc.id},
             ...(doc.editable&&managesClinics(user.role)&&(doc.kind!=='work_order'||!doc.order_canceled)?[{text:'Изменить',icon:Pencil,href:href+'&mode=edit'}]:[]),
             {text:'Открыть документ',icon:FileText,href},
+            ...(doc.can_withdraw&&onWithdraw?[{text:'Удалить документ',icon:Trash2,danger:true,onSelect:()=>onWithdraw(doc.id)}]:[]),
           ]} />
         </div></TableCell>
       </TableRow>
     })}</TableBody>
   </Table>
     <Dialog open={selected!==null} onOpenChange={open=>{if(!open)setSelected(null)}}>
-      {selected&&<DocumentQuickView currentOrder={currentOrder} key={selected} id={selected} user={user} returnTo={returnTo} onSelect={setSelected} />}
+      {selected&&<DocumentQuickView currentOrder={currentOrder} key={selected} id={selected} user={user} returnTo={returnTo} onSelect={setSelected}
+        onWithdraw={onWithdraw?id=>{setSelected(null);onWithdraw(id)}:undefined}/>}
     </Dialog>
   </>
+}
+
+function InvoiceTableStatus({doc,onPayment}) {
+  const state=doc.payment_state
+  if (doc.kind!=='invoice'||!state) return <span className="text-muted-foreground">{doc.cancelled_at?'Отменён':'—'}</span>
+  const settled=state==='paid'||state==='overpaid'
+  const tone=state==='cancelled'||state==='overdue'?'cancel':settled?'done':'wait'
+  const Icon=settled?CircleCheck:Clock3
+  const label=payNames[state]
+  const balance=doc.effective_total-doc.paid
+  const contents=<><Icon className="size-4 shrink-0" aria-hidden="true"/><span>{label}</span></>
+  const style='inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium '+headingStatusColors[tone]
+  if (!onPayment||doc.cancelled_at||doc.paid==null||(!doc.paid&&balance<=0)) return <span className={style}>{contents}</span>
+  const choose=action=>onPayment({row:doc,action})
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <button type="button" className={style+' cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-ring'}
+        aria-label={'Статус счёта № '+doc.number+' · '+label}>{contents}<ChevronDown className="size-3.5 shrink-0" aria-hidden="true"/></button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start">
+      {balance>0&&<DropdownMenuItem onSelect={()=>choose('paid')}><CircleCheck/>Оплачен</DropdownMenuItem>}
+      {balance>1&&<DropdownMenuItem onSelect={()=>choose('partial')}><Receipt/>Частично оплачен</DropdownMenuItem>}
+      {doc.paid>0&&<DropdownMenuItem onSelect={()=>choose('refund')}><RotateCcw/>Учесть возврат</DropdownMenuItem>}
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
+
+function RegisterInvoicePayment({payment,csrf,owner,onClose,refresh}) {
+  const {row,action}=payment
+  if (action==='refund') return <RegisterInvoiceRefund id={row.id} csrf={csrf} owner={owner} onClose={onClose} refresh={refresh}/>
+  return <InvoicePayment id={row.id} balance={row.effective_total-row.paid} revision={Number(row.revision)}
+    statusChange={action} onClose={onClose} csrf={csrf} refresh={refresh}/>
+}
+
+function RegisterInvoiceRefund({id,csrf,owner,onClose,refresh}) {
+  const result=useQuery('document',{id})
+  const doc=result.data
+  if (doc?.refundable>0&&(owner||doc.finance_access?.refund)&&!doc.cancelled_at)
+    return <PaymentRefund id={id} financeVersion={doc.finance_access?.version} limit={Number(doc.refundable)}
+      balance={(doc.effective_total??doc.total)-doc.applied_paid} csrf={csrf} onClose={onClose} refresh={refresh}/>
+  return <Dialog open onOpenChange={open=>{if(!open)onClose()}}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Возврат оплаты по счёту</DialogTitle>
+        <DialogDescription>Возврат меняет остаток по счёту.</DialogDescription></DialogHeader>
+      <Result state={result}>{()=> <p>По этому счёту сейчас нет суммы, доступной к возврату.</p>}</Result>
+    </DialogContent>
+  </Dialog>
 }

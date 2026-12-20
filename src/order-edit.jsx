@@ -117,7 +117,7 @@ function EditLine({row,index,edit,change,remove}) {
         {position}. {item?.name||catalog?.name||'Работа вне прайса'}
         {(item?.sku||catalog?.sku)&&<span className="font-normal text-muted-foreground"> · {item?.sku||catalog.sku}</span>}
       </strong>
-      {!lock.remove_reason&&<DeleteButton size="icon" aria-label={'Удалить позицию '+position} onClick={remove}/>}
+      {remove&&!lock.remove_reason&&<DeleteButton size="icon" aria-label={'Удалить работу на зубах '+row.teeth} onClick={remove}/>}
     </div>
     <div className="order-line-fields">
       <Field label="Конструкция" maxLength={120} required value={row.name} readOnly={readName}
@@ -270,7 +270,7 @@ export function OrderEditPage({order,csrf,close,saved}) {
                   <TableRow className={shown?undefined:'!hidden'} onInvalidCapture={()=>setExpanded(row.key)}>
                     <TableCell colSpan={5}><div className="space-y-2">{group.map(({row:line,index:position})=>
                       <EditLine key={line.key} row={line} index={position} edit={edit} change={patch=>changeLine(position,patch)}
-                        remove={()=>line.item?changeLine(position,{removed:true}):change({rows:draft.rows.filter(item=>item!==line)})}/>
+                        remove={group.length>1&&!row.removed?()=>changeLine(position,{removed:true}):undefined}/>
                     )}</div></TableCell>
                   </TableRow>
                 </Fragment>

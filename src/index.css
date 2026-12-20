@@ -612,6 +612,12 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   .order-price-history td:first-child { font-weight: 650; }
   .order-price-history td:last-child { color: var(--muted-foreground); }
 }
+.order-table-layout { container-type: inline-size; }
+.order-package-mobile-all { display: none; }
+.office-orders tr[data-other-clinic] > td { background: var(--muted); color: var(--muted-foreground); }
+.office-orders tr[data-other-clinic] .table-link { color: inherit; }
+.office-orders .package-check-cell { text-align: center; padding-inline: 8px; }
+.office-orders td.package-check-cell:has(button:enabled) { cursor: pointer; }
 .office-orders { table-layout: fixed; }
 .office-orders td[data-slot] { white-space: normal; overflow-wrap: anywhere; padding-block: 9px; }
 .office-orders th[data-slot] { white-space: normal; }
@@ -644,6 +650,21 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     padding: 16px;
   }
   .office-orders td[data-slot="table-cell"] { min-width: 0; max-width: none; padding: 0; white-space: normal; }
+  .order-package-mobile-all {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding-inline: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .office-orders tr:has(.package-check-cell) {
+    grid-template-columns: 24px minmax(0, 1fr) clamp(114px, 42%, 180px);
+    grid-template-areas: "select title actions" "clinic clinic clinic" "state state state"
+      "worker worker worker" "created created total" "due due total";
+  }
+  .office-orders .package-check-cell { grid-area: select; justify-self: stretch; min-height: 24px; }
+  .office-orders tr[data-other-clinic] { background: var(--muted); }
   .office-orders .office-id { grid-area: title; }
   .office-orders .office-clinic { grid-area: clinic; }
   .office-orders .office-worker { grid-area: worker; }
@@ -711,10 +732,12 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
 }
 @media (min-width: 1280px) {
   .workspace-content, .topline { padding-inline: 40px; }
+  .topline { padding-inline-end: 12px; }
 }
 @media (max-width: 767px) {
   .topline { height: 48px; padding-inline: 6px; gap: 2px; }
   .topline :is(button,a) { min-width: 44px; min-height: 44px; }
+  .topline .notification-count { top: 4px; right: 3px; }
   .topline [aria-haspopup="menu"] { margin-left: 0; }
   .workspace-choices [data-slot="dropdown-menu-item"] { min-height: 44px; }
   .workspace-content { padding: 20px 16px; }
@@ -1146,6 +1169,8 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
   @media (max-width: 767px) {
     [data-slot="dropdown-menu-content"] [data-slot="dropdown-menu-item"] { min-height: 44px; }
   }
+  th:has(> .column-trigger) { position: relative; padding-inline-end: 40px !important; }
+  th > .column-trigger { position: absolute; inset-inline-end: 4px; top: 50%; translate: 0 -50%; }
   .column-trigger[data-state="open"] { background: var(--secondary); color: var(--primary); }
   .column-grip { position: absolute; inset: 0 0 0 auto; width: 10px; cursor: col-resize; touch-action: none; user-select: none; z-index: 2; }
   .column-grip::after { content: ''; position: absolute; width: 1px; border-radius: 2px; right: 3px; inset-block: 27%; background: var(--input); }

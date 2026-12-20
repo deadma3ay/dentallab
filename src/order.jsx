@@ -512,7 +512,7 @@ function OrderTotals({ order,csrf,refresh,onRecorded }) {
 
 function OrderDocuments({ order, user, canIssueDocuments, csrf }) {
   const from=location.hash
-  const register=<div className="mb-4"><Documents user={user} order={order.id}/></div>
+  const register=<div className="mb-4"><Documents csrf={csrf} user={user} order={order.id}/></div>
   const canIssueWorkOrder=order.status!=='canceled'&&order.items.some(item=>!item.canceled_at)
   if (canIssueDocuments&&order.handover_mode&&!order.warranty) {
     return <HandoffPapers key={order.id} orderId={order.id} csrf={csrf} from={from} register={register}

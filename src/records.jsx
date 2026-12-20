@@ -13,6 +13,7 @@ import { ClinicAccrualRule, ClinicBillingRule, accrualLabels } from './billing'
 import { IntakeRule, IntakeStatus } from './auto-intake'
 import { InvoiceCorrections } from './invoice-corrections'
 import { PaymentTransfer, ReverseTransfer } from './payment-transfer'
+import { DocumentWithdrawal } from './document-withdrawal'
 import { CancelInvoice, CancelledInvoice } from './invoice-cancellation'
 import { InvoicePayment, PaymentRefund } from './invoice-payment'
 import { paymentMethods } from './receipt-allocation'
@@ -237,6 +238,7 @@ function ReserveAllowance({ csrf,initial,policy }) {
 }
 
 export function Document({ id, user, csrf, params }) {
+  const [withdraw,setWithdraw]=useState(false)
   const version=params.get('version')
   const result = useQuery('document',version?{id,version}:{id})
   const from=params.get('from')??''
@@ -256,10 +258,16 @@ export function Document({ id, user, csrf, params }) {
         <Button variant="outline" asChild><a href={'/api.php?action=pdf&id='+encodeURIComponent(id)+(version?'&version='+encodeURIComponent(version):'')}><Download />PDF</a></Button>
         {doc.archived&&<Button variant="outline" asChild><a href={full}>Текущая редакция</a></Button>}
         {!doc.archived&&doc.editable!==false&&managesClinics(user.role)&&<Button variant="outline" asChild><a href={full+'&mode=edit'}><Pencil />Изменить</a></Button>}
+        {doc.can_withdraw&&<Button variant="outline" onClick={()=>setWithdraw(true)}>Удалить документ</Button>}
         {doc.can_cancel&&<CancelInvoice invoice={doc} csrf={csrf} refresh={result.refresh} />}
         {canManagePayments&&<InvoicePayment id={id} balance={balance} revision={Number(doc.revision)} csrf={csrf} refresh={result.refresh} />}
       </Heading>
-      {doc.cancelled_at&&<CancelledInvoice doc={doc} owner={user.role==='owner'} />}
+      {doc.kind==='invoice'&&doc.cancelled_at&&!doc.withdrawn&&<CancelledInvoice doc={doc} owner={user.role==='owner'} />}
+      {doc.cancelled_at&&(doc.withdrawn||doc.kind!=='invoice')&&<p className="mb-4 text-sm text-muted-foreground">
+        Отменён{doc.withdrawal?.reason?' · '+doc.withdrawal.reason:''}
+      </p>}
+      {withdraw&&<DocumentWithdrawal id={id} csrf={csrf} onClose={()=>setWithdraw(false)}
+        onDone={()=>{setWithdraw(false);window.location.hash=back}}/>}
       <DocumentPaper snapshot={data} total={doc.total} kind={doc.kind} title={title+" от "+date(doc.issued_on??doc.created_at)} />
       {user.role!=='accountant'&&<Card className="no-print mt-4 shadow-none">
         <CardHeader><CardTitle>Связанные документы</CardTitle></CardHeader>
