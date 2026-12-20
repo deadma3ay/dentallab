@@ -152,22 +152,27 @@ function documentWithdrawalPreview(PDO $db,array $user,array $params): array {
     requireValue(!$document['handover_mode']&&!$document['handoff_id'],
         'Документ по выданным изделиям нужно исправлять из журнала.',409);
     $rows=query($db,"SELECT d.id,d.kind,d.number,d.revision,
-        CASE WHEN d.kind='invoice' THEN (
-            EXISTS(SELECT 1 FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id)
-            OR EXISTS(SELECT 1 FROM payment_transfers t WHERE t.lab_id=d.lab_id AND (t.source_id=d.id OR t.target_id=d.id))
-            OR EXISTS(SELECT 1 FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id)
-            OR EXISTS(SELECT 1 FROM dental_open_allocations a WHERE a.lab_id=d.lab_id AND
+        CASE WHEN d.kind='invoice' THEN array_to_json(array_remove(ARRAY[
+            CASE WHEN EXISTS(SELECT 1 FROM payments p WHERE p.lab_id=d.lab_id AND p.document_id=d.id) THEN 'записи об оплате' END,
+            CASE WHEN EXISTS(SELECT 1 FROM payment_transfers t WHERE t.lab_id=d.lab_id AND (t.source_id=d.id OR t.target_id=d.id)) THEN 'переносы оплаты' END,
+            CASE WHEN EXISTS(SELECT 1 FROM clinic_advance_moves m WHERE m.lab_id=d.lab_id AND m.invoice_id=d.id) THEN 'движения аванса' END,
+            CASE WHEN EXISTS(SELECT 1 FROM dental_open_allocations a WHERE a.lab_id=d.lab_id AND
                 (a.order_id=d.order_id OR EXISTS (SELECT 1 FROM dental_current_coverage b
-                    WHERE b.lab_id=d.lab_id AND b.anchor_order_id=d.order_id AND b.order_id=a.order_id)))
-            OR EXISTS(SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id)
-            OR EXISTS(SELECT 1 FROM monthly_document_files f WHERE f.lab_id=d.lab_id AND f.source_invoice_id=d.id)
-        ) ELSE false END AS blocked
+                    WHERE b.lab_id=d.lab_id AND b.anchor_order_id=d.order_id AND b.order_id=a.order_id))) THEN 'распределения поступлений' END,
+            CASE WHEN EXISTS(SELECT 1 FROM invoice_corrections c WHERE c.lab_id=d.lab_id AND c.invoice_id=d.id) THEN 'корректировки' END,
+            CASE WHEN EXISTS(SELECT 1 FROM monthly_document_files f WHERE f.lab_id=d.lab_id AND f.source_invoice_id=d.id) THEN 'связанные документы периода' END
+        ],NULL))::text ELSE '[]' END AS blockers
         FROM dental_current_documents d
         WHERE d.lab_id=? AND d.order_id=? AND (d.id=? OR
             (? <> 'work_order' AND d.handoff_id IS NULL AND d.kind IN ('invoice','act','detail')
             AND d.snapshot->>'period' IS NOT DISTINCT FROM ?::text))
         ORDER BY CASE d.kind WHEN 'invoice' THEN 0 WHEN 'act' THEN 1 ELSE 2 END,d.id",
         [$lab,$document['order_id'],$id,$document['kind'],$document['period']])->fetchAll();
+    foreach ($rows as &$row) {
+        $row['blockers']=json_decode($row['blockers'],true,4,JSON_THROW_ON_ERROR);
+        $row['blocked']=$row['blockers']!==[];
+    }
+    unset($row);
     return ['current'=>$id,'rows'=>$rows,'version'=>documentVersion($rows,0)];
 }
 
