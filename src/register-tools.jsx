@@ -4,7 +4,7 @@ import { Choice, FilterGroup, FilterPopover, SearchBox } from './ui'
 
 // Keep uncommitted choices local to the popover. Closing it cancels changes.
 export function RegisterTools({label,placeholder,query,onSearch,maxLength=160,groups,values,onApply,children,
-  searchField,changeDraft,summary}) {
+  searchField,changeDraft,summary,columns}) {
   const [draft,setDraft]=useState(null)
   const defaults=()=>Object.fromEntries(groups.map(({key})=>[key,'all']))
   const applied=groups.flatMap(({key,label,options})=>{
@@ -29,6 +29,7 @@ export function RegisterTools({label,placeholder,query,onSearch,maxLength=160,gr
           </div>
         </>}
       </FilterPopover>
+      {columns}
       {searchField??<SearchBox label={label} placeholder={placeholder||label} maxLength={maxLength}
         value={query} onChange={event=>onSearch(event.target.value)}/>}
       {children}
@@ -56,9 +57,8 @@ export function LocalRegister({label,placeholder,rows,searchText,groups,matches,
   })
   return <>
     <RegisterTools label={label} placeholder={placeholder} query={query} onSearch={search}
-      groups={groups} values={values} onApply={setValues}>
-      <span data-register-columns="" className="empty:hidden"/>
-    </RegisterTools>
+      groups={groups} values={values} onApply={setValues}
+      columns={<span data-register-columns="" className="empty:hidden"/>}/>
     {filtered.length?children(filtered):rows.length?<p role="status" className="px-5 pb-4 text-sm">Ничего не найдено</p>:empty}
   </>
 }

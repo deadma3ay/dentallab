@@ -87,8 +87,8 @@ export function TeamLoad({data,selected,select,children}) {
         {key:'work',label:'Загрузка',options:[['all','Все'],['busy','Есть задания'],['idle','Без заданий'],
           ['assigned','Назначено'],['started','В работе']]},
         {key:'deadline',label:'Ближайший срок',options:[['all','Все'],['overdue','Просрочен'],['planned','В срок']]},
-      ]}>
-      <span data-production-columns="" className="empty:hidden"/>
+      ]}
+      columns={<span data-production-columns="" className="empty:hidden"/>}>
       {children}
     </RegisterTools>
     <Result state={data}>{rows=>{

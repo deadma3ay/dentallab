@@ -116,8 +116,8 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
       <section className="panel clinic-directory doctor-directory" data-register="">
         <RegisterTools label="Найти врача" placeholder="ФИО или специальность" query={query} onSearch={search}
           values={{status}} onApply={next=>setStatus(next.status)}
-          groups={[{key:'status',label:'Статус',options:[['all','Все'],['active','Действующие'],['archived','В архиве']]}]}>
-          <span data-register-columns="" className="empty:hidden"/>
+          groups={[{key:'status',label:'Статус',options:[['all','Все'],['active','Действующие'],['archived','В архиве']]}]}
+          columns={<span data-register-columns="" className="empty:hidden"/>}>
           <Button className="register-create" onClick={()=>edit({})}><Plus />Добавить врача</Button>
         </RegisterTools>
         <Result state={doctors}>{list=>visible.length?<Table className="register-table" aria-label="Врачи клиники">

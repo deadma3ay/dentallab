@@ -49,8 +49,8 @@ function SupportList({ desk,params,route }) {
       <form onSubmit={event=>{event.preventDefault();apply(state)}}>
         <RegisterTools label="Найти обращение" placeholder="Тема обращения" query={term} onSearch={search}
           groups={[{key:'state',label:'Статус',options:[['all','Все'],...Object.entries(states)]}]}
-          values={{state:state||'all'}} onApply={values=>apply(values.state)}>
-          <span data-register-columns="" className="empty:hidden"/>
+          values={{state:state||'all'}} onApply={values=>apply(values.state)}
+          columns={<span data-register-columns="" className="empty:hidden"/>}>
           {desk?<>
             <Button type="submit" variant="outline">Показать</Button>
             <Button type="button" size="icon" variant="outline" aria-label="Обновить список" onClick={result.refresh}><RefreshCw /></Button>

@@ -51,11 +51,13 @@ def run(pw, peer, folder):
     search=register.get_by_placeholder("Номер, зуб, работа, клиника, врач или исполнитель")
     assert button(register,"Фильтры").bounding_box()["x"]<search.bounding_box()["x"]
     headers=register.locator("table.office-orders thead th:visible")
-    expect(headers.last).to_have_attribute("data-column-settings-cell","")
-    expect(button(headers.last,"Столбцы")).to_be_visible()
+    expect(button(headers.last,"Столбцы")).to_have_count(0)
+    gear=button(register,"Столбцы")
+    expect(gear).to_be_visible()
+    assert button(register,"Фильтры").bounding_box()["x"] < gear.bounding_box()["x"] < search.bounding_box()["x"]
     finances=register.get_by_role("navigation",name="Разделы")
     expect(finances.get_by_role("link",name="ФОТ техников",exact=True)).to_be_visible()
-    button(headers.last,"Столбцы").click()
+    gear.click()
     expect(register.get_by_role("dialog",name="Столбцы таблицы")).to_be_visible()
     button(register,"Готово").click()
     numbers = {row["id"]: row["number"] for row in owner.request("orders",status="all")["rows"]}
@@ -214,9 +216,8 @@ def run(pw, peer, folder):
     caption=costs.get_by_role("heading",name="Фактические расходы",exact=True)
     expenses=costs.get_by_role("table",name="Себестоимость по видам расходов")
     columns=expenses.locator("thead th").last
-    expect(columns).to_have_attribute("data-column-settings-cell","")
-    expect(button(columns,"Столбцы")).to_have_attribute("data-variant","outline")
-    assert columns.bounding_box()["width"]>=48
+    expect(button(columns,"Столбцы")).to_have_count(0)
+    expect(button(caption.locator(".."),"Столбцы")).to_have_attribute("data-variant","outline")
     title_box=caption.bounding_box()
     assert expenses.bounding_box()["y"]-(title_box["y"]+title_box["height"])>=10
     size_weight="el=>[parseFloat(getComputedStyle(el).fontSize),getComputedStyle(el).fontWeight]"

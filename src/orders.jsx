@@ -413,8 +413,8 @@ export function Orders({ params, production=false,clinic,createHref,office=false
             </div>
           </>
         </FilterPopover>
-        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}/>
         <span data-order-columns="" className="empty:hidden"/>
+        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}/>
         {createOrder}
       </form>
       {office&&selected.size>0&&<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3">

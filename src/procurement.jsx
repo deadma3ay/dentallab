@@ -54,8 +54,8 @@ export function SupplierRegister({params,result}) {
           <span role="status">Найдено {rows.length} из {result.data.length}</span>
           <Button size="sm" variant="link" onClick={()=>change('')}>Сбросить поиск</Button>
         </>}
-        groups={supplierFilters} values={{auto,mail}} onApply={values=>changeSupplySearch('#/suppliers',params,values)}>
-        <span data-supplier-columns="" className="empty:hidden"/>
+        groups={supplierFilters} values={{auto,mail}} onApply={values=>changeSupplySearch('#/suppliers',params,values)}
+        columns={<span data-supplier-columns="" className="empty:hidden"/>}>
         <Button asChild className="register-create"><a href={supplyRoute('#/suppliers/new',params)}><Plus />Добавить поставщика</a></Button>
       </RegisterTools>
       <Result state={result}>{all=>
@@ -290,9 +290,8 @@ function BatchRegister({data,receiving,params,search}) {
   return <section className="panel" aria-label="Закупочные листы" data-register="">
     <h2 className="px-5 pt-3 font-[650]">Закупочные листы</h2>
     <RegisterTools label="Найти закупку" placeholder="Номер закупки или поставщик" query={query} onSearch={batch_q=>change({batch_q})}
-      values={{batch_status:status,batch_invoice:invoice}} groups={groups} onApply={change}>
-      <span data-register-columns="" className="empty:hidden"/>
-    </RegisterTools>
+      values={{batch_status:status,batch_invoice:invoice}} groups={groups} onApply={change}
+      columns={<span data-register-columns="" className="empty:hidden"/>}/>
     <Result state={filtered?result:{data:data.batches}}>{rows=>rows.length?<><Table aria-label="Закупочные листы" className="register-table supply-lines min-w-[590px]">
         <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>{!receiving&&<TableHead>Сумма</TableHead>}
           <TableHead>Этап</TableHead><TableHead>Дата</TableHead></TableRow></TableHeader>

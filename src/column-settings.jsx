@@ -1,6 +1,6 @@
 import { createContext, useContext, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Columns3, RotateCcw } from 'lucide-react'
+import { Settings as Gear, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -9,7 +9,6 @@ import { fitColumns, measureColumns, numericColumn } from './column-fit'
 
 export const ColumnScope=createContext('')
 export const ColumnView=createContext(null)
-const settingsWidth=52
 const clamp=n=>Math.max(64,Math.min(960,Math.round(n)))
 const clean=s=>s.trim().replace(/\s+/g,' ')
 function readSettings(key) {
@@ -22,7 +21,7 @@ function readSettings(key) {
 
 function headings(table) {
   const names=new Map()
-  const cells=Array.from(table?.tHead?.rows[0]?.cells??[]).filter(cell=>!cell.hasAttribute('data-column-settings-cell'))
+  const cells=Array.from(table?.tHead?.rows[0]?.cells??[])
   cells.sort((a,b)=>Number(a.dataset.columnSource)-Number(b.dataset.columnSource))
   return cells.map((cell,index)=>{
     const label=clean(cell.textContent)||cell.getAttribute('aria-label')||cell.querySelector('[aria-label]')?.getAttribute('aria-label')||
@@ -48,7 +47,6 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
       measured=true
       previousWidth=available
       previousCards=cards
-      const settingsCell=table.tHead?.querySelector('[data-column-settings-cell]')
       const columns=headings(table)
       if (!columns.length) {setLayout(null);return}
       const key='dental:columns:1:'+scope+':'+(scopeName||table.getAttribute('aria-label')||columns.map(c=>c.key).join('|'))
@@ -62,9 +60,9 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.classList.contains('preview-lines')?table.closest('.quick-positions')?.querySelector('[data-document-columns]'):
         table.matches('.tech-queue,.team-workload')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
-      setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.settingsCell===settingsCell&&prev.columns.length===columns.length&&
+      setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
         columns.every((c,i)=>['cell','key','heading','content','controls','required','fixedWidth'].every(k=>c[k]===prev.columns[i][k]))?
-        prev:{columns,key,cards,slot,available,settingsCell})
+        prev:{columns,key,cards,slot,available})
     }
     resize()
     const watch=new ResizeObserver(resize)
@@ -79,7 +77,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
 const noDrag=[]
 
 function Settings({table,layout,id,setOrder}) {
-  const {columns:source,cards,key,slot,available,settingsCell}=layout
+  const {columns:source,cards,key,slot,available}=layout
   const [settings,setSettings]=useState(()=>readSettings(key))
   const order=useMemo(()=>{
     const fixed=source.filter(c=>c.fixedWidth).map(c=>c.key)
@@ -125,8 +123,8 @@ function Settings({table,layout,id,setOrder}) {
 
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
-    const {size,widths}=fitColumns(visible,available-(settingsCell?settingsWidth:0),width,!settingsCell)
-    rules.push(selector+'{table-layout:fixed!important;width:'+(size+(settingsCell?settingsWidth:0))+'px!important;min-width:0!important}')
+    const {size,widths}=fitColumns(visible,available,width)
+    rules.push(selector+'{table-layout:fixed!important;width:'+size+'px!important;min-width:0!important}')
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
     if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
     for (const c of visible) rules.push(head(c)+'{width:'+widths.get(c)+'px!important}')
@@ -181,10 +179,10 @@ function Settings({table,layout,id,setOrder}) {
   }
   const menu=<Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" size="icon-sm" variant="outline" className="column-trigger no-print"
+      <Button type="button" size="icon" variant="outline" className="column-trigger no-print"
         onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}
         title="Настроить столбцы" aria-label="Столбцы">
-        <Columns3/>
+        <Gear/>
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" aria-label="Столбцы таблицы" collisionPadding={12}
@@ -223,7 +221,7 @@ function Settings({table,layout,id,setOrder}) {
   </Popover>
   return <>
     <style media="screen">{rules.join('\n')}</style>
-    {!cards&&settingsCell?createPortal(menu,settingsCell):slot?createPortal(menu,slot):
+    {slot?createPortal(menu,slot):
       <div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
     {!cards&&visible.map(c=>createPortal(<span role="separator" aria-orientation="vertical" aria-label={'Ширина · '+c.label}
       className="column-grip no-print" title="Потяните за границу. Двойной щелчок вернёт исходную ширину."

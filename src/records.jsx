@@ -61,8 +61,8 @@ export function Clinics({ csrf,owner=true,journal=false,search,onSearch }) {
         onApply={({activity,contacts})=>onSearch({q:term.trim(),page:1,...(activity!=='all'&&{activity}),...(contacts!=='all'&&{contacts})})}
         summary={<><span role="status">{pending||result.loading?'Поиск…':
           result.data&&(search.q||filtered?'Найдено · ':'Всего · ')+result.data.count}</span>
-          {term&&<Button size="sm" variant="link" onClick={()=>setTerm('')}>Сбросить</Button>}</>}>
-        <span data-clinic-columns="" className="empty:hidden"/>
+          {term&&<Button size="sm" variant="link" onClick={()=>setTerm('')}>Сбросить</Button>}</>}
+        columns={<span data-clinic-columns="" className="empty:hidden"/>}>
         <Button className="register-create" onClick={()=>edit({})}><Plus/>Добавить клинику</Button>
       </RegisterTools>
       <Result state={pending?{loading:true}:result}>{data=>data.rows.length ? <>

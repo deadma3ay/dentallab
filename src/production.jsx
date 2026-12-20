@@ -198,9 +198,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
         placeholder="Наряд, операция, конструкция, материал или исполнитель" groups={groups}
         values={{state,assignee}} changeDraft={changeDraft}
         onApply={next=>{setAssignee(next.assignee||'all');setState(next.state)}}
-      >
-        <span data-production-columns="" className="empty:hidden"/>
-      </RegisterTools>
+        columns={<span data-production-columns="" className="empty:hidden"/>}/>
       <Result state={result}>{tasks=>{
       if (result.dataKey!==JSON.stringify(params)||query.trim()!==term) return null
       const visible=tasks.filter(task=>(assignee==='all'||worker||'name:'+executor(task)===assignee)&&

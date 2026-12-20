@@ -140,9 +140,9 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
           {open&&<StockFilters rows={searched} units={units} applied={applied}
             apply={next=>{change(next);setOpen(false)}}/>}
         </FilterPopover>
+        <span data-stock-columns="" className="empty:hidden"/>
         <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
           onChange={e=>change({q:e.target.value})}/>
-        <span data-stock-columns="" className="empty:hidden"/>
         {basket&&<StockPurchase cart={basket}/>}
         {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
         {create}

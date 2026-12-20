@@ -2,16 +2,13 @@
 
 import * as React from "react"
 import { openTableRecord } from "@/record-row"
-import { ColumnScope, ColumnTools } from "@/column-settings"
+import { ColumnTools } from "@/column-settings"
 import { cn } from "@/lib/utils"
 
 const ColumnOrder = React.createContext<readonly number[]>([])
-const ColumnSettings = React.createContext(false)
-const TablePart = React.createContext('')
 
 function Table({ className, columnsKey, ...props }: React.ComponentProps<"table"> & {columnsKey?: string}) {
   const id = React.useId().replace(/[^a-zA-Z0-9_-]/g, "")
-  const columnSettings = Boolean(React.useContext(ColumnScope))
   const [node, setNode] = React.useState<HTMLTableElement | null>(null)
   const [order, setOrder] = React.useState<number[]>([])
   return (
@@ -20,7 +17,6 @@ function Table({ className, columnsKey, ...props }: React.ComponentProps<"table"
       className="relative w-full overflow-x-auto"
     >
       <ColumnTools table={node} revision={props.children} scopeName={columnsKey} id={id} setOrder={setOrder} />
-      <ColumnSettings.Provider value={columnSettings}>
       <ColumnOrder.Provider value={order}>
         <table
           data-slot="table"
@@ -30,7 +26,6 @@ function Table({ className, columnsKey, ...props }: React.ComponentProps<"table"
           {...props}
         />
       </ColumnOrder.Provider>
-      </ColumnSettings.Provider>
     </div>
   )
 }
@@ -41,7 +36,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
       data-slot="table-header"
       className={cn("[&_tr]:border-b", className)}
       {...props}
-    ><TablePart.Provider value="head">{props.children}</TablePart.Provider></thead>
+    />
   )
 }
 
@@ -51,7 +46,7 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
       data-slot="table-body"
       className={cn("[&_tr:last-child]:border-0", className)}
       {...props}
-    ><TablePart.Provider value="body">{props.children}</TablePart.Provider></tbody>
+    />
   )
 }
 
@@ -70,8 +65,6 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
 
 function TableRow({ className, children, ...props }: React.ComponentProps<"tr">) {
   const order = React.useContext(ColumnOrder)
-  const showSettings = React.useContext(ColumnSettings)
-  const part = React.useContext(TablePart)
   // Keep the original React keys when moving cells, including controls with focus.
   const cells = React.Children.toArray(children).map((child, index, list) =>
     React.isValidElement(child) && (child.type === TableHead || child.type === TableCell)
@@ -81,8 +74,6 @@ function TableRow({ className, children, ...props }: React.ComponentProps<"tr">)
         })
       : child
   )
-  const regularCells = cells.length > 0 && cells.every(cell => React.isValidElement(cell) &&
-    (cell.type === TableCell || cell.type === TableHead) && !(cell.props as {colSpan?: number}).colSpan)
   return (
     <tr
       data-slot="table-row"
@@ -94,8 +85,6 @@ function TableRow({ className, children, ...props }: React.ComponentProps<"tr">)
       {...props}
     >
       {order.length && order.length === cells.length ? order.map(i => cells[i]) : cells}
-      {showSettings && regularCells && part === "head" && <th data-column-settings-cell="" aria-label="Настройки столбцов" />}
-      {showSettings && regularCells && part === "body" && <td data-column-settings-cell="" aria-hidden="true" />}
     </tr>
   )
 }
