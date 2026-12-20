@@ -4,6 +4,8 @@ const mesh=/\.(stl|ply|obj)$/i
 const filename=value=>value.trim().split(/[\\/]/).at(-1)
 const child=(node,key)=>Array.from(node?.children??[]).find(element=>element.localName===key)
 const value=(node,key)=>child(node,key)?.textContent.trim()??''
+const toothNumbers=node=>Array.from(child(node,'ToothNumbers')?.children??[],tooth=>tooth.textContent.trim())
+  .filter(tooth=>/^[1-4][1-8]$/.test(tooth))
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]
 
 function matrix(node,key) {
@@ -60,22 +62,31 @@ export async function readQualityProject(files,itemTeeth) {
     const key=file.name.toLowerCase()
     candidates.set(key,candidates.has(key)?null:file)
   }
-  const construction=Array.from(child(root,'ConstructionFileList')?.children??[]).filter(entry=>
-    ['ConstructionFile','ConstructedFile'].includes(entry.localName))
+  const construction=Array.from(child(root,'ConstructionFileList')?.children??[])
+    .filter(entry=>['ConstructionFile','ConstructedFile'].includes(entry.localName)&&mesh.test(filename(value(entry,'Filename'))))
+  if (!construction.length)
+    throw new Error('В .constructionInfo нет ссылок на готовую реставрацию. Выберите папку с результатом Merge and Save.')
+  const matching=construction.filter(entry=>{
+    const numbers=toothNumbers(entry)
+    return !teeth.size||!numbers.length||numbers.some(tooth=>teeth.has(tooth))
+  })
+  if (!matching.length) {
+    const exported=[...new Set(construction.flatMap(toothNumbers))].sort().join(', ')
+    throw new Error('Зубы в наряде: '+[...teeth].join(', ')+'. Зубы в экспорте exocad: '+exported+
+      '. Выберите экспорт для этой позиции.')
+  }
   const scans=Array.from(child(root,'ScanFiles')?.children??[]).filter(entry=>entry.localName==='ScanFile')
   const mainMatrix=matrix(root,'MatrixToScanDataFiles')
   const rows=[]
-  for (const [entries,restore] of [[construction,true],[scans,false]]) {
+  for (const [entries,restore] of [[matching,true],[scans,false]]) {
     for (const entry of entries) {
       const name=filename(value(entry,restore?'Filename':'FileName'))
       if (!name||!mesh.test(name)) continue
-      const partTeeth=Array.from(child(entry,'ToothNumbers')?.children??[],tooth=>tooth.textContent.trim()).filter(tooth=>/^[1-4][1-8]$/.test(tooth))
-      if (restore&&teeth.size&&partTeeth.length&&!partTeeth.some(tooth=>teeth.has(tooth))) continue
       const role=restore?'restoration':scanRole(entry,name)
       const transform=restore?(matrix(entry,'MatrixToScanDataFiles')??mainMatrix):matrix(entry,'TransformationMatrix')
       const hash=(value(entry,'FileHashSHA256')||value(entry,restore?'FileHashSHA1':'FileHash')).toLowerCase()
       rows.push({name,role,transform,hash:/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash)?hash:'',
-        unregistered:value(entry,'IsUnregistered').toLowerCase()==='true',teeth:partTeeth})
+        unregistered:value(entry,'IsUnregistered').toLowerCase()==='true',teeth:toothNumbers(entry)})
     }
   }
   const missing=[]
@@ -95,9 +106,12 @@ export async function readQualityProject(files,itemTeeth) {
     bytes+=file.size
     layers.push({...row,file,transform:row.transform??identity,registered:Boolean(row.transform&&row.hash)})
   }
-  if (!layers.some(layer=>layer.role==='restoration'))
-    throw new Error('В подборке нет файла готовой реставрации для этой позиции.')
-  if (missing.some(row=>row.role==='restoration'))
-    throw new Error('В комплекте отсутствует часть реставрации для этой позиции.')
+  const missingRestorations=missing.filter(row=>row.role==='restoration')
+  if (missingRestorations.length) {
+    const names=[...new Set(missingRestorations.map(row=>row.name))]
+    const listed=names.slice(0,3).join(', ')+(names.length>3?' и ещё '+(names.length-3):'')
+    throw new Error('Проверьте файлы готовой реставрации: '+listed+
+      '. Выберите папку, где они лежат вместе с .constructionInfo.')
+  }
   return {design,layers,bytes,missing}
 }

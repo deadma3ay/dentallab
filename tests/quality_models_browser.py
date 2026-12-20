@@ -20,7 +20,7 @@ def matrix(tag,translation=0):
     return f"<{tag}>{cells}</{tag}>"
 
 
-def export():
+def export(tooth=11):
     names=["UpperJaw.stl","LowerJaw.stl","Crown.stl"]
     mesh=[triangle(0),triangle(-1),triangle(0.5)]
     scan="".join(f"<ScanFile><FileName>{name}</FileName><FileHash>{sha256(data).hexdigest()}</FileHash>"
@@ -28,7 +28,7 @@ def export():
     xml=(f"<ConstructionInfo><DesignGUID>{uuid4()}</DesignGUID><ScanFiles>{scan}</ScanFiles>"
          f"<ConstructionFileList><ConstructionFile><Filename>{names[2]}</Filename>"
          f"<FileHashSHA256>{sha256(mesh[2]).hexdigest()}</FileHashSHA256>"
-         "<ToothNumbers><int>11</int></ToothNumbers>"+matrix("MatrixToScanDataFiles",.75)+
+         f"<ToothNumbers><int>{tooth}</int></ToothNumbers>"+matrix("MatrixToScanDataFiles",.75)+
          "</ConstructionFile></ConstructionFileList></ConstructionInfo>")
     return [dict(name=name,mimeType="application/octet-stream",buffer=data) for name,data in zip(names,mesh)]+[
         dict(name="Test.constructionInfo",mimeType="application/xml",buffer=xml.encode())]
@@ -71,12 +71,23 @@ def run(pw,peer,folder):
             control.get_by_role("option",name="export/Test.constructionInfo",exact=True).click()
         else:
             dialog.get_by_text("Выбрать файлы вручную",exact=True).click()
-            dialog.locator('input[accept]').set_input_files(export())
+            manual=dialog.locator('input[accept]')
+            manual.set_input_files(export(26))
+            expect(dialog.get_by_text("Зубы в наряде: 11. Зубы в экспорте exocad: 26. Выберите экспорт для этой позиции.",exact=True)).to_be_visible()
+            expect(button(dialog,"Передать новую версию")).to_be_disabled()
+            files=export()
+            manual.set_input_files([file for file in files if file["name"]!="Crown.stl"])
+            expect(dialog.get_by_text("Проверьте файлы готовой реставрации: Crown.stl.",exact=False)).to_be_visible()
+            manual.set_input_files(files)
         expect(dialog.locator("li").filter(has_text="Реставрация · Crown.stl").last).to_be_visible()
         label="Передать новую версию" if button(dialog,"Передать новую версию").count() else "Передать на проверку"
         with control.expect_response(lambda res:"action=quality-model-publish" in res.url) as reply:
             button(dialog,label).click()
         assert reply.value.ok,reply.value.text()
+        expect(dialog).to_have_count(0)
+        control.get_by_role("button",name="Комплект 3D",exact=True).first.click()
+        button(dialog,"Открыть сохранённую модель 3D").click()
+        expect(dialog.get_by_label("3D-модель комплекта")).to_be_visible()
         control.context.unroute_all(behavior="wait")
         return controller.request("quality-models",order=order,item=item)["current"]
 

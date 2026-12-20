@@ -52,6 +52,7 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
   const [progress,setProgress]=useState('')
   const [busy,setBusy]=useState(false)
   const [preview,setPreview]=useState(false)
+  const [showCurrent,setShowCurrent]=useState(false)
   const folder=useId()
   const run=useRef(false)
   const scope={order,item:item.id}
@@ -141,7 +142,13 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
       <DialogDescription>Изделие {item.name}{item.teeth?' · '+item.teeth:''}.</DialogDescription>
     </DialogHeader>
     {current&&<div className="space-y-2 rounded-lg border p-3 text-sm">
-      <p>Текущая версия · {date(current.published_at,true)}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p>Текущая версия · {date(current.published_at,true)}</p>
+        <Button type="button" variant="outline" aria-expanded={showCurrent} onClick={()=>setShowCurrent(value=>!value)}>
+          <Box/>{showCurrent?'Скрыть 3D':'Открыть сохранённую модель 3D'}
+        </Button>
+      </div>
+      {showCurrent&&<QualityModelPreview key={current.id} files={current.files} teeth={item.teeth}/>}
       <details><summary>Файлы текущей версии</summary><ul className="space-y-1 px-3 py-2">
         {current.files.map(row=><li key={row.version_id}><a href={cadDownloadUrl(row)} className="table-link break-all">{modelLabel(row)}</a></li>)}
       </ul></details>
@@ -150,7 +157,7 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
           <h3 className="font-semibold">Папка проекта exocad</h3>
-          <p className="text-sm text-muted-foreground">Завершите Merge and Save в DentalCAD. В DentalDB нажмите Open in Explorer и выберите эту папку целиком.</p>
+          <p className="text-sm text-muted-foreground">Завершите Merge and Save в DentalCAD. Откройте папку проекта и нажмите «Отправить» в системном окне. В этом окне видны только папки. Файлы комплекта появятся здесь.</p>
         </div>
         <input id={folder} type="file" webkitdirectory="" multiple className="sr-only" tabIndex={-1} disabled={busy}
           aria-label="Папка проекта exocad" onChange={event=>{pick(event.target.files);event.target.value=''}}/>
