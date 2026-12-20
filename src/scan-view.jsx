@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, HemisphereLight, Mesh,
   Line, LineBasicMaterial, MeshStandardMaterial, OrthographicCamera, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
+import { clearanceColor, ClearancePanel } from './clearance-panel'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -157,6 +158,29 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
       clip.constant=center.getComponent(component)+radius*slice
       render()
     },
+    clearance(result) {
+      const color=new Color()
+      layers.forEach((layer,index)=>{
+        const distances=result?.index===index?result.distances:null
+        if (distances) {
+          const values=new Float32Array(distances.length*3)
+          let previous
+          for (let i=0;i<distances.length;i++) {
+            const hex=clearanceColor(distances[i])
+            if (hex!==previous) color.set(hex)
+            color.toArray(values,i*3)
+            previous=hex
+          }
+          layer.geometry.setAttribute('color',new BufferAttribute(values,3))
+        } else layer.geometry.deleteAttribute('color')
+        layer.material.color.set(distances?'white':palette[index])
+        if (layer.material.vertexColors!==Boolean(distances)) {
+          layer.material.vertexColors=Boolean(distances)
+          layer.material.needsUpdate=true
+        }
+      })
+      render()
+    },
     pick(clientX,clientY) {
       const area=canvas.getBoundingClientRect()
       raycaster.setFromCamera(new Vector2((clientX-area.x)/area.width*2-1,1-(clientY-area.y)/area.height*2),camera)
@@ -183,7 +207,7 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   }
 }
 
-function Surface({parts,models,units,onUnavailable}) {
+function Surface({parts,models,units,onUnavailable,teeth}) {
   const canvas=useRef(null)
   const scene=useRef(null)
   const [fallback,setFallback]=useState(false)
@@ -195,6 +219,7 @@ function Surface({parts,models,units,onUnavailable}) {
   const [points,setPoints]=useState([])
   const pointer=useRef(null)
   const [slice,setSlice]=useState(1)
+  const [map,setMap]=useState(null)
   useEffect(()=>{
     if (fallback) return
     const unsupported=()=>{setFallback(true);onUnavailable?.(false)}
@@ -207,9 +232,13 @@ function Surface({parts,models,units,onUnavailable}) {
   useEffect(()=>{scene.current?.fit(axis)},[axis,parts])
   useEffect(()=>{
     if (fallback) drawStatic(canvas.current,parts,bounds(parts),axis,opacity,palette,Boolean(models))
-    else scene.current?.set(opacity,slice,sectionAxis)
-  },[parts,opacity,slice,axis,sectionAxis,fallback])
+    else {
+      const shown=map?opacity.map((value,index)=>index===map.reference&&value===1 ? .4 : value):opacity
+      scene.current?.set(shown,slice,sectionAxis)
+    }
+  },[parts,opacity,slice,axis,sectionAxis,fallback,map])
   useEffect(()=>{scene.current?.measure(points)},[points])
+  useEffect(()=>{scene.current?.clearance(map)},[map,parts,onUnavailable])
   function pick(event) {
     if (!measuring||!pointer.current||Math.hypot(event.clientX-pointer.current[0],event.clientY-pointer.current[1])>5) return
     const point=scene.current?.pick(event.clientX,event.clientY)
@@ -239,6 +268,7 @@ function Surface({parts,models,units,onUnavailable}) {
       </div>)}</div>:<label className="text-sm">Видимость первой модели · {Math.round(opacity[0]*100)}%
       <input className="block w-full" type="range" min="0" max="1" step=".01" value={opacity[0]} onChange={e=>changeOpacity(0,+e.target.value)} />
     </label>}
+    {!fallback&&models&&<ClearancePanel parts={parts} models={models} teeth={teeth} setMap={setMap}/>}
     {!fallback&&<div className="grid gap-3 text-sm sm:grid-cols-2">
       <div>
         {models&&<Choice label="Ось сечения" value={sectionAxis} options={ [['x','X'],['y','Y'],['z','Z']] }
@@ -308,7 +338,7 @@ export function ScanView({first,files,onSelect}) {
 
 const qualityColors={restoration:'#a8d7f0',upper:'#d2dbc8',lower:'#eac6a6',antagonist:'#eac6a6',bite:'#bd96d7',scan:'#b1b8c2'}
 
-export function QualitySurface({files,labels,onReady}) {
+export function QualitySurface({files,labels,onReady,teeth}) {
   const [state,setState]=useState({loading:true})
   const [attempt,retry]=useState(0)
   useEffect(()=>{
@@ -330,6 +360,7 @@ export function QualitySurface({files,labels,onReady}) {
   },[files,attempt])
   if (state.error) return <><Problem>{state.error}</Problem><Button type="button" variant="outline" onClick={()=>{setState({loading:true});retry(n=>n+1)}}>Повторить</Button></>
   if (!state.parts) return <Loading/>
-  const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index]}))
-  return <Surface parts={state.parts} models={models} onUnavailable={onReady} units={files.every(file=>file.layer.registered)}/>
+  const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index],
+    role:row.layer.role,registered:row.layer.registered}))
+  return <Surface parts={state.parts} models={models} onUnavailable={onReady} teeth={teeth} units={files.every(file=>file.layer.registered)}/>
 }

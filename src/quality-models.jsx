@@ -14,18 +14,18 @@ function modelLabel({title,format,layer}) {
   return modelLabels[layer.role]+' · '+title+'.'+format
 }
 
-export function QualityModelPreview({files,onReady}) {
+export function QualityModelPreview({files,onReady,teeth}) {
   const hasRestoration=files.some(file=>file.layer.role==='restoration'&&file.layer.registered)
   const upper=files.some(file=>file.layer.role==='upper'&&file.layer.registered)
   const lower=files.some(file=>file.layer.role==='lower'&&file.layer.registered)
   const partial=files.some(file=>!file.layer.registered)
   return <section className="space-y-3" aria-label="Просмотр комплекта">
     <p className="rounded-md border bg-muted px-3 py-2 text-sm" role="status">{hasRestoration&&upper&&lower?
-      'Реставрация и обе челюсти совмещены по данным exocad. Оцените смыкание визуально.':
+      'Реставрация и обе челюсти совмещены по данным exocad.':
       'Просмотр доступен. Для оценки смыкания нужны подтверждённые слои реставрации и обеих челюстей.'}
       {partial&&' У части слоёв отсутствуют подтверждённые координаты или контрольные данные.'}
     </p>
-    <Suspense fallback={<Loading/>}><Surface files={files} labels={files.map(modelLabel)} onReady={onReady}/></Suspense>
+    <Suspense fallback={<Loading/>}><Surface files={files} labels={files.map(modelLabel)} teeth={teeth} onReady={onReady}/></Suspense>
   </section>
 }
 
@@ -138,7 +138,7 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
       </ul>
       {project.missing.length>0&&<p className="text-sm text-muted-foreground">Пропущено сканов · {project.missing.length}. Приложите исходные файлы из экспорта, если они нужны для проверки.</p>}
       <Button type="button" variant="outline" onClick={()=>setPreview(!preview)} aria-expanded={preview}>{preview?'Скрыть предпросмотр':'Предпросмотр комплекта'}</Button>
-      {preview&&<QualityModelPreview key={project.design} files={project.files}/>}
+      {preview&&<QualityModelPreview key={project.design} files={project.files} teeth={item.teeth}/>}
     </div>}
     {progress&&<p role="status">{progress}</p>}
     <Problem>{error}</Problem>
@@ -158,7 +158,7 @@ export function InspectQualityModel({item,order,onReady}) {
     <Button type="button" onClick={()=>setView(!view)} aria-expanded={view}><Box/>{view?'Скрыть 3D':'Открыть комплект 3D'}</Button>
     {expected.basis_task!==item.review_task&&<Problem>Для этой доработки нужен новый комплект 3D.</Problem>}
     {view&&<Result state={bundle}>{data=>data.current?.id===expected.id?
-      <QualityModelPreview key={expected.id} files={data.current.files} onReady={onReady}/>:
+      <QualityModelPreview key={expected.id} files={data.current.files} teeth={item.teeth} onReady={onReady}/>:
       <Problem>Комплект изменился. Откройте изделие заново.</Problem>}</Result>}
   </div>
 }
