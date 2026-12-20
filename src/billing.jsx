@@ -178,7 +178,14 @@ export function NewDocumentPackage({csrf,params}) {
   </>
 }
 
-function PeriodPreview({ csrf,params,invoiceOnly }) {
+export function OrderPackageDialog({clinic,orders,csrf,from,close}) {
+  const request={clinic,orders:orders.join(','),mode:'selection',period:labDay(new Date()).slice(0,7)}
+  return <Dialog open onOpenChange={open=>{if(!open)close()}}>
+    <PeriodPreview csrf={csrf} params={request} from={from}/>
+  </Dialog>
+}
+
+function PeriodPreview({ csrf,params,invoiceOnly,from }) {
   const handoff=params.mode==='handoff'
   const [credit,setCredit]=useState(!invoiceOnly)
   const request=handoff?{...params,use_credit:credit?'1':'0'}:params
@@ -205,7 +212,7 @@ function PeriodPreview({ csrf,params,invoiceOnly }) {
         event.preventDefault()
         if (draft.bank_check) return
         mutation.send('period-document-issue',{...request,finance_version:draft.finance_version,pay_due_on:due,preview_hash:draft.preview_hash},response=>{
-          window.location.hash='/documents/'+response.id
+          window.location.hash='/documents/'+response.id+(from?'?from='+encodeURIComponent(from):'')
         })
       }}>
         <Field label="Оплатить до" type="date" value={due} onChange={event=>setDue(event.target.value)} />

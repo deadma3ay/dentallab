@@ -17,7 +17,7 @@ import { InvoiceBank } from './invoice-bank'
 import { Choice, Empty, Field, Heading, Problem, Result, billingDocLabels, date, docLabels, rub } from './ui'
 
 export function documentScopeLabel(snapshot) {
-  return snapshot.period?'За период '+snapshot.period+' · заказов '+snapshot.orders.length:
+  return snapshot.period?'За период '+snapshot.period+' · нарядов '+snapshot.orders.length:
     'Наряд № '+snapshot.order_number+' · '+snapshot.title
 }
 
@@ -121,14 +121,14 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
   const search=useBillingSearch('document-orders',{clinic,target:params?.get('order')??'',...(workOrder&&{kind:'work_order'}),
     ...(!workOrder&&!invoiceOnly&&{with_handoffs:'1'})})
   return <>
-    <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый заказ-наряд':'Новый документ'} description="Выберите наряд и проверьте предпросмотр перед выпуском" back={back}>
+    <Heading title={invoiceOnly?'Новый счёт':workOrder?'Новый технический наряд':'Новый документ'} description="Выберите наряд и проверьте предпросмотр перед выпуском" back={back}>
       {!invoiceOnly&&!workOrder&&<Button variant="outline" asChild><a href={'#/documents/new?mode=package'+(clinic?'&clinic='+encodeURIComponent(clinic):'')}>Комплект по нескольким нарядам</a></Button>}
     </Heading>
     <div className="mb-4 max-w-3xl"><BillingSearch search={search} invoiceOnly={invoiceOnly} onEdit={()=>setId('')} /></div>
     <Result state={search.result}>{({rows})=>{
       const selected=rows.find(row=>row.id===id)
       const form=fields=><Card className="min-w-0 max-w-3xl shadow-none">
-      <CardHeader><CardTitle>Заказ</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Наряд</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <Choice label="Наряд" options={rows.map(row=>[row.id,['№ '+row.number,row.clinic_reference,row.title,row.clinic].filter(Boolean).join(' · ')])}
           value={selected?id:''} onValueChange={setId} />
@@ -136,7 +136,7 @@ export function NewDocument({ csrf, params,invoiceOnly=false }) {
       </CardContent>
       </Card>
       if (!rows.length) return <Card className="shadow-none"><Empty icon={FileText}
-        title={search.query?'По вашему запросу заказы не найдены':workOrder?'Нет принятых нарядов':'Нет готовых нарядов'}>
+        title={search.query?'По вашему запросу наряды не найдены':workOrder?'Нет принятых нарядов':'Нет готовых нарядов'}>
         <Button variant="outline" asChild><a href={invoiceOnly?'#/finance':clinic?clinicPath(clinic,'orders'):'#/orders'}>{invoiceOnly?'К финансам':'Перейти к нарядам'}</a></Button>
       </Empty></Card>
       if (!selected) return form(null)
@@ -256,7 +256,7 @@ function DocumentConfirmation({ orderId, csrf, kind, extra,from,inline }) {
         </TabsList>
         <TabsContent value="data" className="space-y-4 pt-3">
           <dl className="form-grid text-sm">
-            {[['Заказ','№ '+data.snapshot.order_number+' · '+data.snapshot.title],
+            {[['Наряд','№ '+data.snapshot.order_number+' · '+data.snapshot.title],
               ['Заказчик',data.snapshot.client.legal_name || data.snapshot.client.name],
               ['Исполнитель',data.snapshot.seller.legal_name || data.snapshot.seller.name],
               ...(kind==='invoice'&&data.snapshot.paid_before_issue!=null?invoiceAmounts(data.total,data.snapshot.paid_before_issue):

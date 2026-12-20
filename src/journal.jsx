@@ -714,9 +714,6 @@ function CardBody({id,target,csrf,owner,onUpdate,cursor}) {
         <RepeatWorks key={order.id} order={order} csrf={csrf} />
         {!['open','plan'].includes(order.command)&&<Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=work'}>Все сведения</a></Button>}
         {order.command!=='files'&&<Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=files'}>Файлы</a></Button>}
-        <Button asChild variant="outline" size="sm"><a href={'#/orders/'+id+'?tab=chat'}>Переписка</a></Button>
-        {owner&&<Button asChild variant="outline" size="sm"><a href={'#/finance/reconciliation?'+new URLSearchParams({
-          clinic:order.clinic_id,from:order.first_charged_on||order.first_handed_on||order.today.slice(0,7)+'-01',to:order.today})}>Сверка</a></Button>}
       </div>
       <div data-part="documents" tabIndex={-1} className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Документы</h3>
@@ -862,8 +859,7 @@ function NextAction({row,owner,csrf,refresh}) {
     <ReceiptForm clinic={row.clinic_id} order={row} csrf={csrf} onSave={refresh} refresh={refresh} />
   </div>
   if (row.command==='samples') return <Button variant="outline" onClick={refresh}>Обновить</Button>
-  if (row.command==='sample-return') return <Button asChild><a href={'#/logistics/new?kind=return&order='+id}>{row.next_action}</a></Button>
-  if (row.command==='delivery') return <Button asChild><a href={'#/logistics/new?kind=delivery&order='+id}>{row.next_action}</a></Button>
+  if (['sample-return','delivery'].includes(row.command)) return null
   if (row.command==='assign') return <Assign id={id} csrf={csrf} refresh={refresh} />
   if (row.command==='source'||firstScan(row)||owner&&row.command==='files'&&row.scan_state!=='replace'&&row.source==='digital')
     return <JournalScan row={row} owner={owner} csrf={csrf} refresh={refresh}/>

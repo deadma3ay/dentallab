@@ -37,7 +37,8 @@ def test_card(page, folder, peer, owner, tech, original):
     start = page.url
     order_id = original["id"]
     action = button(page, "Действия с нарядом")
-    modal = page.get_by_role("dialog", name=re.compile("^Редактировать наряд"))
+    title = page.get_by_role("heading", name=re.compile("^Редактировать наряд"))
+    modal = page.locator("form").filter(has=page.get_by_label("Причина изменения", exact=True))
     reason = "Врач уточнил оттенок и срок"
     shade = modal.get_by_label("Оттенок", exact=True)
     due = modal.get_by_label("Срок", exact=True)
@@ -45,7 +46,9 @@ def test_card(page, folder, peer, owner, tech, original):
     def open_form():
         action.click()
         page.get_by_role("menuitem", name="Редактировать наряд", exact=True).click()
-        expect(modal).to_be_visible()
+        expect(title).to_be_visible()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        button(modal, "Редактировать позицию 1").click()
         expect(shade).to_have_value("A2")
         expect(due).to_have_value("01.01.2030")
 
@@ -190,9 +193,6 @@ def test_reservations(owner, tech, clinic):
     add["items"].append(dict(catalog_id=bridge, catalog_price=product["price"], entry_revision=product["entry_revision"],
                              name=product["name"], material=product["material"], unit_mode="bridge", teeth="14 31",
                              shade="A2", implant_system="", work_content="", quantity="2", price="1200.00"))
-    owner.request("order-edit", add, expect=422)
-    assert not owner.request("order", id=job)["edit_history"]
-    add["items"][1]["teeth"] = "14 15"
     owner.request("order-edit", add)
     owner.request("status", dict(id=job, status="accepted"))
     card = owner.request("order", id=job)

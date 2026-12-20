@@ -44,7 +44,23 @@ def run(pw, peer, folder):
     package["orders"]=job+","+second
     preview=owner.request("period-document-preview",**package)
     assert preview["total"] == 450000
-    issued=owner.request("period-document-issue",dict(package,preview_hash=preview["preview_hash"]))["documents"]
+    register=visit("email","orders?status=all")
+    button(register,"Выбрать для счёта").click()
+    numbers = {row["id"]: row["number"] for row in owner.request("orders",status="all")["rows"]}
+
+    def option(order_id):
+        return register.get_by_role("checkbox", name=f"Включить в счёт наряд № {numbers[order_id]}", exact=True)
+
+    option(job).check()
+    expect(option(outside)).to_be_disabled()
+    option(second).check()
+    button(register,"Выставить общий счёт").click()
+    dialog=register.get_by_role("dialog")
+    expect(dialog.get_by_role("tab",name="Детализация",exact=True)).to_be_visible()
+    with register.expect_response(lambda response:"action=period-document-issue" in response.url) as reply:
+        button(dialog,"Выпустить комплект").click()
+    assert reply.value.ok,reply.value.text()
+    issued=reply.value.json()["documents"]
     assert set(issued) == {"invoice","act","detail"}
     owner.request("period-document-preview",expect=409,**package)
     assert {doc["id"] for doc in owner.request("order-documents",id=second)} == set(issued.values())
@@ -97,6 +113,11 @@ def run(pw, peer, folder):
     assert owner.request("order",id=job)["status"]=="closed"
     page.context.unroute_all(behavior="wait")
     materials.context.unroute_all(behavior="wait")
+    documents=visit("email","documents")
+    expect(documents.get_by_role("heading",name="Документы",exact=True)).to_be_visible()
+    expect(documents.get_by_role("link",name="Создать документ",exact=True)).to_have_count(0)
+    documents.context.unroute_all(behavior="wait")
+    register.context.unroute_all(behavior="wait")
     assert not errors,errors
     browser.close()
     print("PASS assignment without time, grade and override, construction import, package and cash payment")

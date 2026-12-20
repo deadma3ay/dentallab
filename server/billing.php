@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/package-eligibility.php';
 
 // A waiver is an explicit decision. Do not infer it from a missing tariff.
 const OFFICE_FREE_ORDER = "(o.handover_mode IS NULL AND o.total=0 AND EXISTS (
@@ -170,12 +171,6 @@ function handoffInvoiceDraft(PDO $db,array $user,string $clinic,string $period,a
     return ['snapshot'=>$snapshot,'total'=>$total,'offered'=>$credits,'apply'=>$apply,
         'preview_hash'=>documentVersion([$snapshot,$apply],$total)];
 }
-
-const PACKAGE_ELIGIBLE="o.handover_mode IS NULL AND NOT o.warranty AND o.status<>'canceled' AND o.total>0
-    AND NOT EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
-        AND i.canceled_at IS NULL AND i.unit_price=0 AND NOT i.no_charge)
-    AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
-    AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)";
 
 function packageOrders(PDO $db,array $user,array $params): array {
     manageClinic($user);

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/package-eligibility.php';
 require_once __DIR__.'/usage-corrections.php';
 require_once __DIR__.'/cad-status.php';
 require_once __DIR__.'/order-sample-status.php';
@@ -649,6 +650,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 AND i.order_id=o.id AND i.unit_price=0 AND NOT i.no_charge AND i.canceled_at IS NULL) AS unpriced,
             o.total=0 AND EXISTS(SELECT 1 FROM order_items i WHERE i.lab_id=o.lab_id AND i.order_id=o.id
                 AND i.no_charge AND i.canceled_at IS NULL) AS no_charge";
+    if ($office) $fields.=", o.clinic_id AS package_clinic_id, (".PACKAGE_ELIGIBLE.") AS can_package";
     if ($status==='debt') {
         [$rows,$count,$debt]=officeDebtPage($db,$user,$fields,$where,$scope,$exact.$sort,$offset);
     } elseif ($shift) {

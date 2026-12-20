@@ -220,7 +220,8 @@ export function OrderEditPage({order,csrf,close,saved}) {
       <form ref={form} tabIndex={-1} className="min-w-0 space-y-4 outline-none" onSubmit={submit}>
         <fieldset disabled={update.pending} className="@container min-w-0 space-y-4 [&_input[readonly]]:bg-muted/50 [&_input[readonly]]:text-muted-foreground">
           <section className="panel space-y-4 p-5"><h2 className="font-semibold">Основное</h2><div className="entry-basics">
-            <Field label="Название заказа" value={draft.title} required maxLength={160} onChange={e=>change({title:e.target.value})}/>
+            <Field label="Клиника" value={order.clinic} readOnly/>
+            <Field label="Название наряда" value={draft.title} required maxLength={160} onChange={e=>change({title:e.target.value})}/>
             <Doctor order={order} draft={draft} change={change}/>
             <Field label="Срок" type="date" value={draft.due_on} required onChange={e=>change({due_on:e.target.value})}/>
             <Choice label="Приоритет" value={draft.priority} onValueChange={priority=>change({priority})}

@@ -1,4 +1,5 @@
-import { Fragment } from 'react'
+import { Fragment, lazy, Suspense } from 'react'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Textarea } from '@/components/ui/textarea'
 import { OrderSummary } from './order-summary'
 import { FilterPopover } from './ui'
@@ -46,6 +47,7 @@ import { DeleteButton, Actions, Choice, Empty, Field, FilterGroup, Heading, Prob
 
 const route = (id, from = '') => '#/orders/' + id + (from ? '?from=' + encodeURIComponent(from) : '')
 const newOrder = '#/orders/new'
+const OrderPackageDialog=lazy(()=>import('./billing').then(module=>({default:module.OrderPackageDialog})))
 
 export function OrdersHome() {
   const orders = useQuery('orders')
@@ -182,7 +184,7 @@ function OrderMenu({row,from,office,showTeam,step,print,onPay,onRemoval,ref,onCl
   </div>
 }
 
-function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval,csrf,refresh }) {
+function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval,csrf,refresh,packageSelection }) {
   const [paper,print]=useState(null)
   const [panel,width]=useRegisterWidth(!!rows.length)
   if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
@@ -191,6 +193,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
   return <><div ref={panel} className="min-w-0">
     <Table aria-label="Наряды" className="office-orders">
     <TableHeader><TableRow>
+      {packageSelection&&<TableHead className="w-12" data-required=""><span className="sr-only">Включить в счёт</span></TableHead>}
       <TableHead className={separateWork?'w-[8%]':'w-[22%]'}>{office?'Наряд':'Заказ'}</TableHead>
       {separateWork&&<TableHead className="w-[18%]">Работа</TableHead>}
       <TableHead>Клиника</TableHead>
@@ -209,6 +212,14 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       const step=showTeam?officeAction({row,from,owner,filter,csrf}):null
       const menu=<OrderMenu {...{row,from,office,showTeam,step,print,onPay,onRemoval}}/>
       return <TableRow key={row.id} onClickCapture={event=>remember?.(event,row)}>
+      {packageSelection&&<TableCell className="w-12" title={!row.can_package?
+        'Наряд уже оформлен или пока недоступен для выставления счёта':
+        packageSelection.clinic&&packageSelection.clinic!==row.package_clinic_id?'Выбрана другая клиника':undefined}>
+        <Checkbox aria-label={'Включить в счёт наряд № '+row.number} checked={packageSelection.selected.has(row.id)}
+          disabled={!packageSelection.selected.has(row.id)&&(!row.can_package||packageSelection.selected.size>=50||
+            Boolean(packageSelection.clinic&&packageSelection.clinic!==row.package_clinic_id))}
+          onCheckedChange={value=>packageSelection.toggle(row,value===true)}/>
+      </TableCell>}
       <TableCell className="office-id">
         <a data-row-link="" data-order-link={row.id} className="table-link" title={label} aria-label={label}
           href={route(row.id, from)}>№ {row.number}{(!office||!row.work&&!separateWork)&&' · '+row.title}</a>
@@ -280,6 +291,19 @@ function ClinicOrderFilters({clinic,value,change}) {
 }
 
 export function Orders({ params, production=false,clinic,createHref,office=false,owner=false,drafts=false,csrf,position }) {
+  const [selecting,setSelecting]=useState(false)
+  const [selected,setSelected]=useState(new Map())
+  const [packageOpen,setPackageOpen]=useState(false)
+  const selectedClinic=selected.values().next().value
+  function togglePackageRow(row,checked) {
+    setSelected(current=>{
+      const next=new Map(current)
+      if (!checked) next.delete(row.id)
+      else if (row.can_package&&next.size<50&&(!next.size||next.values().next().value===row.package_clinic_id))
+        next.set(row.id,row.package_clinic_id)
+      return next
+    })
+  }
   const searchInput=useRef(null)
   const mobile=useIsMobile()
   const section = clinic ? clinicPath(clinic) : production ? '#/production' : '#/orders'
@@ -354,7 +378,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
     {office&&<RecordedPayment payment={recorded} clear={()=>{setRecorded(null);clear()}}/>}
     {removal&&<OrderRemoval decision={removal} close={()=>setRemoval(null)} csrf={csrf} onDone={result.refresh}/>}
     <OfficeDraftList enabled={drafts} csrf={csrf} active={showingDrafts}>{(draftTab,draftRows)=>
-    <section className="panel" ref={root} aria-label="Реестр заказов">
+    <section className="panel" ref={root} aria-label="Реестр нарядов">
       {showingDrafts?<div className="toolbar">{createOrder}</div>:<>
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
         <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
@@ -375,8 +399,18 @@ export function Orders({ params, production=false,clinic,createHref,office=false
           </>
         </FilterPopover>
         <span data-order-columns="" className="empty:hidden"/>
+        {office&&<Button type="button" variant="outline" aria-pressed={selecting} onClick={()=>{
+          setSelecting(!selecting)
+          setSelected(new Map())
+        }}><Files/>{selecting?'Снять выбор':'Выбрать для счёта'}</Button>}
         {createOrder}
       </form>
+      {selecting&&<div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {selected.size?'Выбрано нарядов · '+selected.size:'Отметьте наряды одной клиники без выпущенных документов.'}
+        </p>
+        <Button type="button" disabled={!selected.size} onClick={()=>setPackageOpen(true)}>Выставить общий счёт</Button>
+      </div>}
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
       {office&&!clinic&&<WorkerSuggestions value={query} select={selectWorker}/>}
       {outside&&<div role="status" className="border-y bg-muted px-5 py-3 text-sm">
@@ -414,6 +448,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
           !data.rows.length&&owner&&status==='debt'?<Empty icon={ClipboardList} title="Нарядов с долгом нет"/>:
           <OrdersTable office={office} owner={owner} remember={remember} onPay={office?setPayment:undefined} csrf={csrf} refresh={result.refresh}
             onRemoval={office?setRemoval:undefined} filter={filtersForPage} search={initialQuery} rows={data.rows} from={here}
+            packageSelection={selecting?{selected,clinic:selectedClinic,toggle:togglePackageRow}:null}
             sort={sort} onSort={() => change({sort: sort === 'due' ? 'number' : 'due',page:1})} />}
         {data.count > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>
@@ -427,6 +462,9 @@ export function Orders({ params, production=false,clinic,createHref,office=false
       </Tabs>
     </section>
     }</OfficeDraftList>
+    {packageOpen&&selected.size>0&&<Suspense fallback={<p role="status">Загружаем предпросмотр…</p>}>
+      <OrderPackageDialog clinic={selectedClinic} orders={[...selected.keys()]} csrf={csrf} from={here} close={()=>setPackageOpen(false)}/>
+    </Suspense>}
     {payment&&<OrderPaymentDialog row={payment} csrf={csrf} close={()=>setPayment(null)} refresh={result.refresh}
       onRecorded={receipt=>{
         rememberRow(payment,receipt.settled??(receipt.amount===payment.settlement.balance))

@@ -1,6 +1,6 @@
 import { FilterPopover } from './ui'
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, FileText, Pencil, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Eye, FileText, Pencil } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -73,13 +73,18 @@ export function InvoiceTotals({ totals,works,clinic,filtered=false }) {
   </CardContent></Card>
 }
 
-export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order,createHref }) {
+export function Documents({ user, params:routeParams, finance=false,clinic,reception=false,order }) {
   // A nested register has its own search. It must not replace the order tab,
   // the source list's filters, or the return address stored in the URL.
   const [localParams,setLocalParams]=useState(()=>new URLSearchParams())
   const params=order?localParams:routeParams
   const section=clinic?clinicPath(clinic):finance||reception?'#/finance':'#/documents'
-  const here=order?location.hash:section+(params.size?'?'+params:'')
+  const locationFor=values=>{
+    const next=new URLSearchParams(values)
+    if (clinic) next.set('mode','documents')
+    return section+(next.size?'?'+next:'')
+  }
+  const here=order?location.hash:locationFor(params)
   const initialQuery=params.get('q')??''
   const applied=getFilters(params)
   const [query,setQuery]=useState(initialQuery)
@@ -94,7 +99,7 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
       else next.set(field,value)
     }
     if (order) {setLocalParams(next);return}
-    const hash=section+(next.size?'?'+next:'')
+    const hash=locationFor(next)
     if (replace) { window.history.replaceState(null,'',hash); window.dispatchEvent(new HashChangeEvent('hashchange')) }
     else window.location.hash=hash
   }
@@ -105,7 +110,6 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
     return ()=>clearTimeout(debounce)
   },[query,initialQuery,params])
   const activeTab=finance?'invoice':applied.kind
-  const newDocument=!order&&!finance&&managesClinics(user.role)&&(clinic?createHref:'#/documents/new')
   return <>
     {!order&&!clinic&&<Heading title="Документы" description="Счета, акты, детализация и наряды" />}
     {finance&&result.data?.totals&&<InvoiceTotals totals={result.data.totals} works={result.data.work_totals}
@@ -123,7 +127,6 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
             <span data-register-columns="" className="empty:hidden"/>
-            {newDocument&&<Button className="register-create" asChild><a href={newDocument}><Plus />Создать документ</a></Button>}
 
           </div>
         </div>
