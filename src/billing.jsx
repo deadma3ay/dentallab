@@ -235,7 +235,7 @@ function preparationLink(row,selection) {
 }
 
 function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
-  return <Table>
+  return <Table aria-label="Наряды для подготовки документов">
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
       <TableHead>Наряд</TableHead><TableHead>{invoiceOnly?'Клиника':'Клиника и врач'}</TableHead>
       <TableHead>Стоимость работ и позиций</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>

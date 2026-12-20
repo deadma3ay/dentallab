@@ -112,7 +112,7 @@ function OrderReview({draft,withActs,withDetails,excluded,toggle,busy,inspect,re
         В комплекте {count} из {available.length}. Снимите отметку, чтобы отложить {draft.details_only?'детализацию.':'все новые документы наряда.'}
       </p>}
     </div>
-    <Table>
+    <Table aria-label="Наряды в комплекте документов">
       <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Счёт</TableHead>
         <TableHead>{draft.details_only?'Детализация':'Акты выдачи'}</TableHead></TableRow></TableHeader>
       <TableBody>{draft.rows.map(row=>{

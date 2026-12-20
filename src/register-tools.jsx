@@ -13,6 +13,8 @@ export function RegisterTools({label,placeholder,query,onSearch,maxLength=160,gr
   })
   return <>
     <div className="toolbar visit-toolbar" role="search" aria-label={label}>
+      {searchField??<SearchBox label={label} placeholder={placeholder||label} maxLength={maxLength}
+        value={query} onChange={event=>onSearch(event.target.value)}/>}
       <FilterPopover open={!!draft} onOpenChange={open=>setDraft(open?values:null)}>
         {draft&&<>
           <div className="filters-body">
@@ -30,8 +32,6 @@ export function RegisterTools({label,placeholder,query,onSearch,maxLength=160,gr
         </>}
       </FilterPopover>
       {columns}
-      {searchField??<SearchBox label={label} placeholder={placeholder||label} maxLength={maxLength}
-        value={query} onChange={event=>onSearch(event.target.value)}/>}
       {children}
     </div>
     {(summary||applied.length>0)&&<div className="registry-results">

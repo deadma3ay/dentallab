@@ -23,6 +23,10 @@ def run(pw, peer, folder):
                 if width==1440:
                     expect(button(page,"Столбцы")).to_be_visible()
                     col=button(page,"Столбцы").bounding_box()
+                    filter_box=trigger.bounding_box()
+                    bar=trigger.locator("..")
+                    search_box=bar.locator('[data-slot="input-group"]').bounding_box()
+                    assert search_box["x"] < filter_box["x"] < col["x"], (path,search_box,filter_box,col)
                     new=create.bounding_box()
                     assert 0<new["x"]-col["x"]-col["width"]<=13 and abs(new["y"]-col["y"])<1 and new["height"]==col["height"],(path,col,new)
                 page.screenshot(path=folder/f"Dental-{path}-toolbar-{width}.png",animations="disabled")
@@ -96,7 +100,7 @@ def run(pw, peer, folder):
         expect(tech).to_be_visible()
         expect(load.locator('[data-label="Сейчас"] a').first).to_be_visible()
         expect(load.get_by_role("table")).to_be_visible()
-        expect(load.locator("thead th")).to_have_text(["Техник","Нарядов","Заданий","Назначено","В работе","На паузе","Осталось по плану","Сейчас","Ближайший срок"])
+        expect(load.locator("thead th")).to_have_text(["Техник","Нарядов","Заданий","Назначено","В работе","Сейчас","Ближайший срок"])
         expect(load).to_contain_text("Нет открытых заданий")
         expect(queue).to_have_count(0)
         for width in (1440,1024,768,390,320):

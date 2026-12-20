@@ -771,6 +771,7 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     line-height: 18px;
   }
   :is(.toolbar,[data-table-title],div:has(+ [data-slot="table-container"])) > :is(h2,h3),
+  [data-table-toolbar] > div > :is(h2,h3),
   :is(h2,h3):has(+ [data-slot="table-container"]) {
     font-size: 17px;
     font-weight: 700;
@@ -809,9 +810,8 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     .doc-register .doc-table .document-actions button { min-width: 44px; min-height: 44px; }
   }
   @media (max-width: 480px) {
-    .doc-register .registry-tools { flex-wrap: wrap; }
+    .doc-register .registry-tools { flex-wrap: wrap; justify-content: flex-end; }
     .doc-register .registry-tools [data-slot="input-group"] { flex-basis: 100%; }
-    .doc-register .registry-tools > button { width: 100%; }
   }
   [data-slot="table-container"]:has(> .price-list) { container-type: inline-size; }
   .price-list td[data-slot] { padding-block: 6px; height: 46px; white-space: normal; overflow-wrap: anywhere; }
@@ -1078,6 +1078,7 @@ button[data-action="delete"][data-size="sm"] { min-height: var(--record-link-hei
     vertical-align: middle;
   }
   :is(.toolbar,[data-table-title],div:has(+ [data-slot="table-container"])) > :is(h2,h3),
+  [data-table-toolbar] > div > :is(h2,h3),
   :is(h2,h3):has(+ [data-slot="table-container"]) {
     font-size: 17px;
     font-weight: 700;

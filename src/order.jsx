@@ -21,7 +21,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMutation, useQuery } from './api'
 
@@ -317,7 +317,7 @@ export function Order({ id, params, user, csrf }) {
           <Fittings orderId={order.id} csrf={csrf} onUpdate={result.refresh}/>
         </div>}
         <OrderFacts order={order} canManage={canManage}/>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
+        <TableToolbar className="border-t">
           <h2 className="font-[650]">Позиции</h2>
           <div className="flex flex-wrap gap-2">
             {canManage&&!user.journal&&!user.portal_pricing&&<RepeatWorks key={order.id} office order={order} csrf={csrf}/>}
@@ -327,7 +327,7 @@ export function Order({ id, params, user, csrf }) {
               {isOwner&&<Button variant="outline" size="sm" onClick={()=>setShowPricing(true)}>Скорректировать цены</Button>}
             </>}
           </div>
-        </div>
+        </TableToolbar>
         {places.length>0&&order.office_samples?.unaccepted&&<div className="space-y-2 px-5 pb-4 text-sm">
           {places.length===1?'Для новых работ будет использован тот же слепок.':<>
             <p>Перед добавлением работ выберите нужные для них слепки.</p>
@@ -385,6 +385,7 @@ export function Order({ id, params, user, csrf }) {
       </TabsContent>}
       <TabsContent value="history">
         {canManage&&<OrderEditHistory events={order.edit_history}/>}
+        <TableToolbar><h2 className="font-semibold">История наряда</h2></TableToolbar>
         <Table aria-label="История наряда">
           <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
           <TableBody>{order.history.map((entry,index) => <TableRow key={index}><TableCell><Status value={entry.status} />
@@ -393,7 +394,7 @@ export function Order({ id, params, user, csrf }) {
         </Table>
 
         {Boolean(order.operation_time_history?.length)&&<section className="border-t" aria-label="Исправления времени операций">
-          <h2 className="px-5 py-3 font-semibold">Исправления времени операций</h2>
+          <TableToolbar><h2 className="font-semibold">Исправления времени операций</h2></TableToolbar>
           <Table><TableHeader><TableRow><TableHead>Операция и причина</TableHead><TableHead>Время</TableHead>
             <TableHead>Начисление</TableHead><TableHead>Автор и дата</TableHead></TableRow></TableHeader>
             <TableBody>{order.operation_time_history.map(event=><TableRow key={event.id}>
@@ -406,7 +407,7 @@ export function Order({ id, params, user, csrf }) {
           </Table>
         </section>}
         {Boolean(order.material_change_history?.length)&&<section className="border-t" aria-label="Изменения материалов">
-          <h2 className="px-5 py-3 font-semibold">Изменения материалов</h2>
+          <TableToolbar><h2 className="font-semibold">Изменения материалов</h2></TableToolbar>
           <Table><TableHeader><TableRow><TableHead>Операция и причина</TableHead><TableHead>До изменения</TableHead>
             <TableHead>После изменения</TableHead><TableHead>Автор и дата</TableHead></TableRow></TableHeader>
             <TableBody>{order.material_change_history.map(event=><TableRow key={event.id}>
@@ -423,7 +424,7 @@ export function Order({ id, params, user, csrf }) {
           <p className="text-muted-foreground">{row.author} · {date(row.created_at,true)}</p>
         </section>)}
         {isOwner&&order.price_history?.length>0&&<section aria-label="История цен" className="border-t">
-          <h2 className="px-5 py-3 font-semibold">Корректировки цен</h2>
+          <TableToolbar><h2 className="font-semibold">Корректировки цен</h2></TableToolbar>
           <Table className="order-price-history"><TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Цена за ед.</TableHead>
             <TableHead>Причина</TableHead><TableHead>Автор и время</TableHead></TableRow></TableHeader>
             <TableBody>{order.price_history.map(row=><TableRow key={row.id}><TableCell>{[row.name,row.teeth].filter(Boolean).join(' · ')}</TableCell>

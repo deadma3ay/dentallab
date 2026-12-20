@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useEffect, useState } from 'react'
 import { LogisticsSwitch, VisitToolbar, useVisitSearch, visitKinds as kinds, visitStates } from './visit-tools'
@@ -369,7 +369,7 @@ export function LogisticsItem({ id, csrf, user, routeDay }) {
     </Card>
     <ShipmentHistory rows={row.shipment_events} />
     {row.courier_handoffs?.length>0&&<section className="panel" aria-label="Сверка передач курьера">
-      <h2 className="px-5 py-4 font-semibold">Сверка передач курьера</h2>
+      <TableToolbar><h2 className="font-semibold">Сверка передач курьера</h2></TableToolbar>
       <Table>
         <TableHeader><TableRow><TableHead>Отметка</TableHead><TableHead>Курьер</TableHead>
           <TableHead>На устройстве</TableHead><TableHead>Получено сервером</TableHead><TableHead>Результат</TableHead>
@@ -386,7 +386,7 @@ export function LogisticsItem({ id, csrf, user, routeDay }) {
         </TableRow>)}</TableBody>
       </Table>
     </section>}
-    <section className="panel" aria-label="История заявки"><Table>
+    <section className="panel" aria-label="История заявки"><Table aria-label="История заявки">
       <TableHeader><TableRow><TableHead>Статус</TableHead><TableHead>Автор</TableHead><TableHead>Дата и время</TableHead></TableRow></TableHeader>
       <TableBody>{row.events.map((event,index)=><TableRow key={index}><TableCell>{states[event.status]}{event.note&&<div className="mt-1 text-xs text-muted-foreground">{event.note}</div>}</TableCell><TableCell>{event.author}</TableCell><TableCell>{date(event.created_at,true)}</TableCell></TableRow>)}</TableBody>
     </Table></section>

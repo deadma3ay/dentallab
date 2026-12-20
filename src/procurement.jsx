@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery, useRegisterQuery } from './api'
 import { PartyEditor } from './party-editor'
 import { lotTag } from './labels'
@@ -247,7 +247,7 @@ export function ProcurementOverview({register,csrf,params,renderReceipts}) {
       </div>}
     </section>}
     {data.mail_issues?.length>0&&<section className="panel" aria-label="Проблемы с отправкой поставщикам">
-      <h2 className="px-5 py-3 font-[650]">Проблемы с отправкой поставщикам</h2>
+      <TableToolbar><h2 className="font-[650]">Проблемы с отправкой поставщикам</h2></TableToolbar>
       <Table>
         <TableHeader><TableRow><TableHead>Лист</TableHead><TableHead>Поставщик</TableHead>
           <TableHead>Состояние</TableHead><TableHead>Последняя попытка</TableHead></TableRow></TableHeader>
@@ -557,8 +557,8 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
     <SupplierRequests params={params} batch={batch} mutation={mutation} refresh={result.refresh}/>
     <PurchaseProgress batch={batch}/>
     <div className="space-y-4">
-      <section className="panel"><div className="flex items-center justify-between gap-2 px-5 py-3">
-        <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{requestAmount(batch)}</strong>}</div>
+      <section className="panel"><TableToolbar>
+        <h2 className="font-[650]">Позиции поставки</h2>{!receiving&&<strong>{requestAmount(batch)}</strong>}</TableToolbar>
         <Table className="supply-lines min-w-[630px]" aria-label="Позиции закупочного листа">
           <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул поставщика</TableHead>
             <TableHead>Заказано</TableHead><TableHead>Принято</TableHead>

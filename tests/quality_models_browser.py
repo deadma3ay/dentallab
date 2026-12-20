@@ -39,11 +39,39 @@ def run(pw,peer,folder):
     owner,controller,tech=[Fixture(peer,role) for role in ("email","controller","technician")]
     order,item=f["order"],f["item"]
     before=controller.request("quality-queue",item=item)
-    def upload():
+    def upload(from_folder=False):
         control=visit("email","orders/"+order+"?tab=work")
         control.get_by_role("button",name="Комплект 3D",exact=True).first.click()
         dialog=control.get_by_role("dialog")
-        dialog.locator('input[accept]').set_input_files(export())
+        if from_folder:
+            project=folder/"export"
+            project.mkdir(exist_ok=True)
+            data=export()
+            for file in data:
+                (project/file["name"]).write_bytes(file["buffer"])
+            (project/"Previous.constructionInfo").write_bytes(data[-1]["buffer"])
+            (project/"notes.txt").write_text("Local notes",encoding="utf-8")
+            with control.expect_file_chooser() as picker:
+                button(dialog,"Выбрать папку").click()
+            picker.value.set_files(str(project))
+            # The intercepted browser request omits bytes for disk-backed files.
+            # Give the fixture's CGI proxy an in-memory copy of the same File.
+            control.evaluate("""()=>{
+                const send=XMLHttpRequest.prototype.send;
+                XMLHttpRequest.prototype.send=function(data){
+                    const mesh=data instanceof FormData&&data.has('layer_role')&&data.get('mesh');
+                    if (!(mesh instanceof File)) return send.call(this,data);
+                    mesh.arrayBuffer().then(buffer=>{
+                        data.set('mesh',new File([buffer],mesh.name,{type:mesh.type}));
+                        send.call(this,data);
+                    });
+                };
+            }""")
+            dialog.get_by_role("combobox",name="Файл конструкции").click()
+            control.get_by_role("option",name="export/Test.constructionInfo",exact=True).click()
+        else:
+            dialog.get_by_text("Выбрать файлы вручную",exact=True).click()
+            dialog.locator('input[accept]').set_input_files(export())
         expect(dialog.locator("li").filter(has_text="Реставрация · Crown.stl").last).to_be_visible()
         label="Передать новую версию" if button(dialog,"Передать новую версию").count() else "Передать на проверку"
         with control.expect_response(lambda res:"action=quality-model-publish" in res.url) as reply:
@@ -52,7 +80,7 @@ def run(pw,peer,folder):
         control.context.unroute_all(behavior="wait")
         return controller.request("quality-models",order=order,item=item)["current"]
 
-    model=upload()
+    model=upload(from_folder=True)
     assert len(model["files"])==3 and model["files"][0]["layer"]["matrix"][12]==.75
     assert all(row["layer"]["registered"] for row in model["files"])
     inspected=controller.request("quality-queue",item=item)

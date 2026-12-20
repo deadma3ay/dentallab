@@ -3,7 +3,7 @@ import { Ban, Download, Play, Plus, Square, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { Actions, Choice, date, Field, Heading, Problem, Result } from './ui'
 
@@ -142,7 +142,7 @@ function Comparison({report,scenario}) {
       </div>
       {!!bad_clinic&&<div className="md:col-span-2"><Problem>Приёмка заблокирована. В Dental неверно выбрана клиника. Ошибок по всей лаборатории с учётом исключённых замеров — {bad_clinic}.</Problem></div>}
     </div>
-    <Table><TableHeader><TableRow><TableHead>Завершённых пар · {dental.count}</TableHead>
+    <Table aria-label="Результаты пилота"><TableHeader><TableRow><TableHead>Завершённых пар · {dental.count}</TableHead>
       {Object.values(systems).map(label=><TableHead key={label} className="text-right">{label}</TableHead>)}</TableRow></TableHeader>
       <TableBody>{metrics.map(([label,render])=><TableRow key={label}><TableCell>{label}</TableCell>
         <TableCell className="text-right proportional-nums">{render(baseline)}</TableCell>
@@ -173,10 +173,10 @@ function History({rows,csrf,scope,refresh,excluded}) {
     mutation.send('pilot-exclude',{...scope,id:selected.id,pair_no:selected.pair_no,reason},()=>{select(null);refresh()})
   }
   return <div className="panel">
-    <div className="flex flex-wrap items-center justify-between gap-2 p-5"><h2 className="font-semibold">История · {rows.length}</h2>
+    <TableToolbar><h2 className="font-semibold">История · {rows.length}</h2>
       <span className="text-sm text-muted-foreground">Исключено пар · {excluded}</span>
-      <Button variant="outline" size="sm" onClick={()=>exportRows(rows,scope)}><Download/>Скачать CSV</Button></div>
-    <Table><TableHeader><TableRow>{['Пара','Участник','Система','Время работы','Результат','Дата'].map(key=><TableHead key={key}>{key}</TableHead>)}
+      <Button variant="outline" size="sm" onClick={()=>exportRows(rows,scope)}><Download/>Скачать CSV</Button></TableToolbar>
+    <Table aria-label="История замеров"><TableHeader><TableRow>{['Пара','Участник','Система','Время работы','Результат','Дата'].map(key=><TableHead key={key}>{key}</TableHead>)}
       <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{rows.slice(0,limit).map((r,i)=><TableRow key={r.id} className={r.exclusion?'text-muted-foreground':''}>
         <TableCell>№ {r.pair_no} · {r.step_no}/2</TableCell><TableCell>{r.participant}</TableCell>

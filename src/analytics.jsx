@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Calculator, ChartNoAxesCombined, CircleAlert,
   CalendarDays, ChevronLeft, ChevronRight, Coins, FileText, Info, ReceiptText, Wallet } from 'lucide-react'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useQuery } from './api'
 import { Choice, Field, Heading, Result, date, rub } from './ui'
@@ -306,8 +306,8 @@ function Breakdown({tab,data,clinic}) {
   }),[rows,sorting])
   const limit=20
   return <>
-    <p className="analytics-note">{hint}
-      {tab==='team'&&data.unassigned>0&&<b className="block mt-1">Выручка без распределения по техникам — {money(data.unassigned)}</b>}</p>
+    <TableToolbar className="px-0 py-0"><p className="analytics-note">{hint}
+      {tab==='team'&&data.unassigned>0&&<b className="block mt-1">Выручка без распределения по техникам — {money(data.unassigned)}</b>}</p></TableToolbar>
     {!rows.length?<p className="analytics-note">{tab==='losses'?'За период нет нарядов для проверки.':'За период нет данных для этой таблицы.'}</p>:
       <Table columnsKey={'analytics-'+tab} aria-label={sections[tab]} className="min-w-[700px]">
         <TableHeader><TableRow>{columns.map(([key,label])=>{

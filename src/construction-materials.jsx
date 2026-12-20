@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FilePicker } from '@/components/ui/file-picker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useQuery } from './api'
 import { readConstructionInfo } from './construction-info'
 import { DeleteButton, Problem, Result, date } from './ui'
@@ -68,7 +68,9 @@ export function ConstructionMaterials({order,csrf}) {
     <Result state={result}>{rows=>rows.map((entry,index)=><details key={entry.design} className="rounded-lg border" open={index===0}>
       <summary>Конструкция · {date(entry.imported_at,true)}</summary>
       <div className="space-y-3">
-        <div className="flex justify-end"><DeleteButton onClick={()=>{mutation.setError('');setRemoving(entry)}}>Удалить конструкцию</DeleteButton></div>
+        <TableToolbar><h3 className="font-semibold">Состав конструкции</h3>
+          <DeleteButton onClick={()=>{mutation.setError('');setRemoving(entry)}}>Удалить конструкцию</DeleteButton>
+        </TableToolbar>
         <Parts parts={entry.parts}/>
       </div>
     </details>)}</Result>

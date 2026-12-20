@@ -32,6 +32,17 @@ function headings(table) {
   })
 }
 
+function localTableTools(table) {
+  let sibling=table.parentElement.previousElementSibling
+  while (sibling) {
+    if (sibling.matches('[data-slot="table-container"]')||sibling.querySelector('[data-slot="table-container"]')) break
+    const slot=sibling.matches('[data-table-toolbar]')&&sibling.querySelector(':scope > [data-table-columns]')
+    if (slot) return slot
+    sibling=sibling.previousElementSibling
+  }
+  return null
+}
+
 // Reconcile responsive columns by name. Do not retain row data in preferences.
 export function ColumnTools({table,revision,scopeName,id,setOrder}) {
   const scope=useContext(ColumnScope)
@@ -51,7 +62,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
       if (!columns.length) {setLayout(null);return}
       const key='dental:columns:1:'+scope+':'+(scopeName||table.getAttribute('aria-label')||columns.map(c=>c.key).join('|'))
       if (!cards) measureColumns(table,columns)
-      const slot=table.classList.contains('register-table')?table.closest('[data-register]')?.querySelector('[data-register-columns]'):
+      const slot=localTableTools(table)??(table.classList.contains('register-table')?table.closest('[data-register]')?.querySelector('[data-register-columns]'):
         table.closest('.journal-grid')?table.closest('.journal-list')?.querySelector('[data-journal-columns]'):
         table.classList.contains('office-orders')?table.closest('.panel')?.querySelector('[data-order-columns]'):
         table.classList.contains('supplier-register')?table.closest('.supplier-panel')?.querySelector('[data-supplier-columns]'):
@@ -59,7 +70,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.classList.contains('price-list')?table.closest('.price-panel')?.querySelector('[data-price-columns]'):
         table.classList.contains('preview-lines')?table.closest('.quick-positions')?.querySelector('[data-document-columns]'):
         table.matches('.tech-queue,.team-workload')?table.closest('.panel')?.querySelector('[data-production-columns]'):
-        table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
+        table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]'))
       setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
         columns.every((c,i)=>['cell','key','heading','content','controls','required','fixedWidth'].every(k=>c[k]===prev.columns[i][k]))?
         prev:{columns,key,cards,slot,available})
@@ -181,7 +192,7 @@ function Settings({table,layout,id,setOrder}) {
     <PopoverTrigger asChild>
       <Button type="button" size="icon" variant="outline" className="column-trigger no-print"
         onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}
-        title="Настроить столбцы" aria-label="Столбцы">
+        title={'Настроить столбцы'+(table.getAttribute('aria-label')?' · '+table.getAttribute('aria-label'):'')} aria-label="Столбцы">
         <Gear/>
       </Button>
     </PopoverTrigger>
@@ -222,7 +233,10 @@ function Settings({table,layout,id,setOrder}) {
   return <>
     <style media="screen">{rules.join('\n')}</style>
     {slot?createPortal(menu,slot):
-      <div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
+      <div className="flex items-center justify-end gap-3 px-5 py-2 no-print">
+        {table.getAttribute('aria-label')&&<span className="mr-auto text-sm font-medium">{table.getAttribute('aria-label')}</span>}
+        {menu}
+      </div>}
     {!cards&&visible.map(c=>createPortal(<span role="separator" aria-orientation="vertical" aria-label={'Ширина · '+c.label}
       className="column-grip no-print" title="Потяните за границу. Двойной щелчок вернёт исходную ширину."
       onClick={e=>{e.preventDefault();e.stopPropagation()}}

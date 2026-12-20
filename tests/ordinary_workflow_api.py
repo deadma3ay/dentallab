@@ -49,12 +49,11 @@ def run(pw, peer, folder):
     expect(register.get_by_role("region",name="Сводка по нарядам")).to_have_count(0)
     register.set_viewport_size(dict(width=1536,height=950))
     search=register.get_by_placeholder("Номер, зуб, работа, клиника, врач или исполнитель")
-    assert button(register,"Фильтры").bounding_box()["x"]<search.bounding_box()["x"]
     headers=register.locator("table.office-orders thead th:visible")
     expect(button(headers.last,"Столбцы")).to_have_count(0)
     gear=button(register,"Столбцы")
     expect(gear).to_be_visible()
-    assert button(register,"Фильтры").bounding_box()["x"] < gear.bounding_box()["x"] < search.bounding_box()["x"]
+    assert search.bounding_box()["x"] < button(register,"Фильтры").bounding_box()["x"] < gear.bounding_box()["x"]
     finances=register.get_by_role("navigation",name="Разделы")
     expect(finances.get_by_role("link",name="ФОТ техников",exact=True)).to_be_visible()
     gear.click()
@@ -189,6 +188,17 @@ def run(pw, peer, folder):
     assert len(tasks)==4 and all(not task["reserved_quantity"] for task in tasks)
     first_item=tasks[0]["item_id"]
     main,following=[task for task in tasks if task["item_id"]==first_item]
+    main_tab=visit("email","orders/"+job)
+    toolbar=main_tab.locator("[data-table-toolbar]").filter(has=main_tab.get_by_role("heading",name="Позиции",exact=True))
+    gear=button(toolbar,"Столбцы")
+    repeat=button(toolbar,"Повторить состав")
+    expect(gear).to_be_visible()
+    expect(repeat).to_be_visible()
+    assert gear.bounding_box()["x"] > repeat.bounding_box()["x"]
+    assert abs(gear.bounding_box()["y"]+gear.bounding_box()["height"]/2-
+               repeat.bounding_box()["y"]-repeat.bounding_box()["height"]/2)<1
+    expect(button(main_tab,"Столбцы")).to_have_count(1)
+    main_tab.context.unroute_all(behavior="wait")
     work=visit("administrator","orders/"+job+"?tab=work")
     operation=work.locator("article").filter(has=work.get_by_role("heading",name=" · ".join((main["name"],main["item_name"],main["item_teeth"])),exact=True))
     transfer=button(operation,"Передать в работу")

@@ -96,7 +96,7 @@ function RouteComparison({ rows }) {
         </div>
       </div>)}
     </div>
-    <div className="hidden lg:block"><Table>
+    <div className="hidden lg:block"><Table aria-label="Заявки для маршрута">
       <TableHeader><TableRow>
         <TableHead>Курьер</TableHead>
         <TableHead>План</TableHead>

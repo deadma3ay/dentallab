@@ -2,7 +2,7 @@ import { RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQuery } from './api'
 import { Choice, Empty, Field, Heading, Result, date, fields, rub } from './ui'
@@ -63,8 +63,8 @@ function Overview() {
       </CardContent>
     </Card>
     <section className="panel" aria-label="Очереди">
-      <h2 className="px-5 py-4 font-semibold">Очереди</h2>
-      <Table className="min-w-[670px]">
+      <TableToolbar><h2 className="font-semibold">Очереди</h2></TableToolbar>
+      <Table className="min-w-[670px]" aria-label="Очереди">
         <TableHeader><TableRow><TableHead>Очередь</TableHead><TableHead>Ожидают</TableHead><TableHead>В работе</TableHead>
           <TableHead>Ошибки за 7 дней</TableHead><TableHead>Требуют проверки</TableHead><TableHead>Самая ранняя заявка</TableHead>
         </TableRow></TableHeader>
@@ -113,7 +113,7 @@ function Labs({ params }) {
       <Button type="submit" variant="outline">Показать</Button>
     </form>
     <Result state={result}>{data=><>
-      {data.rows.length?<Table className="min-w-[720px]">
+      {data.rows.length?<Table className="min-w-[720px]" aria-label="Лаборатории">
         <TableHeader><TableRow><TableHead>Лаборатория</TableHead><TableHead>Подписка</TableHead><TableHead>Пробный период до</TableHead>
           <TableHead>Оплачено до</TableHead><TableHead>Льготный период до</TableHead><TableHead>Последнее событие</TableHead>
         </TableRow></TableHeader>
@@ -135,9 +135,9 @@ function Audit({ params }) {
   const page=Math.min(10000,Math.max(1,Number(params.get('page'))||1))
   const result=useQuery('support-operations-audit',{page})
   return <section className="panel" aria-label="Журнал действий операторов">
-    <div className="flex justify-end p-4"><Refresh refresh={result.refresh} /></div>
+    <TableToolbar><h2 className="font-semibold">Журнал действий операторов</h2><Refresh refresh={result.refresh}/></TableToolbar>
     <Result state={result}>{data=><>
-      <Table className="min-w-[560px]">
+      <Table className="min-w-[560px]" aria-label="Журнал действий операторов">
         <TableHeader><TableRow><TableHead>Время</TableHead><TableHead>Оператор</TableHead><TableHead>Действие</TableHead>
           <TableHead>Обращение</TableHead></TableRow></TableHeader>
         <TableBody>{data.rows.map(row=><TableRow key={row.id}>

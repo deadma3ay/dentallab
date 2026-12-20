@@ -52,7 +52,7 @@ export function Subscription({ csrf, refreshSession }) {
           </CardContent>
         </Card>
         {data.events.length>0&&<section className="panel" aria-label="История подписки">
-          <Table className="min-w-[590px]">
+          <Table className="min-w-[590px]" aria-label="История подписки">
             <TableHeader><TableRow><TableHead>Событие</TableHead><TableHead>Дата</TableHead><TableHead>Оплачено до</TableHead>
               <TableHead className="text-right">Сумма</TableHead></TableRow></TableHeader>
             <TableBody>{data.events.map(event=><TableRow key={event.kind+'-'+event.reference}>

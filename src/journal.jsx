@@ -159,6 +159,8 @@ function Registry({id,route,user,csrf,storage}) {
         </Tabs>
         <div className="registry-tools ml-auto">
           {!showingDrafts&&<>
+            <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
+              onChange={event=>{setTerm(event.target.value);navigate()}}/>
             <FilterPopover open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
               <>
                 <div className="filters-body">
@@ -171,8 +173,6 @@ function Registry({id,route,user,csrf,storage}) {
               </>
             </FilterPopover>
             <span data-journal-columns="" className="empty:hidden"/>
-            <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
-              onChange={event=>{setTerm(event.target.value);navigate()}}/>
           </>}
           <Button asChild className="register-create ml-auto"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>
         </div>

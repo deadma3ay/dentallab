@@ -390,7 +390,7 @@ export function ClinicPricing({ id,csrf }) {
           onValueChange={value=>{selectDoctor(value==='all'?'':value);search.setPage(1);setSaved('')}}/>}</Result>
         <CatalogSearch search={search} className="max-w-sm"/>
       </div>
-      <Result state={search.state}>{data=>data.rows.length?<Table className="min-w-[590px]">
+      <Result state={search.state}>{data=>data.rows.length?<Table className="min-w-[590px]" aria-label="Прайс клиники">
         <TableHeader><TableRow><TableHead>Позиция</TableHead><TableHead>Общий прайс</TableHead><TableHead>Цена клиники</TableHead>
           <TableHead>К оплате за ед.</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{data.rows.map(item=>{

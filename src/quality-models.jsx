@@ -1,11 +1,11 @@
 import { lazy, Suspense, useId, useRef, useState } from 'react'
-import { Box, Upload } from 'lucide-react'
+import { Box, FolderOpen, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FilePicker } from '@/components/ui/file-picker'
 import { api, cadDownloadUrl, transferMesh, useQuery } from './api'
 import { modelLabels, readQualityProject } from './quality-project'
-import { date, Loading, Problem, Result } from './ui'
+import { Choice, date, Loading, Problem, Result } from './ui'
 
 const Surface=lazy(()=>import('./scan-view').then(module=>({default:module.QualitySurface})))
 const supported='.constructionInfo,.stl,.ply,.obj'
@@ -46,6 +46,7 @@ export function QualityModelUpload({order,item,csrf,refresh}) {
 
 function UploadModelDialog({order,item,csrf,current,close,refresh}) {
   const [project,setProject]=useState(null)
+  const [selection,setSelection]=useState(null)
   const [draft,setDraft]=useState(null)
   const [error,setError]=useState('')
   const [progress,setProgress]=useState('')
@@ -58,24 +59,43 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
     await api('quality-model-discard',{}, {csrf,data:{...scope,batch}})
     setDraft(null)
   }
-  async function pick(files) {
-    const chosen=Array.from(files)
-    if (!chosen.length||run.current) return
+  async function loadProject(files,metadata) {
     run.current=true
     setBusy(true)
     setError('')
+    setProject(null)
+    setPreview(false)
     try {
-      setProject(null)
       if(draft) await discard(draft)
-      const parsed=await readQualityProject(chosen,item.teeth)
+      const directory=file=>file.webkitRelativePath.slice(0,file.webkitRelativePath.lastIndexOf('/')+1)
+      const geometry=files.filter(file=>!file.name.toLowerCase().endsWith('.constructioninfo')&&
+        (!metadata.webkitRelativePath||directory(file)===directory(metadata)))
+      const parsed=await readQualityProject([metadata,...geometry],item.teeth)
       setProject({...parsed,files:parsed.layers.map(row=>({
         file:row.file,version_id:row.name,format:row.name.split('.').at(-1).toLowerCase(),title:row.name.replace(/\.[^.]+$/,''),
         layer:{role:row.role,matrix:row.transform,registered:row.registered},
       }))})
-      setPreview(false)
     } catch (problem) {
       setError(problem.message)
     } finally {run.current=false;setBusy(false)}
+  }
+  function pick(files) {
+    const chosen=Array.from(files)
+    if (!chosen.length||run.current) return
+    const metadata=chosen.filter(file=>file.name.toLowerCase().endsWith('.constructioninfo'))
+    setProject(null)
+    setPreview(false)
+    setSelection(null)
+    setError('')
+    if (!metadata.length) {
+      setError('В выбранных файлах нет .constructionInfo. В exocad завершите Merge and Save, затем выберите папку готового проекта.')
+      return
+    }
+    if (metadata.length===1) {
+      loadProject(chosen,metadata[0])
+      return
+    }
+    setSelection({files:chosen,metadata})
   }
   async function upload() {
     if (!project||run.current) return
@@ -118,7 +138,7 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
     showCloseButton={false} onEscapeKeyDown={event=>{event.preventDefault();cancel()}}
     onInteractOutside={event=>event.preventDefault()}>
     <DialogHeader><DialogTitle>Комплект 3D</DialogTitle>
-      <DialogDescription>Изделие {item.name}{item.teeth?' · '+item.teeth:''}. Выберите папку экспорта или .constructionInfo и модели из одной папки.</DialogDescription>
+      <DialogDescription>Изделие {item.name}{item.teeth?' · '+item.teeth:''}.</DialogDescription>
     </DialogHeader>
     {current&&<div className="space-y-2 rounded-lg border p-3 text-sm">
       <p>Текущая версия · {date(current.published_at,true)}</p>
@@ -126,12 +146,27 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
         {current.files.map(row=><li key={row.version_id}><a href={cadDownloadUrl(row)} className="table-link break-all">{modelLabel(row)}</a></li>)}
       </ul></details>
     </div>}
-    <FilePicker accept={supported} multiple disabled={busy} onAdd={pick} actionLabel="Выберите файлы exocad"/>
-    <div>
-      <input id={folder} type="file" webkitdirectory="" multiple className="sr-only" disabled={busy} aria-label="Папка экспорта"
-        onChange={event=>{pick(event.target.files);event.target.value=''}}/>
-      <Button type="button" variant="outline" disabled={busy} onClick={()=>document.getElementById(folder).click()}>Выбрать папку</Button>
+    <div className="space-y-3 rounded-lg border border-dashed p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <h3 className="font-semibold">Папка проекта exocad</h3>
+          <p className="text-sm text-muted-foreground">Завершите Merge and Save в DentalCAD. В DentalDB нажмите Open in Explorer и выберите эту папку целиком.</p>
+        </div>
+        <input id={folder} type="file" webkitdirectory="" multiple className="sr-only" tabIndex={-1} disabled={busy}
+          aria-label="Папка проекта exocad" onChange={event=>{pick(event.target.files);event.target.value=''}}/>
+        <Button type="button" disabled={busy} onClick={()=>document.getElementById(folder).click()}><FolderOpen/>Выбрать папку</Button>
+      </div>
+      <details>
+        <summary>Выбрать файлы вручную</summary>
+        <div className="space-y-2 px-3 py-2">
+          <p className="text-sm text-muted-foreground">Отметьте за один раз .constructionInfo, готовую реставрацию и сканы челюстей. В Windows удерживайте Ctrl при выборе.</p>
+          <FilePicker accept={supported} multiple disabled={busy} onAdd={pick} actionLabel="Выберите файлы exocad"/>
+        </div>
+      </details>
     </div>
+    {selection&&<Choice label="Файл конструкции" placeholder="Выберите .constructionInfo" disabled={busy}
+      options={selection.metadata.map((file,index)=>[String(index),file.webkitRelativePath||file.name])}
+      onValueChange={value=>loadProject(selection.files,selection.metadata[Number(value)])}/>}
     {project&&<div className="space-y-2">
       <ul className="divide-y rounded-lg border px-3 text-sm">
         {project.files.map(row=><li key={row.version_id} className="break-all py-2">{modelLabel(row)}</li>)}

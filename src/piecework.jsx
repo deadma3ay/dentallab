@@ -4,7 +4,7 @@ import { Coins, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
 import { Actions, Choice, Empty, Field, Heading, Problem, Result, date, fields, rub } from './ui'
@@ -100,7 +100,7 @@ function Settings({ csrf }) {
       {gradeCode&&<GradeRateEditor config={config} code={gradeCode} mutation={mutation} save={save}/>}
     </Dialog>
     <section className="panel">
-      <h2 className="p-5 font-semibold">Допуски и история ставок</h2>
+      <TableToolbar><h2 className="font-semibold">Допуски и история ставок</h2></TableToolbar>
       {config.rates.length?<Table aria-label="История ставок">
         <TableHeader><TableRow>{['Техник','Операция','Категория','Действует с','Ставка','Статус'].map(t=><TableHead key={t}>{t}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{config.rates.map(r=>{

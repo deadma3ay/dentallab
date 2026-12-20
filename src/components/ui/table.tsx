@@ -128,6 +128,15 @@ function TableCaption({
   )
 }
 
+function TableToolbar({ className, children, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div data-table-toolbar="" className={cn("flex items-center justify-between gap-2 px-5 py-3", className)} {...props}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">{children}</div>
+      <span data-table-columns="" className="shrink-0 empty:hidden"/>
+    </div>
+  )
+}
+
 export {
   Table,
   TableHeader,
@@ -137,4 +146,5 @@ export {
   TableRow,
   TableCell,
   TableCaption,
+  TableToolbar,
 }

@@ -7,7 +7,7 @@ import { changeSupplySearch, supplyMatch, supplyRoute } from './supply-search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useMutation, useRegisterQuery, useQuery } from './api'
 import { HistorySummary, Actions, Choice, Empty, Field, FilterGroup, SearchBox, Heading, Problem, Result, date, fields, rub } from './ui'
 import { MaterialVendors, ProcurementOverview, PurchaseReturnDialog, SupplierRegister, usePurchaseRegister } from './procurement'
@@ -136,13 +136,13 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
   return <>
     <div className="registry-toolbar stock-toolbar stock-tools">
       <div className="registry-tools" role="search">
+        <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
+          onChange={e=>change({q:e.target.value})}/>
         <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<StockFilters rows={searched} units={units} applied={applied}
             apply={next=>{change(next);setOpen(false)}}/>}
         </FilterPopover>
         <span data-stock-columns="" className="empty:hidden"/>
-        <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
-          onChange={e=>change({q:e.target.value})}/>
         {basket&&<StockPurchase cart={basket}/>}
         {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}
         {create}
@@ -548,8 +548,8 @@ function StandaloneReceipts({rows,refresh,csrf}) {
   const line=selected?receiptLine(parts,selected.quantity-selected.received):null
   return <>
     <section className="panel" aria-label="Отдельные поставки">
-      <h2 className="px-5 py-3 font-[650]">Отдельные поставки</h2>
-      <Table className="supply-lines stock-purchases">
+      <TableToolbar><h2 className="font-[650]">Отдельные поставки</h2></TableToolbar>
+      <Table className="supply-lines stock-purchases" aria-label="Отдельные поставки">
         <TableHeader><TableRow><TableHead>Материал</TableHead><TableHead>Артикул</TableHead><TableHead>Потребность</TableHead><TableHead>Получено</TableHead><TableHead>Поставщик</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
         <TableBody>{rows.map(row=><TableRow key={row.id}>
           <TableCell className="font-medium">{row.material}</TableCell>

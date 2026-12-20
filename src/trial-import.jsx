@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableToolbar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Choice, Field, Heading, Problem, Result, date, rub } from './ui'
 import { api, useMutation, useQuery } from './api'
 import { StockOpening } from './stock-opening'
@@ -37,11 +37,11 @@ function Sample({ format, onError, detail=false }) {
 function Audit({ audit,saved }) {
   const heading=saved?'Выработка в сохранённой копии':'Сверка выработки'
   return <section aria-label={heading} className="rounded-lg border text-sm">
-    <div className="space-y-1 px-4 py-3">
+    <TableToolbar className="px-4"><div className="space-y-1">
       <h3 className="font-semibold">{heading} · {rub(audit.work)}</h3>
       <p className="text-muted-foreground">Нарядов {audit.orders} · Открытых операций {audit.open} · Документов {audit.documents} · Мест {audit.places}</p>
-    </div>
-    <Table><TableHeader><TableRow><TableHead>Техник</TableHead><TableHead>Открыто</TableHead>
+    </div></TableToolbar>
+    <Table aria-label="Операции по техникам"><TableHeader><TableRow><TableHead>Техник</TableHead><TableHead>Открыто</TableHead>
       <TableHead className="text-right">Выполнено</TableHead><TableHead className="text-right">В ведомостях</TableHead>
     </TableRow></TableHeader>
       <TableBody>{audit.workers.map(w=><TableRow key={w.code}>

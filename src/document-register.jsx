@@ -126,12 +126,12 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
             {(finance?[['invoice','Счета']]:types).map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
           <div className="registry-tools ml-auto">
+            <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <FilterPopover open={filtersOpen} onOpenChange={setFiltersOpen}>
               {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
             <span data-register-columns="" className="empty:hidden"/>
-            <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
 
           </div>
         </div>
