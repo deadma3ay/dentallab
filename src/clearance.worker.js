@@ -1,4 +1,5 @@
 import { Line3, Triangle, Vector3 } from 'three'
+import { surfaceIntersections } from './surface-intersections.js'
 
 export const MAX_CLEARANCE=2
 
@@ -98,8 +99,13 @@ export function clearanceDistances(restoration,opposing) {
 
 if (typeof self!=='undefined') self.onmessage=({data})=>{
   try {
-    const distances=clearanceDistances(data.restoration,data.opposing)
-    self.postMessage({distances},[distances.buffer])
+    if (data.mode==='intersections') {
+      const {hits,count}=surfaceIntersections(data.restoration,data.opposing)
+      self.postMessage({hits,count},[hits.buffer])
+    } else {
+      const distances=clearanceDistances(data.restoration,data.opposing)
+      self.postMessage({distances},[distances.buffer])
+    }
   } catch {
     self.postMessage({error:'Не удалось построить карту для выбранных поверхностей.'})
   }

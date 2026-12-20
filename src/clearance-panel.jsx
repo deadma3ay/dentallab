@@ -21,6 +21,7 @@ function archOf(teeth) {
 }
 
 export function ClearancePanel({parts,models,teeth,setMap}) {
+  const [mode,setMode]=useState('distance')
   const [restoration,setRestoration]=useState(null)
   const [reference,setReference]=useState(null)
   const [request,calculate]=useState(null)
@@ -28,10 +29,14 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
   const restorations=models.flatMap((model,index)=>model.registered&&model.role==='restoration'?[[String(index),model.label]]:[])
   const arch=archOf(teeth)
   const opposite=arch==='upper'?'lower':arch==='lower'?'upper':null
-  const references=models.flatMap((model,index)=>model.registered&&(model.role==='antagonist'||
-    (opposite?model.role===opposite:['upper','lower'].includes(model.role)))?[[String(index),model.label]]:[])
+  const references=models.flatMap((model,index)=>model.registered&&
+    ['antagonist','upper','lower'].includes(model.role)?[[String(index),model.shortLabel]]:[])
+  const antagonists=references.filter(([index])=>{
+    const role=models[Number(index)].role
+    return role==='antagonist'||(opposite&&role===opposite)
+  })
   const chosen=restoration??restorations[0]?.[0]
-  const target=reference??(references.length===1&&(arch||models[Number(references[0][0])].role==='antagonist')?references[0][0]:'')
+  const target=reference??(antagonists.length===1?antagonists[0][0]:'')
   useEffect(()=>{
     if (!request) return
     const worker=new Worker(new URL('./clearance.worker.js',import.meta.url),{type:'module'})
@@ -42,10 +47,10 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
     worker.onmessage=({data})=>{
       if (data.error) return fail(data.error)
       stop()
-      setMap({index:request.from,reference:request.to,distances:data.distances})
-      setState({done:true})
+      setMap({index:request.from,distances:data.distances,hits:data.hits})
+      setState({done:true,count:data.count})
     }
-    worker.postMessage({restoration:parts[request.from],opposing:parts[request.to]})
+    worker.postMessage({restoration:parts[request.from],opposing:parts[request.to],mode:request.mode})
     return stop
   },[request,parts,setMap])
   useEffect(()=>()=>{setMap(null)},[setMap])
@@ -55,33 +60,37 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
     setState(null)
   }
   if (!restorations.length||!references.length)
-    return <p className="text-sm text-muted-foreground">Для карты зазоров нужны совмещённые реставрация и противоположная челюсть.</p>
+    return <p className="text-sm text-muted-foreground">Для анализа нужны совмещённые слои реставрации и челюсти.</p>
   return <section aria-label="Карта зазоров" className="space-y-3 rounded-lg border p-3">
-    <h3 className="font-semibold">Карта зазоров</h3>
+    <h3 className="font-semibold">Анализ поверхностей</h3>
     <div className="grid gap-3 sm:grid-cols-2">
+      <Choice label="Проверка" value={mode} options={ [['distance','Расстояние до поверхности'],['intersections','Пересечения поверхностей']] }
+        onValueChange={value=>{clear();setMode(value)}}/>
       {restorations.length>1&&<Choice label="Реставрация" value={chosen} options={restorations}
         onValueChange={value=>{clear();setRestoration(value)}}/>}
-      {references.length>1||!target?
-        <Choice label="Противоположная челюсть" value={target} options={references}
-          onValueChange={value=>{clear();setReference(value)}}/>:
-        <p className="break-all text-sm">{references[0][1]}</p>}
+      <Choice label="Сравнить с" value={target} options={references} placeholder="Выберите челюсть"
+        onValueChange={value=>{clear();setReference(value)}}/>
     </div>
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={!target||state?.pending} onClick={()=>{
         setMap(null)
         setState({pending:true})
-        calculate({from:Number(chosen),to:Number(target)})
-      }}>{state?.pending?'Рассчитываем…':'Показать карту зазоров'}</Button>
+        calculate({from:Number(chosen),to:Number(target),mode})
+      }}>{state?.pending?'Рассчитываем…':mode==='intersections'?'Найти пересечения':'Показать карту зазоров'}</Button>
       {state&&<Button type="button" variant="outline" onClick={clear}>{state.pending?'Отменить расчёт':'Скрыть карту'}</Button>}
     </div>
     {state?.error&&<Problem>{state.error}</Problem>}
-    {state?.done&&<>
+    {state?.done&&mode==='intersections'&&<p role="status" className="text-sm">
+      {state.count?'Красным отмечены участки сетки реставрации, которые пересекают выбранную поверхность.':
+        'В текущем положении пересечений поверхностей не найдено.'}
+    </p>}
+    {state?.done&&mode==='distance'&&<>
       <ul className="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Шкала зазоров">
         {bands.map(band=><li key={band.label} className="flex items-center gap-1.5">
           <span aria-hidden="true" className="size-3 rounded-sm" style={{background:band.color}}/>{band.label}
         </li>)}
       </ul>
-      <p className="text-sm text-muted-foreground" role="status">Карта показывает расстояние от поверхности реставрации до ближайшей точки на противоположной челюсти. Сопоставьте зоны сближения со сечением и исходным сканом.</p>
+      <p className="text-sm text-muted-foreground" role="status">Цвет показывает расстояние до ближайшей точки выбранной поверхности. Для проверки пересечений выберите соответствующий режим.</p>
     </>}
   </section>
 }

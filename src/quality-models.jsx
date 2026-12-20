@@ -49,7 +49,7 @@ export function QualityModelUpload({order,item,csrf,refresh}) {
 }
 
 function SavedModelDialog({item,current,replace,close}) {
-  return <DialogContent className="max-h-[94svh] overflow-y-auto sm:max-w-5xl">
+  return <DialogContent className="max-h-[94svh] overflow-y-auto sm:max-w-[min(94vw,90rem)]">
     <DialogHeader><DialogTitle>Комплект 3D</DialogTitle>
       <DialogDescription>{item.name}{item.teeth?' · '+item.teeth:''} · {date(current.published_at,true)}</DialogDescription>
     </DialogHeader>

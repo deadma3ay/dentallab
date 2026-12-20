@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { clearanceDistances } from '../src/clearance.worker.js'
+import { surfaceIntersections } from '../src/surface-intersections.js'
 
 const triangle=(x,z)=>[x,0,z,x+1,0,z,x,1,z]
 
@@ -20,4 +21,14 @@ test('collapsed triangles remain measurable',()=>{
   assert.ok(Math.abs(result[1]-0.2)<1e-6)
   assert.equal(result[0],1)
   assert.equal(result[2],0)
+})
+
+test('marks the original faces that actually cross the reference',()=>{
+  const crown=new Float32Array(Array.from({length:24},(_,i)=>triangle((23-i)*4,0)).flat())
+  const crossing=[8.25,.25,-1,8.25,.25,1,8.25,.8,0]
+  const closeButSeparate=triangle(12,.001)
+  const {hits,count}=surfaceIntersections(crown,new Float32Array([...crossing,...closeButSeparate]))
+  assert.equal(count,1)
+  assert.equal(hits[21],1)
+  assert.equal(hits[20],0)
 })

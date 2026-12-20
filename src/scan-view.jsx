@@ -8,6 +8,7 @@ import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/c
 import { Choice, Loading, Problem } from './ui'
 import { cadDownloadUrl } from './api'
 import { MAX_SCAN_BYTES } from './scan-limits'
+import { modelLabels } from './quality-project'
 
 const name=row=>row.title+'.'+row.format+(row.officeDraft?' · черновик':' · версия '+row.version)
 const views=[['front','Спереди'],['top','Сверху'],['bottom','Снизу'],['side','Сбоку']]
@@ -118,22 +119,25 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   canvas.addEventListener('pointerdown',()=>controls.handleResize(),{signal:interaction.signal})
   canvas.addEventListener('pointermove',scheduleUpdate,{signal:interaction.signal})
   canvas.addEventListener('wheel',scheduleUpdate,{passive:true,signal:interaction.signal})
-  const fit=axis=>{
+  const fit=(axis,region)=>{
     const vertical=axis==='top'||axis==='bottom'
     const direction=axis==='bottom'?-1:1
-    const dir=axis==='side'?[1,0,0]:vertical?(dental?[0,0,direction]:[0,direction,0]):(dental?[0,-1,0]:[0,0,1])
+    const dir=axis==='side'?[1,0,0]:vertical?(dental?[0,0,direction]:[0,direction,0]):
+      (dental?(axis==='overview'?[1,-1,.3]:[0,-1,0]):[0,0,1])
     if (dental) camera.up.set(0,vertical?direction:0,vertical?0:1)
     else camera.up.set(0,vertical?0:1,vertical?-direction:0)
-    camera.position.copy(center).addScaledVector(new Vector3(...dir),radius*4)
-    camera.zoom=1
+    const target=region?.center??center
+    camera.position.copy(target).addScaledVector(new Vector3(...dir).normalize(),radius*4)
+    camera.zoom=region?Math.min(radius/region.radius,controls.maxZoom):1
     camera.updateProjectionMatrix()
-    controls.target.copy(center)
+    controls.target.copy(target)
     controls.update()
     render()
   }
-  const lamp=new DirectionalLight('#ffffff',2.4)
-  lamp.position.set(1,2,3)
-  scene.add(lamp,new HemisphereLight('#ffffff','#7789aa',2.2))
+  const lamp=new DirectionalLight('#ffffff',2.5)
+  lamp.position.set(-1,2,3)
+  camera.add(lamp)
+  scene.add(camera,new HemisphereLight('#ffffff','#98a1ac',1.45))
   const clip=new Plane(new Vector3(-1,0,0),center.x+radius)
   const layers=parts.map((array,index)=>{
     const geometry=new BufferGeometry()
@@ -180,21 +184,22 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
     clearance(result) {
       const color=new Color()
       layers.forEach((layer,index)=>{
-        const distances=result?.index===index?result.distances:null
-        if (distances) {
-          const values=new Float32Array(distances.length*3)
+        const analysis=result?.index===index?result:null
+        if (analysis) {
+          const vertices=layer.geometry.attributes.position.count
+          const values=new Float32Array(vertices*3)
           let previous
-          for (let i=0;i<distances.length;i++) {
-            const hex=clearanceColor(distances[i])
+          for (let i=0;i<vertices;i++) {
+            const hex=analysis.hits?(analysis.hits[Math.floor(i/3)]?'#e11d48':palette[index]):clearanceColor(analysis.distances[i])
             if (hex!==previous) color.set(hex)
             color.toArray(values,i*3)
             previous=hex
           }
           layer.geometry.setAttribute('color',new BufferAttribute(values,3))
         } else layer.geometry.deleteAttribute('color')
-        layer.material.color.set(distances?'white':palette[index])
-        if (layer.material.vertexColors!==Boolean(distances)) {
-          layer.material.vertexColors=Boolean(distances)
+        layer.material.color.set(analysis?'white':palette[index])
+        if (layer.material.vertexColors!==Boolean(analysis)) {
+          layer.material.vertexColors=Boolean(analysis)
           layer.material.needsUpdate=true
         }
       })
@@ -232,7 +237,7 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
   const canvas=useRef(null)
   const scene=useRef(null)
   const [fallback,setFallback]=useState(false)
-  const [axis,setAxis]=useState('front')
+  const [axis,setAxis]=useState(models?'overview':'front')
   const palette=models?.map(model=>model.color)??colors
   const [opacity,setOpacity]=useState(()=>parts.map(()=>1))
   const [sectionAxis,setSectionAxis]=useState('x')
@@ -241,6 +246,8 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
   const pointer=useRef(null)
   const [slice,setSlice]=useState(1)
   const [map,setMap]=useState(null)
+  const [focus,setFocus]=useState(null)
+  const restorations=models?.flatMap((model,index)=>model.role==='restoration'?[index]:[])??[]
   useEffect(()=>{
     if (fallback) return
     const unsupported=()=>{setFallback(true);onUnavailable?.(false)}
@@ -250,18 +257,36 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
     } catch {unsupported()}
     return ()=>{scene.current?.close();scene.current=null;onUnavailable?.(false)}
   },[parts,fallback,onUnavailable])
-  useEffect(()=>{scene.current?.fit(axis)},[axis,parts])
+  useEffect(()=>{scene.current?.fit(axis,focus===null?null:bounds([parts[focus]]))},[axis,focus,parts])
   useEffect(()=>{
-    if (fallback) drawStatic(canvas.current,parts,bounds(parts),axis,opacity,palette,Boolean(models))
-    else {
-      const shown=map?opacity.map((value,index)=>index===map.reference&&value===1 ? .4 : value):opacity
-      scene.current?.set(shown,slice,sectionAxis)
-    }
-  },[parts,opacity,slice,axis,sectionAxis,fallback,map])
+    if (fallback) drawStatic(canvas.current,parts,focus===null?bounds(parts):bounds([parts[focus]]),axis,opacity,palette,Boolean(models))
+    else scene.current?.set(opacity,slice,sectionAxis)
+  },[parts,opacity,slice,axis,focus,sectionAxis,fallback])
   useEffect(()=>{scene.current?.measure(points)},[points])
   useEffect(()=>{scene.current?.clearance(map)},[map,parts,onUnavailable])
+  useEffect(()=>{
+    if (map) showRestoration(map.index)
+  },[map])
+  function showRestoration(index) {
+    const firstTooth=String(teeth??'').match(/[1-8][1-8]/)?.[0]
+    const direction=/^[1256]/.test(firstTooth??'')?'bottom':'top'
+    setOpacity(parts.map((_,layer)=>Number(layer===index)))
+    setFocus(index)
+    setAxis(direction)
+    setSlice(1)
+    setPoints([])
+    scene.current?.fit(direction,bounds([parts[index]]))
+  }
+  function showBundle() {
+    setOpacity(parts.map(()=>1))
+    setFocus(null)
+    setAxis('overview')
+    setSlice(1)
+    setPoints([])
+    scene.current?.fit('overview')
+  }
   function pick(event) {
-    if (!measuring||!pointer.current||Math.hypot(event.clientX-pointer.current[0],event.clientY-pointer.current[1])>5) return
+    if (event.button!==0||!measuring||!pointer.current||Math.hypot(event.clientX-pointer.current[0],event.clientY-pointer.current[1])>5) return
     const point=scene.current?.pick(event.clientX,event.clientY)
     if (point) setPoints(current=>current.length===1?[current[0],point]:[point])
   }
@@ -270,19 +295,27 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
     setPoints([])
   }
   return <>
+    <div className="flex flex-wrap items-center gap-2">
+      {models&&<Button size="sm" variant="outline" type="button" onClick={showBundle}>Весь комплект</Button>}
+      {restorations.length===1&&<Button size="sm" variant="outline" type="button" onClick={()=>showRestoration(restorations[0])}>Только реставрация</Button>}
+      {views.map(([key,label])=>
+        <Button key={key} size="sm" variant="ghost" type="button" onClick={()=>{
+          setAxis(key)
+          scene.current?.fit(key,focus===null?null:bounds([parts[focus]]))
+        }}>{label}</Button>)}
+    </div>
     <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label={models?"3D-модель комплекта":"Поверхность выбранной версии"}
       onPointerDown={event=>{pointer.current=[event.clientX,event.clientY]}} onPointerUp={pick}
-      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':'h-[min(48svh,500px)] cursor-grab active:cursor-grabbing touch-none')} />
+      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':
+        (models?'h-[min(53svh,650px)]':'h-[min(48svh,500px)]')+' cursor-grab active:cursor-grabbing touch-none')} />
     <p className="text-sm text-muted-foreground" role="status">{fallback?'Упрощённая статическая проекция. Вращение недоступно.':
       'Левая кнопка мыши или один палец — вращение. Правая кнопка — сдвиг. Колесо или щипок — масштаб.'}</p>
-    <div className="flex flex-wrap gap-2">{views.map(([key,label])=>
-      <Button key={key} size="sm" variant="outline" type="button" onClick={()=>{setAxis(key);scene.current?.fit(key)}}>{label}</Button>)}</div>
-    {models?<div className="grid gap-2 sm:grid-cols-2" aria-label="Слои модели">{models.map((model,index)=>
+    {models?<div className="grid gap-2 sm:grid-cols-3" aria-label="Слои модели">{models.map((model,index)=>
       <div key={model.id} className="min-w-0 rounded-md border p-2 text-sm">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={opacity[index]>0} onChange={event=>changeOpacity(index,event.target.checked?1:0)}/>
           <span className="shrink-0 rounded-sm border size-3" style={{background:model.color}}/>
-          <span className="min-w-0 break-words">{model.label}</span>
+          <span className="min-w-0 break-words" title={model.label}>{model.shortLabel}</span>
         </label>
         {opacity[index]>0&&<input className="block w-full" aria-label={'Прозрачность · '+model.label} type="range" min=".05" max="1" step=".05"
           value={opacity[index]} onChange={event=>changeOpacity(index,+event.target.value)}/>}
@@ -357,7 +390,7 @@ export function ScanView({first,files,onSelect}) {
 }
 
 
-const qualityColors={restoration:'#a8d7f0',upper:'#d2dbc8',lower:'#eac6a6',antagonist:'#eac6a6',bite:'#bd96d7',scan:'#b1b8c2'}
+const qualityColors={restoration:'#59b79a',upper:'#b7c1d0',lower:'#e5bf89',antagonist:'#e5bf89',bite:'#bd96d7',scan:'#b1b8c2'}
 
 export function QualitySurface({files,labels,onReady,teeth}) {
   const [state,setState]=useState({loading:true})
@@ -381,7 +414,7 @@ export function QualitySurface({files,labels,onReady,teeth}) {
   },[files,attempt])
   if (state.error) return <><Problem>{state.error}</Problem><Button type="button" variant="outline" onClick={()=>{setState({loading:true});retry(n=>n+1)}}>Повторить</Button></>
   if (!state.parts) return <Loading/>
-  const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index],
+  const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index],shortLabel:modelLabels[row.layer.role],
     role:row.layer.role,registered:row.layer.registered}))
   return <Surface parts={state.parts} models={models} onUnavailable={onReady} teeth={teeth} units={files.every(file=>file.layer.registered)}/>
 }
