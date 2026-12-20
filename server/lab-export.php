@@ -5,7 +5,7 @@ const LAB_EXPORT_TABLES = [
     'clinics','clinic_branches','clinic_doctors','clinic_catalog_prices','clinic_price_history','catalog_items',
     'catalog_tooth_pairs','lab_zone_changes',
     'piecework_codes','piecework_grade_rates','piecework_rates','piecework_sheets','piecework_decisions','piecework_credits',
-    'orders','order_items','order_constructions','order_events','order_clarifications','order_pause_events','order_price_events','operations',
+    'orders','order_items','order_constructions','quality_model_sets','order_events','order_clarifications','order_pause_events','order_price_events','operations',
     'order_wait_rules','order_waits','order_lead_history',
     'packing_lists','packing_places',
     'doctor_rates','clinic_accrual_rules','clinic_intake_rules','portal_intake_decisions','journal_receipt_access','journal_discount_access','accountant_access','order_handoffs','ready_handoff_items','free_handoff_items','order_charges',

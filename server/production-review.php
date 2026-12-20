@@ -19,12 +19,16 @@ function normalizeQualityChecks(mixed $values,int $limit=24): array {
 function qualitySources(PDO $db,array $scope): array {
     $sources=[];
     $rows=query($db,"SELECT i.id,COALESCE(i.input_kind,o.source) AS input_kind,o.digital_source_ref,i.quality_checks,
+        model.id AS model_set,model.basis_task AS model_task,
         i.name,i.teeth,i.material,i.shade,i.implant_system,i.technical_note,i.no_input_reason,i.work_content,i.quantity,i.unit,
         CASE WHEN COALESCE(i.input_kind,o.source) IN ('digital','both') THEN (SELECT jsonb_agg(v ORDER BY v.id)
             FROM dental_item_cad_versions(i.lab_id,i.order_id,i.id) v) END AS versions,
         CASE WHEN i.input_kind IN ('physical','both') THEN (SELECT jsonb_agg(b.shipment_id ORDER BY b.shipment_id)
             FROM sample_items b WHERE b.lab_id=i.lab_id AND b.order_id=i.order_id AND b.item_id=i.id AND b.replaced_at IS NULL) END AS samples
         FROM order_items i JOIN orders o ON o.lab_id=i.lab_id AND o.id=i.order_id
+        LEFT JOIN LATERAL (SELECT q.id,q.basis_task FROM quality_model_sets q
+            WHERE q.lab_id=i.lab_id AND q.order_id=i.order_id AND q.item_id=i.id AND q.published_at IS NOT NULL
+            ORDER BY q.published_at DESC,q.id DESC LIMIT 1) model ON true
         WHERE i.lab_id=? AND i.order_id=?",$scope);
     foreach ($rows as $row) {
         $versions=json_decode($row['versions']??'[]',true,8,JSON_THROW_ON_ERROR);
@@ -34,6 +38,7 @@ function qualitySources(PDO $db,array $scope): array {
             'product'=>array_intersect_key($row,array_flip(['name','teeth','material','shade','implant_system','technical_note','no_input_reason','work_content','quantity','unit'])),
             'checks'=>json_decode($row['quality_checks'],true,4,JSON_THROW_ON_ERROR),
             'samples'=>json_decode($row['samples']??'[]',true,8,JSON_THROW_ON_ERROR)];
+        if ($row['model_set']) $sources[$row['id']]['model']=['id'=>$row['model_set'],'basis_task'=>$row['model_task']];
     }
     return $sources;
 }
@@ -54,7 +59,7 @@ function attachQualityReviews(PDO $db,array $scope,array &$items): void {
         $supplies[$s['task_id']][]=$s;
     $rows=query($db,"SELECT t.item_id,t.id,t.name,t.position,t.finished_at,t.rework_of,t.assignee,
         t.outsourced,t.planned_minutes,t.material_id,COALESCE(t.base_material_quantity,t.required_quantity) AS norm,
-        m.name AS material,m.unit,t.source_snapshot,
+        m.name AS material,m.unit,t.source_snapshot,t.untimed,
         EXISTS(SELECT 1 FROM delivery_items d WHERE d.lab_id=t.lab_id AND d.order_id=t.order_id
             AND d.item_id=t.item_id AND d.released_at IS NULL)
         OR EXISTS(SELECT 1 FROM order_handoff_items c WHERE c.lab_id=t.lab_id AND c.order_id=t.order_id AND c.item_id=t.item_id) AS locked
@@ -114,9 +119,12 @@ function recordQualityChecks(PDO $db,array $user,array $order,array $data,array 
         if ($task['rework_of']!==null||$expected!==null) requireValue($expected===$task['id'],
             'Изделие вернулось с доработки. Обновите наряд и проверьте его повторно.',409);
         $source=$sources[$task['item_id']];
-        if ($source['checks']||isset($data['review_versions']))
+        if ($source['checks']||isset($source['model'])||isset($data['review_versions']))
             requireValue(($data['review_versions'][$task['item_id']]??null)===qualityVersion($task['id'],$source),
                 'Изделие или исходники для контроля изменились. Обновите наряд и повторите проверку.',409);
+        if (isset($source['model'])) requireValue($source['model']['basis_task']===$task['id']&&
+            ($data['review_models'][$task['item_id']]??null)===$source['model']['id'],
+            'Откройте актуальный комплект 3D и подтвердите проверку модели.',422);
         if ($source['checks']) {
             $required[]=$task['item_id'];
             requireValue(($answers[$task['item_id']]??null)===$source['checks'],
@@ -133,7 +141,7 @@ function recordQualityChecks(PDO $db,array $user,array $order,array $data,array 
 
 function returnForRework(PDO $db,array $user,array $order,array $data): array {
     requireActiveProduction($order);
-    requireValue($order['handover_mode']&&$order['planned_production']&&in_array($order['status'],['production','quality','ready'],true),
+    requireValue($order['planned_production']&&in_array($order['status'],['production','quality','ready'],true),
         'Вернуть на доработку можно изделие в цехе до передачи.',409);
     $scope=[$user['lab_id'],$order['id']];
     $reason=text($data,'reason','Причина доработки',500,true);
@@ -158,7 +166,7 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     requireValue(($data['review_task']??null)===$step['latest']&&($data['checked_at']??null)===$step['quality_checked_at'],
         'Состояние контроля изменилось. Обновите наряд.',409);
     $source=qualitySources($db,$scope)[$item];
-    if ($source['checks']||isset($data['review_version'])) requireValue(($data['review_version']??null)===qualityVersion($step['latest'],$source),
+    if ($source['checks']||isset($source['model'])||isset($data['review_version'])) requireValue(($data['review_version']??null)===qualityVersion($step['latest'],$source),
         'Исходники для контроля изменились. Обновите наряд.',409);
     $material=$step['outsourced']?null:$step['material_id'];
     $required=$material?milliQuantity($data['quantity']??null,true):0;
@@ -179,12 +187,12 @@ function returnForRework(PDO $db,array $user,array $order,array $data): array {
     $minutes=$step['outsourced']?$step['planned_minutes']:countValue($data['minutes']??null,1440);
     $new=query($db,"INSERT INTO production_tasks(lab_id,order_id,item_id,position,name,assignee,technician_id,planned_minutes,
         material_id,required_quantity,billing_unit,billing_rate,billing_included,labor_cost_hour,equipment_cost_hour,
-        material_cost_unit,rework_of,rework_reason,material_options)
-        VALUES (?,?,?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?,?,?) RETURNING id",
+        material_cost_unit,rework_of,rework_reason,material_options,untimed)
+        VALUES (?,?,?,?,?,?,?,?,?,?,'minute',0,true,?,?,?,?,?,?,?) RETURNING id",
         [...$scope,$item,(int)$step['last_position']+1,$step['name'],$step['active_assignee']??'',$step['active_technician'],
             $minutes,$required?$material:null,$required,$step['labor_cost_hour'],$step['equipment_cost_hour'],
             $required?plannedMaterialUnitCost($db,$scope[0],$material):null,$step['id'],$reason,
-            $required?$options[$material]:null])->fetchColumn();
+            $required?$options[$material]:null,$step['untimed']?'true':'false'])->fetchColumn();
     if ($step['outsourced']) query($db,"UPDATE production_tasks SET outsourced=true,billing_unit='fixed' WHERE lab_id=? AND id=?",
         [$scope[0],$new]);
     if ($step['work_code_id']) query($db,'UPDATE production_tasks SET work_code_id=? WHERE lab_id=? AND id=?',

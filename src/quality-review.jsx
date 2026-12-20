@@ -5,6 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useMutation, useQuery } from './api'
+import { InspectQualityModel } from './quality-models'
 import { DeleteButton, HistorySummary, Choice, Field, Problem, date, fields } from './ui'
 
 const checks=item=>item.review_source?.checks??[]
@@ -70,7 +71,7 @@ export function ReviewDetails({item,order,csrf,refresh}) {
   const source=item.review_source
   const canCheck=item.review_steps?.length&&!order.paused&&!order.production_paused_at&&!item.cad_blocked&&
     ['production','quality','ready'].includes(order.status)
-  const canRepeat=canCheck&&Boolean(order.handover_mode)
+  const canRepeat=canCheck&&(Boolean(order.handover_mode)||Boolean(source?.model))
   if (!canCheck&&!events.length) return null
   return <section className="mt-2 space-y-2 text-sm">
     {item.review_repeat&&!item.quality_checked_at&&<p className="font-medium text-amber-800">
@@ -142,19 +143,23 @@ export function InspectItem({item,order,csrf,refresh,row,children}) {
 function InspectionForm({item,order,form,close,refresh}) {
   const [checked,confirm]=useState(false)
   const [answers,setAnswers]=useState({})
-  const ready=completeReview([item],answers)
-  return <DialogContent className="max-h-[90dvh] overflow-y-auto">
+  const [modelReady,setModelReady]=useState(false)
+  const model=item.review_source?.model
+  const ready=completeReview([item],answers)&&(!model||(modelReady&&model.basis_task===item.review_task))
+  return <DialogContent className={'max-h-[94dvh] overflow-y-auto '+(model?'sm:max-w-5xl':'')}>
       <DialogHeader><DialogTitle>Контроль качества</DialogTitle>
         <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription>
       </DialogHeader>
       {item.quality_history[0]?.repeat_task&&<p>Доработка · {item.quality_history[0].reason}</p>}
+      {model&&<InspectQualityModel item={item} order={order} onReady={setModelReady}/>}
       <ReviewFields items={[item]} answers={answers} onChange={values=>{setAnswers(values);confirm(false)}}/>
       <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked} onCheckedChange={v=>confirm(v===true)} />
         Сверил изделие с нарядом и исходниками. Качество подтверждаю.</Label>
       <Problem>{form.error}</Problem>
       <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={close}>Отмена</Button>
         <Button type="button" disabled={form.pending||!checked||!ready} onClick={()=>form.send('production-quality',
-          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers)},()=>{close();refresh()})}>
+          {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers),
+            ...(model&&{review_models:{[item.id]:model.id}})},()=>{close();refresh()})}>
           Подтвердить качество</Button></DialogFooter>
     </DialogContent>
 }
@@ -192,7 +197,8 @@ function ReturnStep({item,order,csrf,refresh}) {
           {step.outsourced?<p className="text-sm text-muted-foreground">Для доработки появится новый внешний этап. Передачу и стоимость нужно подтвердить заново.</p>:<>
           <p className="text-sm text-muted-foreground">Предыдущий исполнитель · {step.assignee||'Не назначен'}</p>
           <div className="form-grid">
-            <Field label="План доработки, мин." name="minutes" type="number" min={1} max={1440} required defaultValue={step.planned_minutes} />
+            {step.untimed?<input type="hidden" name="minutes" value={step.planned_minutes}/>:<Field label="План доработки, мин."
+              name="minutes" type="number" min={1} max={1440} required defaultValue={step.planned_minutes} />}
             {step.material&&<Field label={step.material+', '+step.unit} name="quantity" inputMode="decimal" required defaultValue={qty(step.norm)} />}
             {step.extra_materials?.map(s=><Field key={s.material_id} label={s.material+', '+s.unit}
               name={'repeat_'+s.material_id} inputMode="decimal" required defaultValue={qty(s.norm)} />)}

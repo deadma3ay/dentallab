@@ -3418,3 +3418,33 @@ CREATE TABLE IF NOT EXISTS order_constructions (
 );
 
 ALTER TABLE production_tasks ADD COLUMN IF NOT EXISTS untimed boolean NOT NULL DEFAULT false;
+
+-- Finished designs are separate from clinic source scans. Their original
+-- meshes use the same private CAD storage, quotas and backup manifest.
+CREATE TABLE IF NOT EXISTS quality_model_sets (
+    id uuid PRIMARY KEY,
+    lab_id uuid NOT NULL,
+    order_id uuid NOT NULL,
+    item_id bigint NOT NULL,
+    author_id uuid NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    published_at timestamptz,
+    design uuid,
+    basis_task uuid,
+    UNIQUE (lab_id,id),
+    FOREIGN KEY (lab_id,order_id,item_id) REFERENCES order_items(lab_id,order_id,id),
+    CHECK ((published_at IS NULL) = (design IS NULL))
+);
+CREATE INDEX IF NOT EXISTS quality_model_item ON quality_model_sets(lab_id,order_id,item_id,published_at DESC);
+ALTER TABLE cad_series ADD COLUMN IF NOT EXISTS quality_set_id uuid;
+ALTER TABLE cad_series ADD COLUMN IF NOT EXISTS quality_layer jsonb;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='cad_series'::regclass AND conname='cad_series_quality_scope') THEN
+        ALTER TABLE cad_series ADD CONSTRAINT cad_series_quality_scope FOREIGN KEY (lab_id,quality_set_id) REFERENCES quality_model_sets(lab_id,id);
+        ALTER TABLE cad_series DROP CONSTRAINT cad_series_source;
+        ALTER TABLE cad_series ADD CONSTRAINT cad_series_source CHECK
+            ((quality_set_id IS NULL AND (order_id IS NOT NULL OR incoming_id IS NOT NULL) AND quality_layer IS NULL)
+            OR (quality_set_id IS NOT NULL AND order_id IS NULL AND incoming_id IS NULL AND jsonb_typeof(quality_layer)='object'));
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS cad_quality_title ON cad_series(lab_id,quality_set_id,lower(title),format) WHERE quality_set_id IS NOT NULL;

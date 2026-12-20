@@ -23,6 +23,7 @@ if ($initialRead&&($_GET['action']??null)==='orders'&&isset($_GET['workload']))
     require_once __DIR__.'/production-pause.php';
 if (!$initialRead) {
     require __DIR__ . '/backup.php';
+    require_once __DIR__ . '/quality-models.php';
     require __DIR__ . '/lab-export.php';
     require __DIR__ . '/photos.php';
     require __DIR__ . '/operation-billing.php';
@@ -84,7 +85,7 @@ try {
     requireValue(in_array($method,['GET','POST'],true),'Метод не поддерживается.',405);
     $action = $_GET['action'] ?? 'session';
     requireValue(is_string($action),'Неверное действие.',400);
-    $scanUpload=in_array($action,['cad-upload','journal-scan-upload','office-draft-upload','clinic-scan-upload'],true);
+    $scanUpload=in_array($action,['cad-upload','journal-scan-upload','office-draft-upload','clinic-scan-upload','quality-model-upload'],true);
     if ($method==='POST'&&$scanUpload) {
         requireValue(str_starts_with($_SERVER['CONTENT_TYPE']??'','multipart/form-data;'),'Ожидается загрузка файла.',415);
         requireValue((int)($_SERVER['CONTENT_LENGTH']??0)<=CAD_MAX_BYTES+65536,'Максимальный размер файла — 100 МБ.',413);
@@ -158,7 +159,7 @@ try {
         } else {
             doctorRoute($user,$method,$action);
             officeRoute($user,$method,$action);
-            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','production-advice','production-shifts','piecework','cad-files','cad-download','notifications','dental-projects'],true),
+            if ($user['role']==='technician') requireValue(in_array($action,['production-queue','production-coordination','production-advice','production-shifts','piecework','cad-files','cad-download','notifications','dental-projects','quality-models','quality-model-download'],true),
                 'Раздел недоступен технику.',403);
             if ($user['role']==='courier') requireValue(in_array($action,['courier-route','courier-receipt','courier-route-pdf','notifications'],true),'Курьеру доступны только назначенные точки.',403);
             if ($user['role']==='accountant') requireValue(in_array($action,['documents','document','pdf','finance-clinics',
@@ -185,6 +186,7 @@ try {
             if ($action === 'chat-photo') streamChatPhoto($db,$user,$_GET);
             if ($action==='journal-scan-download') downloadIncomingScan($db,$user,$_GET);
             if ($action==='office-draft-download') downloadOfficeScan($db,$user,$_GET);
+            if ($action === 'quality-model-download') downloadQualityModel($db,$user,$_GET);
             if ($action === 'cad-download') downloadCadFile($db,$user,$_GET);
             if ($action === 'courier-route-pdf') courierRoutePdf($db,$user,$_GET);
             $result = readWorkspace($db,$user,$action,$_GET);
@@ -212,7 +214,7 @@ try {
                 doctorRoute($user,$method,$action);
                 officeRoute($user,$method,$action);
                 $notification=in_array($action,['notification-read','notification-read-all','notification-settings'],true);
-                if ($user['role']==='technician') requireValue($notification||in_array($action,['dental-project-review','production-reserve-senior'],true)||in_array($action,TECH_TASK_COMMANDS,true),
+                if ($user['role']==='technician') requireValue($notification||in_array($action,['dental-project-review','production-reserve-senior','quality-model-upload','quality-model-publish','quality-model-discard'],true)||in_array($action,TECH_TASK_COMMANDS,true),
                     'Действие недоступно технику.',403);
                 if ($user['role']==='courier') requireValue($notification||$action==='courier-action','Курьеру доступны только назначенные точки.',403);
                 if ($user['role']==='accountant') requireValue($notification||isset(ACCOUNTANT_COMMANDS[$action])||
@@ -236,6 +238,7 @@ try {
                 'journal-scan-upload'=>uploadIncomingScan($db,$user,$_POST,$_FILES),
                 'office-draft-upload'=>uploadOfficeScan($db,$user,$_POST,$_FILES),
                 'clinic-scan-upload'=>uploadOfficeScan($db,$user,$_POST,$_FILES,true),
+                'quality-model-upload'=>qualityModelUpload($db,$user,$_POST,$_FILES),
                 'cad-upload'=>uploadCadFile($db,$user,$_POST,$_FILES),
                 default=>writeWorkspace($db,$user,$action,$data,$raw),
             };

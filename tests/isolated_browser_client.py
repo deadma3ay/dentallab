@@ -73,7 +73,7 @@ def session(pw,peer):
     f=read_peer(peer)
     expect.set_options(timeout=12000)
     stage=os.getenv("DENTAL_PROJECT_STAGE")
-    options=dict(headless=True)
+    options=dict(headless=True,args=["--enable-unsafe-swiftshader"])
     if os.getenv("DENTAL_BROWSER_CHANNEL"):
         options["channel"]=os.environ["DENTAL_BROWSER_CHANNEL"]
     browser=pw.chromium.launch(**options)
@@ -97,9 +97,18 @@ def session(pw,peer):
             assert req.method in ("GET","POST")
             action=parse_qs(url.query)["action"][0]
             allowed=("x-request-id","x-csrf-token","x-dental-workspace","x-dental-clock","content-type")
-            args=dict(user=role,headers={k:v for k,v in req.headers.items() if k in allowed},query=url.query,body=req.post_data)
+            args=dict(user=role,headers={k:v for k,v in req.headers.items() if k in allowed},query=url.query)
+            if req.headers.get("content-type","").startswith("multipart/form-data;"):
+                from base64 import b64encode
+                args["binary"]=b64encode(req.post_data_buffer).decode("ascii")
+            else:
+                args["body"]=req.post_data
             print(json.dumps(args),file=peer.stdin,flush=True)
             data=read_peer(peer)
+            if "mesh" in data:
+                from base64 import b64decode
+                assert action=="quality-model-download" and data["status"]==200
+                return route.fulfill(status=200,content_type="application/octet-stream",body=b64decode(data["mesh"]))
             if "archive" in data:
                 from base64 import b64decode
                 assert action=="journal-month-zip" and data["status"]==200

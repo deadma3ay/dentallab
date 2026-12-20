@@ -54,6 +54,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
     if ($action==='office-draft') return readOfficeDraft($db,$user,$params);
     if ($action==='office-repeat-preview') return officeRepeatReview($db,$user,$params);
     if ($action==='order-reference') return journalReference($db,$user,$params);
+    if ($action==='quality-models') return ['current'=>qualityModelCurrent($db,qualityModelScope($db,$user,$params))];
     if ($action==='quality-queue') return qualityQueue($db,$user,$params);
     if ($action==='pilot-observations') return pilotObservations($db,$user,$params);
     if ($action==='usage-options') return usageOptions($db,$user,$params);
@@ -1082,7 +1083,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
                 'Часовой пояс лаборатории изменился. Обновите страницу и проверьте даты.',409);
             requireSubscriptionWrite($db,$user,$action,$data);
             $result = applyChange($db,$user,$action,$data,$written);
-            if (!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat','clinic-scan-prepare','clinic-scan-clear','settings-viewer'],true)) syncOrderWaits($db,$lab);
+            if (!str_starts_with($action,'quality-model-')&&!str_starts_with($action,'notification-')&&!in_array($action,['journal-batch-review','receipt-plan','office-draft-save','office-draft-clear','office-repeat','clinic-scan-prepare','clinic-scan-clear','settings-viewer'],true)) syncOrderWaits($db,$lab);
             // Invitations contain a one-time credential. Its plaintext is never persisted.
             if (!in_array($action,['journal-batch-review','trial-columns','trial-preview','trial-balance-preview','trial-resume-preview','trial-stock-preview','trial-stock-review','receipt-plan','invite-technician','invite-courier','invite-accountant','invite-staff','pickup-bot-connect'],true)) {
                 $stored=in_array($action,['invite','clinic-workspace-invite'],true)?['issued'=>true]:$result;
@@ -1091,6 +1092,7 @@ function writeWorkspace(PDO $db, array $user, string $action, array $data, strin
             }
         }
         $db->commit();
+        if ($action==='quality-model-discard') removeQualityMeshFiles($lab,$result['files']);
         if ($action==='cad-delete') {
             $path=cadPrivatePath().'/'.$lab.'/'.$result['id'];
             if (is_file($path)&&!@unlink($path)) error_log('Dental could not remove a retired CAD upload');
@@ -1192,6 +1194,8 @@ function deleteMistakenOrder(PDO $db,array $user,array $order): array {
 }
 
 function applyChange(PDO $db, array $user, string $action, array $data,array &$written=[]): array {
+    if ($action==='quality-model-publish') return publishQualityModels($db,$user,$data);
+    if ($action==='quality-model-discard') return discardQualityModels($db,$user,$data);
     require_once __DIR__.'/samples.php';
     if ($action==='dispatch-assign') return dispatchAssign($db,$user,$data);
     if ($action==='routing-pickup') return addRoutePickup($db,$user,$data);

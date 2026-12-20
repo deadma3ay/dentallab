@@ -39,7 +39,7 @@ import { inputLabels, OrderSamples } from './samples'
 import { OrderLabels } from './labels'
 import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
-import { ReviewDetails, ReviewFields, completeReview, reviewProof } from './quality-review'
+import { InspectItem, ReviewDetails, ReviewFields, completeReview, reviewProof } from './quality-review'
 import { ReceiptForm } from './receipt-allocation'
 import { IntakeQuestion, LatestAnswer, elapsed } from './clarifications'
 
@@ -870,6 +870,12 @@ function NextAction({row,owner,csrf,refresh}) {
         {row.next_action==='Открыть'?'Открыть работы':row.next_action}</a></Button>}
     <Button variant="outline" onClick={refresh}>Обновить</Button>
   </div>
+  if (inspection&&row.items.some(item=>item.needs_check&&item.review_source?.model)) return <section className="panel space-y-3 p-4">
+    {row.items.filter(item=>item.needs_check).map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+      <span>{workTitle(item)}</span>
+      <InspectItem item={item} order={row} csrf={csrf} refresh={refresh}/>
+    </div>)}
+  </section>
   const submit=event=>{
     event.preventDefault()
     const input=fields(event.currentTarget)

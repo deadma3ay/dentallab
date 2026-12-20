@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { Coordination } from './order-leads'
 
 import { TechnicianDecision } from './dispatch'
+import { QualityModelUpload } from './quality-models'
 
 import { ContractWork, ContractDeadline } from './contract-work'
 
@@ -258,7 +259,9 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
               {technician&&task.contract&&<><small className="block">{executor(task)} · № {task.contract.reference} · до {date(task.contract.due_on)}</small>
                 <ContractDeadline task={task}/></>}
               {task.outsourced?<a className="table-link block text-sm" href={'#/orders/'+task.order_id+'?tab=work'}>Открыть наряд</a>:
-                technician&&<WorkDecision task={task} pending={mutation.pending} run={run}/>}
+                technician&&<><WorkDecision task={task} pending={mutation.pending} run={run}/>
+                  {task.started_at&&<QualityModelUpload order={task.order_id} item={{id:task.item_id,name:task.item_name,teeth:task.item_teeth}}
+                    csrf={csrf} refresh={reload}/>}</>}
               </TableCell>
             </TableRow>
             </Fragment>
@@ -355,6 +358,13 @@ export function OrderProduction({ order, csrf, refresh }) {
       </li>)}</ul>
       {selected&&<ProductionTemplate key={selected.id} item={selected} orderId={order.id} csrf={csrf}
         onSaved={()=>{setPlanningItem(null);refresh()}} />}
+    </section>}
+    {active&&order.items.some(item=>!item.canceled_at&&!item.quality_checked_at)&&<section className="space-y-2 rounded-lg border p-4">
+      <h2 className="font-semibold">Готовые модели</h2>
+      {order.items.filter(item=>!item.canceled_at&&!item.quality_checked_at).map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+        <span>{[item.name,item.teeth].filter(Boolean).join(' · ')}</span>
+        <QualityModelUpload order={order.id} item={item} csrf={csrf} refresh={refresh}/>
+      </div>)}
     </section>}
     {order.tasks?.map(task=>{
       const waiting=active&&task.technician_id&&!task.item_canceled_at&&!task.outsourced&&!task.started_at&&!task.finished_at

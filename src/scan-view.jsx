@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, HemisphereLight, Mesh,
-  MeshStandardMaterial, OrthographicCamera, Plane, Scene, Vector3, WebGLRenderer } from 'three'
+  Line, LineBasicMaterial, MeshStandardMaterial, OrthographicCamera, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -13,25 +13,30 @@ const views=[['front','Спереди'],['top','Сверху'],['side','Сбок
 const colors=['#d7e5ff','#f5bd8d']
 
 async function readFile(row,signal) {
-  const response=await fetch(cadDownloadUrl(row),
-    {signal,cache:'no-store',credentials:'same-origin',redirect:'error'})
-  if (!response.ok) throw new Error(row.officeDraft&&response.status===404?
-    'Скан больше не доступен в черновике. Возможно, файл убрали или наряд уже зарегистрирован.':
-    'Версия недоступна. Проверьте подключение и права на файл.')
-  const tooLarge='Файл больше 100 МБ. Откройте скачанный оригинал в CAD.'
-  if (Number(response.headers.get('Content-Length'))>MAX_SCAN_BYTES) throw new Error(tooLarge)
+  const tooLarge='Файл больше 100 МБ.'
   let buffer
-  try { buffer=await response.arrayBuffer() }
-  catch (error) {
-    signal.throwIfAborted()
-    throw new Error('Скан загрузился не полностью. Проверьте подключение и повторите.',{cause:error})
-  }
-  if (buffer.byteLength>MAX_SCAN_BYTES) throw new Error(tooLarge)
-  const digest=await crypto.subtle.digest('SHA-256',buffer)
-  // The hash confirms the bytes even if an open card still has old size metadata.
-  if (!buffer.byteLength||Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==row.sha256) {
-    if (buffer.byteLength!==Number(row.bytes)) throw new Error('Полученный скан неполный или повреждён. Повторите загрузку или прикрепите оригинал заново.')
-    throw new Error('Файл не совпадает с сохранённой версией. Обновите список.')
+  if (row.file) {
+    if (row.file.size>MAX_SCAN_BYTES) throw new Error(tooLarge)
+    buffer=await row.file.arrayBuffer()
+  } else {
+    const response=await fetch(cadDownloadUrl(row),
+      {signal,cache:'no-store',credentials:'same-origin',redirect:'error'})
+    if (!response.ok) throw new Error(row.officeDraft&&response.status===404?
+      'Скан больше не доступен в черновике. Возможно, файл убрали или наряд уже зарегистрирован.':
+      'Версия недоступна. Проверьте подключение и права на файл.')
+    if (Number(response.headers.get('Content-Length'))>MAX_SCAN_BYTES) throw new Error(tooLarge)
+    try { buffer=await response.arrayBuffer() }
+    catch (error) {
+      signal.throwIfAborted()
+      throw new Error('Скан загрузился не полностью. Проверьте подключение и повторите.',{cause:error})
+    }
+    if (buffer.byteLength>MAX_SCAN_BYTES) throw new Error(tooLarge)
+    const digest=await crypto.subtle.digest('SHA-256',buffer)
+    // The hash confirms the bytes even if an open card still has old size metadata.
+    if (!buffer.byteLength||Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==row.sha256) {
+      if (buffer.byteLength!==Number(row.bytes)) throw new Error('Полученный скан неполный или повреждён. Повторите загрузку или прикрепите оригинал заново.')
+      throw new Error('Файл не совпадает с сохранённой версией. Обновите список.')
+    }
   }
   signal.throwIfAborted()
   return new Promise((resolve,reject)=>{
@@ -46,7 +51,7 @@ async function readFile(row,signal) {
     signal.addEventListener('abort',cancel)
     worker.onmessage=({data})=>{stop();data.error?reject(new Error(data.error)):resolve(data.positions)}
     worker.onerror=()=>{stop();reject(new Error('Ошибка разбора модели.'))}
-    worker.postMessage({format:row.format,buffer},[buffer])
+    worker.postMessage({format:row.format,buffer,matrix:row.layer?.matrix},[buffer])
   })
 }
 
@@ -58,21 +63,23 @@ function bounds(parts) {
   return {box,center:box.getCenter(new Vector3()),radius}
 }
 
-function drawStatic(canvas,parts,{center,radius},axis,alpha) {
+function drawStatic(canvas,parts,{center,radius},axis,opacity,palette,dental) {
   const ctx=canvas.getContext('2d')
-  const [x,y,z]=axis==='top'?[0,2,1]:axis==='side'?[2,1,0]:[0,1,2]
+  const [x,y,z]=dental?(axis==='top'?[0,1,2]:axis==='side'?[1,2,0]:[0,2,1]):
+    (axis==='top'?[0,2,1]:axis==='side'?[2,1,0]:[0,1,2])
   const origin=center.toArray()
   const scale=225/radius
   const triangles=[]
   ctx.clearRect(0,0,canvas.width,canvas.height)
   parts.forEach((p,index)=>{
+    if (!opacity[index]) return
     const stride=Math.max(1,Math.ceil(p.length/9/25000))*9
     for (let i=0;i<p.length;i+=stride) triangles.push({p,i,index,depth:p[i+z]+p[i+3+z]+p[i+6+z]})
   })
   triangles.sort((a,b)=>a.depth-b.depth)
   for (const {p,i,index} of triangles) {
-    ctx.fillStyle=colors[index]
-    ctx.globalAlpha=index===0?alpha:1
+    ctx.fillStyle=palette[index]
+    ctx.globalAlpha=opacity[index]
     ctx.strokeStyle='#61758e'
     ctx.lineWidth=0.4
     ctx.beginPath()
@@ -83,7 +90,7 @@ function drawStatic(canvas,parts,{center,radius},axis,alpha) {
   }
 }
 
-function createScene(canvas,parts,{center,radius},fallback) {
+function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   const renderer=new WebGLRenderer({canvas,antialias:true})
   const scene=new Scene()
   scene.background=new Color('#edf1f7')
@@ -95,8 +102,9 @@ function createScene(canvas,parts,{center,radius},fallback) {
   controls.maxZoom=24
   const render=()=>renderer.render(scene,camera)
   const fit=axis=>{
-    const dir=axis==='side'?[1,0,0]:axis==='top'?[0,1,0]:[0,0,1]
-    camera.up.set(0,axis==='top'?0:1,axis==='top'?-1:0)
+    const dir=axis==='side'?[1,0,0]:axis==='top'?(dental?[0,0,1]:[0,1,0]):(dental?[0,-1,0]:[0,0,1])
+    if (dental) camera.up.set(0,axis==='top'?1:0,axis==='top'?0:1)
+    else camera.up.set(0,axis==='top'?0:1,axis==='top'?-1:0)
     camera.position.copy(center).addScaledVector(new Vector3(...dir),radius*4)
     camera.zoom=1
     camera.updateProjectionMatrix()
@@ -112,11 +120,13 @@ function createScene(canvas,parts,{center,radius},fallback) {
     const geometry=new BufferGeometry()
     geometry.setAttribute('position',new BufferAttribute(array,3))
     geometry.computeVertexNormals()
-    const material=new MeshStandardMaterial({color:colors[index],side:DoubleSide,roughness:.72,clippingPlanes:[clip]})
+    const material=new MeshStandardMaterial({color:palette[index],side:DoubleSide,roughness:.72,clippingPlanes:[clip]})
     const mesh=new Mesh(geometry,material)
     scene.add(mesh)
     return mesh
   })
+  const raycaster=new Raycaster()
+  let measureLine=null
   const resize=new ResizeObserver(()=>{
     const w=canvas.clientWidth,h=canvas.clientHeight
     if (!w||!h) return
@@ -134,15 +144,36 @@ function createScene(canvas,parts,{center,radius},fallback) {
   canvas.addEventListener('webglcontextlost',fallback)
   return {
     fit,
-    set(alpha,slice) {
-      layers[0].material.transparent=alpha<1
-      layers[0].material.opacity=alpha
-      layers[0].material.depthWrite=alpha===1
-      layers[0].visible=alpha>0
-      clip.constant=center.x+radius*slice
+    set(opacity,slice,sectionAxis) {
+      layers.forEach((layer,index)=>{
+        const alpha=opacity[index]
+        layer.material.transparent=alpha<1
+        layer.material.opacity=alpha
+        layer.material.depthWrite=alpha===1
+        layer.visible=alpha>0
+      })
+      const component={x:0,y:1,z:2}[sectionAxis]
+      clip.normal.set(0,0,0).setComponent(component,-1)
+      clip.constant=center.getComponent(component)+radius*slice
+      render()
+    },
+    pick(clientX,clientY) {
+      const area=canvas.getBoundingClientRect()
+      raycaster.setFromCamera(new Vector2((clientX-area.x)/area.width*2-1,1-(clientY-area.y)/area.height*2),camera)
+      return raycaster.intersectObjects(layers.filter(layer=>layer.visible))
+        .find(hit=>clip.distanceToPoint(hit.point)>=-0.00001)?.point??null
+    },
+    measure(points) {
+      if (measureLine) {scene.remove(measureLine);measureLine.geometry.dispose();measureLine.material.dispose();measureLine=null}
+      if (points.length===2) {
+        measureLine=new Line(new BufferGeometry().setFromPoints(points),new LineBasicMaterial({color:'#d43c22',depthTest:false}))
+        measureLine.renderOrder=10
+        scene.add(measureLine)
+      }
       render()
     },
     close() {
+      this.measure([])
       resize.disconnect()
       controls.dispose()
       canvas.removeEventListener('webglcontextlost',fallback)
@@ -152,39 +183,78 @@ function createScene(canvas,parts,{center,radius},fallback) {
   }
 }
 
-function Surface({parts}) {
+function Surface({parts,models,units,onUnavailable}) {
   const canvas=useRef(null)
   const scene=useRef(null)
   const [fallback,setFallback]=useState(false)
   const [axis,setAxis]=useState('front')
-  const [alpha,setAlpha]=useState(1)
+  const palette=models?.map(model=>model.color)??colors
+  const [opacity,setOpacity]=useState(()=>parts.map(()=>1))
+  const [sectionAxis,setSectionAxis]=useState('x')
+  const [measuring,setMeasuring]=useState(false)
+  const [points,setPoints]=useState([])
+  const pointer=useRef(null)
   const [slice,setSlice]=useState(1)
   useEffect(()=>{
     if (fallback) return
-    try {scene.current=createScene(canvas.current,parts,bounds(parts),()=>setFallback(true))}
-    catch {setFallback(true)}
-    return ()=>{scene.current?.close();scene.current=null}
-  },[parts,fallback])
+    const unsupported=()=>{setFallback(true);onUnavailable?.(false)}
+    try {
+      scene.current=createScene(canvas.current,parts,bounds(parts),unsupported,palette,Boolean(models))
+      onUnavailable?.(true)
+    } catch {unsupported()}
+    return ()=>{scene.current?.close();scene.current=null;onUnavailable?.(false)}
+  },[parts,fallback,onUnavailable])
   useEffect(()=>{scene.current?.fit(axis)},[axis,parts])
   useEffect(()=>{
-    if (fallback) drawStatic(canvas.current,parts,bounds(parts),axis,alpha)
-    else scene.current?.set(alpha,slice)
-  },[parts,alpha,slice,axis,fallback])
+    if (fallback) drawStatic(canvas.current,parts,bounds(parts),axis,opacity,palette,Boolean(models))
+    else scene.current?.set(opacity,slice,sectionAxis)
+  },[parts,opacity,slice,axis,sectionAxis,fallback])
+  useEffect(()=>{scene.current?.measure(points)},[points])
+  function pick(event) {
+    if (!measuring||!pointer.current||Math.hypot(event.clientX-pointer.current[0],event.clientY-pointer.current[1])>5) return
+    const point=scene.current?.pick(event.clientX,event.clientY)
+    if (point) setPoints(current=>current.length===1?[current[0],point]:[point])
+  }
+  function changeOpacity(index,value) {
+    setOpacity(current=>current.map((alpha,i)=>i===index?value:alpha))
+    setPoints([])
+  }
   return <>
-    <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label="Поверхность выбранной версии"
+    <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label={models?"3D-модель комплекта":"Поверхность выбранной версии"}
+      onPointerDown={event=>{pointer.current=[event.clientX,event.clientY]}} onPointerUp={pick}
       className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':'h-[min(48svh,500px)] touch-none')} />
     <p className="text-sm text-muted-foreground" role="status">{fallback?'Упрощённая статическая проекция. Вращение недоступно.':
       'Поверните модель мышью или пальцем. Колесо меняет масштаб.'}</p>
     <div className="flex flex-wrap gap-2">{views.map(([key,label])=>
       <Button key={key} size="sm" variant="outline" type="button" onClick={()=>{setAxis(key);scene.current?.fit(key)}}>{label}</Button>)}</div>
-    <div className="grid gap-3 text-sm sm:grid-cols-2">
-      <label>Видимость первой модели · {Math.round(alpha*100)}%
-        <input className="block w-full" type="range" min="0" max="1" step=".01" value={alpha} onChange={e=>setAlpha(+e.target.value)} />
-      </label>
-      {!fallback&&<label>Сечение по оси X
-        <input className="block w-full" type="range" min="-1" max="1" step=".01" value={slice} onChange={e=>setSlice(+e.target.value)} />
-      </label>}
-    </div>
+    {models?<div className="grid gap-2 sm:grid-cols-2" aria-label="Слои модели">{models.map((model,index)=>
+      <div key={model.id} className="min-w-0 rounded-md border p-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={opacity[index]>0} onChange={event=>changeOpacity(index,event.target.checked?1:0)}/>
+          <span className="shrink-0 rounded-sm border size-3" style={{background:model.color}}/>
+          <span className="min-w-0 break-words">{model.label}</span>
+        </label>
+        {opacity[index]>0&&<input className="block w-full" aria-label={'Прозрачность · '+model.label} type="range" min=".05" max="1" step=".05"
+          value={opacity[index]} onChange={event=>changeOpacity(index,+event.target.value)}/>}
+      </div>)}</div>:<label className="text-sm">Видимость первой модели · {Math.round(opacity[0]*100)}%
+      <input className="block w-full" type="range" min="0" max="1" step=".01" value={opacity[0]} onChange={e=>changeOpacity(0,+e.target.value)} />
+    </label>}
+    {!fallback&&<div className="grid gap-3 text-sm sm:grid-cols-2">
+      <div>
+        {models&&<Choice label="Ось сечения" value={sectionAxis} options={ [['x','X'],['y','Y'],['z','Z']] }
+          onValueChange={value=>{setSectionAxis(value);setPoints([])}}/>}
+        <label>Сечение по оси {sectionAxis.toUpperCase()}
+          <input className="block w-full" type="range" min="-1" max="1" step=".01" value={slice} onChange={e=>{setSlice(+e.target.value);setPoints([])}}/>
+        </label>
+      </div>
+      {models&&<div className="space-y-2">
+        <Button type="button" size="sm" variant="outline" aria-pressed={measuring} onClick={()=>{setMeasuring(!measuring);setPoints([])}}>
+          Измерить расстояние</Button>
+        {measuring&&<p role="status">{points.length===2?
+          points[0].distanceTo(points[1]).toLocaleString('ru-RU',{maximumFractionDigits:2})+(units?' мм':' ед. модели'):
+          points.length?'Выберите вторую точку на поверхности.':'Выберите две точки на поверхности.'}</p>}
+      </div>}
+    </div>}
   </>
 }
 
@@ -233,4 +303,33 @@ export function ScanView({first,files,onSelect}) {
     <LoadSurface key={[first,second].filter(Boolean).map(row=>cadDownloadUrl(row)+':'+row.sha256).join('|')} first={first} second={second} />
     <Button asChild size="sm" variant="outline"><a href={cadDownloadUrl(first)}>Скачать оригинал</a></Button>
   </DialogContent>
+}
+
+
+const qualityColors={restoration:'#a8d7f0',upper:'#d2dbc8',lower:'#eac6a6',antagonist:'#eac6a6',bite:'#bd96d7',scan:'#b1b8c2'}
+
+export function QualitySurface({files,labels,onReady}) {
+  const [state,setState]=useState({loading:true})
+  const [attempt,retry]=useState(0)
+  useEffect(()=>{
+    const cancel=new AbortController()
+    async function load() {
+      const parts=[]
+      let size=0
+      for (const row of files) {
+        const part=await readFile(row,cancel.signal)
+        size+=part.length
+        if (size>54000000) throw new Error('В комплекте слишком много полигонов для браузера. Приложите облегчённый экспорт.')
+        parts.push(part)
+      }
+      bounds(parts)
+      if (!cancel.signal.aborted) setState({parts})
+    }
+    load().catch(error=>{if (!cancel.signal.aborted) setState({error:error.message})})
+    return ()=>cancel.abort()
+  },[files,attempt])
+  if (state.error) return <><Problem>{state.error}</Problem><Button type="button" variant="outline" onClick={()=>{setState({loading:true});retry(n=>n+1)}}>Повторить</Button></>
+  if (!state.parts) return <Loading/>
+  const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index]}))
+  return <Surface parts={state.parts} models={models} onUnavailable={onReady} units={files.every(file=>file.layer.registered)}/>
 }

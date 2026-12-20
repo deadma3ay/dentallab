@@ -295,6 +295,22 @@ def exercise():
         soon=create(f,owner,["21"],due=(date.fromisoformat(f["due"])-timedelta(days=1)).isoformat())
         users={"email":owner,"administrator":sign_in(f["administrator"],f["password"])}
         send(dict(current=f["order"],nearest=soon["id"]))
+    elif sys.argv[2:]==["--quality-models"]:
+        from quality_role import prepare, select
+        from time import time
+        f=setup()
+        owner,admin,tech=prepare(f)
+        select(admin,f["member"])
+        users={"email":owner,"controller":admin,"technician":tech}
+        private=Path("server/private").resolve()
+        database=private/"signatures"
+        database.mkdir()
+        for name in ("main","daily"):
+            (database/(name+".cvd")).write_bytes(
+                f"ClamAV-VDB:TEST:51:1:90:hash:sig:builder:{int(time())-600}".encode().ljust(512)+b"fixture")
+        (private/"cad-scanner.ini").write_text('binary="/usr/bin/true"\n'+
+            "".join(f'{key}="{database}"\n' for key in ("certs","library_path","database")))
+        send({"order":f["order"],"item":admin.request("quality-queue")["rows"][0]["id"]})
     elif sys.argv[2:]==["--office-inspect"]:
         from office_attention import ready_fixture
         users,context=ready_fixture(setup())
@@ -476,19 +492,22 @@ def exercise():
             send({"ready":True})
             continue
         user=users[data["user"]]
-        body=data.get("body")
+        from base64 import b64decode, b64encode
+        body=b64decode(data["binary"]) if "binary" in data else data["body"].encode() if data.get("body") is not None else None
         headers={k:v for k,v in data["headers"].items()
             if k in ("x-request-id","x-csrf-token","x-dental-workspace","x-dental-clock","content-type")}
         url=ORIGIN+"/api.php?"+data["query"]
-        req=urllib.request.Request(url,headers=headers,data=body.encode() if body is not None else None)
+        req=urllib.request.Request(url,headers=headers,data=body)
         try:
             response=user.http.open(req,timeout=20)
         except urllib.error.HTTPError as error:
             response=error
         with response:
             if response.status==200 and response.headers.get("Content-Type","").split(";")[0]=="application/zip":
-                from base64 import b64encode
                 send(dict(status=200,archive=b64encode(response.read()).decode("ascii")))
+                continue
+            if response.status==200 and response.headers.get("Content-Type","")=="application/octet-stream":
+                send(dict(status=200,mesh=b64encode(response.read()).decode("ascii")))
                 continue
             send(dict(status=response.status,body=response.read().decode("utf-8")))
 
