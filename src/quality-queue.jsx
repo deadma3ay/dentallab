@@ -44,7 +44,7 @@ export function QualityQueue({csrf}) {
             <p>{row.priority==='urgent'&&<span className="font-semibold text-amber-800">Срочно · </span>}{deadline(row)}</p>
             <p className="text-muted-foreground">{row.repeat?'Повторный контроль':row.check_count?'Пунктов контроля · '+row.check_count:'Проверка изделия'}</p>
           </div>
-          <Button type="button" variant="outline" onClick={()=>open(row.id)} aria-label={'Открыть · '+product(row)+' · № '+row.number}>
+          <Button type="button" onClick={()=>open(row.id)} aria-label={'Открыть · '+product(row)+' · № '+row.number}>
             Открыть<ArrowRight/></Button>
         </li>)}</ul>
         <div className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm text-muted-foreground">

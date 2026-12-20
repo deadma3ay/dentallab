@@ -140,7 +140,7 @@ function MissingPlan({order,owner,open}) {
           'Владелец лаборатории должен назначить операции на вкладке «Работы».'}
       </p>
     </div>
-    {owner&&!order.production_paused_at&&<Button size="sm" variant="outline" onClick={open}>Составить план</Button>}
+    {owner&&!order.production_paused_at&&<Button size="sm" onClick={open}>Составить план</Button>}
   </section>
 }
 
@@ -172,7 +172,7 @@ function OfficeRequest({order,owner,busy,accept,price,refresh}) {
         'После приёмки появятся задания и резерв материалов.'}</p>
     </div>
     {unpriced?owner&&<Button size="sm" disabled={busy} onClick={price}>Указать цену</Button>:
-      canAccept&&<Button size="sm" variant={templates.size?'outline':'default'} disabled={busy} onClick={accept}>
+      canAccept&&<Button size="sm" variant={owner&&templates.size?'outline':'default'} disabled={busy} onClick={accept}>
         {missing.length?'Принять с ручным планированием':'Принять наряд'}</Button>}
     {!!templates.size&&<div className="w-full space-y-2 border-t pt-3">
       {[...templates].map(([id,name])=><div key={id} className="flex flex-wrap items-center justify-between gap-2">

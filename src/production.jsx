@@ -184,7 +184,7 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
           <Icon className="size-4 shrink-0 max-sm:hidden" aria-hidden="true"/>{title}
         </button>)}
     </div>}
-    {piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
+    {technician&&piecework&&<Button variant="outline" asChild><a href="#/piecework">Выработка</a></Button>}
     {orderId&&back!=='#/production'&&<Button variant="outline" asChild><a href="#/production">Все наряды</a></Button>}
   </Heading>
     {workload?<TeamLoad data={load} selected={worker||state} select={focusWorker}/>:<>
@@ -277,28 +277,28 @@ function TaskQueue({technician,coordination,piecework,csrf,orderId,back}) {
 
 function UnplannedOrders({ result,csrf,onPlanned }) {
   const mutation=useMutation(csrf)
-  if (result.data?.length===0&&!result.error&&!mutation.error) return null
+  if (!result.data?.length) return result.error?<div className="mt-4"><Problem>Не удалось загрузить наряды без плана: {result.error}</Problem></div>:null
   return <section className="panel mt-4" data-register="">
-    <h2 className="px-5 pt-4 font-semibold">Заказы с незапланированными позициями</h2>
+    <h2 className="px-5 py-4 text-[17px] font-bold">Наряды без плана работ</h2>
     {mutation.error&&<div className="px-5 pb-3"><Problem>{mutation.error}</Problem></div>}
     <Result state={result}>{rows=><LocalRegister rows={rows} label="Найти наряд без плана" placeholder="Номер или название наряда"
       searchText={order=>['№',order.number,order.title,date(order.due_on)]}
       groups={[{key:'priority',label:'Приоритет',options:[['all','Все'],['urgent','Срочный'],['normal','Обычный']]}]}
       matches={(order,{priority})=>priority==='all'||order.priority===priority}>
-      {orders=><Table className="register-table" aria-label="Заказы с незапланированными позициями">
-      <TableHeader><TableRow><TableHead>Заказ</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead>
+      {orders=><Table className="register-table" aria-label="Наряды без плана работ">
+      <TableHeader><TableRow><TableHead>Наряд</TableHead><TableHead>Срок</TableHead><TableHead>Что мешает</TableHead>
         <TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
       <TableBody>{orders.map(order=><TableRow key={order.id}>
         <TableCell><a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>№ {order.number} · {order.title}</a></TableCell>
         <TableCell>{date(order.due_on)}{order.priority==='urgent'&&<small className="block">Срочный</small>}</TableCell>
         <TableCell>
           {order.manual_work?'Уже начата ручная работа':
-          Number(order.item_count)===0?'Нет позиций в заказе':
+          Number(order.item_count)===0?'Нет позиций в наряде':
           <a className="table-link" href={'#/orders/'+order.id+'?tab=work'}>Нужен план для {order.unplanned_count} из {order.item_count}</a>}
         </TableCell>
         <TableCell className="text-right">
           {!order.manual_work&&Number(order.item_count)!==0&&Number(order.unplanned_count)>Number(order.manual_items)+Number(order.missing_templates)&&
-            <Actions label={'Действия заказа № '+order.number} disabled={mutation.pending}
+            <Actions label={'Действия наряда № '+order.number} disabled={mutation.pending}
               items={[{text:'Взять из каталога',icon:BookOpen,onSelect:()=>mutation.send('production-plan',{order_id:order.id},()=>{
                 result.refresh()
                 onPlanned()
@@ -333,49 +333,51 @@ export function OrderProduction({ order, csrf, refresh }) {
       if (!reportAction(action)||!familiar(order.tasks.find(t=>t.id===data.id),result)) refresh()
     })
   }
-  function submit(action,event,data={}) {
-    event.preventDefault()
-    send(action,{...fields(event.currentTarget),...data})
-  }
   const active=['accepted','production','quality'].includes(order.status)
   const canPlan=!order.production_paused_at&&(order.planned_production
     ? ['accepted','production'].includes(order.status)
     : order.status==='accepted'&&!order.operations.length&&!order.reserves.length&&!order.timer)
   const unplanned=canPlan?order.items.filter(item=>!item.canceled_at&&(!order.planned_production||item.production_state==='unplanned')):[]
   const selected=unplanned.find(item=>item.id===planningItem)
+  const hasCatalogPlan=unplanned.some(item=>item.template_steps>0)
   if (!order.planned_production&&!unplanned.length) return null
   return <section className="space-y-4 p-5">
     <Problem>{mutation.error}</Problem>
     {unplanned.length>0&&<section className="rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Позиции без плана</h2>
-        {unplanned.some(item=>item.template_steps>0)&&<Button variant="outline" disabled={mutation.pending}
+        {hasCatalogPlan&&<Button disabled={mutation.pending}
           onClick={()=>send('production-plan')}>Взять планы из каталога</Button>}
       </div>
       <ul className="divide-y">{unplanned.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <span>{item.name}{item.teeth?' · '+item.teeth:''} · {item.quantity} {item.unit}{item.template_steps>0?' · доступен шаблон':''}</span>
-        <Button size="sm" variant="outline" onClick={()=>setPlanningItem(selected?.id===item.id?null:item.id)}>
+        <Button size="sm" variant={hasCatalogPlan||selected?.id===item.id?'outline':'default'} onClick={()=>setPlanningItem(selected?.id===item.id?null:item.id)}>
           {selected?.id===item.id?'Закрыть форму':'Задать операции'}
         </Button>
       </li>)}</ul>
       {selected&&<ProductionTemplate key={selected.id} item={selected} orderId={order.id} csrf={csrf}
         onSaved={()=>{setPlanningItem(null);refresh()}} />}
     </section>}
-    {order.tasks?.map(task=><article key={task.id} className="space-y-2 rounded-lg border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong>{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</strong>
-        <span className="text-sm font-medium">{workStatus(task)}</span>
-      </div>
-      {task.assignee&&<p className="text-sm text-muted-foreground">{task.assignee}</p>}
-      {active&&task.outsourced&&<ContractWork task={task} active={active} csrf={csrf} refresh={refresh}/>}
-      {active&&!task.outsourced&&!task.finished_at&&!task.started_at&&<form className="flex flex-wrap items-end gap-2"
-        onSubmit={event=>submit('production-assign',event,{id:task.id})}>
-        <Result state={staff}>{people=>people.length?<Choice label="Техник" name="technician_id" required
-          defaultValue={task.technician_id??undefined} options={people.map(person=>[person.id,person.name])} />:
-          <p className="text-sm text-muted-foreground">Добавьте техника в разделе «Сотрудники».</p>}</Result>
-        {!!staff.data?.length&&<Button type="submit" variant="outline" disabled={mutation.pending}>Передать в работу</Button>}
-      </form>}
-    </article>)}
+    {order.tasks?.map(task=>{
+      const waiting=active&&task.technician_id&&!task.item_canceled_at&&!task.outsourced&&!task.started_at&&!task.finished_at
+      const canAssign=active&&!task.outsourced&&!task.finished_at&&!task.started_at&&!task.item_canceled_at
+      const guided=order.handover_mode&&task.work_code_id&&task.can_pause_task
+      return <article key={task.id} className="space-y-2 rounded-lg border p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold">{[task.name,task.item_name,task.item_teeth].filter(Boolean).join(' · ')}</h3>
+          <span className="text-sm text-muted-foreground">{waiting&&!task.prior_open?'Ожидает принятия':workStatus(task)}</span>
+        </div>
+        {task.assignee&&<p className="text-sm text-muted-foreground">{task.assignee}</p>}
+        {waiting&&<p className="text-sm text-muted-foreground" role="status">{task.prior_open?
+          'Задание назначено. Техник сможет принять его после предыдущего этапа.':
+          'Передано в работу. Техник может принять задание в разделе «Мои задания».'}</p>}
+        {active&&task.outsourced&&<ContractWork task={task} active={active} csrf={csrf} refresh={refresh}/>}
+        {canAssign&&(guided?<TechnicianDecision task={task} csrf={csrf} refresh={refresh}/>:
+          <Result state={staff}>{people=>people.length?
+            <TaskAssignment key={task.assignment_revision} task={task} people={people} csrf={csrf} refresh={refresh}/>:
+            <p className="text-sm text-muted-foreground">Добавьте техника в разделе «Сотрудники».</p>}</Result>)}
+      </article>
+    })}
     {order.status==='quality'&&<section className="space-y-3 rounded-lg border p-4">
       <h2 className="font-semibold">Контроль качества</h2>
       {order.items.filter(item=>item.production_state==='finished'||item.quality_checked_at).map(item=><div key={item.id}>
@@ -386,6 +388,35 @@ export function OrderProduction({ order, csrf, refresh }) {
         onClick={()=>send('production-quality',{checked:true})}>Подтвердить готовность</Button>}
     </section>}
   </section>
+}
+
+function TaskAssignment({task,people,csrf,refresh}) {
+  const replacing=Boolean(task.technician_id)
+  const [editing,setEditing]=useState(false)
+  const [selected,select]=useState(replacing?task.technician_id:people.length===1?people[0].id:'')
+  const [saved,setSaved]=useState(false)
+  const mutation=useMutation(csrf)
+  const changed=Boolean(selected&&selected!==task.technician_id)
+  if (saved) return <p className="text-sm text-muted-foreground" role="status">Назначение сохранено.</p>
+  if (replacing&&!editing) return <Button type="button" variant="outline" onClick={()=>setEditing(true)}>Сменить техника</Button>
+  return <form className="space-y-2" onSubmit={event=>{
+    event.preventDefault()
+    if (!changed||mutation.pending) return
+    mutation.send('production-assign',{id:task.id,order_id:task.order_id,technician_id:selected,
+      expected_assignment_revision:Number(task.assignment_revision)},()=>{setSaved(true);refresh()})
+  }}>
+    <div className="flex flex-wrap items-end gap-2">
+      <Choice label="Техник" value={selected} onValueChange={select} disabled={mutation.pending}
+        options={people.map(person=>[person.id,person.name])} placeholder="Выберите техника"/>
+      <Button type="submit" disabled={!changed||mutation.pending}>
+        {mutation.pending?'Сохраняем назначение…':replacing?'Передать другому технику':'Передать в работу'}
+      </Button>
+      {replacing&&<Button type="button" variant="outline" disabled={mutation.pending} onClick={()=>{
+        select(task.technician_id);mutation.setError('');setEditing(false)
+      }}>Отмена</Button>}
+    </div>
+    <Problem>{mutation.error}</Problem>
+  </form>
 }
 
 function workStatus(task) {

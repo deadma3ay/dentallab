@@ -174,7 +174,7 @@ function ReviewReply({row,csrf,refresh,focus}) {
       <p className="text-muted-foreground">{date(row.received_at,true)}{row.original_name&&' · '+row.original_name}</p>
     </div>
     <Dialog open={open} onOpenChange={value=>{show(value);if (!value) {select('');confirm(false)}}}>
-      <DialogTrigger asChild><Button type="button" size="sm" variant="outline">Разобрать</Button></DialogTrigger>
+      <DialogTrigger asChild><Button type="button" size="sm">Разобрать</Button></DialogTrigger>
       <DialogContent className="max-h-[92dvh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere]">
         <DialogHeader><DialogTitle>Ответ поставщика</DialogTitle>
           <DialogDescription>{replyReason[row.reason]} · {date(row.received_at,true)}</DialogDescription>
@@ -674,7 +674,7 @@ export function PurchaseBatch({ id,csrf,role='owner',params }) {
             submit('purchase-mail-reconcile',event,{sent:value==='sent',mail_attempt:batch.mail_attempt})
           }}>
             <Choice label="Результат сверки с почтой" name="result" required options={[[ 'sent','Письмо отправлено' ],[ 'failed','Письмо точно не отправлено' ]]} />
-            <Button type="submit" variant="outline" disabled={mutation.pending}>Сохранить результат</Button>
+            <Button type="submit" disabled={mutation.pending}>Сохранить результат</Button>
           </form>}
         </CardContent>
       </Card>}

@@ -320,7 +320,7 @@ function readWorkspace(PDO $db, array $user, string $action, array $params): arr
                 $order['tasks']=productionTasks($db,$user,$order['id']);
                 if ($user['role']==='administrator') {
                     $fields=array_flip(['id','order_id','item_id','name','item_name','item_teeth','started_at','finished_at',
-                        'outsourced','technician_id','assignee','prior_open','item_canceled_at']);
+                        'outsourced','technician_id','assignee','assignment_revision','prior_open','item_canceled_at']);
                     $order['tasks']=array_map(static fn(array $task): array=>array_intersect_key($task,$fields),$order['tasks']);
                 }
             }

@@ -709,6 +709,10 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         return changeProductionReserve($db,$user,$order,$task,$action,$data);
     if ($action==='production-assign') {
         requireValue(!$task['started_at'],'У начатого задания нельзя изменить исполнителя.',409);
+        $expectedAssignment=$data['expected_assignment_revision']??null;
+        if (array_key_exists('expected_assignment_revision',$data)) requireValue(
+            $expectedAssignment===(int)$task['assignment_revision'],
+            'Исполнитель уже изменился. Обновите наряд перед назначением.',409);
         if ($order['handover_mode']&&$task['work_code_id']&&journalPilot($db,$user)) {
             requireValue($task['work_dispatch']==='assign','Эту операцию техник берёт по бирке.',409);
             applyTaskDecision($db,$user,$task,$data);
@@ -725,8 +729,8 @@ function productionWrite(PDO $db,array $user,string $action,array $data): array 
         $changed=($technician['id']??null)!==$task['technician_id'];
         $revision=(int)$task['assignment_revision']+(int)$changed;
         $written=query($db,"UPDATE production_tasks SET assignment_revision=?,assignee=?,technician_id=? WHERE lab_id=? AND id=?
-            AND started_at IS NULL AND finished_at IS NULL $free",
-            [$revision,$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId]);
+            AND started_at IS NULL AND finished_at IS NULL AND assignment_revision=? $free",
+            [$revision,$technician['name']??text($data,'assignee','Исполнитель',100,true),$technician['id']??null,$lab,$taskId,$task['assignment_revision']]);
         requireValue($written->rowCount()===1,'Задание уже изменено. Обновите наряд.',409);
         if ($technician&&$changed)
             notify($db,$lab,'task','task:'.$taskId.':'.$revision,'production',$order['id'],'account',$technician['id']);

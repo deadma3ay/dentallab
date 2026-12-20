@@ -9,6 +9,7 @@ import { fitColumns, measureColumns, numericColumn } from './column-fit'
 
 export const ColumnScope=createContext('')
 export const ColumnView=createContext(null)
+const settingsWidth=52
 const clamp=n=>Math.max(64,Math.min(960,Math.round(n)))
 const clean=s=>s.trim().replace(/\s+/g,' ')
 function readSettings(key) {
@@ -124,8 +125,8 @@ function Settings({table,layout,id,setOrder}) {
 
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
-    const {size,widths}=fitColumns(visible,available-(settingsCell?36:0),width,!settingsCell)
-    rules.push(selector+'{table-layout:fixed!important;width:'+(size+(settingsCell?36:0))+'px!important;min-width:0!important}')
+    const {size,widths}=fitColumns(visible,available-(settingsCell?settingsWidth:0),width,!settingsCell)
+    rules.push(selector+'{table-layout:fixed!important;width:'+(size+(settingsCell?settingsWidth:0))+'px!important;min-width:0!important}')
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
     if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
     for (const c of visible) rules.push(head(c)+'{width:'+widths.get(c)+'px!important}')
@@ -180,7 +181,7 @@ function Settings({table,layout,id,setOrder}) {
   }
   const menu=<Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button type="button" size="icon-sm" variant="ghost" className="column-trigger no-print"
+      <Button type="button" size="icon-sm" variant="outline" className="column-trigger no-print"
         onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}
         title="Настроить столбцы" aria-label="Столбцы">
         <Columns3/>

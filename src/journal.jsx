@@ -847,7 +847,7 @@ function NextAction({row,owner,csrf,refresh}) {
   if (row.command==='price'||row.command==='plan') return <div className="space-y-3 text-sm">
     <p>{row.command==='price'?'Владелец должен назначить цену каждой позиции до приёмки.':
       'В наряде есть изделия без операций. Владелец может взять план из каталога или задать его вручную.'}</p>
-    <Button asChild variant="outline"><a href={'#/orders/'+id+'?tab='+(row.command==='price'?'main':'work')}>
+    <Button asChild><a href={'#/orders/'+id+'?tab='+(row.command==='price'?'main':'work')}>
       {row.command==='price'?'Открыть позиции':'Открыть работы'}</a></Button>
   </div>
   if (row.command==='fitting') return null

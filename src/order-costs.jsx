@@ -47,7 +47,7 @@ export function OrderCosts({ order, csrf, refresh }) {
     </div>
     {order.costs.awaiting_piecework>0&&<p className="text-sm text-muted-foreground">Ожидают подтверждения выработки · {order.costs.awaiting_piecework}</p>}
     <section data-register="" className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-table-title="" className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">Дополнительные расходы</h2>
         <span data-register-columns="" className="empty:hidden"/>
         <Button type="button" className="register-create" variant="outline" onClick={()=>open({})}><Plus />Добавить расход</Button>

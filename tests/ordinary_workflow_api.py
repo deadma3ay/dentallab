@@ -186,12 +186,49 @@ def run(pw, peer, folder):
     tasks=owner.request("order",id=job)["tasks"]
     assert len(tasks)==4 and all(not task["reserved_quantity"] for task in tasks)
     first_item=tasks[0]["item_id"]
-    for task in tasks:
-        admin.request("production-assign",dict(order_id=job,id=task["id"],technician_id=tech))
     main,following=[task for task in tasks if task["item_id"]==first_item]
+    work=visit("administrator","orders/"+job+"?tab=work")
+    operation=work.locator("article").filter(has=work.get_by_role("heading",name=" · ".join((main["name"],main["item_name"],main["item_teeth"])),exact=True))
+    transfer=button(operation,"Передать в работу")
+    expect(transfer).to_have_attribute("data-variant","default")
+    if not transfer.is_enabled():
+        operation.get_by_role("combobox",name="Техник").click()
+        work.get_by_role("option",name=technician.user["name"],exact=True).click()
+    with work.expect_response(lambda response:"action=production-assign" in response.url) as reply:
+        transfer.click()
+    assert reply.value.ok, reply.value.text()
+    expect(operation.get_by_text("Ожидает принятия",exact=True)).to_be_visible()
+    expect(transfer).to_have_count(0)
+    button(operation,"Сменить техника").click()
+    expect(button(operation,"Передать другому технику")).to_be_disabled()
+    button(operation,"Отмена").click()
+    assigned=owner.request("order",id=job)
+    queued=next(task for task in assigned["tasks"] if task["id"]==main["id"])
+    assert assigned["status"]=="accepted" and queued["technician_id"]==tech and not queued["started_at"]
+    admin.request("production-assign",dict(order_id=job,id=main["id"],technician_id=tech,
+                  expected_assignment_revision=main["assignment_revision"]),expect=409)
+    for task in tasks:
+        if task["id"]!=main["id"]:
+            admin.request("production-assign",dict(order_id=job,id=task["id"],technician_id=tech))
+    costs=visit("email","orders/"+job+"?tab=costs")
+    caption=costs.get_by_role("heading",name="Фактические расходы",exact=True)
+    expenses=costs.get_by_role("table",name="Себестоимость по видам расходов")
+    columns=expenses.locator("thead th").last
+    expect(columns).to_have_attribute("data-column-settings-cell","")
+    expect(button(columns,"Столбцы")).to_have_attribute("data-variant","outline")
+    assert columns.bounding_box()["width"]>=48
+    title_box=caption.bounding_box()
+    assert expenses.bounding_box()["y"]-(title_box["y"]+title_box["height"])>=10
+    size_weight="el=>[parseFloat(getComputedStyle(el).fontSize),getComputedStyle(el).fontWeight]"
+    assert caption.evaluate(size_weight)==[17,"700"]
+    assert expenses.locator("thead th").first.evaluate(size_weight)==[13,"400"]
+    assert expenses.locator("tbody tr").last.locator("td").first.evaluate(size_weight)==[14,"400"]
+    costs.context.unroute_all(behavior="wait")
+    work.context.unroute_all(behavior="wait")
     technician.request("production-take-work",dict(id=following["id"],order_id=job),expect=409)
     technician.request("production-complete-work",dict(id=main["id"],order_id=job),expect=409)
     production=visit("email","production")
+    expect(production.get_by_role("heading",name="Наряды без плана работ")).to_have_count(0)
     table=production.get_by_role("table",name="Производственные задания")
     expect(table.get_by_text("CAD",exact=True).first).to_be_visible()
     button(production,"Загрузка техников").click()
