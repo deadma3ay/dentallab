@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Crosshair, Focus, Layers3, Minus, Plus, Ruler, ScanLine, SlidersHorizontal, ClipboardCheck,
+  RotateCcw, Mouse, Box, Scan } from 'lucide-react'
 import { Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, HemisphereLight, Mesh,
-  Line, LineBasicMaterial, MeshStandardMaterial, OrthographicCamera, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
+  Line, LineBasicMaterial, MeshStandardMaterial, OrthographicCamera, Plane, Points, PointsMaterial, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
 import { clearanceColor, ClearancePanel } from './clearance-panel'
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js'
 import { Button } from '@/components/ui/button'
@@ -95,9 +97,9 @@ function drawStatic(canvas,parts,{center,radius},axis,opacity,palette,dental) {
 }
 
 function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
-  const renderer=new WebGLRenderer({canvas,antialias:true})
+  const renderer=new WebGLRenderer({canvas,antialias:true,alpha:dental})
   const scene=new Scene()
-  scene.background=new Color('#edf1f7')
+  if (!dental) scene.background=new Color('#edf1f7')
   renderer.localClippingEnabled=true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
   const camera=new OrthographicCamera(-1,1,1,-1,radius/100,radius*16)
@@ -122,8 +124,9 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   const fit=(axis,region)=>{
     const vertical=axis==='top'||axis==='bottom'
     const direction=axis==='bottom'?-1:1
-    const dir=axis==='side'?[1,0,0]:vertical?(dental?[0,0,direction]:[0,direction,0]):
-      (dental?(axis==='overview'?[1,-1,.3]:[0,-1,0]):[0,0,1])
+    const side=region?.side??1
+    const dir=axis==='side'?[side,0,0]:vertical?(dental?[0,0,direction]:[0,direction,0]):
+      (dental?(axis==='overview'?[side,-.55,.09]:[0,-1,0]):[0,0,1])
     if (dental) camera.up.set(0,vertical?direction:0,vertical?0:1)
     else camera.up.set(0,vertical?0:1,vertical?-direction:0)
     const target=region?.center??center
@@ -138,6 +141,11 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   lamp.position.set(-1,2,3)
   camera.add(lamp)
   scene.add(camera,new HemisphereLight('#ffffff','#98a1ac',1.45))
+  if (dental) {
+    const rim=new DirectionalLight('#d8eaff',1.35)
+    rim.position.set(3,1,-1)
+    camera.add(rim)
+  }
   const clip=new Plane(new Vector3(-1,0,0),center.x+radius)
   const layers=parts.map((array,index)=>{
     const geometry=new BufferGeometry()
@@ -149,7 +157,7 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
     return mesh
   })
   const raycaster=new Raycaster()
-  let measureLine=null
+  let measureLine=null, markers=null
   const resize=new ResizeObserver(()=>{
     const w=canvas.clientWidth,h=canvas.clientHeight
     if (!w||!h) return
@@ -168,6 +176,11 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   canvas.addEventListener('webglcontextlost',fallback)
   return {
     fit,
+    zoom(factor) {
+      camera.zoom=Math.min(controls.maxZoom,Math.max(controls.minZoom,camera.zoom*factor))
+      camera.updateProjectionMatrix()
+      render()
+    },
     set(opacity,slice,sectionAxis) {
       layers.forEach((layer,index)=>{
         const alpha=opacity[index]
@@ -213,6 +226,14 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
     },
     measure(points) {
       if (measureLine) {scene.remove(measureLine);measureLine.geometry.dispose();measureLine.material.dispose();measureLine=null}
+      if (markers) {scene.remove(markers);markers.geometry.dispose();markers.material.dispose();markers=null}
+      if (points.length) {
+        markers=new Points(new BufferGeometry().setFromPoints(points),new PointsMaterial({
+          color:'#ff3e1f',depthTest:false,size:7,sizeAttenuation:false,
+        }))
+        markers.renderOrder=11
+        scene.add(markers)
+      }
       if (points.length===2) {
         measureLine=new Line(new BufferGeometry().setFromPoints(points),new LineBasicMaterial({color:'#d43c22',depthTest:false}))
         measureLine.renderOrder=10
@@ -233,21 +254,33 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   }
 }
 
-function Surface({parts,models,units,onUnavailable,teeth}) {
+function Surface({parts,models,units,onUnavailable,teeth,children,downloads}) {
   const canvas=useRef(null)
   const scene=useRef(null)
   const [fallback,setFallback]=useState(false)
   const [axis,setAxis]=useState(models?'overview':'front')
   const palette=models?.map(model=>model.color)??colors
-  const [opacity,setOpacity]=useState(()=>parts.map(()=>1))
+  const [opacity,setOpacity]=useState(()=>parts.map((_,i)=>Number(!['scan','bite'].includes(models?.[i].role))))
   const [sectionAxis,setSectionAxis]=useState('x')
   const [measuring,setMeasuring]=useState(false)
   const [points,setPoints]=useState([])
   const pointer=useRef(null)
   const [slice,setSlice]=useState(1)
   const [map,setMap]=useState(null)
-  const [focus,setFocus]=useState(null)
+  const [analysisVersion,resetAnalysis]=useState(0)
   const restorations=models?.flatMap((model,index)=>model.role==='restoration'?[index]:[])??[]
+  const [focus,setFocus]=useState(models?'detail':null)
+  const [panel,setPanel]=useState('layers')
+  const [preset,setPreset]=useState('detail')
+  const [free,setFree]=useState(false)
+  const firstTooth=String(teeth??'').match(/[1-8][1-8]/)?.[0]
+  const side=/^[1458]/.test(firstTooth??'')?-1:1
+  const arch=firstTooth?(/^[1256]/.test(firstTooth)?'upper':'lower'):null
+  const region=useMemo(()=>{
+    if (focus===null) return null
+    const area=bounds(typeof focus==='number'?[parts[focus]]:parts.filter((_,i)=>restorations.includes(i)))
+    return {...area,side,radius:area.radius*(focus==='detail'?1.85:1)}
+  },[parts,focus,side])
   useEffect(()=>{
     if (fallback) return
     const unsupported=()=>{setFallback(true);onUnavailable?.(false)}
@@ -257,9 +290,9 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
     } catch {unsupported()}
     return ()=>{scene.current?.close();scene.current=null;onUnavailable?.(false)}
   },[parts,fallback,onUnavailable])
-  useEffect(()=>{scene.current?.fit(axis,focus===null?null:bounds([parts[focus]]))},[axis,focus,parts])
+  useEffect(()=>{scene.current?.fit(axis,region)},[axis,region])
   useEffect(()=>{
-    if (fallback) drawStatic(canvas.current,parts,focus===null?bounds(parts):bounds([parts[focus]]),axis,opacity,palette,Boolean(models))
+    if (fallback&&!models) drawStatic(canvas.current,parts,bounds(parts),axis,opacity,palette,false)
     else scene.current?.set(opacity,slice,sectionAxis)
   },[parts,opacity,slice,axis,focus,sectionAxis,fallback])
   useEffect(()=>{scene.current?.measure(points)},[points])
@@ -267,23 +300,24 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
   useEffect(()=>{
     if (map) showRestoration(map.index)
   },[map])
-  function showRestoration(index) {
-    const firstTooth=String(teeth??'').match(/[1-8][1-8]/)?.[0]
-    const direction=/^[1256]/.test(firstTooth??'')?'bottom':'top'
-    setOpacity(parts.map((_,layer)=>Number(layer===index)))
-    setFocus(index)
+  function showRestoration(index) { showPreset('solo',index) }
+  function showPreset(mode,index) {
+    if (index===undefined) {
+      setMap(null)
+      resetAnalysis(v=>v+1)
+    }
+    const solo=mode==='solo'
+    setPreset(mode)
+    setFree(false)
+    setOpacity(models.map(({role},i)=>Number(solo?(index==null?role==='restoration':i===index):
+      mode==='arch'?role==='restoration'||role===arch:!['scan','bite'].includes(role))))
+    const target=solo?index??'solo':mode==='all'?null:'detail'
+    const direction=solo?(arch==='upper'?'bottom':'top'):'overview'
+    setFocus(target)
     setAxis(direction)
     setSlice(1)
     setPoints([])
-    scene.current?.fit(direction,bounds([parts[index]]))
-  }
-  function showBundle() {
-    setOpacity(parts.map(()=>1))
-    setFocus(null)
-    setAxis('overview')
-    setSlice(1)
-    setPoints([])
-    scene.current?.fit('overview')
+    if (target===focus) scene.current?.fit(direction,region)
   }
   function pick(event) {
     if (event.button!==0||!measuring||!pointer.current||Math.hypot(event.clientX-pointer.current[0],event.clientY-pointer.current[1])>5) return
@@ -293,52 +327,98 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
   function changeOpacity(index,value) {
     setOpacity(current=>current.map((alpha,i)=>i===index?value:alpha))
     setPoints([])
+    setPreset('')
+  }
+  if (models) {
+    if (fallback) return <div className="qc-legacy"><Problem>WebGL недоступен. Для проверки модели откройте комплект в браузере с аппаратным ускорением.</Problem>{downloads}{children}</div>
+    const hasBite=['upper','lower'].every(role=>models.some(m=>m.role===role))
+    const toolTabs=[['layers','Слои',Layers3],['analysis','Анализ',SlidersHorizontal],...(children?[['review','Приёмка',ClipboardCheck]]:[])]
+    return <section className="qc-studio" aria-label="Просмотр комплекта">
+      <div className="qc-view">
+        <canvas ref={canvas} aria-label="3D-модель комплекта" data-measure={measuring}
+          onPointerDown={event=>{pointer.current=[event.clientX,event.clientY]}}
+          onPointerMove={event=>{if(event.buttons===1&&!free)setFree(true)}} onPointerUp={pick}/>
+        <div className="qc-presets" role="group" aria-label="Состав сцены">
+          <button type="button" aria-pressed={preset==='detail'} onClick={()=>showPreset('detail')}><Focus/>{hasBite?'Прикус':'Обзор'}</button>
+          {models.some(m=>m.role===arch)&&<button type="button" aria-pressed={preset==='arch'} onClick={()=>showPreset('arch')}>На челюсти</button>}
+          <button type="button" aria-label="Только реставрация" aria-pressed={preset==='solo'} onClick={()=>showPreset('solo')}><Box/>Реставрация</button>
+        </div>
+        <div className="qc-zoom">
+          {[[Plus,'Приблизить',()=>scene.current?.zoom(1.25)],[Minus,'Отдалить',()=>scene.current?.zoom(.8)],
+            [Scan,'Весь комплект',()=>showPreset('all')],[RotateCcw,'Сбросить вид',()=>showPreset('detail')]].map(([Icon,label,action])=>
+            <button type="button" aria-label={label} title={label} key={label} onClick={action}><Icon/></button>)}
+        </div>
+        <div className="qc-views" role="group" aria-label="Ракурс">
+          {views.map(([key,label])=><button type="button" key={key} aria-pressed={!free&&axis===key} onClick={()=>{
+            setAxis(key);setFree(false);scene.current?.fit(key,region)
+          }}>{label}</button>)}
+        </div>
+        {measuring&&<div className="qc-reading" role="status"><Crosshair/>{points.length===2?
+          points[0].distanceTo(points[1]).toLocaleString('ru-RU',{maximumFractionDigits:3})+(units?' мм':' ед. модели'):
+          points.length?'Отметьте вторую точку':'Отметьте первую точку'}</div>}
+        {!opacity.some(Boolean)&&<div className="qc-reading">Все слои скрыты</div>}
+        {map&&!measuring&&opacity[map.index]>0&&<div className="qc-reading">
+          {map.hits?'Пересечения':'Расстояния'} · {models[map.reference].shortLabel}
+        </div>}
+      </div>
+      <aside className="qc-inspector">
+        <div className="qc-tabs">{toolTabs.map(([key,label,Icon])=><button type="button" aria-pressed={panel===key} key={key}
+          onClick={()=>{setPanel(key);setMeasuring(false);setPoints([])}}><Icon/>{label}</button>)}</div>
+        <div className="qc-scroll" hidden={panel!=='layers'}>
+          <section aria-label="Слои модели">
+            <h3>Видимость слоёв</h3>
+            {models.map((model,index)=><div className="qc-layer" key={model.id}>
+              <label title={model.label}>
+                <input type="checkbox" checked={opacity[index]>0} onChange={event=>changeOpacity(index,event.target.checked?1:0)}/>
+                <i style={{background:model.color}}/>
+                <span>{models.filter(m=>m.role===model.role).length>1?model.label:model.shortLabel}</span>
+                <output>{Math.round(opacity[index]*100)}%</output>
+              </label>
+              <input aria-label={'Видимость · '+model.label} type="range" min="0" max="1" step=".05"
+                value={opacity[index]} onChange={event=>changeOpacity(index,+event.target.value)}/>
+            </div>)}
+          </section>
+          {!hasBite&&<p className="text-sm text-amber-800">Для просмотра прикуса нужны обе челюсти в общей системе координат.</p>}
+          <section className="qc-slice">
+            <h3><ScanLine/>Сечение</h3>
+            <div className="qc-axes">{['x','y','z'].map(key=><button type="button" key={key} aria-pressed={sectionAxis===key} onClick={()=>{
+              setSectionAxis(key);setPoints([])
+            }}>{key.toUpperCase()}</button>)}
+              <button type="button" aria-label="Сбросить сечение" title="Сбросить сечение" onClick={()=>{setSlice(1);setPoints([])}}><RotateCcw/></button>
+            </div>
+            <input aria-label={'Сечение по оси '+sectionAxis.toUpperCase()} type="range" min="-1" max="1" step=".001" value={slice}
+              onChange={e=>{setSlice(+e.target.value);setPoints([])}}/>
+          </section>
+          {downloads}
+          <p className="qc-guide"><Mouse/>Вращайте левой кнопкой, сдвигайте правой. Колесо меняет масштаб.</p>
+        </div>
+        <div className="qc-scroll" hidden={panel!=='analysis'}>
+          <ClearancePanel key={analysisVersion} parts={parts} models={models} teeth={teeth} setMap={setMap}/>
+          <section><h3>Линейка</h3>
+            <Button type="button" size="sm" variant="outline" aria-pressed={measuring} onClick={()=>{setMeasuring(!measuring);setPoints([])}}>
+              <Ruler/>{measuring?'Завершить измерение':'Измерить расстояние'}</Button>
+            <p className="mt-2 text-sm text-muted-foreground">Отметьте две точки на видимой поверхности. Измеряется отрезок по прямой.</p>
+          </section>
+        </div>
+        {children&&<div className="qc-scroll qc-decision" hidden={panel!=='review'}>{children}</div>}
+      </aside>
+    </section>
   }
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      {models&&<Button size="sm" variant="outline" type="button" onClick={showBundle}>Весь комплект</Button>}
-      {restorations.length===1&&<Button size="sm" variant="outline" type="button" onClick={()=>showRestoration(restorations[0])}>Только реставрация</Button>}
       {views.map(([key,label])=>
-        <Button key={key} size="sm" variant="ghost" type="button" onClick={()=>{
-          setAxis(key)
-          scene.current?.fit(key,focus===null?null:bounds([parts[focus]]))
-        }}>{label}</Button>)}
+        <Button key={key} size="sm" variant="ghost" type="button" onClick={()=>{setAxis(key);scene.current?.fit(key)}}>{label}</Button>)}
     </div>
-    <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label={models?"3D-модель комплекта":"Поверхность выбранной версии"}
-      onPointerDown={event=>{pointer.current=[event.clientX,event.clientY]}} onPointerUp={pick}
-      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':
-        (models?'h-[min(53svh,650px)]':'h-[min(48svh,500px)]')+' cursor-grab active:cursor-grabbing touch-none')} />
+    <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label="Поверхность выбранной версии"
+      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':'h-[min(48svh,500px)] cursor-grab active:cursor-grabbing touch-none')} />
     <p className="text-sm text-muted-foreground" role="status">{fallback?'Упрощённая статическая проекция. Вращение недоступно.':
       'Левая кнопка мыши или один палец — вращение. Правая кнопка — сдвиг. Колесо или щипок — масштаб.'}</p>
-    {models?<div className="grid gap-2 sm:grid-cols-3" aria-label="Слои модели">{models.map((model,index)=>
-      <div key={model.id} className="min-w-0 rounded-md border p-2 text-sm">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={opacity[index]>0} onChange={event=>changeOpacity(index,event.target.checked?1:0)}/>
-          <span className="shrink-0 rounded-sm border size-3" style={{background:model.color}}/>
-          <span className="min-w-0 break-words" title={model.label}>{model.shortLabel}</span>
-        </label>
-        {opacity[index]>0&&<input className="block w-full" aria-label={'Прозрачность · '+model.label} type="range" min=".05" max="1" step=".05"
-          value={opacity[index]} onChange={event=>changeOpacity(index,+event.target.value)}/>}
-      </div>)}</div>:<label className="text-sm">Видимость первой модели · {Math.round(opacity[0]*100)}%
+    <label className="text-sm">Видимость первой модели · {Math.round(opacity[0]*100)}%
       <input className="block w-full" type="range" min="0" max="1" step=".01" value={opacity[0]} onChange={e=>changeOpacity(0,+e.target.value)} />
+    </label>
+    {!fallback&&<label className="text-sm">Сечение по оси X
+      <input className="block w-full" type="range" min="-1" max="1" step=".01" value={slice} onChange={e=>setSlice(+e.target.value)}/>
     </label>}
-    {!fallback&&models&&<ClearancePanel parts={parts} models={models} teeth={teeth} setMap={setMap}/>}
-    {!fallback&&<div className="grid gap-3 text-sm sm:grid-cols-2">
-      <div>
-        {models&&<Choice label="Ось сечения" value={sectionAxis} options={ [['x','X'],['y','Y'],['z','Z']] }
-          onValueChange={value=>{setSectionAxis(value);setPoints([])}}/>}
-        <label>Сечение по оси {sectionAxis.toUpperCase()}
-          <input className="block w-full" type="range" min="-1" max="1" step=".01" value={slice} onChange={e=>{setSlice(+e.target.value);setPoints([])}}/>
-        </label>
-      </div>
-      {models&&<div className="space-y-2">
-        <Button type="button" size="sm" variant="outline" aria-pressed={measuring} onClick={()=>{setMeasuring(!measuring);setPoints([])}}>
-          Измерить расстояние</Button>
-        {measuring&&<p role="status">{points.length===2?
-          points[0].distanceTo(points[1]).toLocaleString('ru-RU',{maximumFractionDigits:2})+(units?' мм':' ед. модели'):
-          points.length?'Выберите вторую точку на поверхности.':'Выберите две точки на поверхности.'}</p>}
-      </div>}
-    </div>}
   </>
 }
 
@@ -392,7 +472,7 @@ export function ScanView({first,files,onSelect}) {
 
 const qualityColors={restoration:'#59b79a',upper:'#b7c1d0',lower:'#e5bf89',antagonist:'#e5bf89',bite:'#bd96d7',scan:'#b1b8c2'}
 
-export function QualitySurface({files,labels,onReady,teeth}) {
+export function QualitySurface({files,labels,onReady,teeth,downloads,children}) {
   const [state,setState]=useState({loading:true})
   const [attempt,retry]=useState(0)
   useEffect(()=>{
@@ -416,5 +496,6 @@ export function QualitySurface({files,labels,onReady,teeth}) {
   if (!state.parts) return <Loading/>
   const models=files.map((row,index)=>({id:row.version_id,color:qualityColors[row.layer.role],label:labels[index],shortLabel:modelLabels[row.layer.role],
     role:row.layer.role,registered:row.layer.registered}))
-  return <Surface parts={state.parts} models={models} onUnavailable={onReady} teeth={teeth} units={files.every(file=>file.layer.registered)}/>
+  return <Surface parts={state.parts} models={models} onUnavailable={onReady} teeth={teeth}
+    downloads={downloads} units={files.every(file=>file.layer.registered)}>{children}</Surface>
 }

@@ -47,7 +47,7 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
     worker.onmessage=({data})=>{
       if (data.error) return fail(data.error)
       stop()
-      setMap({index:request.from,distances:data.distances,hits:data.hits})
+      setMap({index:request.from,reference:request.to,distances:data.distances,hits:data.hits})
       setState({done:true,count:data.count})
     }
     worker.postMessage({restoration:parts[request.from],opposing:parts[request.to],mode:request.mode})
@@ -61,9 +61,9 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
   }
   if (!restorations.length||!references.length)
     return <p className="text-sm text-muted-foreground">Для анализа нужны совмещённые слои реставрации и челюсти.</p>
-  return <section aria-label="Карта зазоров" className="space-y-3 rounded-lg border p-3">
+  return <section aria-label="Карта зазоров" className="space-y-3">
     <h3 className="font-semibold">Анализ поверхностей</h3>
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid gap-3">
       <Choice label="Проверка" value={mode} options={ [['distance','Расстояние до поверхности'],['intersections','Пересечения поверхностей']] }
         onValueChange={value=>{clear();setMode(value)}}/>
       {restorations.length>1&&<Choice label="Реставрация" value={chosen} options={restorations}
@@ -72,7 +72,7 @@ export function ClearancePanel({parts,models,teeth,setMap}) {
         onValueChange={value=>{clear();setReference(value)}}/>
     </div>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" disabled={!target||state?.pending} onClick={()=>{
+      <Button type="button" disabled={!target||state?.pending} onClick={()=>{
         setMap(null)
         setState({pending:true})
         calculate({from:Number(chosen),to:Number(target),mode})

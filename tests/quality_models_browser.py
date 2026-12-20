@@ -1,5 +1,7 @@
 """Run only with the disposable --quality-models Dental API peer."""
 from hashlib import sha256
+from io import BytesIO
+from PIL import Image, ImageChops
 import re
 import struct
 from uuid import uuid4
@@ -14,13 +16,18 @@ def triangle(z):
     return bytes(80)+struct.pack("<I12fH",1,0,0,1,0,0,z,12,0,z,0,12,z,0)
 
 
-def matrix(tag,translation=0):
-    cells="".join(f"<_{i//4}{i%4}>{translation if i==12 else value}</_{i//4}{i%4}>"
-                  for i,value in enumerate(IDENTITY))
+def matrix(tag,translation=0,flip=False):
+    values=list(IDENTITY)
+    if flip:
+        values[5]=values[10]=-1
+        values[13]=12
+    values[12]=translation
+    cells="".join(f"<_{i//4}{i%4}>{value}</_{i//4}{i%4}>"
+                  for i,value in enumerate(values))
     return f"<{tag}>{cells}</{tag}>"
 
 
-def export(tooth=11):
+def export(tooth=11,rotated=True):
     names=["UpperJaw.stl","LowerJaw.stl","Crown.stl"]
     mesh=[triangle(0),triangle(-1),triangle(0.5)]
     scan="".join(f"<ScanFile><FileName>{name}</FileName><FileHash>{sha256(data).hexdigest()}</FileHash>"
@@ -28,7 +35,8 @@ def export(tooth=11):
     xml=(f"<ConstructionInfo><DesignGUID>{uuid4()}</DesignGUID><ScanFiles>{scan}</ScanFiles>"
          f"<ConstructionFileList><ConstructionFile><Filename>{names[2]}</Filename>"
          f"<FileHashSHA256>{sha256(mesh[2]).hexdigest()}</FileHashSHA256>"
-         f"<ToothNumbers><int>{tooth}</int></ToothNumbers>"+matrix("MatrixToScanDataFiles",.75)+
+         f"<ToothNumbers><int>{tooth}</int></ToothNumbers>"+matrix("MatrixToScanDataFiles",9)+
+         (matrix("ZRotationMatrix",-.75,flip=True) if rotated else "")+
          "</ConstructionFile></ConstructionFileList></ConstructionInfo>")
     return [dict(name=name,mimeType="application/octet-stream",buffer=data) for name,data in zip(names,mesh)]+[
         dict(name="Test.constructionInfo",mimeType="application/xml",buffer=xml.encode())]
@@ -75,16 +83,21 @@ def run(pw,peer,folder):
             button(dialog,"Назад к модели").click()
             expect(dialog.get_by_label("3D-модель комплекта")).to_be_visible()
             button(dialog,"Загрузить новую версию").click()
-            dialog.get_by_text("Выбрать файлы вручную",exact=True).click()
             manual=dialog.locator('input[accept]')
             manual.set_input_files(export(26))
             expect(dialog.get_by_text("Зубы в наряде: 11. Зубы в экспорте exocad: 26. Выберите экспорт для этой позиции.",exact=True)).to_be_visible()
+            expect(button(dialog,"Передать новую версию")).to_be_disabled()
+            manual.set_input_files(export(rotated=False))
+            expect(dialog.get_by_text("В экспорте нет ZRotationMatrix",exact=False)).to_be_visible()
             expect(button(dialog,"Передать новую версию")).to_be_disabled()
             files=export()
             manual.set_input_files([file for file in files if file["name"]!="Crown.stl"])
             expect(dialog.get_by_text("Проверьте файлы готовой реставрации: Crown.stl.",exact=False)).to_be_visible()
             manual.set_input_files(files)
         expect(dialog.locator("li").filter(has_text="Реставрация · Crown.stl").last).to_be_visible()
+        button(dialog,"Предпросмотр комплекта").click()
+        expect(dialog.get_by_label("3D-модель комплекта")).to_be_visible()
+        button(dialog,"Назад").click()
         label="Передать новую версию" if button(dialog,"Передать новую версию").count() else "Передать на проверку"
         with control.expect_response(lambda res:"action=quality-model-publish" in res.url) as reply:
             button(dialog,label).click()
@@ -98,7 +111,11 @@ def run(pw,peer,folder):
 
     model=upload(from_folder=True)
     assert len(model["files"])==3 and model["files"][0]["layer"]["matrix"][12]==.75
+    layer_data=model["files"][0]["layer"]
+    assert layer_data["matrix"][10]==-1 and layer_data["matrix"][13]==12
+    assert layer_data["source"][12]==-.75 and model["files"][1]["layer"]["matrix"]==list(IDENTITY)
     assert all(row["layer"]["registered"] for row in model["files"])
+    assert all(row["layer"]["frame"]=="dentalcad-scene-v2" for row in model["files"])
     inspected=controller.request("quality-queue",item=item)
     assert inspected["review_version"]!=before["review_version"]
     controller.request("quality-models",order=order,item=str(int(item)+100000),expect=404)
@@ -116,32 +133,52 @@ def run(pw,peer,folder):
     assert model["id"]!=previous["id"] and model["basis_task"]==checked["review_task"]
     view=visit("controller","quality")
     view.get_by_role("button",name=re.compile("Открыть · .*11")).click()
-    view.get_by_role("button",name=re.compile("Контроль · .*11")).click()
     review=view.get_by_role("dialog")
     confirm=button(review,"Подтвердить качество")
-    expect(confirm).to_be_disabled()
-    button(review,"Открыть комплект 3D").click()
     canvas=review.get_by_label("3D-модель комплекта")
     expect(canvas).to_be_visible()
-    button(review,"Снизу").click()
-    canvas.scroll_into_view_if_needed()
-    original=canvas.screenshot()
+    def scene_pixels():
+        # Compare the central model area without the floating controls, focus
+        # ring or anti-aliased edges of the surrounding modal.
+        image=Image.open(BytesIO(canvas.screenshot(animations="disabled"))).convert("RGB")
+        w,h=image.size
+        return image.crop((w//8,h//8,w*7//8,h*7//8))
+    def bottom_view():
+        button(review,"Снизу").click()
+        expect(button(review,"Снизу")).to_have_attribute("aria-pressed","true")
+        # Move off the floating view controls before comparing exact pixels.
+        view.mouse.move(0,0)
+        view.evaluate("()=>document.fonts.ready")
+        return scene_pixels()
+    original=bottom_view()
     rect=canvas.bounding_box()
     x,y=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
     view.mouse.move(x,y)
     view.mouse.down()
     view.mouse.move(x+80,y+90,steps=12)
     view.mouse.up()
-    assert canvas.screenshot()!=original
-    button(review,"Снизу").click()
-    assert canvas.screenshot()==original
+    view.mouse.move(0,0)
+    assert ImageChops.difference(original,scene_pixels()).getextrema()[0][1]>30
+    restored=bottom_view()
+    delta=ImageChops.difference(original,restored)
+    if delta.getbbox():
+        original.save(folder/"bottom-original.png")
+        restored.save(folder/"bottom-reset.png")
+        raise AssertionError((delta.getbbox(),delta.getextrema()))
     layer=review.get_by_role("checkbox",name=re.compile("Нижняя челюсть"))
     layer.uncheck()
     layer.check()
+    button(review,"На челюсти").click()
+    expect(layer).not_to_be_checked()
+    button(review,"Прикус").click()
+    expect(layer).to_be_checked()
+    button(review,"Анализ").click()
     expect(button(review,"Измерить расстояние")).to_be_visible()
     button(review,"Показать карту зазоров").click()
     expect(review.get_by_role("list",name="Шкала зазоров")).to_be_visible()
+    button(review,"Слои").click()
     expect(layer).not_to_be_checked()
+    button(review,"Анализ").click()
     button(review,"Скрыть карту").click()
     expect(review.get_by_role("list",name="Шкала зазоров")).to_have_count(0)
     review.get_by_role("combobox",name="Проверка",exact=True).click()
@@ -149,10 +186,16 @@ def run(pw,peer,folder):
     button(review,"Найти пересечения").click()
     expect(review.get_by_text("В текущем положении пересечений поверхностей не найдено.")).to_be_visible()
     button(review,"Весь комплект").click()
+    button(review,"Слои").click()
     expect(layer).to_be_checked()
     view.set_viewport_size(dict(width=390,height=844))
     assert view.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
     assert review.evaluate("el=>el.scrollWidth <= el.clientWidth+1")
+    button(review,"Приёмка").click()
+    expect(confirm).to_be_disabled()
+    button(review,"Вернуть на доработку").click()
+    expect(review.get_by_label("Причина доработки")).to_be_visible()
+    button(review,"Отмена").click()
     view.set_viewport_size(dict(width=1440,height=950))
     for label in ("Сверить маркировку с нарядом","Проверить комплектность"):
         review.get_by_label(label,exact=True).check()

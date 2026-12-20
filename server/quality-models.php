@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 const QUALITY_MESH_ROLES=['restoration','upper','lower','antagonist','bite','scan'];
+const QUALITY_MODEL_FRAME='dentalcad-scene-v2';
 
 function qualityModelScope(PDO $db,array $user,array $params,bool $write=false): array {
     $scope=[$user['lab_id'],id($params['order']??null),inspectionId($params['item']??null)];
@@ -39,11 +40,30 @@ function qualityModelTransform(mixed $matrix): array {
         'Проверьте координаты совмещения.');
     [$a,$b,$c,$w0,$d,$e,$f,$w1,$g,$h,$k,$w2,,,,$w]=array_map('floatval',$matrix);
     $det=$a*($e*$k-$f*$h)-$d*($b*$k-$c*$h)+$g*($b*$f-$c*$e);
-    requireValue(abs($w0)+abs($w1)+abs($w2)+abs($w-1)<0.00005&&abs($det-1)<0.02,
+    requireValue(max(abs($w0),abs($w1),abs($w2),abs($w-1))<=1e-8&&abs($det-1)<=5e-5&&
+        max(abs($a*$d+$b*$e+$c*$f),abs($d*$g+$e*$h+$f*$k),abs($a*$g+$b*$h+$c*$k))<=5e-5,
         'В комплекте есть неподдерживаемое преобразование.');
     foreach ([[$a,$b,$c],[$d,$e,$f],[$g,$h,$k]] as [$x,$y,$z])
-        requireValue(abs(sqrt($x*$x+$y*$y+$z*$z)-1)<0.02,'В комплекте есть неподдерживаемое преобразование.');
+        requireValue(abs($x*$x+$y*$y+$z*$z-1)<=5e-5,'В комплекте есть неподдерживаемое преобразование.');
     return $matrix;
+}
+
+function qualityModelLayer(string $role,array $params): string {
+    requireValue(($params['frame']??null)===QUALITY_MODEL_FRAME,'Обновите страницу и заново выберите папку проекта.',409);
+    $source=qualityModelTransform(json_decode(text($params,'source_matrix','Матрица экспорта',2500,true),true));
+    $scene=qualityModelTransform(json_decode(text($params,'matrix','Матрица совмещения',2500,true),true));
+    // Independent check in the native row-vector convention, including the pivot.
+    for ($i=0;$i<16;$i++) {
+        $actual=$scene[$i];
+        $expected=$source[$i];
+        if ($role==='restoration') {
+            $actual=0;
+            $expected=$i%5===0?1:0;
+            for ($k=0;$k<4;$k++) $actual+=$source[intdiv($i,4)*4+$k]*$scene[$k*4+$i%4];
+        }
+        requireValue(abs($actual-$expected)<1e-7,'Координаты модели расходятся с преобразованием экспорта.');
+    }
+    return json_encode(['role'=>$role,'matrix'=>$scene,'source'=>$source,'frame'=>QUALITY_MODEL_FRAME,'registered'=>true],JSON_THROW_ON_ERROR);
 }
 
 function qualityModelDraft(PDO $db,array $user,array $scope,string $batch): array {
@@ -59,16 +79,11 @@ function qualityModelUpload(PDO $db,array $user,array $params,array $files): arr
     [$path,$size,$format,$title,$digest]=cadUploadInfo($files);
     $role=text($params,'layer_role','Тип модели',20,true);
     requireValue(in_array($role,QUALITY_MESH_ROLES,true),'Выберите тип модели.');
-    $matrix=json_decode(text($params,'matrix','Матрица совмещения',2500,true),true);
-    $checksum=strtolower(text($params,'export_checksum','Контрольная сумма exocad',64));
-    if ($checksum!=='') {
-        requireValue(preg_match('/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/D',$checksum)===1,'Проверьте контрольную сумму exocad.');
-        $actual=strlen($checksum)===64?$digest:hash_file('sha1',$path);
-        requireValue(is_string($actual)&&hash_equals($checksum,$actual),'Файл отличается от версии в метаданных exocad.');
-    }
-    $layer=json_encode(['role'=>$role,'matrix'=>qualityModelTransform($matrix),
-        'registered'=>$checksum!==''&&($params['registered']??'')==='1'],
-        JSON_THROW_ON_ERROR);
+    $layer=qualityModelLayer($role,$params);
+    $checksum=strtolower(text($params,'export_checksum','Контрольная сумма exocad',64,true));
+    requireValue(preg_match('/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/D',$checksum)===1,'Проверьте контрольную сумму exocad.');
+    $actual=strlen($checksum)===64?$digest:hash_file('sha1',$path);
+    requireValue(is_string($actual)&&hash_equals($checksum,$actual),'Файл отличается от версии в метаданных exocad.');
     cadValidateUpload($db,$scope[0],$scope[1],$path,$format,$size);
     $stored=null;
     $expired=[];
@@ -98,7 +113,7 @@ function qualityModelUpload(PDO $db,array $user,array $params,array $files): arr
         $usage=query($db,'SELECT count(*) AS files,coalesce(sum(v.bytes),0) AS bytes FROM cad_series s
             JOIN cad_versions v ON v.lab_id=s.lab_id AND v.series_id=s.id WHERE s.lab_id=? AND s.quality_set_id=?',
             [$scope[0],$batch])->fetch();
-        requireValue($usage['files']<20&&(int)$usage['bytes']+$size<=CAD_ORDER_BYTES,'Комплект вмещает до 20 моделей и 300 МБ.',413);
+        requireValue($usage['files']<40&&(int)$usage['bytes']+$size<=CAD_ORDER_BYTES,'Комплект вмещает до 40 моделей и 300 МБ.',413);
         cadCheckCapacity($db,$scope[0],$scope[1],$size);
         $series=query($db,'INSERT INTO cad_series(lab_id,quality_set_id,title,format,quality_layer) VALUES (?,?,?,?,?) RETURNING *',
             [$scope[0],$batch,$title,$format,$layer])->fetch();
@@ -129,8 +144,9 @@ function publishQualityModels(PDO $db,array $user,array $data): array {
     $existing=qualityModelCurrent($db,$scope);
     requireValue(($data['previous']??null)===($existing['id']??null),
         'Другой сотрудник передал новую версию. Обновите комплект.',409);
-    $staged=query($db,"SELECT v.id,s.quality_layer->>'role' AS role FROM cad_series s JOIN cad_versions v
+    $staged=query($db,"SELECT v.id,s.quality_layer->>'role' AS role,s.quality_layer->>'frame' AS frame FROM cad_series s JOIN cad_versions v
         ON v.lab_id=s.lab_id AND v.series_id=s.id WHERE s.lab_id=? AND s.quality_set_id=?",[$scope[0],$batch])->fetchAll();
+    requireValue(!array_diff(array_column($staged,'frame'),[QUALITY_MODEL_FRAME]),'Повторите загрузку папки проекта.',409);
     $files=$data['files']??null;
     requireValue(is_array($files)&&array_is_list($files)&&count($files)===count($staged)&&
         array_filter($files,'is_string')===$files&&

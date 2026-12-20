@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Plus, Undo2 } from 'lucide-react'
+import { Check, ClipboardCheck, Plus, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -93,7 +93,7 @@ export function ReviewDetails({item,order,csrf,refresh}) {
       </li>)}</ul>
     </details>}
     {canCheck&&<div className="flex flex-wrap gap-2">
-      {(item.needs_check||item.production_state==='finished')&&<InspectItem key={item.review_version} item={item} order={order} csrf={csrf} refresh={refresh} />}
+      {(item.needs_check||item.production_state==='finished')&&<InspectItem key={item.review_version} item={item} order={order} csrf={csrf} refresh={refresh} autoOpen={Boolean(order.controller&&source?.model)} />}
       {canRepeat&&<ReturnStep item={item} order={order} csrf={csrf} refresh={refresh} />}
     </div>}
   </section>
@@ -129,8 +129,8 @@ function CurrentInspection({row,form,close,refresh}) {
   </DialogContent>
 }
 
-export function InspectItem({item,order,csrf,refresh,row,children}) {
-  const [open,setOpen]=useState(false)
+export function InspectItem({item,order,csrf,refresh,row,children,autoOpen=false}) {
+  const [open,setOpen]=useState(autoOpen)
   const form=useMutation(csrf)
   const props={form,refresh,close:()=>setOpen(false)}
   return <Dialog open={open} onOpenChange={v=>{if(!form.pending){setOpen(v);form.setError('')}}}>
@@ -146,12 +146,10 @@ function InspectionForm({item,order,form,close,refresh}) {
   const [modelReady,setModelReady]=useState(false)
   const model=item.review_source?.model
   const ready=completeReview([item],answers)&&(!model||(modelReady&&model.basis_task===item.review_task))
-  return <DialogContent className={'max-h-[94dvh] overflow-y-auto '+(model?'sm:max-w-5xl':'')}>
-      <DialogHeader><DialogTitle>Контроль качества</DialogTitle>
-        <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription>
-      </DialogHeader>
+  const [returning,setReturning]=useState(false)
+  const decision=returning?<ReworkFields item={item} order={order} form={form} refresh={()=>{close();refresh()}}
+    cancel={()=>{form.setError('');setReturning(false)}}/>:<>
       {item.quality_history[0]?.repeat_task&&<p>Доработка · {item.quality_history[0].reason}</p>}
-      {model&&<InspectQualityModel item={item} order={order} onReady={setModelReady}/>}
       <ReviewFields items={[item]} answers={answers} onChange={values=>{setAnswers(values);confirm(false)}}/>
       <Label className="items-start leading-normal"><Checkbox className="mt-0.5" disabled={!ready} checked={checked} onCheckedChange={v=>confirm(v===true)} />
         Сверил изделие с нарядом и исходниками. Качество подтверждаю.</Label>
@@ -161,19 +159,24 @@ function InspectionForm({item,order,form,close,refresh}) {
           {order_id:order.id,item_id:String(item.id),checked,...reviewProof([item],answers),
             ...(model&&{review_models:{[item.id]:model.id}})},()=>{close();refresh()})}>
           Подтвердить качество</Button></DialogFooter>
+      {model&&item.review_steps?.length>0&&<Button type="button" variant="outline" disabled={form.pending}
+        onClick={()=>{form.setError('');setReturning(true);confirm(false)}}><Undo2/>Вернуть на доработку</Button>}
+    </>
+  return <DialogContent className={model?'qc-dialog':'max-h-[94dvh] overflow-y-auto'}>
+      <DialogHeader className={model?'qc-header':''}>{model&&<ClipboardCheck/>}
+        <div><DialogTitle>Контроль качества</DialogTitle>
+        <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription></div>
+      </DialogHeader>
+      {model?<InspectQualityModel item={item} order={order} onReady={setModelReady}>{decision}</InspectQualityModel>:decision}
     </DialogContent>
 }
 
 function ReturnStep({item,order,csrf,refresh}) {
   const [open,setOpen]=useState(false)
-  const [stepId,pick]=useState('')
   const form=useMutation(csrf)
-  const choices=item.review_steps
-  const step=choices.length===1?choices[0]:choices.find(t=>t.id===stepId)
   return <Dialog open={open} onOpenChange={value=>{
     if (form.pending) return
     setOpen(value)
-    pick('')
     form.setError('')
   }}>
     <DialogTrigger asChild><Button variant="outline" type="button" size="sm" aria-label={'Вернуть на доработку · '+name(item)}>
@@ -182,14 +185,20 @@ function ReturnStep({item,order,csrf,refresh}) {
       <DialogHeader><DialogTitle>Вернуть на доработку</DialogTitle>
         <DialogDescription>Наряд № {order.number} · {name(item)}</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={event=>{
+      <ReworkFields item={item} order={order} form={form} refresh={()=>{setOpen(false);refresh()}} cancel={()=>setOpen(false)}/>
+    </DialogContent>
+  </Dialog>
+}
+
+function ReworkFields({item,order,form,refresh,cancel}) {
+  const [stepId,pick]=useState('')
+  const choices=item.review_steps
+  const step=choices.length===1?choices[0]:choices.find(t=>t.id===stepId)
+  return <form className="space-y-4" onSubmit={event=>{
         event.preventDefault()
         if (!step) return
         form.send('production-rework',{order_id:order.id,item_id:String(item.id),review_task:item.review_task,
-          review_version:item.review_version,checked_at:item.quality_checked_at,step_id:step.id,...fields(event.currentTarget)},()=>{
-          setOpen(false)
-          refresh()
-        })
+          review_version:item.review_version,checked_at:item.quality_checked_at,step_id:step.id,...fields(event.currentTarget)},refresh)
       }}>
         {choices.length>1?<Choice label="Этап возврата" value={stepId} onValueChange={pick}
           options={choices.map(t=>[t.id,(Number(t.position)+1)+'. '+t.name])} />:<p className="font-semibold">{step.name}</p>}
@@ -209,9 +218,7 @@ function ReturnStep({item,order,csrf,refresh}) {
         <Field label="Причина доработки" name="reason" maxLength={500} required />
         <p className="text-sm text-muted-foreground">Повторится только выбранный этап этого изделия. Потребуется новый контроль качества. Сумма для клиники не изменится.</p>
         <Problem>{form.error}</Problem>
-        <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={()=>setOpen(false)}>Отмена</Button>
+        <DialogFooter><Button type="button" variant="outline" disabled={form.pending} onClick={cancel}>Отмена</Button>
           <Button type="submit" disabled={!step||form.pending}>Создать задание</Button></DialogFooter>
       </form>
-    </DialogContent>
-  </Dialog>
 }

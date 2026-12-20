@@ -125,6 +125,12 @@ function recordQualityChecks(PDO $db,array $user,array $order,array $data,array 
         if (isset($source['model'])) requireValue($source['model']['basis_task']===$task['id']&&
             ($data['review_models'][$task['item_id']]??null)===$source['model']['id'],
             'Откройте актуальный комплект 3D и подтвердите проверку модели.',422);
+        if (isset($source['model'])) {
+            $ready=query($db,"SELECT bool_and(COALESCE(quality_layer->>'frame','')=?)
+                AND bool_or(quality_layer->>'role'='restoration') FROM cad_series WHERE lab_id=? AND quality_set_id=?",
+                [QUALITY_MODEL_FRAME,$scope[0],$source['model']['id']])->fetchColumn();
+            requireValue((bool)$ready,'Для проверки совмещения заново загрузите исходный комплект exocad.',422);
+        }
         if ($source['checks']) {
             $required[]=$task['item_id'];
             requireValue(($answers[$task['item_id']]??null)===$source['checks'],
