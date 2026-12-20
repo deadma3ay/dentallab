@@ -20,8 +20,9 @@ export function measureColumns(table,columns) {
   const rows=table.tBodies[0]?.rows
   for (let i=0;i<Math.min(rows?.length??0,32);i++) {
     const row=rows[i]
-    if (row.cells.length!==columns.length) continue
+    if (row.cells.length!==columns.length&&row.cells.length!==columns.length+1) continue
     for (const cell of row.cells) {
+      if (cell.hasAttribute('data-column-settings-cell')) continue
       const col=columns[Number(cell.dataset.columnSource)-1]??columns[cell.cellIndex]
       if (!col||cell.colSpan!==1) continue
       const text=cell.textContent.trim()

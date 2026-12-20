@@ -126,11 +126,11 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
             {(finance?[['invoice','Счета']]:types).map(([value,label])=><TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
           <div className="registry-tools ml-auto">
-            <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <FilterPopover open={filtersOpen} onOpenChange={setFiltersOpen}>
               {filtersOpen&&<DocumentFilters showPayments={result.data?.can_view_payments!==false&&!!result.data} applied={applied} finance={finance} query={initialQuery} clinic={clinic} order={order}
                 onApply={draft=>{change({...draft,page:1});setFiltersOpen(false)}} />}
             </FilterPopover>
+            <SearchBox label="Найти документ" placeholder="Найти документ" value={query} onChange={event=>setQuery(event.target.value)} />
             <span data-register-columns="" className="empty:hidden"/>
 
           </div>
@@ -145,7 +145,7 @@ export function Documents({ user, params:routeParams, finance=false,clinic,recep
               {data.rows.length?<DocumentTable currentOrder={order} rows={data.rows} balances={finance||Boolean(order&&data.can_view_payments!==false)} user={user} returnTo={here} onWithdraw={csrf?setWithdraw:undefined}
                 onPayment={csrf&&['owner','accountant'].includes(user.role)?setPayment:undefined} />
                 :<Empty icon={FileText} title={filtersActive?'Документы не найдены':'Документов пока нет'}
-                  message={filtersActive?undefined:'Выпустите документ по готовому заказу.'} />}
+                  message={filtersActive?undefined:'Выпустите документ по готовому наряду.'} />}
             </div>
             {data.count>20&&<div className="flex items-center justify-between gap-2 border-t px-5 py-3">
               <span className="text-sm text-muted-foreground">{(page-1)*20+1}–{Math.min(page*20,data.count)} из {data.count}</span>

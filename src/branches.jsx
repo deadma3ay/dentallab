@@ -91,9 +91,9 @@ function BranchEditor({ id, csrf,owner=true }) {
     if (!clinic) return <Empty title="Клиника не найдена" />
     return <>
       <Heading title="Филиалы" description={clinic.name} back="#/clinics">
+        <ClinicSections id={id} current="branches" owner={owner} />
         <Button disabled={!!editing} onClick={()=>edit({})}><Plus />Добавить филиал</Button>
       </Heading>
-      <ClinicSections id={id} current="branches" owner={owner} />
       {!editing&&<Problem>{mutation.error}</Problem>}
       {editing&&<Card className="mb-4 shadow-none">
         <CardHeader><CardTitle>{editing.id?'Редактирование филиала':'Новый филиал'}</CardTitle></CardHeader>

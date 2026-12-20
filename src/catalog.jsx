@@ -377,8 +377,9 @@ export function ClinicPricing({ id,csrf }) {
     search.state.refresh()
   }
   return <Result state={clinic}>{party=><>
-    <Heading title="Прайс клиники" description={party.name} back="#/clinics" />
-    <ClinicSections id={id} current="pricing" />
+    <Heading title="Прайс клиники" description={party.name} back="#/clinics">
+      <ClinicSections id={id} current="pricing" />
+    </Heading>
     <ClinicRule key={party.id+party.pricing_revision} party={party} mutation={mutation} onSaved={refresh} reload={clinic.refresh} />
     {!editing&&<Problem>{mutation.error}</Problem>}
     {saved&&<p role="status" className="mb-3 text-sm text-muted-foreground">{saved}</p>}

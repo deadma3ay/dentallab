@@ -166,6 +166,7 @@ export function OrderEditPage({order,csrf,close,saved}) {
   const [confirmed,setConfirmed]=useState(false)
   const [discard,setDiscard]=useState(false)
   const [selected,setSelected]=useState([])
+  const [appliedTeeth,setAppliedTeeth]=useState(false)
   const [expanded,setExpanded]=useState(null)
   const update=useMutation(csrf)
   const form=useRef(null)
@@ -200,8 +201,30 @@ export function OrderEditPage({order,csrf,close,saved}) {
         quantity:['','single','bridge'].includes(row.kind)?String(selected.length):row.quantity}
       :row)
     setExpanded(added[0]?.key??null)
+    setAppliedTeeth(true)
     change({rows:[...draft.rows,...added]})
     return true
+  }
+  function chooseTooth(tooth,event) {
+    const extend=event.ctrlKey||event.metaKey||event.shiftKey
+    const active=draft.rows.filter(row=>!row.removed).map(row=>({row,teeth:readFdi(row.teeth,row.kind).values??[]}))
+    if (!extend) {
+      const match=active.find(entry=>entry.row.key===expanded&&entry.teeth.includes(tooth))??
+        active.findLast(entry=>entry.teeth.includes(tooth))
+      if (match) {
+        setSelected(match.teeth)
+        setExpanded(match.row.key)
+        setAppliedTeeth(true)
+        return
+      }
+    }
+    const current=appliedTeeth?[]:selected
+    const next=extend?(current.includes(tooth)?current.filter(item=>item!==tooth):[...current,tooth]):
+      current.length===1&&current[0]===tooth?[]:[tooth]
+    const match=next.length?active.findLast(entry=>entry.teeth.length===next.length&&next.every(item=>entry.teeth.includes(item))):null
+    setSelected(next)
+    setExpanded(match?.row.key??null)
+    setAppliedTeeth(false)
   }
   function submit(event) {
     event.preventDefault()
@@ -229,9 +252,8 @@ export function OrderEditPage({order,csrf,close,saved}) {
           </div>
           {edit.doctor_reason&&<p className="text-sm text-muted-foreground">{edit.doctor_reason}</p>}</section>
           <section className="panel space-y-4 p-5">
-            {edit.can_add&&<ToothGrid teeth={selected} toggle={(tooth,event)=>setSelected(previous=>
-              event.ctrlKey||event.metaKey||event.shiftKey?previous.includes(tooth)?previous.filter(item=>item!==tooth):[...previous,tooth]:
-                previous.length===1&&previous[0]===tooth?[]:[tooth])}/>}
+            {edit.can_add&&<ToothGrid teeth={selected} assigned={draft.rows.filter(row=>!row.removed)
+              .flatMap(row=>readFdi(row.teeth,row.kind).values??[])} toggle={chooseTooth}/>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-[650]">Работы · {count}</h3>
             {edit.can_add&&<div className="flex max-w-full flex-wrap gap-2">
@@ -239,13 +261,13 @@ export function OrderEditPage({order,csrf,close,saved}) {
                 remaining={()=>20-count} disabled={count>=20} triggerLabel="Выбрать из прайса"
                 onAdd={items=>add(items.map(item=>line(null,item)))}/>
               {edit.can_manual&&<Button type="button" className="h-auto min-h-9 whitespace-normal" variant="outline"
-                disabled={count>=20} onClick={()=>add([line()])}><Plus/>Добавить работу вне прайса</Button>}
+                disabled={count>=20} onClick={()=>add([line()])}><Plus/>Работа вне прайса</Button>}
             </div>}
           </div>
           {edit.add_reason&&<p className="text-sm text-muted-foreground">{edit.add_reason}</p>}
           <div data-register="" className="rounded-lg border">
             <div className="toolbar justify-end"><span data-register-columns="" className="empty:hidden"/></div>
-            <Table className="register-table" aria-label="Позиции наряда">
+            <Table className="register-table order-work-lines" aria-label="Позиции наряда">
               <TableHeader><TableRow>{['Работа','Зубы','Количество','Цена за ед.','Действия'].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
               <TableBody>{editGroups(draft.rows).map(group=>{
                 const {row,index}=group[0]
@@ -267,7 +289,7 @@ export function OrderEditPage({order,csrf,close,saved}) {
                       {canRemove&&<DeleteButton size="icon-sm" aria-label={'Удалить позицию '+(index+1)} onClick={removeGroup}/>}
                     </div></TableCell>
                   </TableRow>}
-                  <TableRow className={shown?undefined:'!hidden'} onInvalidCapture={()=>setExpanded(row.key)}>
+                  <TableRow hidden={!shown} onInvalidCapture={()=>setExpanded(row.key)}>
                     <TableCell colSpan={5}><div className="space-y-2">{group.map(({row:line,index:position})=>
                       <EditLine key={line.key} row={line} index={position} edit={edit} change={patch=>changeLine(position,patch)}
                         remove={group.length>1&&!row.removed?()=>changeLine(position,{removed:true}):undefined}/>

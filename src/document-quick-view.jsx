@@ -84,7 +84,7 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect, 
           </div>)}
           {otherOrders.length>0&&<div className="flex flex-wrap gap-2">
             {otherOrders.map(order=><Button size="sm" key={order.id}
-              variant="link" className="px-0" asChild><a href={'#/orders/'+order.id}>Заказ № {order.number}</a></Button>)}
+              variant="link" className="px-0" asChild><a href={'#/orders/'+order.id}>Наряд № {order.number}</a></Button>)}
           </div>}
         </section>}
         {positions.length>0&&<section className="quick-positions min-w-0">
@@ -101,7 +101,7 @@ export function DocumentQuickView({ id, user, currentOrder, returnTo, onSelect, 
                   <TableCell data-label="Позиция" className="font-medium whitespace-normal [overflow-wrap:anywhere]">{item.name}
                     {item.no_charge&&<small className="block text-muted-foreground">Без оплаты</small>}
                     {!!item.price_adjustment&&<small className="block text-muted-foreground">{ruleText(item.applied_bp)} · {rub(Math.abs(item.price_adjustment))}</small>}
-                    {showNumbers&&item.order_number&&<small className="block font-normal text-muted-foreground">Заказ № {item.order_number}</small>}
+                    {showNumbers&&item.order_number&&<small className="block font-normal text-muted-foreground">Наряд № {item.order_number}</small>}
                   </TableCell>
                   <TableCell data-label="Количество" className="text-right">{operation?operationQuantityLabel(item):item.quantity+' '+(item.unit??'шт.')}</TableCell>
                   <TableCell data-label="Сумма" className="text-right font-semibold">{operation?(item.included?'Включено':rub(operationAmount(item))):rub(workTotal(item))}</TableCell>

@@ -20,8 +20,9 @@ export function ClinicWorkspace({ id,mode,params,user,csrf }) {
   const back=clinicPath(id,section)
   const newPath='/new?'+new URLSearchParams({clinic:id,from:back})
   return <Result state={info}>{data=><>
-    <Heading title={(data.party??data).name} description={sectionTitles[section]} back="#/clinics" />
-    <ClinicSections id={id} current={section} owner={owner} />
+    <Heading title={(data.party??data).name} description={sectionTitles[section]} back="#/clinics">
+      <ClinicSections id={id} current={section} owner={owner} />
+    </Heading>
     {section==='overview'&&<Overview data={data} csrf={csrf} refresh={info.refresh} />}
     {section==='orders'&&<Orders createHref={'#/orders'+newPath} clinic={id} params={params} office owner={owner} csrf={csrf}/>}
     {section==='documents'&&<Documents csrf={csrf} user={user} clinic={id} params={params}/>}

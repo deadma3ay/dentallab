@@ -21,7 +21,7 @@ function readSettings(key) {
 
 function headings(table) {
   const names=new Map()
-  const cells=Array.from(table?.tHead?.rows[0]?.cells??[])
+  const cells=Array.from(table?.tHead?.rows[0]?.cells??[]).filter(cell=>!cell.hasAttribute('data-column-settings-cell'))
   cells.sort((a,b)=>Number(a.dataset.columnSource)-Number(b.dataset.columnSource))
   return cells.map((cell,index)=>{
     const label=clean(cell.textContent)||cell.getAttribute('aria-label')||cell.querySelector('[aria-label]')?.getAttribute('aria-label')||
@@ -42,10 +42,12 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
     const resize=()=>{
       const available=table.parentElement.clientWidth
       const cards=!table.tHead||getComputedStyle(table.tHead).display==='none'||getComputedStyle(table).display!=='table'
+      table.toggleAttribute('data-column-settings-cards',cards)
       if (measured&&previousWidth===available&&previousCards===cards) return
       measured=true
       previousWidth=available
       previousCards=cards
+      const settingsCell=table.tHead?.querySelector('[data-column-settings-cell]')
       const columns=headings(table)
       if (!columns.length) {setLayout(null);return}
       const key='dental:columns:1:'+scope+':'+(scopeName||table.getAttribute('aria-label')||columns.map(c=>c.key).join('|'))
@@ -59,9 +61,9 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
         table.classList.contains('preview-lines')?table.closest('.quick-positions')?.querySelector('[data-document-columns]'):
         table.matches('.tech-queue,.team-workload')?table.closest('.panel')?.querySelector('[data-production-columns]'):
         table.closest('.clinic-directory')?.querySelector('[data-clinic-columns]')
-      setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.columns.length===columns.length&&
+      setLayout(prev=>prev?.key===key&&prev.available===available&&prev.cards===cards&&prev.slot===slot&&prev.settingsCell===settingsCell&&prev.columns.length===columns.length&&
         columns.every((c,i)=>['cell','key','heading','content','controls','required','fixedWidth'].every(k=>c[k]===prev.columns[i][k]))?
-        prev:{columns,key,cards,slot,available})
+        prev:{columns,key,cards,slot,available,settingsCell})
     }
     resize()
     const watch=new ResizeObserver(resize)
@@ -76,7 +78,7 @@ export function ColumnTools({table,revision,scopeName,id,setOrder}) {
 const noDrag=[]
 
 function Settings({table,layout,id,setOrder}) {
-  const {columns:source,cards,key,slot,available}=layout
+  const {columns:source,cards,key,slot,available,settingsCell}=layout
   const [settings,setSettings]=useState(()=>readSettings(key))
   const order=useMemo(()=>{
     const fixed=source.filter(c=>c.fixedWidth).map(c=>c.key)
@@ -122,8 +124,8 @@ function Settings({table,layout,id,setOrder}) {
 
   }
   if (!cards&&available&&(slot||settings.fit||custom.length||visible.length<columns.length)) {
-    const {size,widths}=fitColumns(visible,available,width,true)
-    rules.push(selector+'{table-layout:fixed!important;width:'+size+'px!important;min-width:0!important}')
+    const {size,widths}=fitColumns(visible,available-(settingsCell?36:0),width,!settingsCell)
+    rules.push(selector+'{table-layout:fixed!important;width:'+(size+(settingsCell?36:0))+'px!important;min-width:0!important}')
     rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){overflow-wrap:anywhere;max-width:none!important}')
     if (!table.classList.contains('journal-compact')) rules.push(selector+' > :is(tbody,thead,tfoot) > tr > :is(td,th){white-space:normal!important}')
     for (const c of visible) rules.push(head(c)+'{width:'+widths.get(c)+'px!important}')
@@ -220,7 +222,7 @@ function Settings({table,layout,id,setOrder}) {
   </Popover>
   return <>
     <style media="screen">{rules.join('\n')}</style>
-    {!cards&&last?createPortal(menu,last.cell):slot?createPortal(menu,slot):
+    {!cards&&settingsCell?createPortal(menu,settingsCell):slot?createPortal(menu,slot):
       <div className="flex justify-end px-4 py-2 no-print">{menu}</div>}
     {!cards&&visible.map(c=>createPortal(<span role="separator" aria-orientation="vertical" aria-label={'Ширина · '+c.label}
       className="column-grip no-print" title="Потяните за границу. Двойной щелчок вернёт исходную ширину."

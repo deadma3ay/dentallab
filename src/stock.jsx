@@ -136,12 +136,12 @@ function StockRegister({rows,params:route,cart,create,count,begin}) {
   return <>
     <div className="registry-toolbar stock-toolbar stock-tools">
       <div className="registry-tools" role="search">
-        <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
-          onChange={e=>change({q:e.target.value})}/>
         <FilterPopover open={open} onOpenChange={setOpen}>
           {open&&<StockFilters rows={searched} units={units} applied={applied}
             apply={next=>{change(next);setOpen(false)}}/>}
         </FilterPopover>
+        <SearchBox label="Найти материал" placeholder="Название или артикул" value={query} maxLength={168}
+          onChange={e=>change({q:e.target.value})}/>
         <span data-stock-columns="" className="empty:hidden"/>
         {basket&&<StockPurchase cart={basket}/>}
         {begin&&<StockCountTools count={count} params={params} disabled={cart?.busy} begin={begin}/>}

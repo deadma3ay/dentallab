@@ -202,10 +202,16 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         AND (o.status<>'ready' OR o.source<>'digital' OR NOT EXISTS(
             SELECT 1 FROM cad_series s WHERE s.lab_id=o.lab_id AND s.order_id=o.id
         ) OR dental_source_ready(o.lab_id,o.id,o.digital_source_ref))
-        AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind<>'work_order')
+        AND o.id IN ($in) AND NOT EXISTS(SELECT 1 FROM dental_current_documents d WHERE d.lab_id=o.lab_id AND d.order_id=o.id AND d.kind NOT IN ('work_order','act'))
         AND NOT EXISTS(SELECT 1 FROM dental_current_coverage b WHERE b.lab_id=o.lab_id AND b.order_id=o.id)
         ORDER BY o.number",[$lab,$clinic,$first,$first,...$ids])->fetchAll();
-    requireValue(count($orders)===count($ids),$selected?'Выберите наряды одной клиники без выпущенных документов.':'Наряды должны быть готовы, относиться к одной клинике и месяцу и не иметь выпущенных документов.',409);
+    requireValue(count($orders)===count($ids),$selected?'Выберите наряды одной клиники без действующего счёта или детализации.':'Выберите готовые наряды одной клиники за один месяц без действующего счёта или детализации.',409);
+    $issuedActs=query($db,"SELECT a.id,a.number,a.revision,o.number AS order_number
+        FROM dental_current_documents a JOIN orders o ON o.lab_id=a.lab_id AND o.id=a.order_id
+        WHERE a.lab_id=? AND a.order_id IN ($in) AND a.kind='act' AND a.handoff_id IS NULL ORDER BY o.number",
+        [$lab,...$ids])->fetchAll();
+    requireValue(!$issuedActs||count($issuedActs)===count($orders),
+        'Отдельные акты есть только у части нарядов. Оформите акты по остальным или выберите наряды с одинаковым статусом актов.',409);
     $items=query($db,"SELECT concat_ws(' · ',i.name,CASE WHEN i.catalog_item_id IS NOT NULL AND i.teeth ~ '^[1-4][1-8]( [1-4][1-8])*$' THEN i.teeth END) AS name,
         i.quantity,i.unit_price,i.sku,i.unit,o.number AS order_number,
         i.price_adjustment,(i.price_snapshot->>'applied_bp')::integer AS applied_bp,i.no_charge
@@ -224,6 +230,7 @@ function periodBillingDraft(PDO $db,array $user,array $params): array {
         'seller'=>query($db,'SELECT '.partyColumns('lab').' FROM labs WHERE id=?',[$lab])->fetch(),
         'client'=>query($db,'SELECT '.partyColumns('clinic').' FROM clinics WHERE lab_id=? AND id=?',[$lab,$clinic])->fetch(),
         'items'=>$items,'operations'=>$operations];
+    if ($issuedActs) $snapshot['existing_acts']=$issuedActs;
     if ($selected) $snapshot['paid_before_issue']=(int)query($db,"SELECT COALESCE(sum(amount),0) FROM payments WHERE lab_id=? AND order_id IN ($in) AND document_id IS NULL",[$lab,...$ids])->fetchColumn();
     return ['snapshot'=>$snapshot,'total'=>$total,'preview_hash'=>documentVersion($snapshot,$total)];
 }
@@ -244,7 +251,8 @@ function issuePeriodDocuments(PDO $db,array $user,array $data,bool $preparedOnly
     $due=optionalDate($data,'pay_due_on','Оплатить до');
     $issued=[];
     $byHandoff=!empty($snapshot['by_handoff']);
-    foreach($byHandoff?['invoice']:['invoice','act','detail'] as $kind)
+    $kinds=$byHandoff?['invoice']:(!empty($snapshot['existing_acts'])?['invoice','detail']:['invoice','act','detail']);
+    foreach($kinds as $kind)
         $issued[$kind]=insertIssuedDocument($db,$lab,$anchor,$kind,$snapshot,$draft['total'],$kind==='invoice'?$due:null,null,$preparedOnly);
     if ($byHandoff||($data['mode']??'')==='selection') query($db,'UPDATE payments p SET document_id=? FROM dental_current_coverage b
         WHERE b.lab_id=? AND b.anchor_order_id=? AND p.lab_id=b.lab_id AND p.order_id=b.order_id AND p.document_id IS NULL',

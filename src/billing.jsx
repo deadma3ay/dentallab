@@ -45,7 +45,7 @@ export function ClinicBillingRule({ clinic, mutation, onSave }) {
     mutation.send('clinic-billing',{id:clinic.id,...fields(event.currentTarget)},onSave)
   }}>
     <Choice label="Как готовить комплект после готовности" name="mode" defaultValue={clinic.billing_mode}
-      options={[[ 'manual','Вручную' ],[ 'per_order','На каждый заказ' ],[ 'monthly','За календарный месяц' ]]} />
+      options={[[ 'manual','Вручную' ],[ 'per_order','На каждый наряд' ],[ 'monthly','За календарный месяц' ]]} />
     <Problem>{mutation.error}</Problem>
     <Button type="submit" disabled={mutation.pending}>Сохранить</Button>
   </form>
@@ -73,13 +73,13 @@ export function BillingPreparations({ csrf,journal,invoiceOnly=false }) {
     setChosen([])
   }
   return <><Heading title={invoiceOnly?'Подготовка счёта':'Подготовка документов'} back={invoiceOnly?'#/finance':'#/documents'}>
-    {invoiceOnly&&<Button asChild><a href="#/documents/new">Счёт на один заказ</a></Button>}
+    {invoiceOnly&&<Button asChild><a href="#/documents/new">Счёт на один наряд</a></Button>}
     {journal&&<Button size="lg" asChild><a href="#/documents/preparation?mode=month">Собрать за месяц</a></Button>}
   </Heading>
     <div className="mb-4 space-y-4">
       {!invoiceOnly&&<div className="max-w-sm">
         <Choice label="Комплекты" value={mode} onValueChange={value=>change(setMode,value)}
-          options={[[ 'handoff','Начисления без счёта' ],[ 'per_order','На заказ' ],[ 'monthly','За месяц' ]]} />
+          options={[[ 'handoff','Начисления без счёта' ],[ 'per_order','На наряд' ],[ 'monthly','За месяц' ]]} />
       </div>}
       {mode==='handoff'&&<p className="text-sm text-muted-foreground">Наряды с полным начислением, включая наряды с актом. В один счёт можно включить работы одной клиники за один месяц с одинаковым основанием начисления.</p>}
       <BillingSearch search={search} invoiceOnly={invoiceOnly} />
@@ -108,9 +108,9 @@ export function BillingPreparations({ csrf,journal,invoiceOnly=false }) {
           {!invoiceOnly&&<Choice label="Врач" value={doctor} onValueChange={value=>change(setDoctor,value)}
             options={[[ 'all','Все врачи' ],...doctors.map(row=>[row.key,row.label])]} />}
         </div>
-        <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 заказов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение {invoiceOnly?'периода':'периода или врача'} очищает его.</p>
+        <p className="mb-3 text-sm text-muted-foreground">Отметьте до 50 нарядов одной клиники за один месяц. Поиск и смена страницы сохраняют выбор. Изменение {invoiceOnly?'периода':'периода или врача'} очищает его.</p>
       </>}
-      {!rows.length?<section className="panel"><Empty title={search.query?'По вашему запросу заказы не найдены':'Комплектов для подготовки пока нет'} /></section>:
+      {!rows.length?<section className="panel"><Empty title={search.query?'По вашему запросу наряды не найдены':'Комплектов для подготовки пока нет'} /></section>:
         <section className="panel"><PreparationTable invoiceOnly={invoiceOnly} rows={rows} selection={grouped?selection:null} toggle={toggle} compatible={compatible} /></section>}
     </>}</Result>
   </>
@@ -194,8 +194,11 @@ function PeriodPreview({ csrf,params,invoiceOnly,from }) {
   const [due,setDue]=useState('')
   return <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-[940px]">
     <DialogHeader><DialogTitle>{handoff?'Общий счёт':'Комплект'} за {params.period}</DialogTitle>
-      <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт, акт и детализация для выбранных нарядов.'}</DialogDescription></DialogHeader>
-    <Result state={result}>{draft=><>
+      <DialogDescription>{handoff?'Ранее полученные оплаты учтены. Акты остаются у каждой выдачи.':'Счёт и детализация для выбранных нарядов. Общий акт выпустим, если по нарядам ещё нет отдельных актов.'}</DialogDescription></DialogHeader>
+    <Result state={result}>{draft=>{
+      const acts=draft.snapshot.existing_acts??[]
+      const tabs=Object.entries(billingDocLabels).filter(([kind])=>kind!=='act'||!acts.length)
+      return <>
       <InvoiceBank check={draft.bank_check} seller={draft.snapshot.seller} csrf={csrf}
         refresh={()=>{mutation.setError('');result.refresh()}}/>
       {draft.offered?.length>0&&<Label className="items-start leading-normal">
@@ -203,11 +206,12 @@ function PeriodPreview({ csrf,params,invoiceOnly,from }) {
         Зачесть аванс клиники · {draft.offered.map(r=>r.reference+' — '+rub(r.amount)).join(', ')}
       </Label>}
       {handoff?<DocumentPaper snapshot={draft.snapshot} total={draft.total} kind="invoice" title={'Счёт за '+params.period} />:<Tabs defaultValue="invoice">
-        <TabsList aria-label="Документы комплекта">{Object.entries(billingDocLabels).map(([kind,label])=><TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}</TabsList>
-        {Object.entries(billingDocLabels).map(([kind,label])=><TabsContent key={kind} value={kind}>
+        <TabsList aria-label="Документы комплекта">{tabs.map(([kind,label])=><TabsTrigger key={kind} value={kind}>{label}</TabsTrigger>)}</TabsList>
+        {tabs.map(([kind,label])=><TabsContent key={kind} value={kind}>
           <DocumentPaper snapshot={draft.snapshot} total={draft.total} kind={kind} title={label+' за '+params.period} />
         </TabsContent>)}
       </Tabs>}
+      {acts.length>0&&<p className="text-sm text-muted-foreground">Отдельные акты уже выпущены по нарядам {acts.map(act=>'№ '+act.order_number).join(', ')}.</p>}
       <form className="space-y-3" onSubmit={event=>{
         event.preventDefault()
         if (draft.bank_check) return
@@ -221,7 +225,7 @@ function PeriodPreview({ csrf,params,invoiceOnly,from }) {
           {mutation.error&&!draft.bank_check&&<Button type="button" variant="outline" onClick={()=>{mutation.setError('');result.refresh()}}>Обновить предпросмотр</Button>}
           <Button type="submit" disabled={mutation.pending||!!draft.bank_check}>{handoff?'Выпустить счёт':'Выпустить комплект'}</Button></DialogFooter>
       </form>
-    </>}</Result>
+    </>}}</Result>
   </DialogContent>
 }
 
@@ -233,20 +237,20 @@ function preparationLink(row,selection) {
 function PreparationTable({ rows,selection,toggle,compatible,invoiceOnly }) {
   return <Table>
     <TableHeader><TableRow>{selection&&<TableHead className="w-10"><span className="sr-only">Включить</span></TableHead>}
-      <TableHead>Заказ</TableHead><TableHead>{invoiceOnly?'Клиника':'Клиника и врач'}</TableHead>
+      <TableHead>Наряд</TableHead><TableHead>{invoiceOnly?'Клиника':'Клиника и врач'}</TableHead>
       <TableHead>Стоимость работ и позиций</TableHead><TableHead className="text-right">Действия</TableHead></TableRow></TableHeader>
     <TableBody>{rows.map(row=><TableRow key={row.order_id}>
-      {selection&&<TableCell><Checkbox aria-label={'Включить заказ № '+row.number} checked={selection.has(row.order_id)}
+      {selection&&<TableCell><Checkbox aria-label={'Включить наряд № '+row.number} checked={selection.has(row.order_id)}
         disabled={!compatible(row)||!selection.has(row.order_id)&&selection.size>=50} onCheckedChange={value=>toggle(row,value===true)} /></TableCell>}
       <TableCell><a className="table-link" href={preparationLink(row,selection)}>№ {row.number}{row.title&&' · '+row.title}</a>
         <small className="block text-muted-foreground">{row.accrual_basis&&accrualLabels[row.accrual_basis]+' · '}{date(row.ready_on)}{row.clinic_reference&&' · '+row.clinic_reference}</small></TableCell>
       <TableCell>{row.clinic}<small className="block text-muted-foreground">{row.doctor}</small></TableCell>
       <TableCell>{rub(row.total)}</TableCell>
-      <TableCell className="text-right"><Actions label={'Действия заказа № '+row.number}
+      <TableCell className="text-right"><Actions label={'Действия наряда № '+row.number}
         items={[(!selection||row.mode==='handoff')?{
           text:row.mode==='handoff'?'Подготовить счёт':'Открыть комплект',icon:row.mode==='handoff'?FilePlus2:Files,
           href:preparationLink(row,selection),
-        }:{text:'Открыть заказ',icon:Eye,href:preparationLink(row,selection)}]}/></TableCell>
+        }:{text:'Открыть наряд',icon:Eye,href:preparationLink(row,selection)}]}/></TableCell>
     </TableRow>)}</TableBody>
   </Table>
 }

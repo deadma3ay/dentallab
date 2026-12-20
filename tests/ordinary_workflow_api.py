@@ -48,8 +48,13 @@ def run(pw, peer, folder):
     expect(button(register,"Выбрать для счёта")).to_have_count(0)
     expect(register.get_by_role("region",name="Сводка по нарядам")).to_have_count(0)
     register.set_viewport_size(dict(width=1536,height=950))
+    search=register.get_by_placeholder("Номер, зуб, работа, клиника, врач или исполнитель")
+    assert button(register,"Фильтры").bounding_box()["x"]<search.bounding_box()["x"]
     headers=register.locator("table.office-orders thead th:visible")
+    expect(headers.last).to_have_attribute("data-column-settings-cell","")
     expect(button(headers.last,"Столбцы")).to_be_visible()
+    finances=register.get_by_role("navigation",name="Разделы")
+    expect(finances.get_by_role("link",name="ФОТ техников",exact=True)).to_be_visible()
     button(headers.last,"Столбцы").click()
     expect(register.get_by_role("dialog",name="Столбцы таблицы")).to_be_visible()
     button(register,"Готово").click()
@@ -73,7 +78,12 @@ def run(pw, peer, folder):
     expect(option(outside)).to_be_enabled()
     option(job).check()
     select_page.click()
-    button(register,"Выставить общий счёт").click()
+    clear_selection=button(register,"Снять выбор")
+    issue_selection=button(register,"Выставить общий счёт")
+    count=register.get_by_text("Выбрано нарядов · 2",exact=True)
+    assert count.bounding_box()["x"]<clear_selection.bounding_box()["x"]<issue_selection.bounding_box()["x"]
+    assert issue_selection.bounding_box()["x"]+issue_selection.bounding_box()["width"]<search.bounding_box()["x"]+search.bounding_box()["width"]
+    issue_selection.click()
     dialog=register.get_by_role("dialog")
     expect(dialog.get_by_role("tab",name="Детализация",exact=True)).to_be_visible()
     with register.expect_response(lambda response:"action=period-document-issue" in response.url) as reply:
@@ -158,6 +168,19 @@ def run(pw, peer, folder):
     assert removed["ids"]==[regenerated["act"]]
     assert {doc["id"] for doc in owner.request("order-documents",id=outside)}=={regenerated["invoice"],regenerated["detail"]}
     act_page.context.unroute_all(behavior="wait")
+
+    first_act_order=make_order(other,"Отдельный акт за начало месяца","14")
+    second_act_order=make_order(other,"Отдельный акт за конец месяца","15")
+    acts=[]
+    for order_id in (first_act_order,second_act_order):
+        owner.request("status",dict(id=order_id,status="accepted"))
+        acts.append(owner.request("issue",dict(id=order_id,kind="act"))["id"])
+    monthly=dict(mode="selection",clinic=other,period=today[:7],orders=first_act_order+","+second_act_order)
+    proof=owner.request("period-document-preview",**monthly)
+    assert {act["id"] for act in proof["snapshot"]["existing_acts"]}==set(acts)
+    consolidated=owner.request("period-document-issue",dict(monthly,preview_hash=proof["preview_hash"]))["documents"]
+    assert set(consolidated)=={"invoice","detail"}
+    assert {doc["id"] for doc in owner.request("order-documents",id=second_act_order)}=={acts[1],*consolidated.values()}
 
     admin.request("status",dict(id=job,status="accepted"))
     tasks=owner.request("order",id=job)["tasks"]

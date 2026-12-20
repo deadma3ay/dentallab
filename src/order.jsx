@@ -114,7 +114,7 @@ function OrderFacts({order,canManage}) {
 }
 
 const transitionLabels = {
-  waiting: 'Запросить исходные данные', accepted: 'Принять заказ', modeling: 'Начать моделирование',
+  waiting: 'Запросить исходные данные', accepted: 'Принять наряд', modeling: 'Начать моделирование',
   production: 'Передать в производство', quality: 'Передать на контроль', ready: 'Отметить готовым',
   transferred: 'Отметить передачу', delivered: 'Отметить доставку', closed: 'Завершить наряд', canceled: 'Отменить наряд',
 }
@@ -275,7 +275,7 @@ export function Order({ id, params, user, csrf }) {
           })),...orderRemovalItems(order,setRemoval)]} />}
       </div>}>
       {order.original_order&&<Button size="sm" variant="outline" asChild><a href={'#/orders/'+order.original_order.id+(canViewWarranty?'?tab=warranty':'')}>
-        Рекламация к заказу № {order.original_order.number}</a></Button>}
+        Рекламация к наряду № {order.original_order.number}</a></Button>}
     </Heading>
     <CardTimeline order={order}/>
     <div className="mb-3"><Problem>{update.error}</Problem>
@@ -436,10 +436,10 @@ export function Order({ id, params, user, csrf }) {
     <Dialog open={showWait} onOpenChange={setShowWait}>
       <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Запросить исходные данные по заказу № {order.number}?</DialogTitle>
+          <DialogTitle>Запросить исходные данные по наряду № {order.number}?</DialogTitle>
           <DialogDescription>{order.inquiry?.recipients.length?
-            'В клинике запрос увидит только выбранный получатель. После отправки заказ перейдёт в ожидание ответа в Dental.':
-            'При переводе в ожидание сотрудники клиники с доступом к заказу и администраторы лаборатории увидят уведомление в Dental.'}</DialogDescription>
+            'В клинике запрос увидит только выбранный получатель. После отправки наряд перейдёт в ожидание ответа в Dental.':
+            'При переводе в ожидание сотрудники клиники с доступом к наряду и администраторы лаборатории увидят уведомление в Dental.'}</DialogDescription>
         </DialogHeader>
         {order.inquiry&&!order.inquiry.pending&&<Ask key={order.inquiry.version} order={order} csrf={csrf}
           refresh={()=>{setShowWait(false);setTab('main');result.refresh()}}/>}
@@ -489,7 +489,7 @@ function OrderTotals({ order,csrf,refresh,onRecorded }) {
   }
   if (order.invoice_total!==false) {
     if (Number(order.invoice_adjustment)) rows.push(['Корректировка по сводному счёту',order.invoice_adjustment])
-    const label=order.period_billed?'Сумма заказа в сводном счёте':'Итого по счёту'
+    const label=order.period_billed?'Сумма наряда в сводном счёте':'Итого по счёту'
     rows.push([order.invoice_id?<a className="table-link" href={'#/documents/'+order.invoice_id+'?from='+encodeURIComponent(location.hash)}>{label}</a>:label,order.invoice_total])
   }
   if (bill) {

@@ -36,7 +36,7 @@ import { AdjacentOrders, payment, useJournalView, useJournalFocus } from './jour
 import { OrderLookup, PreviousOrder, hasClinicNumber, useRegisterWidth } from './order-lookup'
 import { ArchiveMatches } from './trial-archive'
 import { inputLabels, OrderSamples } from './samples'
-import { OrderLabels, ScanTag } from './labels'
+import { OrderLabels } from './labels'
 import { Fittings } from './fittings'
 import { UsedLots } from './production-lots'
 import { ReviewDetails, ReviewFields, completeReview, reviewProof } from './quality-review'
@@ -159,10 +159,6 @@ function Registry({id,route,user,csrf,storage}) {
         </Tabs>
         <div className="registry-tools ml-auto">
           {!showingDrafts&&<>
-            <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
-              onChange={event=>{setTerm(event.target.value);navigate()}}>
-              <ScanTag compact manualRef={searchInput} onRead={value=>{setTerm(value);setQuery(value);navigate()}}/>
-            </SearchBox>
             <FilterPopover open={!!editing} onOpenChange={open=>setEditing(open?team:null)}>
               <>
                 <div className="filters-body">
@@ -174,6 +170,8 @@ function Registry({id,route,user,csrf,storage}) {
                 </div>
               </>
             </FilterPopover>
+            <SearchBox inputRef={searchInput} label="Найти наряд" value={term} maxLength={100} placeholder="Найти наряд"
+              onChange={event=>{setTerm(event.target.value);navigate()}}/>
             <span data-journal-columns="" className="hidden empty:hidden lg:inline-flex"/>
           </>}
           <Button asChild className="register-create ml-auto"><a href="#/journal/new?fresh=1"><Plus />Новый наряд</a></Button>

@@ -217,17 +217,50 @@ export function OfficeAdjustment({rows,review,owner,value,change,disabled}) {
 export function OfficeSubmit({review,pairs,onRefresh,empty,back,busy,source,hasFiles,draft,blocked,uploading,waitForLink,incompleteScans}) {
   const {problem,units,priced,total,reasons}=review
   const ready=review.ready&&!pairs.blocked&&!incompleteScans
-  return <section aria-label="Приёмка наряда" className="flex flex-wrap items-center justify-end gap-4 rounded-xl border bg-card px-5 py-4">
-    {!empty&&<div className="min-w-0 flex-1 basis-64 space-y-1 text-sm" aria-live="polite">
+  const reviewNotes=new Map()
+  for (const reason of reasons) {
+    const match=/^Работа (\d+)\. (.+)$/.exec(reason)
+    const message=match?.[2]??reason
+    const positions=reviewNotes.get(message)??[]
+    if (match) positions.push(match[1])
+    reviewNotes.set(message,positions)
+  }
+  return <section aria-label="Приёмка наряда" className="flex flex-wrap items-start justify-end gap-4 rounded-xl border bg-card px-5 py-4">
+    {!empty&&<div className="min-w-0 flex-1 basis-80 space-y-3" aria-live="polite">
       <ToothReview check={pairs} onRefresh={onRefresh}/>
       {!pairs.blocked&&(problem?<Problem>{problem}</Problem>:<>
-        <p className="font-semibold">{units} {units===1?'изделие':units<5?'изделия':'изделий'}{!priced?' · Сумма после оценки':total?' на '+rub(total):' · Без оплаты'}</p>
-        {priced&&!!review.bp&&<p>До корректировки {rub(review.subtotal)} · {ruleText(review.bp)} на работы по общему прайсу · {rub(total-review.subtotal)}</p>}
-        {reasons.map(reason=><p key={reason}>{reason}</p>)}
-        {incompleteScans&&<p className="text-destructive">Не все сканы приняты. Исправьте список файлов в начале формы или сохраните заявку без запуска в работу.</p>}
-        {!waitForLink&&<p className="text-muted-foreground">{ready?
-          source==='physical'?'Задания появятся сразу. Начать работу можно после получения и проверки слепка.':
-            hasFiles?'Сканы перейдут в наряд. Начать работу можно после проверки.':
+        <dl className="flex flex-wrap gap-y-3 rounded-lg bg-muted/50 px-3 py-2.5 sm:divide-x">
+          <div className="min-w-24 pr-4">
+            <dt className="text-xs text-muted-foreground">Изделия</dt>
+            <dd className="font-semibold">{units}</dd>
+          </div>
+          {priced&&!!review.bp&&<>
+            <div className="min-w-32 px-4">
+              <dt className="text-xs text-muted-foreground">До корректировки</dt>
+              <dd className="font-medium">{rub(review.subtotal)}</dd>
+            </div>
+            <div className="min-w-28 px-4">
+              <dt className="text-xs text-muted-foreground">{ruleText(review.bp)}</dt>
+              <dd className="font-medium">{rub(total-review.subtotal)}</dd>
+            </div>
+          </>}
+          <div className="min-w-32 px-4">
+            <dt className="text-xs text-muted-foreground">Итого</dt>
+            <dd className="font-semibold">{!priced?'После оценки':total?rub(total):'Без оплаты'}</dd>
+          </div>
+        </dl>
+        {(reasons.length>0||incompleteScans)&&<div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-sm">
+          <p className="font-semibold text-amber-900">Перед приёмкой</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-950">
+            {[...reviewNotes].map(([message,positions])=><li key={message}>
+              {positions.length>0&&<strong>{positions.length===1?'Работа ':'Работы '}{positions.join(', ')} · </strong>}{message}
+            </li>)}
+            {incompleteScans&&<li>Исправьте список сканов в начале формы.</li>}
+          </ul>
+        </div>}
+        {!waitForLink&&<p className="text-xs text-muted-foreground">{ready?
+          source==='physical'?'Задания появятся сразу. Работу можно начать после проверки слепка.':
+            hasFiles?'Сканы перейдут в наряд. Работу можно начать после проверки.':
               'Задания появятся сразу. Для начала работы понадобится проверенный скан.':
           'Заявка получит номер. Задания и резерв появятся после приёмки.'}</p>}
       </>)}

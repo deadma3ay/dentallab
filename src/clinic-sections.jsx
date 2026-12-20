@@ -14,7 +14,7 @@ export function ClinicSections({ id,current,owner=true }) {
     ['branches','Филиалы',Building2],...(owner?[['pricing','Прайс',Tags]]:[]),['documents','Документы',FileText],
   ]
   const routes=Object.fromEntries(sections.map(([key])=>[key,clinicPath(id,key)]))
-  return <div className="mb-4 overflow-x-auto">
+  return <div className="min-w-0 max-w-full overflow-x-auto">
     <RegisterSwitch label="Карточка клиники" sections={sections} routes={routes} active={current}/>
   </div>
 }

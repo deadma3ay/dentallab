@@ -109,8 +109,9 @@ export function ClinicDoctors({ id,csrf,owner=true }) {
     const clinic=rows.find(row=>row.id===id)
     if (!clinic) return <Empty title="Клиника не найдена" />
     return <>
-      <Heading title="Врачи" description={clinic.name} back="#/clinics"/>
-      <ClinicSections id={id} current="doctors" owner={owner} />
+      <Heading title="Врачи" description={clinic.name} back="#/clinics">
+        <ClinicSections id={id} current="doctors" owner={owner} />
+      </Heading>
       {!editing&&<Problem>{mutation.error}</Problem>}
       <section className="panel clinic-directory doctor-directory" data-register="">
         <RegisterTools label="Найти врача" placeholder="ФИО или специальность" query={query} onSearch={search}

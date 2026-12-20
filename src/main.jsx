@@ -63,10 +63,7 @@ const ProductionQueue = lazyPage(production, 'ProductionQueue')
 const QualityQueue = lazyPage(() => import('./quality-queue'), 'QualityQueue')
 const Piecework = lazyPage(() => import('./piecework'), 'Piecework')
 const Technicians = lazyPage(production, 'Technicians')
-const BillingPreparations = lazyPage(() => import('./billing'), 'BillingPreparations')
 const NewDocumentPackage = lazyPage(() => import('./billing'), 'NewDocumentPackage')
-const Reconciliation = lazyPage(() => import('./reconciliation'), 'Reconciliation')
-const ClinicAdvances = lazyPage(() => import('./clinic-advances'), 'ClinicAdvances')
 const Support = lazyPage(() => import('./support'), 'Support')
 const SupportOperations = lazyPage(() => import('./support-operations'), 'SupportOperations')
 const Staff = lazyPage(() => import('./staff'), 'Staff')
@@ -161,17 +158,17 @@ function Access({ session, route, refresh }) {
 const officeGroups=[
   ['orders','Наряды и клиники',[['','Наряды',ClipboardList],['clinics','Клиники',Building2]]],
   ['lab','Лаборатория',[['production','Производство',Wrench],['stock','Склад',Boxes,true]]],
-  ['finance','Финансы',[['catalog','Прайс',Tags],['documents','Документы',FileText],['analytics','Аналитика',ChartNoAxesCombined,true]]],
+  ['finance','Финансы',[['catalog','Прайс',Tags],['documents','Документы',FileText],['piecework','ФОТ техников',Wallet,true],['analytics','Аналитика',ChartNoAxesCombined,true]]],
 ]
 const logisticsEnabled=false
-const parents={journal:'',orders:'',piecework:'production',technicians:'production',suppliers:'stock',purchases:'stock',finance:'documents'}
-const officeTitles={analytics:'Аналитика',catalog:'Прайс',finance:'Документы',documents:'Документы',suppliers:'Поставщики',technicians:'Техники'}
+const parents={journal:'',orders:'',technicians:'production',suppliers:'stock',purchases:'stock',finance:'documents'}
+const officeTitles={analytics:'Аналитика',catalog:'Прайс',finance:'Документы',documents:'Документы',piecework:'ФОТ техников',suppliers:'Поставщики',technicians:'Техники'}
 const defaultGroups={orders:true,lab:false,finance:true}
 
 function OfficeMenu({user,route,close}) {
   const active=Object.hasOwn(parents,route.section)?parents[route.section]:route.section
   const storage=['dental','menu',user.lab_id,user.id,user.role].join(':')
-  const groups=officeGroups.map(([key,title,links])=>[key,title,links.filter(([,,,restricted])=>!restricted||user.role==='owner')])
+  const groups=officeGroups.map(([key,title,links])=>[key,title,links.filter(([path,,,restricted])=>(!restricted||user.role==='owner')&&(path!=='piecework'||user.piecework))])
   const group=groups.find(([,,links])=>links.some(([path])=>path===active))?.[0]
   const [expanded,setExpanded]=useState(()=>{
     let saved
@@ -318,10 +315,6 @@ function Workspace({ session, route, refresh }) {
     page=<CourierWorkspace user={user} csrf={csrf} initialDay={params.get('date')} />
   } else if (accountant) {
     page=section==='documents'&&id&&id!=='new'&&id!=='preparation'?<Document id={id} user={user} csrf={csrf} params={params} />:
-      section==='documents'&&id==='new'?<NewDocument invoiceOnly csrf={csrf} params={params} />:
-      section==='documents'&&id==='preparation'?<BillingPreparations invoiceOnly csrf={csrf} />:
-      section==='finance'&&id==='reconciliation'?<Reconciliation financeOnly csrf={csrf} key={params.toString()} params={params} />:
-      section==='finance'&&id==='advances'?<ClinicAdvances financeOnly key={params.toString()} params={params} csrf={csrf} />:
         <Documents finance csrf={csrf} user={user} params={section==='finance'?params:new URLSearchParams()} />
   } else if (supply||owner&&supplySection) {
     const active=supplySection&&(section!=='suppliers'||user.role!=='storekeeper')?section:'purchases'
@@ -340,7 +333,7 @@ function Workspace({ session, route, refresh }) {
     else if (id) page=<Order id={id} params={params} user={user} csrf={csrf} />
       else page=<Orders params={params} office={clinical} owner={owner} csrf={csrf} position={clinical?orderPosition:null} />
   } else if (section==='production' && clinical) {
-    page=<ProductionQueue overviewOnly={!owner} piecework={user.piecework} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
+    page=<ProductionQueue overviewOnly={!owner} csrf={csrf} orderId={params.get('order')} from={params.get('from')} />
   } else if (section==='technicians' && owner) {
     page=<Technicians csrf={csrf} />
   } else if (section==='staff' && owner) {

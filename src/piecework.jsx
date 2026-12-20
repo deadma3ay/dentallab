@@ -29,7 +29,7 @@ export function Piecework({ owner,csrf,id }) {
   return <>
     <Heading title={settings?'Операции и ставки':owner?'ФОТ техников':'Моя выработка'}
       description={settings?'Допуск и оплата работы техника':'Работа за день и месяц, ведомости и выплаты'}
-      back={settings?'#/piecework':'#/production'}>
+      back={settings?'#/piecework':owner?undefined:'#/production'}>
       {owner&&!settings&&<Button asChild variant="outline"><a href="#/piecework/settings">Операции и ставки</a></Button>}
     </Heading>
     {settings?<Settings csrf={csrf}/>:<>

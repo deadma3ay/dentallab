@@ -30,7 +30,7 @@ import { workFields, neededFields } from './work-fields'
 import { explicitQuantity, contentLabel, quantityLabel } from './work-kinds'
 import { useEffect, useId, useRef, useState } from 'react'
 import { CollectionFields } from './auto-intake'
-import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eye, Files, MousePointer2, PackageCheck, Pencil, Plus, Printer, SquareDashedMousePointer } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, CreditCard, Eraser, Eye, Files, MousePointer2, PackageCheck, Pencil, Plus, Printer, SquareDashedMousePointer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -54,8 +54,8 @@ export function OrdersHome() {
     <Heading title="Главная" description="Наряды и сроки вашей лаборатории" />
     <section className="panel" aria-labelledby="latest-orders">
       <div className="flex flex-wrap items-center gap-2 px-5 py-3">
-        <h2 id="latest-orders" className="font-[650]">Последние заказы</h2>
-        <Button className="ml-auto" variant="ghost" asChild><a href="#/orders">Все заказы<ArrowRight /></a></Button>
+        <h2 id="latest-orders" className="font-[650]">Последние наряды</h2>
+        <Button className="ml-auto" variant="ghost" asChild><a href="#/orders">Все наряды<ArrowRight /></a></Button>
         <span data-order-columns="" className="empty:hidden"/>
         <Button asChild className="register-create"><a href={newOrder}><Plus />Создать наряд</a></Button>
       </div>
@@ -167,16 +167,16 @@ function OrderMenu({row,from,office,showTeam,step,print,onPay,onRemoval,ref,onCl
   // persistent trigger so keyboard focus returns to this exact order.
   const printCopy=()=>print({id:row.id,number:row.number,office,trigger:anchor.current.querySelector('button')})
   return <div ref={anchor} className="flex justify-end">
-    <Actions triggerRef={ref} label={'Действия заказа № ' + row.number} items={[
+    <Actions triggerRef={ref} label={'Действия наряда № ' + row.number} items={[
       ...(step?.text?[{...step,onSelect:step.inspect?inspect:undefined}]:[]),
       ...(reply?[{text:'Ответить лаборатории',icon:ArrowRight,href:card}]:[]),
       ...(scan?[{text:row.scan_state==='replace'?'Заменить скан':'Загрузить скан',icon:Paperclip,href:toFiles}]:[]),
-      ...(!reply&&step?.href!==card?[{text:'Открыть заказ',icon:Eye,href:card}]:[]),
+      ...(!reply&&step?.href!==card?[{text:'Открыть наряд',icon:Eye,href:card}]:[]),
       ...(canPayOrder(row,onPay)?[{text:'Оплата',icon:CreditCard,onSelect:()=>onPay(row)}]:[]),
       ...(office&&canPrint(row)?[{text:'Напечатать наряд',icon:Printer,onSelect:printCopy}]:[]),
       ...(onPay&&row.settlement?.balance>0&&row.settlement.invoice_id?[{text:'Открыть счёт',icon:Files,
         href:'#/documents/'+row.settlement.invoice_id+'?from='+encodeURIComponent(from)}]:[]),
-      ...(office?[{text:'Документы заказа',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
+      ...(office?[{text:'Документы наряда',icon:Files,href:route(row.id,from)+'&tab=docs'}]:[]),
       ...orderRemovalItems(row,onRemoval),
     ]}/>
   </div>
@@ -185,7 +185,7 @@ function OrderMenu({row,from,office,showTeam,step,print,onPay,onRemoval,ref,onCl
 function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, owner=false,filter,onPay,remember,search,onRemoval,csrf,refresh,packageSelection }) {
   const [paper,print]=useState(null)
   const [panel,width]=useRegisterWidth(!!rows.length)
-  if (!rows.length) return <Empty icon={ClipboardList} title="Заказов пока нет" message="Создайте заказ или измените параметры поиска." />
+  if (!rows.length) return <Empty icon={ClipboardList} title="Нарядов пока нет" message="Создайте наряд или измените параметры поиска." />
   const eligible=rows.filter(row=>row.can_package)
   const targetClinic=packageSelection?.clinic??eligible[0]?.package_clinic_id
   const mixedClinics=!packageSelection?.clinic&&eligible.some(row=>row.package_clinic_id!==targetClinic)
@@ -208,7 +208,7 @@ function OrdersTable({ rows, from, sort, onSort, office=false, showTeam=office, 
       {packageSelection&&<TableHead className="package-check-cell w-12" data-required="" data-fixed-width="48" title={pageHint}>
         <span className="sr-only">Включить в счёт</span>{pageToggle}
       </TableHead>}
-      <TableHead className={separateWork?'w-[8%]':'w-[22%]'}>{office?'Наряд':'Заказ'}</TableHead>
+      <TableHead className={separateWork?'w-[8%]':'w-[22%]'}>Наряд</TableHead>
       {separateWork&&<TableHead className="w-[18%]">Работа</TableHead>}
       <TableHead>Клиника</TableHead>
       {separateDoctor&&<TableHead>Врач</TableHead>}
@@ -399,9 +399,6 @@ export function Orders({ params, production=false,clinic,createHref,office=false
     <section className="panel" ref={root} aria-label="Реестр нарядов">
       {showingDrafts?<div className="toolbar">{createOrder}</div>:<>
       <form className="toolbar" role="search" onSubmit={event => { event.preventDefault(); change({ q: query.trim(), page: 1 },true) }}>
-        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}>
-
-        </SearchBox>
         <FilterPopover open={filterOpen} onOpenChange={open => { setFilterOpen(open); if (open) { setFilterStatus(status); setFilterSort(sort);setTeamFilter(activeFilters) } }}>
           <>
             <div className="filters-body">
@@ -416,14 +413,15 @@ export function Orders({ params, production=false,clinic,createHref,office=false
             </div>
           </>
         </FilterPopover>
+        <SearchBox inputRef={searchInput} value={query} maxLength={100} onChange={event => setQuery(event.target.value)} placeholder={mobile?'Поиск':office?'Номер, зуб, работа, клиника, врач или исполнитель':'Номер, зуб, работа, клиника или врач'}/>
         <span data-order-columns="" className="empty:hidden"/>
         {createOrder}
       </form>
-      {office&&selected.size>0&&<div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+      {office&&selected.size>0&&<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3">
         <p className="text-sm text-muted-foreground" aria-live="polite">Выбрано нарядов · {selected.size}</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={()=>setSelected(new Map())}>Снять выбор</Button>
-          <Button type="button" onClick={()=>setPackageOpen(true)}>Выставить общий счёт</Button>
+          <Button type="button" variant="outline" onClick={()=>setSelected(new Map())}><Eraser/>Снять выбор</Button>
+          <Button type="button" onClick={()=>setPackageOpen(true)}><Files/>Выставить общий счёт</Button>
         </div>
       </div>}
       <OrderLookup value={query} choose={q=>{setQuery(q);change({q,page:1},true)}}/>
@@ -435,7 +433,7 @@ export function Orders({ params, production=false,clinic,createHref,office=false
       </div>}
       </>}
       <Tabs value={showingDrafts?'drafts':status} onValueChange={selectTab} className="gap-0">
-        <TabsList className={office?'line-tabs office-tabs':'line-tabs'} aria-label="Статус заказа">
+        <TabsList className={office?'line-tabs office-tabs':'line-tabs'} aria-label="Статус наряда">
           {tabs.map(([key,label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}
           {draftTab}
         </TabsList>
@@ -662,6 +660,7 @@ function OrderForm({ user, csrf, params,initial }) {
   const [rows, setRows] = useState(()=>saved?.rows??initialRows())
   const [activeTooth,setActiveTooth]=useState(()=>entryLine(saved?.rows?.[0]??{}).teeth[0]??null)
   const [batchTeeth,setBatchTeeth]=useState(null)
+  const [appliedTeeth,setAppliedTeeth]=useState(false)
   const [batchProblem,setBatchProblem]=useState('')
   const [editWithoutTooth,setEditWithoutTooth]=useState(false)
   const [bridgeKey,setBridgeKey]=useState(null)
@@ -725,6 +724,7 @@ function OrderForm({ user, csrf, params,initial }) {
     setNextClinic(null)
     setBranch(null)
     setRows(works)
+    setAppliedTeeth(false)
     setActiveTooth(null)
     setBatchTeeth(null)
     setBatchProblem('')
@@ -772,7 +772,7 @@ function OrderForm({ user, csrf, params,initial }) {
     const base=initialRowIsBlank()?[]:rows
     setBatchProblem('')
     if (batchTeeth&&(batchTeeth.length===0||items.some(catalog=>catalog.journal_kind==='model'))) {
-      setBatchProblem(batchTeeth.length?'Модель добавьте через «Работа без номера зуба».':'Отметьте зубы на схеме.')
+      setBatchProblem(batchTeeth.length?'Модель добавьте через «Работа без номера».':'Отметьте зубы на схеме.')
       return false
     }
     if (batchTeeth) {
@@ -813,6 +813,7 @@ function OrderForm({ user, csrf, params,initial }) {
     }
     if (simple) {
       setExpandedKey(added[0]?.key??null)
+      setAppliedTeeth(true)
       setBridgeKey(null)
       if (added.length===1&&added[0].catalog.journal_kind==='model') {
         setActiveTooth(null)
@@ -839,10 +840,14 @@ function OrderForm({ user, csrf, params,initial }) {
     const key=crypto.randomUUID()
     setBatchProblem('')
     setRows([...rows,simple&&selected.length?{key,teeth:selected.join(' '),basis:'single'}:{key}])
-    if (simple) setExpandedKey(key)
+    if (simple) {
+      setExpandedKey(key)
+      setAppliedTeeth(true)
+    }
     requestAnimationFrame(()=>formElement.current?.elements.namedItem('name'+index)?.focus())
   }
   function chooseNoTooth() {
+    setAppliedTeeth(false)
     setActiveTooth(null)
     setBridgeKey(null)
     setExpandedKey(null)
@@ -861,23 +866,47 @@ function OrderForm({ user, csrf, params,initial }) {
       setRows(rows.map(row=>row.key===bridgeRow.key?{...row,teeth:next.join(' '),manual_count:false}:row))
       return
     }
-    if (batchTeeth||event.ctrlKey||event.metaKey||event.shiftKey) {
-      setBatchProblem('')
+    const extend=event.ctrlKey||event.metaKey||event.shiftKey
+    setBatchProblem('')
+    if (!extend&&(appliedTeeth||!batchTeeth)) {
+      const match=rows.findLastIndex((row,index)=>row.key===expandedKey&&workLines[index].teeth.includes(number))
+      const index=match<0?workLines.findLastIndex(line=>line.teeth.includes(number)):match
+      if (index>=0) {
+        const teeth=workLines[index].teeth
+        setActiveTooth(teeth.length===1?number:null)
+        setBatchTeeth(teeth.length>1?teeth:null)
+        setExpandedKey(rows[index].key)
+        setEditWithoutTooth(false)
+        setAppliedTeeth(true)
+        return
+      }
+    }
+    if (extend||batchTeeth&&!appliedTeeth) {
+      const selected=appliedTeeth?[]:batchTeeth??(activeTooth?[activeTooth]:[])
+      const next=selected.includes(number)?selected.filter(tooth=>tooth!==number):[...selected,number]
+      const exact=next.length?workLines.findLastIndex(line=>line.teeth.length===next.length&&next.every(tooth=>line.teeth.includes(tooth))):-1
+      setActiveTooth(null)
+      setBatchTeeth(next)
+      setExpandedKey(exact>=0?rows[exact].key:null)
       setEditWithoutTooth(false)
-      const selected=batchTeeth??(activeTooth?[activeTooth]:[])
-      setBatchTeeth(selected.includes(number)?selected.filter(tooth=>tooth!==number):[...selected,number])
+      setAppliedTeeth(false)
       return
     }
+    const clear=!appliedTeeth&&activeTooth===number
+    setAppliedTeeth(false)
+    setBatchTeeth(null)
     setExpandedKey(null)
-    setEditWithoutTooth(activeTooth===number)
-    setActiveTooth(activeTooth===number?null:number)
+    setEditWithoutTooth(clear)
+    setActiveTooth(clear?null:number)
   }
   function toggleBatchTeeth() {
     setBatchProblem('')
     setBridgeKey(null)
     setExpandedKey(null)
     setEditWithoutTooth(false)
-    setBatchTeeth(batchTeeth?null:activeTooth?[activeTooth]:[])
+    setBatchTeeth(batchTeeth&&!appliedTeeth?null:!appliedTeeth&&activeTooth?[activeTooth]:[])
+    setActiveTooth(null)
+    setAppliedTeeth(false)
   }
   function submit(event) {
     event.preventDefault()
@@ -951,9 +980,9 @@ function OrderForm({ user, csrf, params,initial }) {
     mutation.send('new-order',data,created,rejected)
   }
   return <>
-    <Heading title={isLabStaff&&!user.journal?'Новый наряд':'Новый заказ'} description="Данные заказа и позиции для изготовления" back={back} />
+    <Heading title="Новый наряд" description="Данные наряда и позиции для изготовления" back={back} />
     <Result state={pickup}>{visit=><Result state={clinics}>{data => isLabStaff && !data.length
-      ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать заказ.">
+      ? <Card className="shadow-none"><Empty icon={ClipboardList} title="Добавьте клинику" message="Клиника нужна, чтобы создать наряд.">
         <Button asChild><a href="#/clinics">Перейти к клиникам</a></Button></Empty></Card>
       : <form key={formVersion} ref={formElement} onSubmit={submit} className="order-entry space-y-4">
         {simple&&clinic&&<OfficeDraftBar draft={draft} release={release} csrf={csrf} back={back} progress={progress}/>}
@@ -1034,14 +1063,14 @@ function OrderForm({ user, csrf, params,initial }) {
               <p className="text-sm text-muted-foreground">{simple?'Нажмите на зуб и добавьте работу. Зелёным отмечены зубы с работами.':
                 isLabStaff&&!pickupId&&!selectedClinic?'Выберите клинику, чтобы открыть её прайс.':'В прайсе уже указаны название и цена. Другую работу можно описать самостоятельно.'}</p>
             </div>
-            {simple&&<div className="flex flex-wrap gap-2">
+            {simple&&<div className="order-work-tools flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" aria-pressed={editWithoutTooth} onClick={chooseNoTooth}>
-                <MousePointer2/>Работа без номера зуба
+                <MousePointer2/>Работа без номера
               </Button>
-              <Button type="button" size="sm" variant={batchTeeth?'secondary':'outline'}
-                aria-pressed={!!batchTeeth} onClick={toggleBatchTeeth}><SquareDashedMousePointer/>Выбрать несколько зубов</Button>
+              <Button type="button" size="sm" variant="outline"
+                aria-pressed={!!batchTeeth&&!appliedTeeth} onClick={toggleBatchTeeth}><SquareDashedMousePointer/>Мультивыбор</Button>
               <Button type="button" size="sm" variant="outline" disabled={!clinic||rows.length>=20||!!batchTeeth&&!batchTeeth.length} onClick={addCustom}>
-                <Plus/>Добавить работу вне прайса
+                <Plus/>Работа вне прайса
               </Button>
               <OfficeAdjustment rows={rows} review={review} value={adjustment} owner={user.role==='owner'}
                 disabled={rates.blocked||rows.some(officeRevision)||mutation.pending}
@@ -1062,7 +1091,7 @@ function OrderForm({ user, csrf, params,initial }) {
               </div>:(activeTooth||editWithoutTooth||batchTeeth)&&<div className="space-y-2 rounded-lg border bg-muted/25 p-3">
                 <h3 id="order-work-target" tabIndex={-1} className="font-semibold [overflow-wrap:anywhere]" aria-live="polite">
                   {batchTeeth?(batchTeeth.length?'Выбрано зубов '+batchTeeth.length+' · '+batchTeeth.join(', '):'Отметьте зубы на схеме'):
-                    activeTooth?'Зуб '+activeTooth:'Работы без номера зуба'}
+                    activeTooth?'Зуб '+activeTooth:'Работы без номера'}
                 </h3>
                 {(!batchTeeth||batchTeeth.length>0)&&<div className="min-w-0" aria-label="Добавить работу">
                     {clinic&&rows.length<20&&<QuickWork key={activeTooth||'no-tooth'} clinic={clinic} doctor={doctorId} onAdd={addCatalog}/>}
@@ -1077,12 +1106,17 @@ function OrderForm({ user, csrf, params,initial }) {
             </p>}
             {simple&&rows.length>0&&<div data-register="" className="rounded-lg border">
               <div className="toolbar"><h3 className="mr-auto font-semibold">Позиции наряда</h3><span data-register-columns="" className="empty:hidden"/></div>
-              <Table className="register-table" aria-label="Позиции наряда">
+              <Table className="register-table order-work-lines" aria-label="Позиции наряда">
                 <TableHeader><TableRow>{['Работа','Зубы','Количество','Цена за ед.','Сумма','Действия'].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{rows.map((row,index)=>{
                   const {key,catalog}=row
-                  const {kind,teeth,quantity,unitPrice}=workLines[index]
+                  const {kind,teeth,quantity,unitPrice,automatic}=workLines[index]
                   const selected=key===expandedKey
+                  const split=()=>{
+                    const pieces=teeth.map((tooth,i)=>({...row,key:i?crypto.randomUUID():key,teeth:tooth}))
+                    setRows(values=>values.flatMap(item=>item.key===key?pieces:[item]))
+                    setExpandedKey(key)
+                  }
                   const remove=()=>{
                     if(bridgeKey===key)setBridgeKey(null)
                     if(selected)setExpandedKey(null)
@@ -1101,8 +1135,12 @@ function OrderForm({ user, csrf, params,initial }) {
                         <DeleteButton size="icon-sm" aria-label={'Удалить позицию '+(index+1)} onClick={remove}/>
                       </div></TableCell>
                     </TableRow>
-                    <TableRow className={selected?undefined:'!hidden'} onInvalidCapture={()=>setExpandedKey(key)}>
+                    <TableRow hidden={!selected} onInvalidCapture={()=>setExpandedKey(key)}>
                       <TableCell colSpan={6}>
+                        {kind==='single'&&automatic&&teeth.length>1&&!row.one_time?.length&&
+                          <Button type="button" size="sm" variant="outline" disabled={rows.length+teeth.length-1>20} onClick={split}>
+                            Настроить по зубам
+                          </Button>}
                         {kind==='bridge'&&<Button type="button" size="sm" variant="outline" aria-pressed={bridgeKey===key}
                           onClick={()=>{setBridgeKey(bridgeKey===key?null:key);if(bridgeKey!==key)formElement.current?.querySelector('.fdi-grid')?.scrollIntoView({block:'nearest'})}}>
                           {bridgeKey===key?'Закончить выбор звеньев':'Выбрать звенья на схеме'}
@@ -1135,7 +1173,7 @@ function OrderForm({ user, csrf, params,initial }) {
           </label>}
           <BasketTotal quote={quote} onRefresh={()=>mutation.setError('')}/>
           {!simple&&<ToothReview check={pairs} onRefresh={()=>mutation.setError('')}/>}
-          {!simple&&<Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Добавить работу вне прайса</Button>}
+          {!simple&&<Button type="button" variant="outline" disabled={rows.length>=20} onClick={addCustom}><Plus />Работа вне прайса</Button>}
           </CardContent>
         </Card>
         </fieldset>
@@ -1167,7 +1205,7 @@ function OrderForm({ user, csrf, params,initial }) {
     <Dialog open={switchSource} onOpenChange={askSwitch}>
       <DialogContent>
         <DialogHeader><DialogTitle>Перейти к слепку или модели?</DialogTitle>
-          <DialogDescription>{clinicDigital?'Уберём сканы из заказа. Выбранные работы сохранятся.':
+          <DialogDescription>{clinicDigital?'Уберём сканы из наряда. Выбранные работы сохранятся.':
             scanLink.url?'Из черновика будут удалены сканы и ссылка на них. Работы и задание врача сохранятся.':
               'Из черновика будут удалены сканы. Работы и задание врача сохранятся.'}</DialogDescription>
         </DialogHeader>
