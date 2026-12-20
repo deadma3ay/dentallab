@@ -70,6 +70,11 @@ def run(pw,peer,folder):
             dialog.get_by_role("combobox",name="Файл конструкции").click()
             control.get_by_role("option",name="export/Test.constructionInfo",exact=True).click()
         else:
+            button(dialog,"Загрузить новую версию").click()
+            expect(button(dialog,"Выбрать папку")).to_be_visible()
+            button(dialog,"Назад к модели").click()
+            expect(dialog.get_by_label("3D-модель комплекта")).to_be_visible()
+            button(dialog,"Загрузить новую версию").click()
             dialog.get_by_text("Выбрать файлы вручную",exact=True).click()
             manual=dialog.locator('input[accept]')
             manual.set_input_files(export(26))
@@ -86,8 +91,8 @@ def run(pw,peer,folder):
         assert reply.value.ok,reply.value.text()
         expect(dialog).to_have_count(0)
         control.get_by_role("button",name="Комплект 3D",exact=True).first.click()
-        button(dialog,"Открыть сохранённую модель 3D").click()
         expect(dialog.get_by_label("3D-модель комплекта")).to_be_visible()
+        expect(button(dialog,"Выбрать папку")).to_have_count(0)
         control.context.unroute_all(behavior="wait")
         return controller.request("quality-models",order=order,item=item)["current"]
 
@@ -116,7 +121,20 @@ def run(pw,peer,folder):
     confirm=button(review,"Подтвердить качество")
     expect(confirm).to_be_disabled()
     button(review,"Открыть комплект 3D").click()
-    expect(review.get_by_label("3D-модель комплекта")).to_be_visible()
+    canvas=review.get_by_label("3D-модель комплекта")
+    expect(canvas).to_be_visible()
+    button(review,"Снизу").click()
+    canvas.scroll_into_view_if_needed()
+    original=canvas.screenshot()
+    rect=canvas.bounding_box()
+    x,y=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+    view.mouse.move(x,y)
+    view.mouse.down()
+    view.mouse.move(x+80,y+90,steps=12)
+    view.mouse.up()
+    assert canvas.screenshot()!=original
+    button(review,"Снизу").click()
+    assert canvas.screenshot()==original
     layer=review.get_by_role("checkbox",name=re.compile("Нижняя челюсть"))
     layer.uncheck()
     layer.check()

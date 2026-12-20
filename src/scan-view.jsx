@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, HemisphereLight, Mesh,
   Line, LineBasicMaterial, MeshStandardMaterial, OrthographicCamera, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
 import { clearanceColor, ClearancePanel } from './clearance-panel'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { TrackballControls } from 'three/addons/controls/TrackballControls.js'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Choice, Loading, Problem } from './ui'
@@ -10,7 +10,7 @@ import { cadDownloadUrl } from './api'
 import { MAX_SCAN_BYTES } from './scan-limits'
 
 const name=row=>row.title+'.'+row.format+(row.officeDraft?' · черновик':' · версия '+row.version)
-const views=[['front','Спереди'],['top','Сверху'],['side','Сбоку']]
+const views=[['front','Спереди'],['top','Сверху'],['bottom','Снизу'],['side','Сбоку']]
 const colors=['#d7e5ff','#f5bd8d']
 
 async function readFile(row,signal) {
@@ -66,8 +66,10 @@ function bounds(parts) {
 
 function drawStatic(canvas,parts,{center,radius},axis,opacity,palette,dental) {
   const ctx=canvas.getContext('2d')
-  const [x,y,z]=dental?(axis==='top'?[0,1,2]:axis==='side'?[1,2,0]:[0,2,1]):
-    (axis==='top'?[0,2,1]:axis==='side'?[2,1,0]:[0,1,2])
+  const vertical=axis==='top'||axis==='bottom'
+  const direction=axis==='bottom'?-1:1
+  const [x,y,z]=dental?(vertical?[0,1,2]:axis==='side'?[1,2,0]:[0,2,1]):
+    (vertical?[0,2,1]:axis==='side'?[2,1,0]:[0,1,2])
   const origin=center.toArray()
   const scale=225/radius
   const triangles=[]
@@ -77,14 +79,14 @@ function drawStatic(canvas,parts,{center,radius},axis,opacity,palette,dental) {
     const stride=Math.max(1,Math.ceil(p.length/9/25000))*9
     for (let i=0;i<p.length;i+=stride) triangles.push({p,i,index,depth:p[i+z]+p[i+3+z]+p[i+6+z]})
   })
-  triangles.sort((a,b)=>a.depth-b.depth)
+  triangles.sort((a,b)=>direction*(a.depth-b.depth))
   for (const {p,i,index} of triangles) {
     ctx.fillStyle=palette[index]
     ctx.globalAlpha=opacity[index]
     ctx.strokeStyle='#61758e'
     ctx.lineWidth=0.4
     ctx.beginPath()
-    for (let j=i;j<i+9;j+=3) ctx.lineTo(420+(p[j+x]-origin[x])*scale,250-(p[j+y]-origin[y])*scale)
+    for (let j=i;j<i+9;j+=3) ctx.lineTo(420+(p[j+x]-origin[x])*scale,250-direction*(p[j+y]-origin[y])*scale)
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
@@ -98,14 +100,30 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
   renderer.localClippingEnabled=true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
   const camera=new OrthographicCamera(-1,1,1,-1,radius/100,radius*16)
-  const controls=new OrbitControls(camera,canvas)
+  const controls=new TrackballControls(camera,canvas)
+  controls.staticMoving=true
+  controls.rotateSpeed=1.35
   controls.minZoom=.25
   controls.maxZoom=24
   const render=()=>renderer.render(scene,camera)
+  const interaction=new AbortController()
+  let frame=0
+  function scheduleUpdate() {
+    if (frame) return
+    frame=requestAnimationFrame(()=>{
+      frame=0
+      controls.update()
+    })
+  }
+  canvas.addEventListener('pointerdown',()=>controls.handleResize(),{signal:interaction.signal})
+  canvas.addEventListener('pointermove',scheduleUpdate,{signal:interaction.signal})
+  canvas.addEventListener('wheel',scheduleUpdate,{passive:true,signal:interaction.signal})
   const fit=axis=>{
-    const dir=axis==='side'?[1,0,0]:axis==='top'?(dental?[0,0,1]:[0,1,0]):(dental?[0,-1,0]:[0,0,1])
-    if (dental) camera.up.set(0,axis==='top'?1:0,axis==='top'?0:1)
-    else camera.up.set(0,axis==='top'?0:1,axis==='top'?-1:0)
+    const vertical=axis==='top'||axis==='bottom'
+    const direction=axis==='bottom'?-1:1
+    const dir=axis==='side'?[1,0,0]:vertical?(dental?[0,0,direction]:[0,direction,0]):(dental?[0,-1,0]:[0,0,1])
+    if (dental) camera.up.set(0,vertical?direction:0,vertical?0:1)
+    else camera.up.set(0,vertical?0:1,vertical?-direction:0)
     camera.position.copy(center).addScaledVector(new Vector3(...dir),radius*4)
     camera.zoom=1
     camera.updateProjectionMatrix()
@@ -138,6 +156,7 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
     camera.bottom=-camera.top
     camera.updateProjectionMatrix()
     renderer.setSize(w,h,false)
+    controls.handleResize()
     render()
   })
   resize.observe(canvas)
@@ -199,6 +218,8 @@ function createScene(canvas,parts,{center,radius},fallback,palette,dental) {
     close() {
       this.measure([])
       resize.disconnect()
+      interaction.abort()
+      cancelAnimationFrame(frame)
       controls.dispose()
       canvas.removeEventListener('webglcontextlost',fallback)
       for (const layer of layers) {layer.geometry.dispose();layer.material.dispose()}
@@ -251,9 +272,9 @@ function Surface({parts,models,units,onUnavailable,teeth}) {
   return <>
     <canvas ref={canvas} key={String(fallback)} width="840" height="500" aria-label={models?"3D-модель комплекта":"Поверхность выбранной версии"}
       onPointerDown={event=>{pointer.current=[event.clientX,event.clientY]}} onPointerUp={pick}
-      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':'h-[min(48svh,500px)] touch-none')} />
+      className={'w-full rounded-lg bg-[#edf1f7] '+(fallback?'h-auto':'h-[min(48svh,500px)] cursor-grab active:cursor-grabbing touch-none')} />
     <p className="text-sm text-muted-foreground" role="status">{fallback?'Упрощённая статическая проекция. Вращение недоступно.':
-      'Поверните модель мышью или пальцем. Колесо меняет масштаб.'}</p>
+      'Левая кнопка мыши или один палец — вращение. Правая кнопка — сдвиг. Колесо или щипок — масштаб.'}</p>
     <div className="flex flex-wrap gap-2">{views.map(([key,label])=>
       <Button key={key} size="sm" variant="outline" type="button" onClick={()=>{setAxis(key);scene.current?.fit(key)}}>{label}</Button>)}</div>
     {models?<div className="grid gap-2 sm:grid-cols-2" aria-label="Слои модели">{models.map((model,index)=>

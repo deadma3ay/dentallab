@@ -31,12 +31,16 @@ export function QualityModelPreview({files,onReady,teeth}) {
 
 export function QualityModelUpload({order,item,csrf,refresh}) {
   const [open,setOpen]=useState(false)
+  const [replacing,setReplacing]=useState(false)
+  const close=()=>setOpen(false)
   const result=useQuery(open?'quality-models':null,{order,item:item.id})
   return <>
-    <Button type="button" variant="outline" onClick={()=>setOpen(true)}><Box/>Комплект 3D</Button>
+    <Button type="button" variant="outline" onClick={()=>{setReplacing(false);setOpen(true)}}><Box/>Комплект 3D</Button>
     <Dialog open={open} onOpenChange={value=>{if(!value)setOpen(false)}}>
-      {open&&(result.data?<UploadModelDialog order={order} item={item} csrf={csrf} current={result.data.current}
-        close={()=>setOpen(false)} refresh={refresh}/>:<DialogContent>
+      {open&&(result.data?.current&&!replacing?
+        <SavedModelDialog item={item} current={result.data.current} replace={()=>setReplacing(true)} close={close}/>:
+        result.data?<UploadModelDialog order={order} item={item} csrf={csrf} current={result.data.current}
+        close={close} cancelUpload={replacing?()=>setReplacing(false):close} refresh={refresh}/>:<DialogContent>
         <DialogHeader><DialogTitle>Комплект 3D</DialogTitle></DialogHeader>
         {result.error?<Problem>{result.error}</Problem>:<Loading/>}
       </DialogContent>)}
@@ -44,7 +48,23 @@ export function QualityModelUpload({order,item,csrf,refresh}) {
   </>
 }
 
-function UploadModelDialog({order,item,csrf,current,close,refresh}) {
+function SavedModelDialog({item,current,replace,close}) {
+  return <DialogContent className="max-h-[94svh] overflow-y-auto sm:max-w-5xl">
+    <DialogHeader><DialogTitle>Комплект 3D</DialogTitle>
+      <DialogDescription>{item.name}{item.teeth?' · '+item.teeth:''} · {date(current.published_at,true)}</DialogDescription>
+    </DialogHeader>
+    <QualityModelPreview key={current.id} files={current.files} teeth={item.teeth}/>
+    <details><summary>Файлы текущей версии</summary><ul className="space-y-1 px-3 py-2 text-sm">
+      {current.files.map(row=><li key={row.version_id}><a href={cadDownloadUrl(row)} className="table-link break-all">{modelLabel(row)}</a></li>)}
+    </ul></details>
+    <DialogFooter>
+      <Button type="button" variant="outline" onClick={close}>Закрыть</Button>
+      <Button type="button" variant="outline" onClick={replace}><Upload/>Загрузить новую версию</Button>
+    </DialogFooter>
+  </DialogContent>
+}
+
+function UploadModelDialog({order,item,csrf,current,close,cancelUpload,refresh}) {
   const [project,setProject]=useState(null)
   const [selection,setSelection]=useState(null)
   const [draft,setDraft]=useState(null)
@@ -52,7 +72,6 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
   const [progress,setProgress]=useState('')
   const [busy,setBusy]=useState(false)
   const [preview,setPreview]=useState(false)
-  const [showCurrent,setShowCurrent]=useState(false)
   const folder=useId()
   const run=useRef(false)
   const scope={order,item:item.id}
@@ -128,31 +147,19 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
   }
   async function cancel() {
     if (run.current) return
-    if (!draft) return close()
+    if (!draft) return cancelUpload()
     run.current=true
     setBusy(true)
-    try {await discard(draft);close()}
+    try {await discard(draft);cancelUpload()}
     catch (problem) {setError(problem.message)}
     finally {run.current=false;setBusy(false)}
   }
   return <DialogContent className="max-h-[94svh] overflow-y-auto sm:max-w-4xl"
     showCloseButton={false} onEscapeKeyDown={event=>{event.preventDefault();cancel()}}
     onInteractOutside={event=>event.preventDefault()}>
-    <DialogHeader><DialogTitle>Комплект 3D</DialogTitle>
+    <DialogHeader><DialogTitle>{current?'Загрузить новую версию':'Комплект 3D'}</DialogTitle>
       <DialogDescription>Изделие {item.name}{item.teeth?' · '+item.teeth:''}.</DialogDescription>
     </DialogHeader>
-    {current&&<div className="space-y-2 rounded-lg border p-3 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p>Текущая версия · {date(current.published_at,true)}</p>
-        <Button type="button" variant="outline" aria-expanded={showCurrent} onClick={()=>setShowCurrent(value=>!value)}>
-          <Box/>{showCurrent?'Скрыть 3D':'Открыть сохранённую модель 3D'}
-        </Button>
-      </div>
-      {showCurrent&&<QualityModelPreview key={current.id} files={current.files} teeth={item.teeth}/>}
-      <details><summary>Файлы текущей версии</summary><ul className="space-y-1 px-3 py-2">
-        {current.files.map(row=><li key={row.version_id}><a href={cadDownloadUrl(row)} className="table-link break-all">{modelLabel(row)}</a></li>)}
-      </ul></details>
-    </div>}
     <div className="space-y-3 rounded-lg border border-dashed p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
@@ -185,7 +192,7 @@ function UploadModelDialog({order,item,csrf,current,close,refresh}) {
     {progress&&<p role="status">{progress}</p>}
     <Problem>{error}</Problem>
     <DialogFooter className="flex-col sm:flex-row">
-      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>Закрыть</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={cancel}>{current?'Назад к модели':'Закрыть'}</Button>
       <Button type="button" disabled={!project||busy} onClick={upload}><Upload/>{current?'Передать новую версию':'Передать на проверку'}</Button>
     </DialogFooter>
   </DialogContent>
